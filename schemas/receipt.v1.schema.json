@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/receipt.v1.schema.json",
+  "title": "receipt (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "package_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "binding_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "decision": {
+      "type": "string"
+    },
+    "permit_ref": {
+      "type": "object"
+    },
+    "key_status_snapshot_id": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string"
+    },
+    "new_generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "assurance_level": {
+      "type": "string"
+    },
+    "isolation_profile": {
+      "type": "string"
+    },
+    "ceiling_profile_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "attestation_result": {
+      "type": "object"
+    },
+    "attestation_profile": {
+      "type": "string"
+    },
+    "translator_digests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "minLength": 43,
+        "maxLength": 43
+      }
+    },
+    "display_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "workload_id": {
+      "type": "string"
+    },
+    "egress_rule_version": {
+      "type": "string"
+    },
+    "inference_egress_summary": {
+      "type": "object"
+    },
+    "revert_package_commitment": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "proves": {
+      "type": "string"
+    },
+    "enforcement": {
+      "type": "string"
+    },
+    "inventory_state_at_issuance": {
+      "type": "string"
+    },
+    "inventory_state_at_consumption": {
+      "type": "string"
+    },
+    "new_tip_oid": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mip_version": {
+      "type": "string"
+    },
+    "projection_version": {
+      "type": "string"
+    },
+    "clock_source": {
+      "type": "string"
+    },
+    "time_error_bound": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "wire_digest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "receipt_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "previous_receipt_core_digest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "6",
+    "package_digest",
+    "binding_index",
+    "decision",
+    "permit_ref",
+    "key_status_snapshot_id",
+    "outcome",
+    "new_generation",
+    "assurance_level",
+    "isolation_profile",
+    "ceiling_profile_digest",
+    "attestation_result",
+    "attestation_profile",
+    "translator_digests",
+    "display_digest",
+    "workload_id",
+    "egress_rule_version",
+    "inference_egress_summary",
+    "revert_package_commitment",
+    "proves",
+    "enforcement",
+    "inventory_state_at_issuance",
+    "inventory_state_at_consumption",
+    "new_tip_oid",
+    "mip_version",
+    "projection_version",
+    "clock_source",
+    "time_error_bound",
+    "claims",
+    "wire_digest",
+    "receipt_seq",
+    "previous_receipt_core_digest"
+  ],
+  "additionalProperties": false
+}

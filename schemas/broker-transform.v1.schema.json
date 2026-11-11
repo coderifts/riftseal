@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/broker-transform.v1.schema.json",
+  "title": "broker-transform (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "transform_id": {
+      "type": "string"
+    },
+    "transform_version": {
+      "type": "string"
+    },
+    "secret_query_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "secret_header_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "time_query_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "time_header_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "transform_id",
+    "transform_version",
+    "secret_query_fields",
+    "secret_header_fields",
+    "time_query_fields",
+    "time_header_fields",
+    "hosts"
+  ],
+  "additionalProperties": false
+}

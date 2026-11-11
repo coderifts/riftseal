@@ -1,0 +1,12 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "MIP-DEF-18 megbízható erőforrás-szerver kulcsa",
+  "alg": -19,
+  "jwk": {
+    "crv": "Ed25519",
+    "d": "7gtrQZqG51obpBG7MDykAcpZapH4_DhCFnYEsqt55cE",
+    "x": "Q2EFbQP5nt1I-CaGae2_VPszzd66eCPNOq5q3LESTuY",
+    "kty": "OKP"
+  },
+  "kid_hex": "74200d020a03adec07033d84412a061a4e068574a18c0bd28a89322838cd5287"
+}

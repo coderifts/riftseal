@@ -1,0 +1,39 @@
+; mandate.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+mandate = {
+  6: uint,  ; iat (2.1: uint)
+  5: uint,  ; valid_from (2.1: uint)
+  4: uint,  ; exp (2.1: uint)
+  "mandate_id": tstr,  ; mandate_id (2.1: tstr)
+  "mandate_version": uint,  ; mandate_version (2.1: uint)
+  "template_id": tstr,  ; template_id (2.1: tstr)
+  "scope": mandate-scope,  ; scope (2.1: map)
+  "ci_execution": bool,  ; ci_execution (2.1: bool)
+  "credentials": [* mandate-credentials-elem],  ; credentials (2.1: array (map))
+  "m_of_n": { * (tstr / int) => any },  ; m_of_n (2.1: map)
+  "translator_digests": [* bstr .size 32],  ; translator_digests (2.1: array (bstr, 32))
+  "policy_digest": bstr .size 32,  ; policy_digest (2.1: bstr, 32)
+}
+
+mandate-scope = {
+  "repo": tstr,  ; scope.repo (2.1: tstr)
+  "branch": tstr,  ; scope.branch (2.1: tstr)
+  "hosts": [* tstr],  ; scope.hosts (2.1: array (tstr))
+  "budget": { * tstr => uint },  ; scope.budget (2.1: map (tstr → uint))
+  "package_size_limit": uint,  ; scope.package_size_limit (2.1: uint)
+  "resource_budget": { * tstr => uint },  ; scope.resource_budget (2.1: map (tstr → uint))
+  "task_ttl": uint,  ; scope.task_ttl (2.1: uint)
+  "visible_paths": [* tstr],  ; scope.visible_paths (2.1: array (tstr))
+  "auto_permit_allowlist": [* tstr],  ; scope.auto_permit_allowlist (2.1: array (tstr))
+}
+
+mandate-credentials-elem = {
+  "credential_id": bstr,  ; credentials[].credential_id (2.1: bstr)
+  "public_key": { * (tstr / int) => any },  ; credentials[].public_key (2.1: map)
+  "key_class": tstr,  ; credentials[].key_class (2.1: tstr)
+  "aaguid": bstr .size 16,  ; credentials[].aaguid (2.1: bstr, 16)
+  "attestation_format": tstr,  ; credentials[].attestation_format (2.1: tstr)
+  "attestation_type": tstr,  ; credentials[].attestation_type (2.1: tstr)
+  "role": tstr,  ; credentials[].role (2.1: tstr)
+  "registered_at": uint,  ; credentials[].registered_at (2.1: uint)
+}

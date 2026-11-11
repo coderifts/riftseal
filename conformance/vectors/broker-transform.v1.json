@@ -1,0 +1,14 @@
+{
+  "vector": "broker-transform",
+  "version": 1,
+  "source": {
+    "mip": "spec/mip/riftseal-mip-v1.2ai.md",
+    "sha256": "934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808"
+  },
+  "signed": false,
+  "valid": {
+    "name": "broker-transform-valid",
+    "hex": "a765686f737473816e6170692e6769746875622e636f6d6c7472616e73666f726d5f69646e62742d6769746875622d726573747174696d655f71756572795f6669656c647380717472616e73666f726d5f76657273696f6e61317274696d655f6865616465725f6669656c6473816464617465737365637265745f71756572795f6669656c647380747365637265745f6865616465725f6669656c6473816d617574686f72697a6174696f6e",
+    "diag": "{\"transform_id\": \"bt-github-rest\", \"transform_version\": \"1\", \"secret_query_fields\": [], \"secret_header_fields\": [\"authorization\"], \"time_query_fields\": [], \"time_header_fields\": [\"date\"], \"hosts\": [\"api.github.com\"]}"
+  }
+}

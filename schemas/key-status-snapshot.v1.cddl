@@ -1,0 +1,9 @@
+; key-status-snapshot.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+key-status-snapshot = {
+  1: tstr,  ; iss (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "snapshot_id": tstr,  ; snapshot_id (2.1: tstr)
+  "previous_snapshot_id": (tstr / null),  ; previous_snapshot_id (2.1: tstr / null)
+  "key_states": [* { * (tstr / int) => any }],  ; key_states (2.1: array (map))
+}

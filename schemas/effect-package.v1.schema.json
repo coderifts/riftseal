@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/effect-package.v1.schema.json",
+  "title": "effect-package (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "reads": {
+      "type": "object"
+    },
+    "base_versions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "base_generations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "runtime_descriptor_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "ceiling_profile_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "translators": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "policy_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "mandate_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "tool_schema_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "workload_id": {
+      "type": "string"
+    },
+    "executor_id": {
+      "type": "string"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "blast_radius": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "test_result": {
+      "anyOf": [
+        {
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "expires_at": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "commitments": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "minLength": 43,
+        "maxLength": 43
+      }
+    }
+  },
+  "required": [
+    "bindings",
+    "reads",
+    "base_versions",
+    "base_generations",
+    "runtime_descriptor_digest",
+    "ceiling_profile_digest",
+    "translators",
+    "policy_digest",
+    "mandate_digest",
+    "tool_schema_digest",
+    "workload_id",
+    "executor_id",
+    "size",
+    "blast_radius",
+    "test_result",
+    "expires_at",
+    "commitments"
+  ],
+  "additionalProperties": false
+}

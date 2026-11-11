@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/countersignature.v1.schema.json",
+  "title": "countersignature (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "1": {
+      "type": "string"
+    },
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "countersign_time": {
+      "type": "string"
+    },
+    "receipt_core_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "key_status_snapshot_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "1",
+    "6",
+    "countersign_time",
+    "receipt_core_digest",
+    "key_status_snapshot_id"
+  ],
+  "additionalProperties": false
+}

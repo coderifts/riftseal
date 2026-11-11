@@ -1,0 +1,21 @@
+; effect-package.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+effect-package = {
+  "bindings": [* { * (tstr / int) => any }],  ; bindings (2.1: array (map))
+  "reads": { * (tstr / int) => any },  ; reads (2.1: map)
+  "base_versions": { * tstr => tstr },  ; base_versions (2.1: map (tstr → tstr))
+  "base_generations": { * tstr => uint },  ; base_generations (2.1: map (tstr → uint))
+  "runtime_descriptor_digest": bstr .size 32,  ; runtime_descriptor_digest (2.1: bstr, 32)
+  "ceiling_profile_digest": bstr .size 32,  ; ceiling_profile_digest (2.1: bstr, 32)
+  "translators": [* { * (tstr / int) => any }],  ; translators (2.1: array (map))
+  "policy_digest": bstr .size 32,  ; policy_digest (2.1: bstr, 32)
+  "mandate_digest": bstr .size 32,  ; mandate_digest (2.1: bstr, 32)
+  "tool_schema_digest": bstr .size 32,  ; tool_schema_digest (2.1: bstr, 32)
+  "workload_id": tstr,  ; workload_id (2.1: tstr)
+  "executor_id": tstr,  ; executor_id (2.1: tstr)
+  "size": uint,  ; size (2.1: uint)
+  "blast_radius": { * tstr => uint },  ; blast_radius (2.1: map (tstr → uint))
+  "test_result": ({ * (tstr / int) => any } / null),  ; test_result (2.1: map / null)
+  "expires_at": uint,  ; expires_at (2.1: uint)
+  "commitments": [* bstr .size 32],  ; commitments (2.1: array (bstr, 32))
+}

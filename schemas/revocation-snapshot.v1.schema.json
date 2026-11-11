@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/revocation-snapshot.v1.schema.json",
+  "title": "revocation-snapshot (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "1": {
+      "type": "string"
+    },
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "policy_epoch": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mandate_epoch": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revoked_jtis": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "minLength": 22,
+        "maxLength": 22
+      }
+    },
+    "revoked_writer_epochs": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "1",
+    "6",
+    "policy_epoch",
+    "mandate_epoch",
+    "revoked_jtis",
+    "revoked_writer_epochs"
+  ],
+  "additionalProperties": false
+}

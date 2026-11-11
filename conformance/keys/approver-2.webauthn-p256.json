@@ -1,0 +1,18 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "jóváhagyói WebAuthn-credential",
+  "alg": -7,
+  "jwk": {
+    "kty": "EC",
+    "x": "5hFdmFAgMeVjNJPUXGhrFaveDATLdXOYdxy-4r-kR0c",
+    "y": "_Edrk2RGhLIS_a7kViXUIqveJZwu7G_SU0E0OyoUarA",
+    "crv": "P-256",
+    "d": "ZtkCuvEUw-1iuQOCaEhucccIQ0Qon9nKoi9UGWWiUZU"
+  },
+  "kid_hex": "08c195548d0f2fe8bffee3a6f6fe5b48b7dbbca48d940a42a191a43fdd07bff1",
+  "webauthn": {
+    "role": "approver",
+    "credential_id_hex": "0fa80aa8360fddec77f4836627c351d9",
+    "aaguid_hex": "00000000000000000000000000000000"
+  }
+}

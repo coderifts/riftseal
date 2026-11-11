@@ -9,10 +9,14 @@
   },
   "scripts": {
     "lint": "eslint src/ test/ --max-warnings 0",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "fixtures": "node src/fixtures/generate.js && node src/fixtures/schemas.js"
   },
   "license": "Apache-2.0",
   "devDependencies": {
     "eslint": "^10.14.0"
+  },
+  "overrides": {
+    "minimatch": "^11.0.1"
   }
 }

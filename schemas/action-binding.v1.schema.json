@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/action-binding.v1.schema.json",
+  "title": "action-binding (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "form": {
+      "type": "string"
+    },
+    "atomicity_domain": {
+      "type": "string"
+    },
+    "effect_class": {
+      "type": "string"
+    },
+    "reversibility": {
+      "type": "string"
+    },
+    "precondition": {
+      "type": "string"
+    },
+    "predicates": {
+      "type": "object"
+    },
+    "action_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "wire_digest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "form",
+    "atomicity_domain",
+    "effect_class",
+    "reversibility",
+    "precondition",
+    "predicates",
+    "action_digest",
+    "wire_digest"
+  ],
+  "additionalProperties": false
+}

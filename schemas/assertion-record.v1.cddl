@@ -1,0 +1,15 @@
+; assertion-record.v1.cddl — a MIP 1.2ai DEF-20 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+assertion-record = {
+  "assertion": assertion-record-assertion,  ; assertion (2.1: map)
+  "nonce": bstr .size (16..18446744073709551615),  ; nonce (2.1: bstr, ≥ 16)
+  "content": [* any],  ; content (2.1: array)
+  "iat": uint,  ; iat (2.1: uint)
+}
+
+assertion-record-assertion = {
+  "authenticatorData": bstr,  ; assertion.authenticatorData (2.1: bstr)
+  "clientDataJSON": bstr,  ; assertion.clientDataJSON (2.1: bstr)
+  "signature": bstr,  ; assertion.signature (2.1: bstr)
+  "credential_id": bstr,  ; assertion.credential_id (2.1: bstr)
+}

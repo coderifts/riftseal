@@ -1,0 +1,10 @@
+; revocation-snapshot.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+revocation-snapshot = {
+  1: tstr,  ; iss (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "policy_epoch": uint,  ; policy_epoch (2.1: uint)
+  "mandate_epoch": uint,  ; mandate_epoch (2.1: uint)
+  "revoked_jtis": [* bstr .size 16],  ; revoked_jtis (2.1: array (bstr, 16))
+  "revoked_writer_epochs": [* { * (tstr / int) => any }],  ; revoked_writer_epochs (2.1: array (map))
+}

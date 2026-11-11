@@ -1,0 +1,9 @@
+; countersignature.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+countersignature = {
+  1: tstr,  ; iss (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "countersign_time": tstr,  ; countersign_time (2.1: tstr)
+  "receipt_core_digest": bstr .size 32,  ; receipt_core_digest (2.1: bstr, 32)
+  "key_status_snapshot_id": tstr,  ; key_status_snapshot_id (2.1: tstr)
+}

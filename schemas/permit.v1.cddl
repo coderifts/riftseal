@@ -1,0 +1,36 @@
+; permit.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+permit = {
+  1: tstr,  ; iss (2.1: tstr)
+  3: tstr,  ; aud (2.1: tstr)
+  7: bstr .size 16,  ; jti (2.1: bstr, 16)
+  6: uint,  ; issued_at (2.1: uint)
+  5: uint,  ; not_before (2.1: uint)
+  4: uint,  ; not_after (2.1: uint)
+  8: { * (tstr / int) => any },  ; cnf (2.1: map)
+  "package_digest": bstr .size 32,  ; package_digest (2.1: bstr, 32)
+  "policy_digest": bstr .size 32,  ; policy_digest (2.1: bstr, 32)
+  "mandate_digest": bstr .size 32,  ; mandate_digest (2.1: bstr, 32)
+  "policy_epoch": uint,  ; policy_epoch (2.1: uint)
+  "mandate_epoch": uint,  ; mandate_epoch (2.1: uint)
+  "secret_ref": permit-secret-ref,  ; secret_ref (2.1: map)
+  "broker_transform": permit-broker-transform,  ; broker_transform (2.1: map)
+  "attestation_profile": tstr,  ; attestation_profile (2.1: tstr)
+  "approvals": [* { * (tstr / int) => any }],  ; approvals (2.1: array (map))
+  "approvals_satisfied": bool,  ; approvals_satisfied (2.1: bool)
+  "binding_index": uint,  ; binding_index (2.1: uint)
+  "target_scope": { * (tstr / int) => any },  ; target_scope (2.1: map)
+  "inventory_state": tstr,  ; inventory_state (2.1: tstr)
+  "enforcement": tstr,  ; enforcement (2.1: tstr)
+  "mip_version": tstr,  ; mip_version (2.1: tstr)
+}
+
+permit-secret-ref = {
+  "secret_id": tstr,  ; secret_ref.secret_id (2.1: tstr)
+  "secret_version": tstr,  ; secret_ref.secret_version (2.1: tstr)
+}
+
+permit-broker-transform = {
+  "transform_id": tstr,  ; broker_transform.transform_id (2.1: tstr)
+  "transform_version": tstr,  ; broker_transform.transform_version (2.1: tstr)
+}

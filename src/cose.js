@@ -76,6 +76,22 @@ export function sign({ alg, typ, payload, unprotected = new Map() }, privateKey)
 }
 
 /**
+ * COSE_Sign1 előállítása kívülről adott aláíró függvénnyel (a determinisztikus fixture-generátornak):
+ * `signFn(toBeSigned)` → az aláírás bájtjai. A `kid`-et a hívó adja; a protected fejléc
+ * a {1: alg, 4: kid, 16: typ} map, az alg a MIP-OBJ-1 listájából.
+ */
+export function signWith({ alg, kid, typ, payload, unprotected = new Map() }, signFn) {
+  checkAlg(alg);
+  if (typeof typ !== 'string' || typ.length === 0) throw new CoseError('E_TYP', 'a typ kötelező, nem üres tstr');
+  if (!(payload instanceof Uint8Array)) throw new CoseError('E_PAYLOAD', 'a payload beágyazott bstr');
+  if (!(kid instanceof Uint8Array) || kid.length !== KID_LENGTH) throw new CoseError('E_KID', 'a kid 32 bájtos bstr');
+  checkUnprotected(unprotected);
+  const protectedBytes = encode(new Map([[HEADER.alg, alg], [HEADER.kid, kid], [HEADER.typ, typ]]));
+  const signature = signFn(sigStructure(protectedBytes, payload));
+  return encode([protectedBytes, unprotected, payload, signature]);
+}
+
+/**
  * COSE_Sign1 ellenőrzése. Elutasítja: a tag-et (a CBOR-dekódoló), a nem 4 elemű tömböt, a leválasztott payloadot,
  * a nem engedett alg-ot, a protected fejléc 1/4/16-on kívüli vagy hiányzó elemét, az idegen unprotected kulcsot,
  * a kulcs thumbprintjétől eltérő kid-et, a várt typ-tól eltérő typ-ot és az érvénytelen aláírást.

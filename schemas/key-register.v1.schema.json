@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/key-register.v1.schema.json",
+  "title": "key-register (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "1": {
+      "type": "string"
+    },
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kid": {
+            "type": "string",
+            "contentEncoding": "base64url",
+            "minLength": 43,
+            "maxLength": 43
+          },
+          "public_key": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compromised_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kid",
+          "public_key",
+          "status",
+          "retired_at",
+          "compromised_at"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "1",
+    "6",
+    "keys"
+  ],
+  "additionalProperties": false
+}

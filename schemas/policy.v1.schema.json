@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/policy.v1.schema.json",
+  "title": "policy (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "anchor_grace": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "anchor_batch_max": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_time_error_bound": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mandate_max_validity": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "delivery_bound": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "read_operations": {
+      "type": "array",
+      "items": {}
+    },
+    "inference_egress": {
+      "type": "object"
+    },
+    "interactive_patterns": {
+      "type": "array",
+      "items": {}
+    },
+    "anchor_sources": {
+      "type": "array",
+      "items": {}
+    },
+    "countersign_deadline": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "classification_table": {
+      "type": "object"
+    },
+    "classification_labels": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dedup_window": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tpm_vendor_roots": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "contentEncoding": "base64url"
+      }
+    },
+    "retry_limit": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nts_sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "anchor_mode": {
+      "type": "string"
+    },
+    "split_threshold_hunks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "split_threshold_files": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cedar_policy": {
+      "type": "string"
+    },
+    "inference_allowlist": {
+      "type": "array",
+      "items": {}
+    },
+    "trusted_servers": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "sampling_rate": {
+      "type": "string"
+    },
+    "sampling_interval": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "translator_digests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "minLength": 43,
+        "maxLength": 43
+      }
+    }
+  },
+  "required": [
+    "6",
+    "anchor_grace",
+    "anchor_batch_max",
+    "max_time_error_bound",
+    "mandate_max_validity",
+    "delivery_bound",
+    "read_operations",
+    "inference_egress",
+    "interactive_patterns",
+    "anchor_sources",
+    "countersign_deadline",
+    "classification_table",
+    "classification_labels",
+    "dedup_window",
+    "tpm_vendor_roots",
+    "retry_limit",
+    "nts_sources",
+    "anchor_mode",
+    "split_threshold_hunks",
+    "split_threshold_files",
+    "cedar_policy",
+    "inference_allowlist",
+    "trusted_servers",
+    "sampling_rate",
+    "sampling_interval",
+    "translator_digests"
+  ],
+  "additionalProperties": false
+}

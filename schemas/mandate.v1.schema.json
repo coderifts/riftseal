@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/mandate.v1.schema.json",
+  "title": "mandate (JSON-vetítés)",
+  "description": "A MIP 1.2ai 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "4": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "5": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mandate_id": {
+      "type": "string"
+    },
+    "mandate_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "template_id": {
+      "type": "string"
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "package_size_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resource_budget": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "task_ttl": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visible_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "auto_permit_allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "hosts",
+        "budget",
+        "package_size_limit",
+        "resource_budget",
+        "task_ttl",
+        "visible_paths",
+        "auto_permit_allowlist"
+      ],
+      "additionalProperties": false
+    },
+    "ci_execution": {
+      "type": "boolean"
+    },
+    "credentials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "credential_id": {
+            "type": "string",
+            "contentEncoding": "base64url"
+          },
+          "public_key": {
+            "type": "object"
+          },
+          "key_class": {
+            "type": "string"
+          },
+          "aaguid": {
+            "type": "string",
+            "contentEncoding": "base64url",
+            "minLength": 22,
+            "maxLength": 22
+          },
+          "attestation_format": {
+            "type": "string"
+          },
+          "attestation_type": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "credential_id",
+          "public_key",
+          "key_class",
+          "aaguid",
+          "attestation_format",
+          "attestation_type",
+          "role",
+          "registered_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "m_of_n": {
+      "type": "object"
+    },
+    "translator_digests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "minLength": 43,
+        "maxLength": 43
+      }
+    },
+    "policy_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    }
+  },
+  "required": [
+    "4",
+    "5",
+    "6",
+    "mandate_id",
+    "mandate_version",
+    "template_id",
+    "scope",
+    "ci_execution",
+    "credentials",
+    "m_of_n",
+    "translator_digests",
+    "policy_digest"
+  ],
+  "additionalProperties": false
+}

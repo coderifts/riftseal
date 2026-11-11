@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/assertion-record.v1.schema.json",
+  "title": "assertion-record (JSON-vetítés)",
+  "description": "A MIP 1.2ai DEF-20 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "assertion": {
+      "type": "object",
+      "properties": {
+        "authenticatorData": {
+          "type": "string",
+          "contentEncoding": "base64url"
+        },
+        "clientDataJSON": {
+          "type": "string",
+          "contentEncoding": "base64url"
+        },
+        "signature": {
+          "type": "string",
+          "contentEncoding": "base64url"
+        },
+        "credential_id": {
+          "type": "string",
+          "contentEncoding": "base64url"
+        }
+      },
+      "required": [
+        "authenticatorData",
+        "clientDataJSON",
+        "signature",
+        "credential_id"
+      ],
+      "additionalProperties": false
+    },
+    "nonce": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 22
+    },
+    "content": {
+      "type": "array",
+      "items": {}
+    },
+    "iat": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "assertion",
+    "nonce",
+    "content",
+    "iat"
+  ],
+  "additionalProperties": false
+}

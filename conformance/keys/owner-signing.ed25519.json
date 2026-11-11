@@ -1,0 +1,12 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "tulajdonosi aláírókulcs (MIP-DEF-21)",
+  "alg": -19,
+  "jwk": {
+    "crv": "Ed25519",
+    "d": "b9I77F5tyY0V4V4CnjAI1Kb1qKVvzqhfZKqDKf3J67U",
+    "x": "BntPBH9suwR1BBq8cCFtW_XHN-ttnDw9XlLZdosVLH0",
+    "kty": "OKP"
+  },
+  "kid_hex": "447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e30"
+}

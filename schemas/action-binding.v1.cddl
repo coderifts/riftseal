@@ -1,0 +1,12 @@
+; action-binding.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+action-binding = {
+  "form": tstr,  ; form (2.1: tstr)
+  "atomicity_domain": tstr,  ; atomicity_domain (2.1: tstr)
+  "effect_class": tstr,  ; effect_class (2.1: tstr)
+  "reversibility": tstr,  ; reversibility (2.1: tstr)
+  "precondition": tstr,  ; precondition (2.1: tstr)
+  "predicates": { * (tstr / int) => any },  ; predicates (2.1: map)
+  "action_digest": bstr .size 32,  ; action_digest (2.1: bstr, 32)
+  "wire_digest": (bstr .size 32 / null),  ; wire_digest (2.1: bstr, 32 / null)
+}

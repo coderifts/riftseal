@@ -1,0 +1,11 @@
+; broker-transform.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+broker-transform = {
+  "transform_id": tstr,  ; transform_id (2.1: tstr)
+  "transform_version": tstr,  ; transform_version (2.1: tstr)
+  "secret_query_fields": [* tstr],  ; secret_query_fields (2.1: array (tstr))
+  "secret_header_fields": [* tstr],  ; secret_header_fields (2.1: array (tstr))
+  "time_query_fields": [* tstr],  ; time_query_fields (2.1: array (tstr))
+  "time_header_fields": [* tstr],  ; time_header_fields (2.1: array (tstr))
+  "hosts": [* tstr],  ; hosts (2.1: array (tstr))
+}

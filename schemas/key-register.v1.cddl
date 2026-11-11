@@ -1,0 +1,15 @@
+; key-register.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+key-register = {
+  1: tstr,  ; iss (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "keys": [* key-register-keys-elem],  ; keys (2.1: array (map))
+}
+
+key-register-keys-elem = {
+  "kid": bstr .size 32,  ; keys[].kid (2.1: bstr, 32)
+  "public_key": { * (tstr / int) => any },  ; keys[].public_key (2.1: map)
+  "status": tstr,  ; keys[].status (2.1: tstr)
+  "retired_at": (uint / null),  ; keys[].retired_at (2.1: uint / null)
+  "compromised_at": (uint / null),  ; keys[].compromised_at (2.1: uint / null)
+}
