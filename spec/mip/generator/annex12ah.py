@@ -1,0 +1,360 @@
+# -*- coding: utf-8 -*-
+# MIP 1.2af: 2.1 mezőtábla CBOR-típussal, 2.2 prefixek, 4.1 sémák, 5.1 verifier-kimenet.
+import json, os
+BASE = os.path.dirname(os.path.abspath(__file__))
+G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
+WID = "riftseal-mip/1.0"
+def typ(slug): return f"application/vnd.riftseal.{slug}.v1+cwt"
+
+IAT = ("iat", "6", "uint", "az aláíró ideje, egész másodperc (MIP-WIRE-15)", "szabály")
+# mező: (név, kulcs, CBOR-típus, leírás/forrás, típus forrása: szabály | szabvány | próza | nincs)
+#  típus forrása „nincs”: a MIP prózájából a típus nem következik; a típusoszlop `any` (CDDL), a riport listázza.
+OBJ = [
+ ("Permit", "permit", "MIP-OBJ-3", [
+  ("iss", "1", "tstr", "kibocsátó (MIP-OBJ-3)", "szabvány"),
+  ("aud", "3", "tstr", "a fogyasztó; hosztolt módban „<app_id>:<installation_id>” decimális szöveg (MIP-PROTO-24)", "szabvány"),
+  ("jti", "7 (`cti`)", "bstr, 16", "16 bájt kriptográfiai véletlen", "szabály"),
+  ("issued_at", "6 (`iat`)", "uint", "egész másodperc", "szabály"),
+  ("not_before", "5 (`nbf`)", "uint", "egész másodperc", "szabály"),
+  ("not_after", "4 (`exp`)", "uint", "egész másodperc", "szabály"),
+  ("cnf", "8", "map", "COSE_Key (1) vagy kid (3) (MIP-OBJ-6)", "szabály"),
+  ("package_digest", "tstr", "bstr, 32", "csomag-hash (2.2 `package-hash`)", "szabály"),
+  ("policy_digest", "tstr", "bstr, 32", "2.2 `policy-digest`", "szabály"),
+  ("mandate_digest", "tstr", "bstr, 32", "2.2 `mandate-digest`", "szabály"),
+  ("policy_epoch", "tstr", "uint", "a policy visszavonási epochja (MIP-OBJ-5)", "próza"),
+  ("mandate_epoch", "tstr", "uint", "a mandátum visszavonási epochja (MIP-OBJ-5)", "próza"),
+  ("secret_ref", "tstr", "map", "{`secret_id`, `secret_version`}", "próza"),
+  ("secret_ref.secret_id", "tstr", "tstr", "a titok azonosítója", "próza"),
+  ("secret_ref.secret_version", "tstr", "tstr", "a titok verziója", "próza"),
+  ("broker_transform", "tstr", "map", "{`transform_id`, `transform_version`}: a 2.1 broker-transzformáció párjára mutat", "szabály"),
+  ("broker_transform.transform_id", "tstr", "tstr", "a transzformáció azonosítója", "próza"),
+  ("broker_transform.transform_version", "tstr", "tstr", "a transzformáció verziója", "próza"),
+  ("attestation_profile", "tstr", "tstr", "az attesztáció értékelési profilja", "próza"),
+  ("approvals", "tstr", "array (map)", "MIP-DEF-20 assertion-rekordok", "szabály"),
+  ("approvals_satisfied", "tstr", "bool", "az M-of-N kielégülése", "próza"),
+  ("binding_index", "tstr", "uint", "a csomag kötéslistájának 0-tól számozott indexe (MIP-PROTO-13)", "szabály"),
+  ("target_scope", "tstr", "map", "MIP-OBJ-40", "szabály"),
+  ("inventory_state", "tstr", "tstr", "∈ {`clean`, `unknown`, `tainted`} (MIP-OBJ-23)", "szabály"),
+  ("enforcement", "tstr", "tstr", "∈ {`server_hook`, `required_check_post`, `broker`, `db_adapter`, `observe`} (MIP-OBJ-23)", "szabály"),
+  ("mip_version", "tstr", "tstr", "0. szakasz", "próza"),
+ ]),
+ ("Receipt (receipt-mag)", "receipt", "MIP-OBJ-23, MIP-OBJ-21", [
+  IAT,
+  ("package_digest", "tstr", "bstr, 32", "csomag-hash", "szabály"),
+  ("binding_index", "tstr", "uint", "MIP-PROTO-13", "szabály"),
+  ("decision", "tstr", "tstr", "∈ {`approve`, `auto`, `deny`}: `approve` jóváhagyói assertionnel kiadott Permit, `auto` automatikus Permit (allowlist, assertion nélkül), `deny` observe-módban a kibocsátó elutasító döntése, Permit nélkül (`proves: decision`); a vétó nem ad receiptet (MIP-OBJ-23)", "szabály"),
+  ("permit_ref", "tstr", "map", "a Permit {`jti`, `aud`, `issued_at`, `not_before`, `not_after`}, a Permit típusaival", "szabály"),
+  ("key_status_snapshot_id", "tstr", "tstr", "kulcsstátusz-pillanatkép (2.1 `snapshot_id`)", "próza"),
+  ("outcome", "tstr", "tstr", "a MIP-OBJ-34 `outcome`-enumjából", "szabály"),
+  ("new_generation", "tstr", "uint", "új generáció", "szabály"),
+  ("assurance_level", "tstr", "tstr", "MIP-OBJ-23", "próza"),
+  ("isolation_profile", "tstr", "tstr", "izolációs profil", "próza"),
+  ("ceiling_profile_digest", "tstr", "bstr, 32", "plafon-profil hash", "próza"),
+  ("attestation_result", "tstr", "map", "{`status` tstr ∈ {`pass`, `fail`, `not_evaluated`}, `evidence_digest` bstr 32 / null}", "szabály"),
+  ("attestation_profile", "tstr", "tstr", "értékelési profil", "próza"),
+  ("translator_digests", "tstr", "array (bstr, 32)", "fordító-digestek", "próza"),
+  ("display_digest", "tstr", "bstr, 32", "2.2 `display-digest`", "szabály"),
+  ("workload_id", "tstr", "tstr", "workload-azonosító", "próza"),
+  ("egress_rule_version", "tstr", "tstr", "egress-szabály-verzió", "próza"),
+  ("inference_egress_summary", "tstr", "map", "{`allowed` uint, `blocked` uint, `allowlist_digest` bstr 32: a policy `inference_allowlist`-jének determinisztikus CBOR-ján számolt 2.2 `input`-digest}", "szabály"),
+  ("revert_package_commitment", "tstr", "bstr, 32 / null", "a visszavonó csomag commitmentje (null, ahol nincs)", "próza"),
+  ("proves", "tstr", "tstr", "a MIP-OBJ-34 `proves`-enumjából", "szabály"),
+  ("enforcement", "tstr", "tstr", "MIP-OBJ-23 enum", "szabály"),
+  ("inventory_state_at_issuance", "tstr", "tstr", "∈ {`clean`, `unknown`, `tainted`}", "szabály"),
+  ("inventory_state_at_consumption", "tstr", "tstr", "∈ {`clean`, `unknown`, `tainted`}", "szabály"),
+  ("new_tip_oid", "tstr", "bstr / null", "git-receiptben kötelező, máshol null", "szabály"),
+  ("mip_version", "tstr", "tstr", "0. szakasz", "próza"),
+  ("projection_version", "tstr", "tstr", "vetület-verzió", "próza"),
+  ("clock_source", "tstr", "tstr", "`nts` (az `iat` forrása)", "szabály"),
+  ("time_error_bound", "tstr", "uint", "az `iat` hibakorlátja ezredmásodpercben (MIP-PROTO-41)", "szabály"),
+  ("claims", "tstr", "array (tstr)", "a MIP-OBJ-41 zárt enumjából", "szabály"),
+  ("wire_digest", "tstr", "bstr, 32 / null", "MIP-WIRE-10 (kérés-kötésnél), máshol null", "szabály"),
+  ("receipt_seq", "tstr", "uint", "a végrehajtó regisztrált kulcsának receipt-sorozatában, 0-tól", "szabály"),
+  ("previous_receipt_core_digest", "tstr", "bstr, 32 / null", "az előző receipt receipt-core-digestje, az elsőnél null", "szabály"),
+ ]),
+ ("Ellenjegyzés-objektum", "countersignature", "MIP-OBJ-21, MIP-OBJ-22", [
+  ("iss", "1", "tstr", "kibocsátó", "szabvány"),
+  ("iat", "6", "uint", "a kibocsátó ideje", "szabály"),
+  ("countersign_time", "tstr", "tstr", "∈ {`anchored`, `self_asserted`} (MIP-OBJ-21)", "szabály"),
+  ("receipt_core_digest", "tstr", "bstr, 32", "a végrehajtó által aláírt törzs hashe (2.2 `receipt-core`)", "szabály"),
+  ("key_status_snapshot_id", "tstr", "tstr", "a horgonyzáskor érvényes kulcsállapot-pillanatkép azonosítója", "próza"),
+ ]),
+ ("Aktiválási bizonyíték", "activation-evidence", "MIP-PROTO-42", [
+  ("jti", "7 (`cti`)", "bstr, 16", "", "szabály"),
+  ("aud", "3", "tstr", "", "szabvány"),
+  IAT,
+  ("package_digest", "tstr", "bstr, 32", "", "szabály"),
+  ("consumption_point_id", "tstr", "tstr", "a fogyasztási pont azonosítója", "próza"),
+  ("target_scope_hash", "tstr", "bstr, 32", "2.2 `target-scope`", "szabály"),
+  ("nonce", "tstr", "bstr, ≥ 16", "friss, legalább 128 bites, vagy a MIP-GIT-2 / MIP-GIT-27 szerint származtatott", "szabály"),
+ ]),
+ ("Bukás-jelentés", "failure-report", "MIP-GIT-17", [
+  ("jti", "7 (`cti`)", "bstr, 16", "", "szabály"),
+  ("iat", "6", "uint", "NTS-forrásból (MIP-GIT-17)", "szabály"),
+  ("parent_oid", "tstr", "bstr", "git OID", "próza"),
+  ("measured_head_oid", "tstr", "bstr", "a mért fej-OID", "próza"),
+  ("reason", "tstr", "tstr", "ok", "próza"),
+ ]),
+ ("Mandátum", "mandate", "MIP-DEF-21, MIP-OBJ-19", [
+  IAT,
+  ("valid_from", "5 (`nbf`)", "uint", "a mandátum-történet láncelemének `valid_from`-ja ezzel egyezik (MIP-DEF-21)", "szabály"),
+  ("exp", "4", "uint", "a kötelező lejárat, legfeljebb `mandate_max_validity`", "szabály"),
+  ("mandate_id", "tstr", "tstr", "mandátum-azonosító", "próza"),
+  ("mandate_version", "tstr", "uint", "a tulajdonos minden módosításnál lépteti", "próza"),
+  ("template_id", "tstr", "tstr", "sablon-azonosító", "próza"),
+  ("scope", "tstr", "map", "hatókör", "próza"),
+  ("scope.repo", "tstr", "tstr", "repó", "próza"),
+  ("scope.branch", "tstr", "tstr", "ág", "próza"),
+  ("scope.hosts", "tstr", "array (tstr)", "hosztok", "próza"),
+  ("scope.budget", "tstr", "map (tstr → uint)", "keret: a nevezett keretek", "szabály"),
+  ("scope.package_size_limit", "tstr", "uint", "csomag-méretplafon", "próza"),
+  ("scope.resource_budget", "tstr", "map (tstr → uint)", "erőforráskeret: a nevezett keretek", "szabály"),
+  ("scope.task_ttl", "tstr", "uint", "a feladat TTL-je, egész másodperc", "próza"),
+  ("scope.visible_paths", "tstr", "array (tstr)", "látható útvonalak", "próza"),
+  ("scope.auto_permit_allowlist", "tstr", "array (tstr)", "az automatikus Permit név szerinti allowlistje", "próza"),
+  ("ci_execution", "tstr", "bool", "a sablon paramétere", "szabály"),
+  ("credentials", "tstr", "array (map)", "a credential-lista (MIP-OBJ-19)", "szabály"),
+  ("credentials[].credential_id", "tstr", "bstr", "WebAuthn credential ID", "próza"),
+  ("credentials[].public_key", "tstr", "map", "COSE_Key", "szabály"),
+  ("credentials[].key_class", "tstr", "tstr", "∈ {`A`, `B`}", "szabály"),
+  ("credentials[].aaguid", "tstr", "bstr, 16", "AAGUID", "próza"),
+  ("credentials[].attestation_format", "tstr", "tstr", "a MIP-SOLO-1 engedőlistájából", "próza"),
+  ("credentials[].attestation_type", "tstr", "tstr", "a MIP-SOLO-1 engedőlistájából", "próza"),
+  ("credentials[].role", "tstr", "tstr", "∈ {`approver`, `owner`}", "szabály"),
+  ("credentials[].registered_at", "tstr", "uint", "a regisztráció ideje, egész másodperc", "próza"),
+  ("m_of_n", "tstr", "map", "{`m` uint, `n` uint}", "próza"),
+  ("translator_digests", "tstr", "array (bstr, 32)", "fordító-hashek (MIP-XLT-9)", "próza"),
+  ("policy_digest", "tstr", "bstr, 32", "", "szabály"),
+ ]),
+ ("Kibocsátói policy (a tulajdonos aláírásával)", "policy", "MIP-VER-27, MIP-DEF-21", [
+  IAT,
+  ("anchor_grace", "tstr", "uint", "egész másodperc", "próza"),
+  ("anchor_batch_max", "tstr", "uint", "egész másodperc", "próza"),
+  ("max_time_error_bound", "tstr", "uint", "ezredmásodperc; felső határa a MAXDIST = 1 s = 1000 (MIP-PROTO-41)", "szabály"),
+  ("mandate_max_validity", "tstr", "uint", "egész másodperc", "próza"),
+  ("delivery_bound", "tstr", "uint", "egész másodperc (MIP-WIRE-8)", "próza"),
+  ("read_operations", "tstr", "array", "(host, metódus, útvonal-sablon) sorok (MIP-SEAL-18)", "próza"),
+  ("inference_egress", "tstr", "map", "{`mode` tstr ∈ {`off`, `allowlist`}}; az egyetlen lista az `inference_allowlist` (MIP-SEAL-18, MIP-MCP-20)", "szabály"),
+  ("interactive_patterns", "tstr", "array", "az interaktív minták táblája (MIP-MCP-4)", "próza"),
+  ("anchor_sources", "tstr", "array", "a TSA- és naplólista (MIP-OBJ-21, MIP-VER-10)", "próza"),
+  ("countersign_deadline", "tstr", "uint", "egész másodperc (MIP-OBJ-22)", "próza"),
+  ("classification_table", "tstr", "map", "a besorolási tábla (MIP-OBJ-35)", "próza"),
+  ("classification_labels", "tstr", "array (tstr)", "a címkék zárt listája (MIP-OBJ-35)", "próza"),
+  ("dedup_window", "tstr", "uint", "egész másodperc (MIP-WIRE-8, MIP-MCP-3)", "próza"),
+  ("tpm_vendor_roots", "tstr", "array (bstr)", "TPM-gyártói gyökértanúsítványok (MIP-PROTO-19)", "próza"),
+  ("retry_limit", "tstr", "uint", "az újrapróbák felső száma (MIP-PROTO-32)", "próza"),
+  ("nts_sources", "tstr", "array (tstr)", "NTS-források (MIP-PROTO-41)", "próza"),
+  ("anchor_mode", "tstr", "tstr", "időbélyeg vagy napló (MIP-PROTO-44)", "próza"),
+  ("split_threshold_hunks", "tstr", "uint", "MIP-SEAL-21", "próza"),
+  ("split_threshold_files", "tstr", "uint", "MIP-SEAL-21", "próza"),
+  ("cedar_policy", "tstr", "tstr", "a Cedar szigorú részhalmazán (MIP-SEAL-30)", "próza"),
+  ("inference_allowlist", "tstr", "array", "az egyetlen inference-lista (MIP-MCP-20, MIP-SEAL-18)", "próza"),
+  ("trusted_servers", "tstr", "array (map)", "{`name` tstr, `endpoint` tstr, `public_key` map} (MIP-DEF-18)", "próza"),
+  ("sampling_rate", "tstr", "tstr", "tizedes alakú arány (MIP-SOLO-6)", "próza"),
+  ("sampling_interval", "tstr", "uint", "egész másodperc (MIP-SOLO-6)", "próza"),
+  ("translator_digests", "tstr", "array (bstr, 32)", "MIP-XLT-9", "próza"),
+ ]),
+ ("Visszavonási pillanatkép", "revocation-snapshot", "MIP-OBJ-27", [
+  ("iss", "1", "tstr", "", "szabvány"),
+  ("iat", "6", "uint", "a kiadás ideje", "szabály"),
+  ("policy_epoch", "tstr", "uint", "", "próza"),
+  ("mandate_epoch", "tstr", "uint", "", "próza"),
+  ("revoked_jtis", "tstr", "array (bstr, 16)", "a visszavont jti-k", "szabály"),
+  ("revoked_writer_epochs", "tstr", "array (map)", "{`store_id` tstr, `writer_epoch` uint}", "próza"),
+ ]),
+ ("Kulcsregiszter", "key-register", "MIP-VER-19, MIP-PROTO-25, MIP-PROTO-26", [
+  ("iss", "1", "tstr", "", "szabvány"),
+  IAT,
+  ("keys", "tstr", "array (map)", "a kulcsok", "próza"),
+  ("keys[].kid", "tstr", "bstr, 32", "RFC 9679 thumbprint (MIP-WIRE-16)", "szabály"),
+  ("keys[].public_key", "tstr", "map", "COSE_Key", "próza"),
+  ("keys[].status", "tstr", "tstr", "∈ {`active`, `retired`, `revoked`}", "próza"),
+  ("keys[].retired_at", "tstr", "uint / null", "MIP-PROTO-25, MIP-VER-4–6", "próza"),
+  ("keys[].compromised_at", "tstr", "uint / null", "MIP-PROTO-26, MIP-VER-3", "próza"),
+ ]),
+ ("Kulcsállapot-pillanatkép", "key-status-snapshot", "MIP-VER-19", [
+  ("iss", "1", "tstr", "", "szabvány"),
+  IAT,
+  ("snapshot_id", "tstr", "tstr", "a pillanatkép azonosítója", "próza"),
+  ("previous_snapshot_id", "tstr", "tstr / null", "az előző láncelem azonosítója, az elsőnél null", "próza"),
+  ("key_states", "tstr", "array (map)", "{`kid` bstr 32, `status` tstr, `retired_at` uint / null, `compromised_at` uint / null}", "próza"),
+ ]),
+ ("Kanári-blokklista", "canary-blocklist", "MIP-PROTO-15, MIP-PROTO-16", [
+  ("iss", "1", "tstr", "", "szabvány"),
+  IAT,
+  ("entries", "tstr", "array (bstr)", "a HMAC-bejegyzések", "próza"),
+ ]),
+ ("Tulajdonosi újraattesztálás", "owner-reattestation", "MIP-PROTO-43, MIP-PROTO-9", [
+  IAT,
+  ("counter_id", "tstr", "bstr, 32", "MIP-PROTO-19", "szabály"),
+  ("chain_id", "tstr", "bstr, 32", "MIP-PROTO-19", "szabály"),
+  ("predecessor_chain_id", "tstr", "bstr, 32 / null", "az előd `chain_id`-ja, előd nélkül null", "szabály"),
+ ]),
+ ("Konfiguráció-váltás", "owner-config-change", "MIP-GIT-14, MIP-GIT-24", [
+  IAT,
+  ("mode", "tstr", "tstr", "∈ {`observe`, `enforce`}", "szabály"),
+  ("target", "tstr", "tstr", "a cél", "próza"),
+ ]),
+ ("Mintavételes utóellenőrzés rekordja", "sampling-record", "MIP-SOLO-6", [
+  IAT,
+  ("period_start", "tstr", "uint", "a vizsgált időszak kezdete, egész másodperc", "szabály"),
+  ("period_end", "tstr", "uint", "a vizsgált időszak vége, egész másodperc", "szabály"),
+  ("sampling_rate", "tstr", "tstr", "a policy `sampling_rate`-je, tizedes alak", "szabály"),
+  ("samples", "tstr", "array (map)", "{`package_digest` bstr 32, `receipt_core_digest` bstr 32, `result` tstr ∈ {`consistent`, `inconsistent`}}", "szabály"),
+ ]),
+]
+PACKAGE = [
+ ("EffectPackage", "MIP-OBJ-7", [
+  ("bindings", "tstr", "array (map)", "ActionBindingek listája", "próza"),
+  ("reads", "tstr", "map", "{`pinned` array, `observed` array}", "próza"),
+  ("base_versions", "tstr", "map (tstr → tstr)", "kiinduló verziók", "szabály"),
+  ("base_generations", "tstr", "map (tstr → uint)", "kiinduló generációk", "szabály"),
+  ("runtime_descriptor_digest", "tstr", "bstr, 32", "futtatókörnyezet-leíró hash", "próza"),
+  ("ceiling_profile_digest", "tstr", "bstr, 32", "plafon-profil hash", "próza"),
+  ("translators", "tstr", "array (map)", "{`type` tstr, `version` tstr, `digest` bstr 32}", "szabály"),
+  ("policy_digest", "tstr", "bstr, 32", "", "szabály"),
+  ("mandate_digest", "tstr", "bstr, 32", "", "szabály"),
+  ("tool_schema_digest", "tstr", "bstr, 32", "tool-séma-digest", "próza"),
+  ("workload_id", "tstr", "tstr", "", "próza"),
+  ("executor_id", "tstr", "tstr", "", "próza"),
+  ("size", "tstr", "uint", "méret", "próza"),
+  ("blast_radius", "tstr", "map (tstr → uint)", "hatássugár; kulcsai `files`, `hunks`, `tables`, `hosts`", "szabály"),
+  ("test_result", "tstr", "map / null", "opcionális tesztfutás-eredmény: {`status` tstr ∈ {`pass`, `fail`}, `digest` bstr 32}", "szabály"),
+  ("expires_at", "tstr", "uint", "lejárat, egész másodperc", "próza"),
+  ("commitments", "tstr", "array (bstr, 32)", "a sózott mező-elkötelezések (MIP-OBJ-8)", "szabály"),
+ ]),
+ ("Broker-transzformáció (a broker konfigurációja, nem aláírt MIP-objektum)", "MIP-WIRE-2, MIP-WIRE-4, MIP-WIRE-11", [
+  ("transform_id", "tstr", "tstr", "a transzformáció azonosítója (a Permit `broker_transform.transform_id`-je erre mutat)", "szabály"),
+  ("transform_version", "tstr", "tstr", "a transzformáció verziója (a Permit `broker_transform.transform_version`-je)", "szabály"),
+  ("secret_query_fields", "tstr", "array (tstr)", "a titok-query-mezők neve", "szabály"),
+  ("secret_header_fields", "tstr", "array (tstr)", "a titok-fejlécek neve", "szabály"),
+  ("time_query_fields", "tstr", "array (tstr)", "az idő-query-mezők neve", "szabály"),
+  ("time_header_fields", "tstr", "array (tstr)", "az idő-fejlécek neve", "szabály"),
+  ("hosts", "tstr", "array (tstr)", "a hosztok, amelyekre a transzformáció áll", "szabály"),
+ ]),
+ ("ActionBinding", "MIP-OBJ-9–16", [
+  ("form", "tstr", "tstr", "∈ {`diff`, `request`, `chain`} (MIP-OBJ-10)", "szabály"),
+  ("atomicity_domain", "tstr", "tstr", "az atomitási tartomány (MIP-OBJ-9)", "próza"),
+  ("effect_class", "tstr", "tstr", "∈ {READ, MUTATE, EXPORT, UNKNOWN} (MIP-OBJ-11)", "szabály"),
+  ("reversibility", "tstr", "tstr", "∈ {`exact`, `compensating`, `none`} (MIP-OBJ-12)", "szabály"),
+  ("precondition", "tstr", "tstr", "∈ {`atomic_on_write`, `read_only`, `none`} (MIP-OBJ-14)", "szabály"),
+  ("predicates", "tstr", "map", "nevezett tények a lezáráskori értékkel (MIP-OBJ-15)", "próza"),
+  ("action_digest", "tstr", "bstr, 32", "lezáráskor (MIP-OBJ-13)", "szabály"),
+  ("wire_digest", "tstr", "bstr, 32 / null", "küldéskor; lezáráskor null (MIP-OBJ-13)", "szabály"),
+ ]),
+]
+
+def all_fields():
+    for name, slug, src, fs in OBJ:
+        for f in fs: yield name, f
+    for name, src, fs in PACKAGE:
+        for f in fs: yield name, f
+
+ANNEX = {}
+
+def wire_annex():
+    L = []; A = L.append
+    A("### 2.1 COSE-objektumok: `typ`, fejlécek és mezőtábla (MIP-WIRE-15, MIP-WIRE-16, MIP-WIRE-17)")
+    A("")
+    A("A payload a MIP-WIRE-1 szerinti determinisztikus CBOR-ban kódolt CWT-claims map (RFC 8392). A protected fejléc: `alg` (1), `kid` (4; az RFC 9679 COSE Key Thumbprint, MIP-WIRE-16), `typ` (16, RFC 9596, a táblabeli media type); az unprotected fejlécben kizárólag a MIP-OBJ-28 horgony-mezői állnak; a boríték a MIP-WIRE-17 szerinti. A „Kulcs” oszlopban az egész az IANA-claim kulcsa, a `tstr` a mező nevével azonos szöveg-kulcs. A `jti` 16 bájt kriptográfiai véletlen; az idők egész másodpercek (NumericDate, tört rész nélkül). A pontozott név (`a.b`) beágyazott map mezője, a `[]` a lista elemeinek mezője. A CBOR-típus oszlopban a szám a bstr rögzített hossza bájtban, a `/ null` a null-értékű mezőt jelöli, az időkorlátok (`time_error_bound`, `max_time_error_bound`) ezredmásodpercben állnak.")
+    A("")
+    for name, slug, src, fs in OBJ:
+        A(f"**{name}** — `typ` `{typ(slug)}` — {src}")
+        A("")
+        A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+        for n, k, t, d, s in fs:
+            A(f"| `{n}` | {k if k != 'tstr' else '`' + n.split('.')[-1].replace('[]', '') + '` (tstr)'} | {t} | {d} |")
+        A("")
+    A("A két kivétel formátuma változatlan: a jóváhagyói és a tulajdonosi assertion-rekord (WebAuthn-assertion) a MIP-DEF-20 szerint, a content a MIP-OBJ-17, illetve a MIP-OBJ-27 CBOR-tömbje; a fej-assertion a MIP-PROTO-19 szerinti két TPMS_ATTEST és AK-aláírás. A kulcsváltó objektum (MIP-DEF-22) a halasztás miatt nincs a táblában.")
+    A("")
+    A("A csomag, a kötés és a broker-transzformáció (nem COSE-objektumok; a csomag és a kötés a `package-hash` preimage-e; mind determinisztikus CBOR map szöveg-kulcsokkal):")
+    A("")
+    for name, src, fs in PACKAGE:
+        A(f"**{name}** — {src}"); A("")
+        A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+        for n, k, t, d, s in fs:
+            A(f"| `{n}` | `{n.split('.')[-1]}` (tstr) | {t} | {d} |")
+        A("")
+    A("### 2.2 Domén-prefixek (MIP-WIRE-13)")
+    A("")
+    A("A prefix bájtsora a táblabeli ASCII-karakterlánc és utána egyetlen 0x00. A hash bemenete prefix ‖ preimage; a preimage a MIP-WIRE-1 szerinti determinisztikus CBOR, ahol a tábla mást nem ír. Ahol egy szabály egy táblabeli digestfajtára `SHA-256(x)`-et vagy „SHA-256 az x-en” alakot ír, ott a hash bemenete prefix ‖ x. Az `input`-digest bármely nyers bájtsor változatlan bájtjain áll (bemeneti objektum, kérés-törzs, blob, tárolt bizonyíték).")
+    A("")
+    A("| Digestfajta | Prefix (ASCII, utána 0x00) | Preimage | Szabály |"); A("|---|---|---|---|")
+    ROWS = [
+     ("csomag-hash (`package_digest`)", "package-hash", "az EffectPackage (MIP-OBJ-7, 2.1) determinisztikus CBOR-ja", "MIP-OBJ-3, MIP-OBJ-7, MIP-PROTO-42"),
+     ("Permit-digest", "permit-digest", "a Permit payloadja (a 2.1 szerinti CWT-claims map)", "MIP-WIRE-13"),
+     ("receipt-core-digest", "receipt-core", "a receipt payloadja (a 2.1 szerinti receipt-mag CWT-claims map)", "MIP-OBJ-21, MIP-OBJ-23"),
+     ("receipt-lánc", "receipt-chain", "a láncelem: CBOR-tömb [`previous_receipt_core_digest` (bstr vagy null), a saját receipt-core-digest bstr, `receipt_seq` uint], a receipt-mag mezőiből számolva, nem hordozott mező", "MIP-WIRE-13, MIP-OBJ-23"),
+     ("sózott elkötelezés", "salted-commitment", "CBOR-tömb [só bstr, legalább 16 bájt; mezőút tstr-tömb; az érték CBOR-elemként]", "MIP-OBJ-8"),
+     ("fej-assertion (`qualifyingData`)", "head-assertion", "a MIP-PROTO-19 és a MIP-PROTO-44 rögzített bájtsora: `store_root`_k (32 bájt) ‖ C_k (8 bájt, big-endian) ‖ `writer_epoch` (8 bájt, big-endian) ‖ E_k−1 (32 bájt) [‖ kibocsátói nonce]; nem CBOR", "MIP-PROTO-19, MIP-PROTO-44"),
+     ("idempotencia-kulcs", "idempotency-key", "a MIP-MCP-3 rögzített bájtsora (nyers 32 bájtos `package_digest` ‖ 4 bájtos big-endian `binding_index`); nem CBOR", "MIP-MCP-3"),
+     ("`mandate_digest`", "mandate-digest", "a mandátum payloadja (a 2.1 szerinti CWT-claims map)", "MIP-DEF-21"),
+     ("`policy_digest`", "policy-digest", "a policy payloadja (a 2.1 szerinti CWT-claims map)", "MIP-OBJ-3, MIP-VER-27"),
+     ("`target_scope_hash`", "target-scope", "a Permit `target_scope`-ja a tájékoztató mezők nélkül", "MIP-PROTO-42, MIP-OBJ-40"),
+     ("`display_digest`", "display-digest", "a fordító `render` kimenete (MIP-XLT-1)", "MIP-OBJ-17, MIP-XLT-10"),
+     ("`list_hash` (kanári-blokklista)", "canary-list", "a kanári-blokklista payloadja", "MIP-PROTO-15"),
+     ("`action_digest`", "action-digest", "MCP-nél a MIP-WIRE-2 JCS-bájtja (a bemenet JSON); más kérésnél a MIP-WIRE-2 CBOR-tömbje", "MIP-WIRE-2"),
+     ("`wire_digest`", "wire-digest", "a vezetéken lévő bájt (MIP-WIRE-4); nem CBOR", "MIP-WIRE-4"),
+     ("`tree_sha256`", "tree", "a MIP-GIT-9 szerinti CBOR-tömb (nem a git tree-objektum)", "MIP-GIT-9"),
+     ("`input`-digest (5.1 `inputs`, kérés-törzs, blob, `wire_evidence_hash`)", "input", "a hivatkozott bájtsor változatlanul (bemeneti COSE_Sign1, törzs-bájt, blob-bájt, a tárolt bizonyíték COSE-bájtja); nem CBOR", "MIP-VER-29, MIP-WIRE-2, MIP-GIT-9, MIP-OBJ-26, MIP-WIRE-8"),
+    ]
+    for kind, slug, pre, rule in ROWS:
+        A(f"| {kind} | `{WID}/{slug}` | {pre} | {rule} |")
+    A("")
+    A("**Kivételek (prefix nélkül, a bájtsort a hivatkozott szabály vagy külső szabvány rögzíti):** a provisioning-konstans P = SHA-256(UTF-8 „MIP head-chain provisioning v1”) változatlanul (MIP-PROTO-19); az RFC 6962 levél- és belső csomópont-hash (0x00, illetve 0x01 előtaggal, MIP-PROTO-19); a fejlánc d_k és E_k értéke, a `counter_id` és a `chain_id` (MIP-PROTO-19); a WebAuthn challenge (MIP-DEF-20); a `kid` (RFC 9679 COSE Key Thumbprint, MIP-WIRE-16); a kanári-bejegyzések HMAC-je (MIP-PROTO-16); a git OID; az RFC 3161 és az RFC 9942 horgony saját hashei (MIP-OBJ-28); az interop-vektor `sha256(JCS(...))` digestje (12.5).")
+    A("")
+    return L
+
+def seal_annex():
+    L = []; A = L.append
+    A("### 4.1 Sémafájlok és arany fájlok (MIP-SEAL-24)")
+    A("")
+    A("A sémafájl helye objektumonként `schemas/<objektum>.v1.cddl` (CDDL) és `schemas/<objektum>.v1.schema.json` (JSON Schema 2020-12), ahol `<objektum>` a 2.1 `typ`-jának objektum-tagja. A CBOR-objektumra a CDDL a normatív séma, és a 2.1 mezőtáblát tükrözi; eltérésnél a 2.1 mezőtábla dönt, és az eltérő CDDL hiba. A JSON Schema a JSON-vetítést írja le: az egész map-kulcs decimális szöveg-kulcs, a bstr base64url szöveg (kitöltés nélkül), minden más azonos. A verifier-kimenet maga JSON, ezért a JSON Schema közvetlenül rá vonatkozik. Az arany fájl helye `conformance/vectors/<objektum>.v1.json`, a meglévő `canonicalization.v1.json`, `timestamp-proof.v1.json` és `wysiwys-hostile-text.v1.json` mintájára. Bájtvektor-elv: minden eset ismert bemenetből (mezőértékek, tesztkulcs, determinisztikus nonce és só) rögzített bájtot (hex) és rögzített verifier-kimenetet (5.1) ad; az eset neve a teszt azonosítója (`MIP-CONF-…`). A tartalom a P1 fixture-generátor terméke; a MIP a nevet, a formátumot és az elvet rögzíti.")
+    A("")
+    A("| Objektum | Sémafájlok | Arany fájl | Érvényes eset | Érvénytelen esetek (a címük szerint ezt az objektumtípust hordozó negatív tesztek) |")
+    A("|---|---|---|---|---|")
+    extra = [("Assertion-rekord (MIP-DEF-20)", "assertion-record"), ("Fej-assertion (MIP-PROTO-19)", "head-assertion")]
+    rows = [(n, s) for n, s, *_ in OBJ] + extra
+    for name, slug in rows:
+        g = G.get(slug, {"pos": [], "neg": []})
+        pos = ", ".join(f"MIP-CONF-{x}" for x in g["pos"]) or "a fixture-generátor érvényes esete"
+        neg = ", ".join(f"MIP-CONF-{x}" for x in g["neg"]) or "—"
+        A(f"| {name} | `schemas/{slug}.v1.cddl`, `schemas/{slug}.v1.schema.json` | `conformance/vectors/{slug}.v1.json` | {pos} | {neg} |")
+    A("| Verifier-kimenet (MIP-VER-29) | `schemas/verifier-output.v1.cddl`, `schemas/verifier-output.v1.schema.json` | `conformance/vectors/verifier-output.v1.json` | MIP-CONF-116 | MIP-CONF-796 |")
+    A("")
+    return L
+
+def ver_annex():
+    L = []; A = L.append
+    A("### 5.1 Verifier-kimenet (MIP-VER-29)")
+    A("")
+    A("| Mező | Tartalom | Forrás |"); A("|---|---|---|")
+    for f, c, s in [
+     ("`mip_version`", "a bírált objektumok MIP-verziója", "0. szakasz, MIP-VER-21"),
+     ("`verifier_version`", "a verifier saját verziója", "MIP-VER-25"),
+     ("`as_of`", "{`value`, `source`}, a `source` ∈ {`nts`, `anchored`, `self_asserted`}", "MIP-VER-27"),
+     ("`inputs`", "a bemeneti objektumok listája {`typ`, `digest`} elemekkel (`typ` a 2.1-ből, `digest` a 2.2 `input`-digestje), `typ` szerint, azon belül `digest` szerint bájtlexikografikusan rendezve", "MIP-VER-29"),
+     ("`signers`", "map, kulcsai rögzített sorrendben `executor`, `issuer`; értékük az aláíró verdikt-neve (a verdikt-tábla sora szerint, a 6. sorban az alábbi két név)", "MIP-VER-1–8"),
+     ("`receipt_verdict`", "a végrehajtói aláírás táblabeli verdiktje", "MIP-VER-9"),
+     ("`key_status_evaluation`", "a kulcsállapot értékelése (`not_evaluated` mellett)", "MIP-VER-19"),
+     ("`mandate_status_evaluation`", "a mandátum-állapot értékelése (`not_evaluated` mellett)", "MIP-DEF-21"),
+     ("`log_completeness`", "a napló teljessége (`unproven` mellett)", "MIP-VER-20"),
+     ("`countersign`", "`valid`, `pending` vagy `lapsed`", "MIP-OBJ-22, MIP-VER-10"),
+    ]:
+        A(f"| {f} | {c} | {s} |")
+    A("")
+    A("**Az aktív kulcs (6. sor, MIP-VER-7) két neve:** SIGNATURE_VALID (elfogadó: az aláírás és a Permit érvényes) és SIGNATURE_OR_PERMIT_INVALID (elutasító: az aláírás vagy a Permit érvénytelen).")
+    A("")
+    A("| Exit kód | Név | Feltétel |"); A("|---|---|---|")
+    A("| 0 | VALID | egyik aláíró verdiktje sem elutasító (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE); ide tartozik a `key_status_evaluation: not_evaluated` `self_asserted` `as_of` mellett, és a `countersign: lapsed` (a `proves` legfeljebb `decision`, MIP-VER-10) |")
+    A("| 1 | INVALID | bármely aláíró verdiktje elutasító: UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_UNANCHORED, SIGNATURE_OR_PERMIT_INVALID |")
+    A("| 2 | nem bírálható | a bemenet nem bírálható: MALFORMED vagy UNKNOWN_PROFILE_VERSION (a MIP-VER-21 szerint ez nem MALFORMED; a 2-es kód neve „nem bírálható”) |")
+    A("| 3 | — | kizárólag: az `as_of` hiányzik |")
+    A("")
+    A("A VALID, az INVALID és a „nem bírálható” az exit kód neve, nem verdikt-név (MIP-VER-8).")
+    A("")
+    return L
+
+ANNEX["WIRE"] = wire_annex
+ANNEX["SEAL"] = seal_annex
+ANNEX["VER"] = ver_annex

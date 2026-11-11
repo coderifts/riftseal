@@ -1,0 +1,53 @@
+# Bírálati másolat a belső 1.0a fájlból: azonos tartalom, a megnevezett cserékkel és a bírálói blokkal.
+import os, re, json
+OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
+SRC = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ai.md"))
+DST = os.environ.get("MIP_REVIEW_OUT", os.path.join(OUTDIR, "hatasengedelyezo-mip-v1.2ai-biralati.md"))
+t = open(SRC, encoding="utf-8").read()
+
+counts = {}
+def sub(a, b, regex=False):
+    global t
+    n = len(re.findall(a, t)) if regex else t.count(a)
+    counts[a] = n
+    t = re.sub(a, b, t) if regex else t.replace(a, b)
+
+sub("# RiftSeal Minimális Integrációs Profil (MIP)", "# Hatásengedélyező Minimális Integrációs Profil (MIP)")
+sub("vnd.riftseal.", "vnd.effect-permit.")
+sub("RiftSeal", "hatásengedélyező")
+sub("a `riftseal-mip/1.0`", "az `effect-permit-mip/1.0`")
+sub("riftseal-mip/1.0", "effect-permit-mip/1.0")
+sub("CodeRifts-Permit", "Permit-Trailer")
+sub("CodeRifts-Package", "Package-Trailer")
+sub("CodeRifts-Held", "Effect-Held")
+sub("refs/coderifts/", "refs/effect-permit/")
+sub("a v5.6a tervben", "a tervben")
+sub("a v5.6a ", "a terv ")
+sub("v5.6a", "a terv")
+sub("belső fájl", "bírálati másolat")
+# a hivatkozás már „2026-11-07-én mérve” szöveget hordoz, ezért a fájlnév-rész törlődik (nem duplázódik)
+sub(" (cc-pg16-katalogus-2026-11-07.md)", "")
+sub(", grok-round30-2026-11-07.md)", ")")
+sub("cc-pg16-katalogus-2026-11-07.md", "mérve 2026-11-07")
+sub("grok-round30-2026-11-07.md", "mérve 2026-11-07")
+
+ASK = """
+## Mit kérünk a bírálótól
+
+Három osztályban kérünk találatot, és osztályonként pontozunk:
+
+- **A) RÉS:** olyan támadás vagy állapot, amelyet a szabályok együttese nem zár; a támadó lépéseivel, és annak a szabálynak a megnevezésével, amelynek fognia kellene, és annak indoklásával, miért nem fogja.
+- **B) ELLENTMONDÁS:** két szabály, definíció vagy teszt, amely egymásnak ellentmond; vagy egy MUST vagy MUST NOT szabály, amelynek a 12.9 táblában megadott tesztje a szabály teljesülését és sérülését nem választja el; vagy egy 12.8 T-sor, amelyhez nincs a támadást kiváltó negatív teszt.
+- **C) HIBÁS HIVATKOZÁS:** egy hivatkozás-oszlopban álló szabvány-, RFC-, API- vagy dokumentációs állítás, amely az élő elsődleges forrásban nem úgy áll; az URL-lel, a szakasszal és a forrás pontos mondatával.
+
+Minden találathoz kérjük: a szabály- vagy teszt-azonosítót (`MIP-…`), a forrás URL-jét és a forrás dátumát. Kitalált számot (méretet, arányt, verziót, dátumot) ne írjon; ahol szám kell, a mért forrással együtt.
+
+Ez az 1.2ai, átnevező kiadás az 1.2ah-ból; a mechanizmus változatlan.
+"""
+first_nl = t.index("\n")
+t = t[:first_nl + 1] + ASK + t[first_nl + 1:]
+open(DST, "w", encoding="utf-8").write(t)
+
+forbidden = ["riftseal", "brief", "RiftSeal", "CodeRifts", "coderifts", "Péter", "Kimi", "Grok", "grok", "Gemini", "DeepSeek", "Qwen", "ChatGPT", "Claude", "OpenAI", "Mistral", "Llama", "Copilot", "Perplexity"]
+meas = {w: t.count(w) for w in forbidden}
+print(json.dumps({"replacements": counts, "forbidden": meas}, ensure_ascii=False, indent=1))

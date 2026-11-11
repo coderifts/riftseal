@@ -1,0 +1,175 @@
+import json, os, re, sys
+sys.path.insert(0, os.path.dirname(__file__))
+from rules import R, DEF
+from tests import T as TESTS
+
+OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
+os.makedirs(OUTDIR, exist_ok=True)
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ai.md"))
+STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
+import annex12ah as annex12ad
+
+AREAS = [("OBJ", "1. OBJ — objektumok"), ("WIRE", "2. WIRE — bájtok és digestek"), ("PROTO", "3. PROTO — protokoll és időzítés"),
+         ("SEAL", "4. SEAL — pre-seal szabályok"), ("VER", "5. VER — verifier"), ("GIT", "6. GIT"), ("MCP", "7. MCP — MCP és HTTP broker"),
+         ("DB", "8. DB"), ("UI", "9. UI — interaktív és böngésző"), ("SOLO", "10. SOLO"), ("XLT", "11. XLT — fordítók")]
+LATE = [("MEAS", "13. MEAS — mérési terv"), ("DIV", "14. DIV — szándékos eltérések")]
+
+TNAMES = {
+ "T1": "kompromittált modell, mandátumon kívüli írás", "T2": "kompromittált harness, Permit-továbbadás", "T3": "Permit-replay",
+ "T4": "CAS-kerülés változott célon", "T5": "handle-helyettesítés fájlba", "T6": "exfil engedélyezett egressen (mért osztály)",
+ "T7": "inference-egress szivárgás (mért osztály)", "T8": "kódfuttatás CI-ban titokkal", "T9": "sandbox-kitörés (szintenként)",
+ "T10": "közvetítő-megkerülés (csali-próba)", "T11": "broker-megkerülés, titok a sandboxban", "T12": "fordító-manipuláció, megjelenítés ≠ aláírt hash",
+ "T13": "jóváhagyó app vezérlése az ügynök által", "T14": "helyőrző-azonosító fájlban", "T15": "csomag két tartományon",
+ "T16": "visszavonás utáni élesítés (epoch)", "T17": "retired/revoked kulcs receiptje", "T18": "napló-teljesség hamisítása (checkpoint)",
+ "T19": "időmanipuláció (horgony)", "T20": "mandátum-tágítás aláírás nélkül", "T21": "break-glass egy kulccsal",
+ "T22": "tovagyűrűző hatás (CI, webhook) modellezetlen", "T23": "writer-exclusivity sérülése (külső író)", "T24": "hosztolt kibocsátó hazug vetülete",
+ "T25": "besorolási tábla hibája (erőforrás-profil)", "T26": "interaktív mód mintán kívüli kérés", "T27": "kompromittált végrehajtó, git (két változat)",
+ "T28": "kanári-csomag élesítése hibás policy mellett", "T29": "split-brain két jti-tárral", "T30": "hitelesítetlen Permit-kérés (DoS, lease-foglalás)",
+ "T31": "merge queue: a check a PR fáját látta", "T32": "próba-token az ügynök kezében", "T33": "harness-napló látható adattal a törlési szabályon kívül",
+ "T34": "preimage-eltérés a kettős digestnél, parser-differenciál", "T35": "TTL–vétóablak ütközés", "T36": "hitelesített Permit-újrakérés DoS",
+ "T37": "interaktív mód nem idempotens vagy nem `exact` műveletre", "T38": "broker a deklarált mezőkön túl ír", "T39": "kanári felismerhető a fogyasztó oldalán",
+ "T40": "stateful végpont az `inference_allowlist` hosztján", "T41": "Permit-ref fetch a sandboxból", "T42": "Permit-aláíró kulcs retired/revoked kiadás és fogyasztás között",
+ "T43": "`aud` nem a fogyasztó hosztolt giten", "T44": "próbapéldány eltérő konfigurációval", "T45": "rulesets `bypass_actors` és integrációs auto-merge",
+ "T46": "build alatti kulcsrotáció horgony nélkül", "T47": "hazug adapter-útlevél", "T48": "horgony-szolgáltató kompromittálása, lánc-elágazás",
+ "T49": "vetület- vagy MIP-verzió mismatch, hamis `issuer_verified`", "T50": "break-glass tiltott állapotban, M-of-N egy tag kompromittálása",
+ "T51": "consume store visszaállítása régi backupból", "T52": "Unicode- és útvonal-ütközés a diffben; (b′) tiltott függvény vagy trigger",
+ "T53": "pillanatkép korán belüli, rajta nem szereplő visszavonás (elfogadott ablak, dokumentált)", "T54": "kompromittált erőforrás-szerver", "T55": "kompromittált adatbázis-szerver a (b′) úton",
+ "T56": "kibocsátói ellenjegyzés hiánya, `countersign: pending` lejárta", "T57": "két fa azonos OID-val, eltérő `tree_sha256`-tal",
+ "T58": "író a leltár után", "T59": "kiszivárgás a jóváhagyott diffen át", "T60": "transport-újraküldés",
+}
+SOLO_VARIANTS = {"T21-szóló": ["neg-solo-synced", "neg-solo-same-machine", "neg-breakglass", "neg-solo-single-key-bg"], "T50-szóló": ["neg-solo-synced", "neg-solo-timelock", "neg-breakglass", "neg-solo-single-key-bg"]}
+
+# --- tesztek: azonosítók 100-tól, definíciós sorrendben
+tid, tinfo, DELETED = {}, {}, []
+for i, (k, typ, title, trs, src) in enumerate(TESTS):
+    assert k not in tid, k
+    tid[k] = f"MIP-CONF-{100 + i}"
+    if typ == "D":  # törölt teszt: a száma foglalt marad, nem kerül újra kiosztásra
+        DELETED.append(tid[k]); continue
+    tinfo[k] = (typ, title, trs, src)
+
+# --- szabályok: azonosítók területenként 1-től
+rules = []
+for area in [a for a, _ in AREAS] + ["CONF"] + [a for a, _ in LATE]:
+    for n, (kw, text, ref, tk, cp, pre) in enumerate(R[area], 1):
+        for k in tk:
+            assert k in tid, (area, n, k)
+        rules.append(dict(id=f"MIP-{area}-{n}", area=area, kw=kw, text=text, ref=ref, tests=tk, cp=cp, pre=pre))
+
+must = [r for r in rules if r["kw"] in ("MUST", "MUST NOT")]
+missing_tests = [r["id"] for r in must if not r["tests"]]
+assert not missing_tests, missing_tests
+# F2: fázis-hivatkozás (P<szám>) csak a Hivatkozás oszlopban állhat, a szabályszövegben nem
+phase_in_text = [r["id"] for r in rules if re.search(r"\bP\d+\b", r["text"])]
+assert not phase_in_text, phase_in_text
+
+# F1: MUST/MUST NOT szabályhoz nem tartozhat csak pozitív teszt, kivéve "pozitív elég" jelöléssel a Hivatkozásban
+DECIDING = ("N", "F", "M", "G", "R")
+positive_only = [r["id"] for r in must if not any(tinfo[k][0] in DECIDING for k in r["tests"]) and "pozitív elég" not in r["ref"]]
+positive_ok = [r["id"] for r in must if not any(tinfo[k][0] in DECIDING for k in r["tests"]) and "pozitív elég" in r["ref"]]
+assert not positive_only, positive_only
+used = {k for r in rules for k in r["tests"]} | {k for v in SOLO_VARIANTS.values() for k in v}
+cover = {t: [] for t in TNAMES}
+for k, (typ, title, trs, src) in tinfo.items():
+    for t in trs:
+        assert t in cover, (k, t)
+        if typ in ("N", "F", "M", "P"):
+            cover[t].append(k)
+uncovered = [t for t, v in cover.items() if not v]
+
+def esc(s):
+    return s.replace("|", "\\|")
+
+def rule_rows(area):
+    out = ["| Azonosító | Kulcsszó | Szabály | Hivatkozás |", "|---|---|---|---|"]
+    for r in rules:
+        if r["area"] == area:
+            out.append(f"| {r['id']} | {r['kw']} | {esc(r['text'])} | {esc(r['ref'])} |")
+    return out
+
+L = []
+A = L.append
+A("# RiftSeal Minimális Integrációs Profil (MIP)")
+A("")
+A("**MIP-verzió: 1.2ai** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-11 · belső fájl")
+A("")
+A("Az 1.2ai átnevező kiadás az 1.2ah-ból: a mechanizmus változatlan, a kiadás a maradék hét táblás vagy hoszt-értelmű előfordulást `inference_allowlist`-re cseréli.")
+A("")
+A("## 0. Hatókör, verzió, kulcsszavak, azonosítók, hivatkozások")
+A("")
+A("- **Hatókör.** A MIP a RiftSeal normatív része: objektumok, bájtok, protokoll, pre-seal szabályok, verifier, adapterek (git, MCP/HTTP, adatbázis, interaktív), szóló profil, fordítók, conformance, mérési terv. Az indoklás a v5.6a tervben él; a MIP csak szabályt és tesztet tartalmaz.")
+A("- **Verzió.** Ez a fájl a MIP 1.2ai; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
+A("- **Kulcsszavak.** MUST, MUST NOT, SHOULD, MAY az RFC 2119 szerint. Minden MUST és MUST NOT sorhoz legalább egy conformance-teszt tartozik (12.9).")
+A("- **Azonosítók.** `MIP-<TERÜLET>-<szám>`, területek: OBJ, WIRE, PROTO, SEAL, VER, GIT, MCP, DB, UI, SOLO, XLT, CONF, MEAS, DIV, DEF. Az azonosítók stabilak: törölt szabály száma nem kerül újra kiosztásra, új szabály a terület végére kerül. A conformance-tesztek a CONF területen a 100-as sávtól számozódnak (MIP-CONF-100 …), a CONF-szabályok 1-től.")
+A("- **Verdikt-nevek** kizárólag a v5.6a 7. státusz-táblájából és a 7. pont UNKNOWN_PROFILE_VERSION státuszából, és a MIP 5.1 táblájának két aktív-kulcs nevéből (SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID); az aláírónkénti státusz szerkezet, nem új verdikt.")
+A("- **Hivatkozások.** `v5.6a §x` = a terv adott szakasza (ott él az indoklás); `TL` = a 2026-11-07-i bírálati tétellista (ahol ütközik, az újabb); `EM-térkép §x` = a 2026-11-07-i EMILIA-térkép szakasza; `receipts-13`, `caid-05`, `munoz-01` = a megnevezett Internet-Draft revízió.")
+A("- **Rövidítések a nyomkövetési táblában.** Fogyasztási pont: `hook` (önüzemeltetett git pre-receive tára), `app` (hosztolt git App tára), `exec` (a végrehajtó attested consume store-ja), `adapter` (az útlevél szerinti, adapterenként egy), `—` (nem fogyasztási szabály). Előfeltétel: `atomic_on_write`, `read_only`, `none`, `bármely`, `—`.")
+A("")
+for area, title in AREAS:
+    A(f"## {title}"); A(""); L.extend(rule_rows(area)); A("")
+    if area in annex12ad.ANNEX: L.extend(annex12ad.ANNEX[area]())
+
+# 12. CONF
+A("## 12. CONF — conformance"); A("")
+A("### 12.0 Szabályok"); A(""); L.extend(rule_rows("CONF")); A("")
+groups = [
+ ("12.1 Pozitív vektorok", lambda k, t: t[0] == "P" and not k.startswith("em-")),
+ ("12.2 Negatív vektorok (a T34 és az átvett esetek nélkül)", lambda k, t: t[0] == "N" and not k.startswith(("t34-", "em-"))),
+ ("12.3 A T34 vektorai név szerint", lambda k, t: k.startswith("t34-")),
+ ("12.4 Átvett EMILIA negatív esetek (név és forrásfájl, kód nélkül)", lambda k, t: k.startswith("em-")),
+ ("12.5 Interop-vektor", lambda k, t: t[0] == "I"),
+ ("12.6 Determinisztikus visszajátszás és hibainjektálás", lambda k, t: t[0] in ("R", "F")),
+ ("12.7 Mérés-ellenőrző és meta-tesztek", lambda k, t: t[0] in ("M", "G")),
+]
+TYP = {"P": "pozitív", "N": "negatív", "F": "hibainjektálás", "R": "visszajátszás", "I": "interop", "M": "mérés", "G": "meta"}
+for gt, pred in groups:
+    A(f"### {gt}"); A("")
+    A("| Azonosító | Típus | Teszt | T-sor | Forrás |"); A("|---|---|---|---|---|")
+    for k, t in tinfo.items():
+        if pred(k, t):
+            A(f"| {tid[k]} | {TYP[t[0]]} | {esc(t[1])} | {', '.join(t[2]) or '—'} | {esc(t[3])} |")
+    A("")
+if DELETED:
+    A("Törölt tesztazonosítók (a számuk nem kerül újra kiosztásra): " + ", ".join(DELETED) + "."); A("")
+A("### 12.8 T-mátrix és lefedettség"); A("")
+A("| T-sor | Támadás | Tesztek |"); A("|---|---|---|")
+for t, name in TNAMES.items():
+    A(f"| {t} | {name} | {', '.join(tid[k] for k in cover[t]) or '**nincs**'} |")
+for t, ks in SOLO_VARIANTS.items():
+    A(f"| {t} | {TNAMES[t.split('-')[0]]}, szóló változat (egy ember, két eszköz) | {', '.join(tid[k] for k in ks)} |")
+A("")
+A("### 12.9 Nyomkövetési tábla (minden MUST és MUST NOT)"); A("")
+A("| Szabály | Kulcsszó | Tesztek | Fogyasztási pont | Előfeltétel | T-sor |"); A("|---|---|---|---|---|---|")
+for r in must:
+    trs = sorted({t for k in r["tests"] for t in tinfo[k][2]}, key=lambda x: int(re.sub(r"\D", "", x)))
+    A(f"| {r['id']} | {r['kw']} | {', '.join(tid[k] for k in r['tests'])} | {r['cp']} | {r['pre']} | {', '.join(trs) or '—'} |")
+A("")
+for area, title in LATE:
+    A(f"## {title}"); A(""); L.extend(rule_rows(area)); A("")
+NORM_DEF = [n for n, (txt, ref) in enumerate(DEF, 1) if ref.startswith("TL; definíció")]
+A("## 15. Definíciók (normatív)"); A("")
+A("| Azonosító | Definíció | Hivatkozás |"); A("|---|---|---|")
+for n, (txt, ref) in enumerate(DEF, 1):
+    if n in NORM_DEF: A(f"| MIP-DEF-{n} | {esc(txt)} | {esc(ref)} |")
+A("")
+A("## 16. Elhalasztott (a MIP 1.0 nem tartalmazza)"); A("")
+A("| Azonosító | Tétel | Hivatkozás |"); A("|---|---|---|")
+for n, (txt, ref) in enumerate(DEF, 1):
+    if n not in NORM_DEF: A(f"| MIP-DEF-{n} | {esc(txt)} | {esc(ref)} |")
+A("")
+
+text = "\n".join(L)
+open(OUT, "w", encoding="utf-8").write(text + "\n")
+
+kwc = {}
+for r in rules: kwc[r["kw"]] = kwc.get(r["kw"], 0) + 1
+per_area = {}
+for r in rules: per_area[r["area"]] = per_area.get(r["area"], 0) + 1
+tc = {}
+for k, t in tinfo.items(): tc[t[0]] = tc.get(t[0], 0) + 1
+stats = dict(positive_only=positive_only, positive_ok=positive_ok, rules=len(rules), per_area=per_area, keywords=kwc, must_total=len(must), def_items=len(DEF),
+             tests=len(tinfo), tests_by_type=tc, negative_like=sum(v for k, v in tc.items() if k in ("N",)),
+             uncovered_T=uncovered, deleted_tests=DELETED, unused_tests=[tid[k] + " " + k for k in tinfo if k not in used],
+             lines=text.count("\n") + 1, bytes=len(text.encode("utf-8")))
+json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
+print(json.dumps(stats, ensure_ascii=False, indent=1))
