@@ -1,0 +1,121 @@
+{
+  "vector": "digest-prefix",
+  "version": 1,
+  "source": "MIP 1.2ai, 2.2 tábla (MIP-WIRE-13); sha256 934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808",
+  "rule": "digest = SHA-256(prefix ‖ preimage), prefix = ASCII(\"riftseal-mip/1.0/<digestfajta>\") ‖ 0x00",
+  "generator": "Python 3 hashlib (független a JS-implementációtól)",
+  "cases": [
+    {
+      "name": "digest-prefix-package-hash",
+      "kind": "package-hash",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f7061636b6167652d6861736800",
+      "preimage_hex": "616263",
+      "digest_hex": "d9370015f78a59fee5c25c6575a831ed2dd9bb3606bc5599e9ae768455127225"
+    },
+    {
+      "name": "digest-prefix-permit-digest",
+      "kind": "permit-digest",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f7065726d69742d64696765737400",
+      "preimage_hex": "616263",
+      "digest_hex": "8fbf8f0d903b1e4f688f1a0fcd770c0f020348282e387e958c3519299b08dc6c"
+    },
+    {
+      "name": "digest-prefix-receipt-core",
+      "kind": "receipt-core",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f726563656970742d636f726500",
+      "preimage_hex": "616263",
+      "digest_hex": "e7540e54a4ced410b743e344e603dd0d5fdf34e5c10227a3af8ddfb8ed375a7b"
+    },
+    {
+      "name": "digest-prefix-receipt-chain",
+      "kind": "receipt-chain",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f726563656970742d636861696e00",
+      "preimage_hex": "616263",
+      "digest_hex": "848e2dd8e28f6606aba4c291832d633cc58bfa047ee4e2882a7e8478c3c0fa2f"
+    },
+    {
+      "name": "digest-prefix-salted-commitment",
+      "kind": "salted-commitment",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f73616c7465642d636f6d6d69746d656e7400",
+      "preimage_hex": "616263",
+      "digest_hex": "a288a5d35d2c24c0df322cd82cdf141f998418f3cce8feb22c832eb41d0f2346"
+    },
+    {
+      "name": "digest-prefix-head-assertion",
+      "kind": "head-assertion",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f686561642d617373657274696f6e00",
+      "preimage_hex": "616263",
+      "digest_hex": "7321e3fb948a4c8e4a31503390d3c4b2bf7e7f4ee38e728dfcedab0c7be6d0ad"
+    },
+    {
+      "name": "digest-prefix-idempotency-key",
+      "kind": "idempotency-key",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f6964656d706f74656e63792d6b657900",
+      "preimage_hex": "616263",
+      "digest_hex": "e4f16fc79fca082ff8982e1905af1a484bdd98a70cdf87ffcc2e3c5baab99994"
+    },
+    {
+      "name": "digest-prefix-mandate-digest",
+      "kind": "mandate-digest",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f6d616e646174652d64696765737400",
+      "preimage_hex": "616263",
+      "digest_hex": "1bca32de2006730600c2ec2d19f96ae1f1348195abfc5eae94b0fded4d800668"
+    },
+    {
+      "name": "digest-prefix-policy-digest",
+      "kind": "policy-digest",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f706f6c6963792d64696765737400",
+      "preimage_hex": "616263",
+      "digest_hex": "eb54541ad89b7f869822ddd06e58bba961bc5661c956a65d964a29338a22df88"
+    },
+    {
+      "name": "digest-prefix-target-scope",
+      "kind": "target-scope",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f7461726765742d73636f706500",
+      "preimage_hex": "616263",
+      "digest_hex": "8eb1608e093bcbdd83b555c3dbe63fb8f2c6e185d3c5f3250bca641036716b40"
+    },
+    {
+      "name": "digest-prefix-display-digest",
+      "kind": "display-digest",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f646973706c61792d64696765737400",
+      "preimage_hex": "616263",
+      "digest_hex": "811150942e764ccb500b85b0c2f6668bfcfb1d42d26f2cdc0323e6aa75c4fbea"
+    },
+    {
+      "name": "digest-prefix-canary-list",
+      "kind": "canary-list",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f63616e6172792d6c69737400",
+      "preimage_hex": "616263",
+      "digest_hex": "4a142058914f539c76026c8c1a46cfa83e0e876e728ffdc6faacadafc4d71415"
+    },
+    {
+      "name": "digest-prefix-action-digest",
+      "kind": "action-digest",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f616374696f6e2d64696765737400",
+      "preimage_hex": "616263",
+      "digest_hex": "c53bf873bd760ce9d519204aaa42d238bce6d93922b1fb5f61a0fc556dfc20d5"
+    },
+    {
+      "name": "digest-prefix-wire-digest",
+      "kind": "wire-digest",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f776972652d64696765737400",
+      "preimage_hex": "616263",
+      "digest_hex": "3cc502619d7ebb748eba5ebaa427a89d84189c5b519a3f21f741aa70d42faeb9"
+    },
+    {
+      "name": "digest-prefix-tree",
+      "kind": "tree",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f7472656500",
+      "preimage_hex": "616263",
+      "digest_hex": "4d3729a2548285ab5b7b6242801e0c560d55bd9a558b3a5acad1df99e74a1b19"
+    },
+    {
+      "name": "digest-prefix-input",
+      "kind": "input",
+      "prefix_hex": "726966747365616c2d6d69702f312e302f696e70757400",
+      "preimage_hex": "616263",
+      "digest_hex": "8cb7406cdbd8bc72b30e25c06ea7d7ce0f477997d0fe37578c65bf5474b97620"
+    }
+  ]
+}
