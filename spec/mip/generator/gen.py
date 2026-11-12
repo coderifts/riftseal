@@ -5,7 +5,7 @@ from tests import T as TESTS
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2al.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2am.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -92,14 +92,14 @@ L = []
 A = L.append
 A("# RiftSeal Minimális Integrációs Profil (MIP)")
 A("")
-A("**MIP-verzió: 1.2al** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-12 · belső fájl")
+A("**MIP-verzió: 1.2am** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-12 · belső fájl")
 A("")
-A("Az 1.2al build-javító kiadás az 1.2ak-ból: a mechanizmus változatlan; a kiadás a két referencia-verifier (JS és Python) paritás-körének tételeit rögzíti: a `verifier_version` a referencia-szemantika verziója, az egészek felső határa 2^53 − 1, a receipt hibáinak elsőbbsége, a két horgony választása, a napló-teljesség két nem aláírt eleme a 2.1-ben, és a TSA-tanúsítványlánc halasztása (MIP-DEF-23).")
+A("Az 1.2am build-javító kiadás az 1.2al-ból: a mechanizmus változatlan; a kiadás a kibocsátói fázis előfeltételeit rögzíti: a consume-rekord és a tár-levél sora a 2.1-ben, a kibocsátói végpontok hálózati alakja (MIP-WIRE-18, 2.3), a workload-identitás SPIFFE-alakja és a két elutasítási szint (MIP-PROTO-7), a Cedar-részhalmaz négy tiltásának szintaktikus alakja (MIP-SEAL-30), a szoftveres tár megfigyelő módja (MIP-PROTO-19), és a kibocsátói Cedar-függőség megjegyzése (2.3).")
 A("")
 A("## 0. Hatókör, verzió, kulcsszavak, azonosítók, hivatkozások")
 A("")
 A("- **Hatókör.** A MIP a RiftSeal normatív része: objektumok, bájtok, protokoll, pre-seal szabályok, verifier, adapterek (git, MCP/HTTP, adatbázis, interaktív), szóló profil, fordítók, conformance, mérési terv. Az indoklás a v5.6a tervben él; a MIP csak szabályt és tesztet tartalmaz.")
-A("- **Verzió.** Ez a fájl a MIP 1.2al; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
+A("- **Verzió.** Ez a fájl a MIP 1.2am; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
 A("- **Kulcsszavak.** MUST, MUST NOT, SHOULD, MAY az RFC 2119 szerint. Minden MUST és MUST NOT sorhoz legalább egy conformance-teszt tartozik (12.9).")
 A("- **Azonosítók.** `MIP-<TERÜLET>-<szám>`, területek: OBJ, WIRE, PROTO, SEAL, VER, GIT, MCP, DB, UI, SOLO, XLT, CONF, MEAS, DIV, DEF. Az azonosítók stabilak: törölt szabály száma nem kerül újra kiosztásra, új szabály a terület végére kerül. A conformance-tesztek a CONF területen a 100-as sávtól számozódnak (MIP-CONF-100 …), a CONF-szabályok 1-től.")
 A("- **Verdikt-nevek** kizárólag a v5.6a 7. státusz-táblájából és a 7. pont UNKNOWN_PROFILE_VERSION státuszából, és a MIP 5.1 táblájának két aktív-kulcs nevéből (SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID); az aláírónkénti státusz szerkezet, nem új verdikt.")

@@ -56,6 +56,7 @@
 "MIP-WIRE-15": "verifier",
 "MIP-WIRE-16": "verifier",
 "MIP-WIRE-17": "verifier",
+"MIP-WIRE-18": "issuer",
 "MIP-PROTO-1": "issuer",
 "MIP-PROTO-2": "issuer",
 "MIP-PROTO-3": "consumption point",

@@ -3,6 +3,7 @@
 # MIP 1.2aj: a szerver-állítás, a mandátum-történet és a horgony sora; a receipt-mag VER-17/PROTO-20 mezői; az 5.1 proves-mezői.
 # MIP 1.2ak: a horgony typ-ja (+cbor), a nem-receipt hiba hatása és a CLI használati hibája az 5.1-ben.
 # MIP 1.2al: egész-határ (2^53 − 1), a log_checkpoints és a log-consistency sora, a verifier_version jelentése, a hiba-elsőbbség.
+# MIP 1.2am: a consume-rekord és a tár-levél sora (2.1), a hálózati alak (2.3, MIP-WIRE-18) és a kibocsátói függőség megjegyzése.
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
 G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
@@ -329,6 +330,29 @@ def wire_annex():
     A("| `previous_root` | `previous_root` (tstr) | bstr, 32 | az előző fa gyökere (a `log_checkpoints` eleméé) |")
     A("| `consistency_path` | `consistency_path` (tstr) | array (bstr, 32) | a consistency proof a horgony fájáig (RFC 6962 §2.1.2) |")
     A("")
+    A("**Consume-rekord és tár-levél (CBOR)** — MIP-OBJ-26, MIP-PROTO-19, MIP-OBJ-34")
+    A("")
+    A("A tár minden mutációja egy rekord (determinisztikus CBOR map szöveg-kulcsokkal), és a rekordból egy változatlan tár-levél: levél = SHA-256(0x00 ‖ CBOR(rekord)) (MIP-PROTO-19, RFC 6962 §2.1); a `store_root` ezekből a levelekből, a mutáció-azonosító sorszáma szerinti hozzáfűzési sorrendben épül. A MIP-CONF-564 és a MIP-CONF-615 arany vektora erre a levél-képletre hivatkozik.")
+    A("")
+    A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+    for n, k, t, d in [
+     ("mutation_id", "`id` (tstr)", "array", "[jti (bstr, 16) / null, `mutation_type` tstr, sorszám (bstr, 8, big-endian)]; `mutation_type` ∈ {`ATTEMPTED`, `COMMITTED`, `REJECTED`, `RECONCILING`, `CANARY_IMPORT`}; jti nélküli mutációnál (kanári-import) az első elem null (MIP-PROTO-19)"),
+     ("jti", "`jti` (tstr)", "bstr, 16", "a fogyasztott Permit jti-je (MIP-OBJ-26)"),
+     ("package_digest", "`package_digest` (tstr)", "bstr, 32", "a csomag-hash; a kötés-egyszeriség kulcsának első tagja (MIP-OBJ-26)"),
+     ("binding_index", "`binding_index` (tstr)", "uint", "a kötés indexe (MIP-PROTO-13)"),
+     ("writer_epoch", "`writer_epoch` (tstr)", "uint", "a tár írójának epochja (MIP-PROTO-9)"),
+     ("state", "`state` (tstr)", "tstr", "a MIP-OBJ-34 `state`-enumjából"),
+     ("attempted_at", "`attempted_at` (tstr)", "uint", "a fogyasztó NTS-ideje a fogyasztáskor, egész másodperc (MIP-OBJ-26)"),
+     ("time_error_bound", "`time_error_bound` (tstr)", "uint", "a fogyasztó időkorlátja, ezredmásodperc (MIP-OBJ-26, MIP-PROTO-41)"),
+     ("reason", "`reason` (tstr)", "tstr / null", "`state: REJECTED` mellett a MIP-OBJ-26 zárt `reason`-enumjából, különben null"),
+     ("wire_evidence_hash", "`wire_evidence_hash` (tstr)", "bstr, 32 / null", "a tárolt bizonyíték COSE-bájtjának 2.2 szerinti `input`-digestje a `wire_mismatch` és a `cas_conflict` felszabadító levelén (MIP-OBJ-26, MIP-WIRE-8, MIP-PROTO-14), különben null"),
+     ("outcome", "`outcome` (tstr)", "tstr / null", "a MIP-OBJ-34 `outcome`-enumjából, vagy null"),
+     ("list_hash", "`list_hash` (tstr)", "bstr, 32", "csak a `CANARY_IMPORT` levélen: a kanári-blokklista 2.2 szerinti `list_hash`-e (MIP-PROTO-15)"),
+    ]:
+        A(f"| `{n}` | {k} | {t} | {d} |")
+    A("")
+    A("A `CANARY_IMPORT` levél mezői: `id` (az első elem null), `state` és `list_hash`; a jti-s mutáció levelén a `list_hash` nem áll.")
+    A("")
     A("### 2.2 Domén-prefixek (MIP-WIRE-13)")
     A("")
     A("A prefix bájtsora a táblabeli ASCII-karakterlánc és utána egyetlen 0x00. A hash bemenete prefix ‖ preimage; a preimage a MIP-WIRE-1 szerinti determinisztikus CBOR, ahol a tábla mást nem ír. Ahol egy szabály egy táblabeli digestfajtára `SHA-256(x)`-et vagy „SHA-256 az x-en” alakot ír, ott a hash bemenete prefix ‖ x. Az `input`-digest bármely nyers bájtsor változatlan bájtjain áll (bemeneti objektum, kérés-törzs, blob, tárolt bizonyíték).")
@@ -356,6 +380,25 @@ def wire_annex():
         A(f"| {kind} | `{WID}/{slug}` | {pre} | {rule} |")
     A("")
     A("**Kivételek (prefix nélkül, a bájtsort a hivatkozott szabály vagy külső szabvány rögzíti):** a provisioning-konstans P = SHA-256(UTF-8 „MIP head-chain provisioning v1”) változatlanul (MIP-PROTO-19); az RFC 6962 levél- és belső csomópont-hash (0x00, illetve 0x01 előtaggal, MIP-PROTO-19); a fejlánc d_k és E_k értéke, a `counter_id` és a `chain_id` (MIP-PROTO-19); a WebAuthn challenge (MIP-DEF-20); a `kid` (RFC 9679 COSE Key Thumbprint, MIP-WIRE-16); a kanári-bejegyzések HMAC-je (MIP-PROTO-16); a git OID; az RFC 3161 és az RFC 9942 horgony saját hashei (MIP-OBJ-28); az interop-vektor `sha256(JCS(...))` digestje (12.5).")
+    A("")
+    A("### 2.3 Hálózati alak (MIP-WIRE-18)")
+    A("")
+    A("A kibocsátói végpontok HTTPS-en, mTLS-sel (MIP-PROTO-7) érhetők el; a kérés- és a válasz-törzs determinisztikus CBOR (MIP-WIRE-1), a `Content-Type` `application/cbor`. A `/v1` a wire-verzió, nem a MIP-revízió.")
+    A("")
+    A("| Végpont | Kérés-törzs | Válasz-törzs | Szabály |"); A("|---|---|---|---|")
+    for e, q, v, r in [
+     ("`POST /v1/permit`", "Permit-kérés", "Permit (2.1, COSE_Sign1), vagy a MIP-PROTO-8 strukturált elutasítása CBOR-mapként", "MIP-PROTO-6, MIP-PROTO-7, MIP-PROTO-8"),
+     ("`POST /v1/activate`", "aktiválási bizonyíték (2.1, COSE_Sign1)", "{`activated` bool, `retry` tstr}", "MIP-PROTO-42"),
+     ("`POST /v1/countersign`", "ellenjegyzési kérés", "—", "MIP-OBJ-21"),
+     ("`POST /v1/anchor`", "fej-benyújtás", "—", "MIP-PROTO-44"),
+     ("`GET /v1/snapshots/key-status`", "—", "a legfrissebb aláírt kulcsállapot-pillanatkép (2.1)", "MIP-VER-19"),
+     ("`GET /v1/snapshots/revocation`", "—", "a legfrissebb aláírt visszavonási pillanatkép (2.1)", "MIP-OBJ-27"),
+     ("`GET /v1/snapshots/register`", "—", "a legfrissebb aláírt kulcsregiszter (2.1)", "MIP-VER-19, MIP-PROTO-25"),
+     ("`POST /v1/owner`", "tulajdonosi objektumok", "—", "MIP-OBJ-27, MIP-PROTO-43"),
+    ]:
+        A(f"| {e} | {q} | {v} | {r} |")
+    A("")
+    A("**Kibocsátói függőség (megjegyzés):** a kibocsátó a MIP-SEAL-30 betöltőjéhez és a policy kiértékeléséhez Cedar-referencia-implementációt használhat (mérve 2026-11-12: `@cedar-policy/cedar-wasm` 4.14.0, Apache-2.0, Node 20 és 24); a verifier futásidejű függősége 0 marad, és a MIP-VER-25 bájt-azonossága a verifierre szól.")
     A("")
     return L
 
