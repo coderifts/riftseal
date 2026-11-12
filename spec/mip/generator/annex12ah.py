@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # MIP 1.2af: 2.1 mezőtábla CBOR-típussal, 2.2 prefixek, 4.1 sémák, 5.1 verifier-kimenet.
+# MIP 1.2aj: a szerver-állítás, a mandátum-történet és a horgony sora; a receipt-mag VER-17/PROTO-20 mezői; az 5.1 proves-mezői.
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
 G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
@@ -71,6 +72,11 @@ OBJ = [
   ("wire_digest", "tstr", "bstr, 32 / null", "MIP-WIRE-10 (kérés-kötésnél), máshol null", "szabály"),
   ("receipt_seq", "tstr", "uint", "a végrehajtó regisztrált kulcsának receipt-sorozatában, 0-tól", "szabály"),
   ("previous_receipt_core_digest", "tstr", "bstr, 32 / null", "az előző receipt receipt-core-digestje, az elsőnél null", "szabály"),
+  ("precondition", "tstr", "tstr", "a kötés előfeltétele ∈ {`atomic_on_write`, `read_only`, `none`} (MIP-OBJ-14; MIP-VER-17)", "szabály"),
+  ("propagation_modeled", "tstr", "bool", "a tovagyűrűzés az útlevél szerint modellezett (MIP-VER-17)", "szabály"),
+  ("egress_closed", "tstr", "bool", "egress-zárás (MIP-VER-17)", "szabály"),
+  ("store_id", "tstr", "tstr", "a fogyasztási rekordot író tár azonosítója (MIP-OBJ-26, MIP-PROTO-9; MIP-PROTO-20)", "szabály"),
+  ("writer_epoch", "tstr", "uint", "a tár írói epochja (MIP-PROTO-9; a pillanatkép `revoked_writer_epochs`-ával egyeztetve, MIP-PROTO-20)", "szabály"),
  ]),
  ("Ellenjegyzés-objektum", "countersignature", "MIP-OBJ-21, MIP-OBJ-22", [
   ("iss", "1", "tstr", "kibocsátó", "szabvány"),
@@ -136,7 +142,7 @@ OBJ = [
   ("read_operations", "tstr", "array", "(host, metódus, útvonal-sablon) sorok (MIP-SEAL-18)", "próza"),
   ("inference_egress", "tstr", "map", "{`mode` tstr ∈ {`off`, `allowlist`}}; az egyetlen lista az `inference_allowlist` (MIP-SEAL-18, MIP-MCP-20)", "szabály"),
   ("interactive_patterns", "tstr", "array", "az interaktív minták táblája (MIP-MCP-4)", "próza"),
-  ("anchor_sources", "tstr", "array", "a TSA- és naplólista (MIP-OBJ-21, MIP-VER-10)", "próza"),
+  ("anchor_sources", "tstr", "array (map)", "a TSA- és naplólista: {`kind` tstr ∈ {`log`, `tsa`}, `name` tstr, `public_key` COSE_Key / null} (MIP-OBJ-21, MIP-OBJ-28, MIP-VER-10)", "szabály"),
   ("countersign_deadline", "tstr", "uint", "egész másodperc (MIP-OBJ-22)", "próza"),
   ("classification_table", "tstr", "map", "a besorolási tábla (MIP-OBJ-35)", "próza"),
   ("classification_labels", "tstr", "array (tstr)", "a címkék zárt listája (MIP-OBJ-35)", "próza"),
@@ -194,6 +200,20 @@ OBJ = [
   IAT,
   ("mode", "tstr", "tstr", "∈ {`observe`, `enforce`}", "szabály"),
   ("target", "tstr", "tstr", "a cél", "próza"),
+ ]),
+ ("Megbízható erőforrás-szerver állítása", "server-statement", "MIP-DEF-18, MIP-VER-16", [
+  ("iss", "1", "tstr", "a policy `trusted_servers` bejegyzésének `name`-je; az aláíró a bejegyzés `public_key`-e (MIP-DEF-18)", "szabvány"),
+  IAT,
+  ("package_digest", "tstr", "bstr, 32", "a receipt kötésének csomag-hashe", "szabály"),
+  ("binding_index", "tstr", "uint", "a receipt kötésének indexe (MIP-PROTO-13)", "szabály"),
+  ("transition_observed", "tstr", "bool", "a szerver a kötés átmenetét megfigyelte (MIP-VER-16 (6))", "szabály"),
+ ]),
+ ("Mandátum-történet lánceleme", "mandate-history", "MIP-DEF-21, MIP-VER-19", [
+  IAT,
+  ("mandate_version", "tstr", "uint", "a mandátum `mandate_version`-je", "szabály"),
+  ("mandate_digest", "tstr", "bstr, 32", "a mandátum 2.2 `mandate-digest`-je; a láncelem azonosítója", "szabály"),
+  ("valid_from", "tstr", "uint", "a mandátum `nbf`-jével egyezik (MIP-DEF-21)", "szabály"),
+  ("previous_mandate_digest", "tstr", "bstr, 32 / null", "az előző láncelem `mandate_digest`-je, az elsőnél null; aláíró a tulajdonosi aláírókulcs (MIP-DEF-21)", "szabály"),
  ]),
  ("Mintavételes utóellenőrzés rekordja", "sampling-record", "MIP-SOLO-6", [
   IAT,
@@ -265,6 +285,21 @@ def wire_annex():
         for n, k, t, d, s in fs:
             A(f"| `{n}` | {k if k != 'tstr' else '`' + n.split('.')[-1].replace('[]', '') + '` (tstr)'} | {t} | {d} |")
         A("")
+    A(f"**Horgony (RFC 9942 Receipt_For_Inclusion)** — `typ` `{typ('anchor')}` (az 5.1 `inputs` azonosítója; a protected fejléc `typ`-ot nem hordoz) — MIP-OBJ-28, MIP-VER-20")
+    A("")
+    A("#6.18 címkés COSE_Sign1 (a MIP-WIRE-17 címke-tilalmának egyetlen kivétele), leválasztott payloaddal: a jelölt bejegyzés (levél) a receipt signature mezőjének CBOR-kódolásán számolt SHA-256, és az aláírás a levélből és az inclusion proofból számolt Merkle-gyökéren érvényes (RFC 9942 §5.2.1). A napló kulcsa a policy `anchor_sources` `kind: log` bejegyzésének `public_key`-e. Az `anchored` ellenjegyzés `vdp` (396) eleme bájtra ennek a `vdp`-je (MIP-OBJ-21).")
+    A("")
+    A("| Fejléc-elem | Címke | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+    for n, k, t, d in [
+     ("alg", "1 (protected)", "int", "a napló aláíró algoritmusa: -19 vagy -9 (MIP-OBJ-1)"),
+     ("kid", "4 (protected)", "bstr, 32", "a napló kulcsának RFC 9679 thumbprintje (MIP-WIRE-16)"),
+     ("CWT-claims", "15 (protected)", "map", "{`iat` (6) uint: a horgony ideje, egész másodperc}"),
+     ("vds", "395 (protected)", "uint", "1 (RFC9162_SHA256)"),
+     ("vdp", "396 (unprotected)", "map", "{-1: [+ bstr .cbor [`tree_size` uint, `leaf_index` uint, `inclusion_path` [* bstr, 32]]]} (MIP-OBJ-28)"),
+     ("payload", "—", "nil", "leválasztott (MIP-OBJ-28)"),
+    ]:
+        A(f"| `{n}` | {k} | {t} | {d} |")
+    A("")
     A("A két kivétel formátuma változatlan: a jóváhagyói és a tulajdonosi assertion-rekord (WebAuthn-assertion) a MIP-DEF-20 szerint, a content a MIP-OBJ-17, illetve a MIP-OBJ-27 CBOR-tömbje; a fej-assertion a MIP-PROTO-19 szerinti két TPMS_ATTEST és AK-aláírás. A kulcsváltó objektum (MIP-DEF-22) a halasztás miatt nincs a táblában.")
     A("")
     A("A csomag, a kötés és a broker-transzformáció (nem COSE-objektumok; a csomag és a kötés a `package-hash` preimage-e; mind determinisztikus CBOR map szöveg-kulcsokkal):")
@@ -313,7 +348,7 @@ def seal_annex():
     A("")
     A("| Objektum | Sémafájlok | Arany fájl | Érvényes eset | Érvénytelen esetek (a címük szerint ezt az objektumtípust hordozó negatív tesztek) |")
     A("|---|---|---|---|---|")
-    extra = [("Assertion-rekord (MIP-DEF-20)", "assertion-record"), ("Fej-assertion (MIP-PROTO-19)", "head-assertion")]
+    extra = [("Assertion-rekord (MIP-DEF-20)", "assertion-record"), ("Fej-assertion (MIP-PROTO-19)", "head-assertion"), ("Horgony (MIP-OBJ-28)", "anchor")]
     rows = [(n, s) for n, s, *_ in OBJ] + extra
     for name, slug in rows:
         g = G.get(slug, {"pos": [], "neg": []})
@@ -330,24 +365,30 @@ def ver_annex():
     A("")
     A("| Mező | Tartalom | Forrás |"); A("|---|---|---|")
     for f, c, s in [
-     ("`mip_version`", "a bírált objektumok MIP-verziója", "0. szakasz, MIP-VER-21"),
+     ("`mip_version`", "a bírált objektumok MIP-verziója; null, ha a receipt nem olvasható", "0. szakasz, MIP-VER-21"),
      ("`verifier_version`", "a verifier saját verziója", "MIP-VER-25"),
      ("`as_of`", "{`value`, `source`}, a `source` ∈ {`nts`, `anchored`, `self_asserted`}", "MIP-VER-27"),
-     ("`inputs`", "a bemeneti objektumok listája {`typ`, `digest`} elemekkel (`typ` a 2.1-ből, `digest` a 2.2 `input`-digestje), `typ` szerint, azon belül `digest` szerint bájtlexikografikusan rendezve", "MIP-VER-29"),
-     ("`signers`", "map, kulcsai rögzített sorrendben `executor`, `issuer`; értékük az aláíró verdikt-neve (a verdikt-tábla sora szerint, a 6. sorban az alábbi két név)", "MIP-VER-1–8"),
+     ("`inputs`", "a bemeneti objektumok listája {`typ`, `digest`} elemekkel (`typ` a 2.1-ből, `digest` a 2.2 `input`-digestje), `typ` szerint, azon belül `digest` szerint bájtlexikografikusan rendezve; a horgony a 2.1 `anchor` `typ`-jával", "MIP-VER-29"),
+     ("`signers`", "map, kulcsai (a JCS-sorrendben) `countersigner`, `executor`, `issuer`; értékük az aláíró verdikt-neve (a verdikt-tábla sora szerint, a 6. sorban az alábbi két név); a `countersigner` az ellenjegyzés-objektum aláírójára alkalmazott sor (MIP-VER-10), ellenjegyzés-objektum nélkül null", "MIP-VER-1–8, MIP-VER-10"),
      ("`receipt_verdict`", "a végrehajtói aláírás táblabeli verdiktje", "MIP-VER-9"),
-     ("`key_status_evaluation`", "a kulcsállapot értékelése (`not_evaluated` mellett)", "MIP-VER-19"),
-     ("`mandate_status_evaluation`", "a mandátum-állapot értékelése (`not_evaluated` mellett)", "MIP-DEF-21"),
-     ("`log_completeness`", "a napló teljessége (`unproven` mellett)", "MIP-VER-20"),
+     ("`key_status_evaluation`", "∈ {`evaluated`, `not_evaluated`}", "MIP-VER-19"),
+     ("`mandate_status_evaluation`", "∈ {`evaluated`, `not_evaluated`}", "MIP-DEF-21"),
+     ("`log_completeness`", "∈ {`proven`, `unproven`}; consistency proof nélkül `unproven`", "MIP-VER-20"),
      ("`countersign`", "`valid`, `pending` vagy `lapsed`", "MIP-OBJ-22, MIP-VER-10"),
+     ("`proves`", "a hatályos `proves` (a MIP-OBJ-34 enumjából): a MIP-OBJ-38 minimum-összeállítás eredménye", "MIP-OBJ-38, MIP-VER-16"),
+     ("`proves_ceiling`", "a hatályos `proves`-t adó plafon okkódja, az alábbi zárt listából", "MIP-OBJ-38"),
     ]:
         A(f"| {f} | {c} | {s} |")
+    A("")
+    A("**A `proves_ceiling` zárt listája** (okkód → a plafon és a szabály): `none_unjudgeable` → `none` (exit 2); `none_invalid_receipt` → `none` (a végrehajtói verdikt elutasító, MIP-OBJ-38); `none_invalid_permit` → `none` (a kibocsátói verdikt elutasító, MIP-VER-26); `decision_observe` → `decision` (MIP-VER-16 (1), MIP-VER-18); `decision_countersign` → `decision` (nincs érvényes ellenjegyzés, MIP-VER-10); `decision_policy` → `decision` (elutasított policy, MIP-VER-27); `decision_time_error_bound` → `decision` (MIP-VER-27); `decision_anchor_window` → `decision` (a horgony-feltétel, MIP-VER-27); `decision_grace` → `decision` (horgony nélkül a türelmi ágon kívül, MIP-VER-27, MIP-VER-19); `request_key_status` → `request` (`key_status_evaluation: not_evaluated`, MIP-VER-19); `request_mandate` → `request` (`mandate_status_evaluation: not_evaluated`, MIP-DEF-21); `request_row` → `request` (MIP-VER-16 (2)–(5), (7), (8)); `resource_transition_row` → `resource_transition` (MIP-VER-16 (6)); `complete_effect` → `complete_effect` (MIP-VER-16 (9), MIP-VER-17); `receipt_claim` → a receipt saját `proves`-e, ha minden plafon alatt áll. Több, a hatályos értéket adó plafon közül a lista sorrendjében első áll.")
+    A("")
+    A("**Nem bírálható bemenet (exit 2) kimenete:** `signers.executor` és `signers.issuer` a MALFORMED, illetve az UNKNOWN_PROFILE_VERSION, `signers.countersigner` null, a `receipt_verdict` ugyanez, a két értékelés `not_evaluated`, a `countersign` `pending`, a `proves` `none`, a `proves_ceiling` `none_unjudgeable`, a `mip_version` null, ha a receipt nem olvasható. Exit 3 mellett nincs JSON-kimenet.")
     A("")
     A("**Az aktív kulcs (6. sor, MIP-VER-7) két neve:** SIGNATURE_VALID (elfogadó: az aláírás és a Permit érvényes) és SIGNATURE_OR_PERMIT_INVALID (elutasító: az aláírás vagy a Permit érvénytelen).")
     A("")
     A("| Exit kód | Név | Feltétel |"); A("|---|---|---|")
-    A("| 0 | VALID | egyik aláíró verdiktje sem elutasító (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE); ide tartozik a `key_status_evaluation: not_evaluated` `self_asserted` `as_of` mellett, és a `countersign: lapsed` (a `proves` legfeljebb `decision`, MIP-VER-10) |")
-    A("| 1 | INVALID | bármely aláíró verdiktje elutasító: UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_UNANCHORED, SIGNATURE_OR_PERMIT_INVALID |")
+    A("| 0 | VALID | sem az `executor`, sem az `issuer` verdiktje nem elutasító (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE; a `countersigner` verdiktje a `countersign`-ban és a `proves`-ban hat, MIP-VER-10); ide tartozik a `key_status_evaluation: not_evaluated` `self_asserted` `as_of` mellett, és a `countersign: lapsed` (a `proves` legfeljebb `decision`, MIP-VER-10) |")
+    A("| 1 | INVALID | az `executor` vagy az `issuer` verdiktje elutasító: UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_UNANCHORED, SIGNATURE_OR_PERMIT_INVALID |")
     A("| 2 | nem bírálható | a bemenet nem bírálható: MALFORMED vagy UNKNOWN_PROFILE_VERSION (a MIP-VER-21 szerint ez nem MALFORMED; a 2-es kód neve „nem bírálható”) |")
     A("| 3 | — | kizárólag: az `as_of` hiányzik |")
     A("")

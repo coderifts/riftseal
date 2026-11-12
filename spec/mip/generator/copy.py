@@ -1,8 +1,8 @@
 # Bírálati másolat a belső 1.0a fájlból: azonos tartalom, a megnevezett cserékkel és a bírálói blokkal.
 import os, re, json
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-SRC = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ai.md"))
-DST = os.environ.get("MIP_REVIEW_OUT", os.path.join(OUTDIR, "hatasengedelyezo-mip-v1.2ai-biralati.md"))
+SRC = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2aj.md"))
+DST = os.environ.get("MIP_REVIEW_OUT", os.path.join(OUTDIR, "hatasengedelyezo-mip-v1.2aj-biralati.md"))
 t = open(SRC, encoding="utf-8").read()
 
 counts = {}
@@ -42,7 +42,7 @@ Három osztályban kérünk találatot, és osztályonként pontozunk:
 
 Minden találathoz kérjük: a szabály- vagy teszt-azonosítót (`MIP-…`), a forrás URL-jét és a forrás dátumát. Kitalált számot (méretet, arányt, verziót, dátumot) ne írjon; ahol szám kell, a mért forrással együtt.
 
-Ez az 1.2ai, átnevező kiadás az 1.2ah-ból; a mechanizmus változatlan.
+Ez az 1.2aj, build-javító kiadás az 1.2ai-ból; a mechanizmus változatlan.
 """
 first_nl = t.index("\n")
 t = t[:first_nl + 1] + ASK + t[first_nl + 1:]

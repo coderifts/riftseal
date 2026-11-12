@@ -5,9 +5,10 @@ from tests import T as TESTS
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ai.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2aj.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
+COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
 
 AREAS = [("OBJ", "1. OBJ — objektumok"), ("WIRE", "2. WIRE — bájtok és digestek"), ("PROTO", "3. PROTO — protokoll és időzítés"),
          ("SEAL", "4. SEAL — pre-seal szabályok"), ("VER", "5. VER — verifier"), ("GIT", "6. GIT"), ("MCP", "7. MCP — MCP és HTTP broker"),
@@ -91,14 +92,14 @@ L = []
 A = L.append
 A("# RiftSeal Minimális Integrációs Profil (MIP)")
 A("")
-A("**MIP-verzió: 1.2ai** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-11 · belső fájl")
+A("**MIP-verzió: 1.2aj** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-12 · belső fájl")
 A("")
-A("Az 1.2ai átnevező kiadás az 1.2ah-ból: a mechanizmus változatlan, a kiadás a maradék hét táblás vagy hoszt-értelmű előfordulást `inference_allowlist`-re cseréli.")
+A("Az 1.2aj build-javító kiadás az 1.2ai-ból: a mechanizmus változatlan; a kiadás a referencia-verifier első build-körének ütközés-listáját zárja: az 5.1 kimenet `proves`, `proves_ceiling` és `signers.countersigner` mezői és értékkészletei, a receipt-mag VER-17- és PROTO-20-mezői, a szerver-állítás, a mandátum-történet és a horgony 2.1 sora, a VER-5, VER-16, VER-19, VER-27, OBJ-4 és DEF-21 pontosításai, és a 12.9 komponens-oszlopa.")
 A("")
 A("## 0. Hatókör, verzió, kulcsszavak, azonosítók, hivatkozások")
 A("")
 A("- **Hatókör.** A MIP a RiftSeal normatív része: objektumok, bájtok, protokoll, pre-seal szabályok, verifier, adapterek (git, MCP/HTTP, adatbázis, interaktív), szóló profil, fordítók, conformance, mérési terv. Az indoklás a v5.6a tervben él; a MIP csak szabályt és tesztet tartalmaz.")
-A("- **Verzió.** Ez a fájl a MIP 1.2ai; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
+A("- **Verzió.** Ez a fájl a MIP 1.2aj; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
 A("- **Kulcsszavak.** MUST, MUST NOT, SHOULD, MAY az RFC 2119 szerint. Minden MUST és MUST NOT sorhoz legalább egy conformance-teszt tartozik (12.9).")
 A("- **Azonosítók.** `MIP-<TERÜLET>-<szám>`, területek: OBJ, WIRE, PROTO, SEAL, VER, GIT, MCP, DB, UI, SOLO, XLT, CONF, MEAS, DIV, DEF. Az azonosítók stabilak: törölt szabály száma nem kerül újra kiosztásra, új szabály a terület végére kerül. A conformance-tesztek a CONF területen a 100-as sávtól számozódnak (MIP-CONF-100 …), a CONF-szabályok 1-től.")
 A("- **Verdikt-nevek** kizárólag a v5.6a 7. státusz-táblájából és a 7. pont UNKNOWN_PROFILE_VERSION státuszából, és a MIP 5.1 táblájának két aktív-kulcs nevéből (SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID); az aláírónkénti státusz szerkezet, nem új verdikt.")
@@ -139,10 +140,14 @@ for t, ks in SOLO_VARIANTS.items():
     A(f"| {t} | {TNAMES[t.split('-')[0]]}, szóló változat (egy ember, két eszköz) | {', '.join(tid[k] for k in ks)} |")
 A("")
 A("### 12.9 Nyomkövetési tábla (minden MUST és MUST NOT)"); A("")
-A("| Szabály | Kulcsszó | Tesztek | Fogyasztási pont | Előfeltétel | T-sor |"); A("|---|---|---|---|---|---|")
+COMPONENTS = ("verifier", "store", "issuer", "consumption point", "anchor", "integration", "other")
+assert sorted(COMP) == sorted(r["id"] for r in must), "components.json ≠ a MUST/MUST NOT szabályok"
+assert all(v in COMPONENTS for v in COMP.values())
+A("A „Komponens” oszlop a szabály ellenőrzésének szereplője (" + ", ".join(f"`{c}`" for c in COMPONENTS) + "); egy teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél `integration`."); A("")
+A("| Szabály | Kulcsszó | Tesztek | Fogyasztási pont | Előfeltétel | T-sor | Komponens |"); A("|---|---|---|---|---|---|---|")
 for r in must:
     trs = sorted({t for k in r["tests"] for t in tinfo[k][2]}, key=lambda x: int(re.sub(r"\D", "", x)))
-    A(f"| {r['id']} | {r['kw']} | {', '.join(tid[k] for k in r['tests'])} | {r['cp']} | {r['pre']} | {', '.join(trs) or '—'} |")
+    A(f"| {r['id']} | {r['kw']} | {', '.join(tid[k] for k in r['tests'])} | {r['cp']} | {r['pre']} | {', '.join(trs) or '—'} | {COMP[r['id']]} |")
 A("")
 for area, title in LATE:
     A(f"## {title}"); A(""); L.extend(rule_rows(area)); A("")
