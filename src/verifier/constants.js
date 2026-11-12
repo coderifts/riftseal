@@ -1,6 +1,7 @@
 // A verifier rögzített névkészletei és határértékei (MIP 1.2ak).
 
-export const VERIFIER_VERSION = 'riftseal-verify-js/0.1.0';
+// MIP-VER-25: a JS és a Python referencia-verifier közös azonosítója (a kimenet bájtra azonos, 5.1 verifier_version)
+export const VERIFIER_VERSION = 'riftseal-verify/0.1.0';
 
 /** A regisztrált MIP- és vetület-verziók (MIP-VER-21/22): a receipt `mip_version`-je a 0. szakasz azonosító-karakterlánca. */
 export const MIP_VERSIONS = Object.freeze(['riftseal-mip/1.0']);

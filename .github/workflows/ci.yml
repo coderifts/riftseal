@@ -24,3 +24,18 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+
+  python:
+    # MIP-VER-25: a Python referencia-verifier (python/) bájtra azonos kimenete minden bundle-re
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e python/ pytest
+      - run: python -m pytest python/tests -q

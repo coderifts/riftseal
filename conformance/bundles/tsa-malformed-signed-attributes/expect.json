@@ -1,0 +1,20 @@
+{
+  "bundle": "tsa-malformed-signed-attributes",
+  "conf": [],
+  "note": "MIP-VER-29 (1.2ak): a horgony DER-hibája formátumhiba, a receipt horgonyozatlan (a P1b Python-paritás fogta meg a JS kivételét)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_FORMAT",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

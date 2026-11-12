@@ -101,16 +101,24 @@ export function verifyTsaToken(token, receiptSignatureField, anchorSources) {
     .map((s) => ({ name: s.get('name'), entry: keyEntry(s.get('public_key')) }))
     .find((s) => s.entry && sameBytes(s.entry.kid, t.kid));
   if (!src) fail('E_ANCHOR_SOURCE', 'a tokent nem a policy anchor_sources listáján álló TSA adta');
-  const attrs = attributes(t.signedAttrs);
-  const ct = attrs.get(OID.contentType);
-  if (!ct || oid(ct) !== OID.tstInfo) fail('E_ANCHOR_FORMAT', 'content-type attribútum ≠ id-ct-TSTInfo (RFC 5652 §11.1)');
-  const md = attrs.get(OID.messageDigest);
+  // a signedAttrs DER-hibája is formátumhiba, nem kivétel (P1b: a Python-paritás fogta meg)
+  let md;
+  try {
+    const attrs = attributes(t.signedAttrs);
+    const ct = attrs.get(OID.contentType);
+    if (!ct || oid(ct) !== OID.tstInfo) fail('E_ANCHOR_FORMAT', 'content-type attribútum ≠ id-ct-TSTInfo (RFC 5652 §11.1)');
+    md = attrs.get(OID.messageDigest);
+    if (md) md = octets(md);
+  } catch (e) {
+    if (e instanceof DerError) fail('E_ANCHOR_FORMAT', `DER: ${e.message}`);
+    throw e;
+  }
   const keyType = src.entry.key.asymmetricKeyType;
   const ed = t.sigAlg.oid === OID.ed25519;
   if (ed ? keyType !== 'ed25519' || t.digestAlg !== OID.sha512 || t.sigAlg.params : t.sigAlg.oid !== OID.ecdsaWithSha256 || keyType !== 'ec' || t.digestAlg !== OID.sha256) {
     fail('E_ANCHOR_FORMAT', 'nem támogatott aláíró: ecdsa-with-SHA256 + SHA-256, vagy Ed25519 + SHA-512 (RFC 8419 §3.1)');
   }
-  if (!md || !sameBytes(octets(md), hash(ed ? 'sha512' : 'sha256', t.eContent))) fail('E_ANCHOR_FORMAT', 'a message-digest attribútum nem az eContent hashe (RFC 5652 §11.2)');
+  if (!md || !sameBytes(md, hash(ed ? 'sha512' : 'sha256', t.eContent))) fail('E_ANCHOR_FORMAT', 'a message-digest attribútum nem az eContent hashe (RFC 5652 §11.2)');
   // RFC 5652 §5.4: az aláírás bemenete a signedAttrs DER-je EXPLICIT SET OF taggel (0x31), nem az IMPLICIT [0]-val
   const tbs = new Uint8Array(t.signedAttrs.bytes); tbs[0] = 0x31;
   const ok = ed ? cryptoVerify(null, tbs, src.entry.key, t.signature) : cryptoVerify('sha256', tbs, src.entry.key, t.signature);

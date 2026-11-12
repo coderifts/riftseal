@@ -56,7 +56,13 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
     if (!(e instanceof EnvelopeError)) throw e;
     reason(st, object, e.code, e.message);
     if (!e.signature) return { ...base, ok: false, structural: true, sigValid: false, unknownSigner: false };
-    const s = openStructure(bytes, slug);
+    // a hibás aláírású objektum payloadja is lehet séma-hibás: ekkor szerkezeti hiba (P1b: a Python-paritás fogta meg)
+    let s;
+    try { s = openStructure(bytes, slug); } catch (e2) {
+      if (!(e2 instanceof EnvelopeError)) throw e2;
+      reason(st, object, e2.code, e2.message);
+      return { ...base, ok: false, structural: true, sigValid: false, unknownSigner: false };
+    }
     return { ...base, ok: false, structural: false, sigValid: false, unknownSigner: false, payload: s.payload, payloadBytes: s.payloadBytes, unprotected: head.unprotected };
   }
 }

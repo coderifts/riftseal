@@ -270,6 +270,8 @@ export function scenarios() {
     { ...ACCEPT, countersign: 'valid', proves: 'decision', ceiling: 'decision_anchor_window' }, 'MIP-VER-27: a genTime a not_after + anchor_grace után (a horgony-feltétel bukik)');
   add('tsa-unlisted-source', [], { anchor: null, tsa: { signer: 'def18' } }, tsaBroken('E_ANCHOR_SOURCE'), 'MIP-OBJ-21: a tokent nem a policy anchor_sources TSA-ja adta (Ed25519 aláíró)');
   add('tsa-bad-signature', [], { anchor: null, tsa: { badSignature: true } }, tsaBroken('E_ANCHOR_SIGNATURE'), 'RFC 5652 §5.4: a TSA aláírása érvénytelen');
+  add('tsa-malformed-signed-attributes', [], { anchor: null, tsa: { malformedAttrs: true } }, tsaBroken('E_ANCHOR_FORMAT'),
+    'MIP-VER-29 (1.2ak): a horgony DER-hibája formátumhiba, a receipt horgonyozatlan (a P1b Python-paritás fogta meg a JS kivételét)');
   add('valid-log-consistent.v1', ['MIP-CONF-333'], { logConsistency: {} }, ok('request', { ceiling: 'request_row', log: 'proven' }),
     'MIP-VER-20: RFC 6962 §2.1.2 consistency proof a pinelt előző gyökértől (2 levél) a horgony gyökeréig (4 levél)');
   add('log-consistency-bad-proof', [], { logConsistency: { badPath: true } }, ok('request', { log: 'unproven', reasons: ['E_LOG_CONSISTENCY'] }), 'MIP-VER-20: rossz consistency proof → unproven');
@@ -283,6 +285,13 @@ export function scenarios() {
     { ...ACCEPT, countersign: 'pending', key: 'not_evaluated', mandate: 'not_evaluated', proves: 'decision', reasons: ['E_ANCHOR_SIGNATURE'] }, 'a horgony elutasítva; a receipt horgonyozatlanként bírálva');
   add('receipt-signature-invalid', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = flipLastSignatureByte(files['receipt.cbor']); } },
     { exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_VALID', proves: 'none', reasons: ['E_SIGNATURE'] });
+  add('receipt-bad-signature-and-schema', [], {
+    post: (files, { keys, receipt }) => {
+      const p = new Map(receipt); p.set('extra_field', 1);
+      const arr = decode(signObject(keys.executor, 'receipt', p)); const sig = Uint8Array.from(arr[3]); sig[0] ^= 0x01;
+      files['receipt.cbor'] = encode([arr[0], arr[1], arr[2], sig]);
+    },
+  }, malformed('E_SCHEMA'), 'MIP-VER-29: hibás aláírás és séma-hibás payload → a receipt nem bírálható (a P1b Python-paritás fogta meg a JS kivételét)');
   add('receipt-tagged-cose', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = new Uint8Array([0xd2, ...files['receipt.cbor']]); } }, malformed('E_CBOR'));
   add('as-of-missing', ['MIP-CONF-796'], { asOf: null }, { exit: 3 });
   return S;

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riftseal-verifier"
+version = "0.1.0"
+description = "RiftSeal MIP 1.2ak offline reference verifier (Python); byte-identical output with the JS reference (MIP-VER-25)."
+requires-python = ">=3.9"
+# Az egyetlen futásidejű függőség a kriptográfia (Ed25519, P-256); minden más (CBOR, COSE, JCS, DER, Merkle) saját.
+# A verzió pinelt: a paritás-teszt bájt-azonosságot mér, ezért a CI ugyanazt a könyvtárat telepíti.
+dependencies = ["cryptography==46.0.5"]
+# Belső csomag: nem publikáljuk (a PyPI elutasítja a Private :: Do Not Upload osztályozót).
+classifiers = ["Private :: Do Not Upload"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+riftseal-verify = "riftseal_verifier.cli:main"
+
+[tool.setuptools]
+packages = ["riftseal_verifier", "riftseal_verifier.verifier"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

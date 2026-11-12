@@ -1,0 +1,60 @@
+"""A verifier rögzített névkészletei és határértékei (MIP 1.2ak 0., 5. és 5.1 szakasz, MIP-OBJ-4/14/23/34/41)."""
+
+VERIFIER_VERSION = "riftseal-verify/0.1.0"  # MIP-VER-25: a JS és a Python referencia közös azonosítója (a kimenet bájtra azonos)
+MIP_VERSIONS = ("riftseal-mip/1.0",)
+PROJECTION_VERSIONS = ("1",)
+
+UNKNOWN_KEY_STATUS = "UNKNOWN_KEY_STATUS"
+REVOKED_KEY = "REVOKED_KEY"
+KEY_RETIRED_AFTER_SIGNING = "KEY_RETIRED_AFTER_SIGNING"
+RETIRED_KEY_VALID_AT_ISSUE = "RETIRED_KEY_VALID_AT_ISSUE"
+RETIRED_KEY_UNANCHORED = "RETIRED_KEY_UNANCHORED"
+SIGNATURE_VALID = "SIGNATURE_VALID"
+SIGNATURE_OR_PERMIT_INVALID = "SIGNATURE_OR_PERMIT_INVALID"
+MALFORMED = "MALFORMED"
+UNKNOWN_PROFILE_VERSION = "UNKNOWN_PROFILE_VERSION"
+ACCEPTING = (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE)
+
+EXIT_VALID, EXIT_INVALID, EXIT_UNJUDGEABLE, EXIT_NO_AS_OF = 0, 1, 2, 3
+AS_OF_SOURCES = ("nts", "anchored", "self_asserted")
+
+PROVES = ("none", "decision", "request", "resource_transition", "complete_effect")
+PROVES_CEILINGS = (
+    "none_unjudgeable", "none_invalid_receipt", "none_invalid_permit", "decision_observe", "decision_countersign",
+    "decision_policy", "decision_time_error_bound", "decision_anchor_window", "decision_grace", "request_key_status",
+    "request_mandate", "request_row", "resource_transition_row", "complete_effect", "receipt_claim",
+)
+OUTCOMES = ("APPROVED_REQUEST", "REQUEST_DISPATCHED", "UNCERTAIN", "TRANSITION_OBSERVED")
+DECISIONS = ("approve", "auto", "deny")
+ENFORCEMENT = ("server_hook", "required_check_post", "broker", "db_adapter", "observe")
+GIT_ENFORCEMENT = ("server_hook", "required_check_post")
+INVENTORY = ("clean", "unknown", "tainted")
+PRECONDITIONS = ("atomic_on_write", "read_only", "none")
+ATTESTATION_STATUS = ("pass", "fail", "not_evaluated")
+CLAIMS = (
+    "EFFECT_PERMITTED", "TRANSITION_OBSERVED", "REQUEST_DISPATCHED", "NO_DISPATCH_PROVEN", "ANCHORED", "COUNTERSIGNED",
+    "STORE_ROOT_ANCHORED", "DELAY_BOUNDED", "INVENTORY_CLEAN", "ENFORCE_ACTIVE", "OBSERVE_ONLY",
+)
+PERMIT_MAX_TTL = 3600
+LEEWAY = 30
+MAX_TIME_ERROR_BOUND = 1000
+ANCHOR_TYP = "application/vnd.riftseal.anchor.v1+cbor"
+RFC3161_CTT = 270
+SAFE = (1 << 53) - 1
+
+
+def min_proves(a, b):
+    return a if PROVES.index(a) <= PROVES.index(b) else b
+
+
+def proves_above(a, b):
+    return PROVES.index(a) > PROVES.index(b)
+
+
+def is_int(v):
+    """Egész, de nem bool (a CBOR-ból jövő értékek szigorú típusvizsgálata)."""
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def is_safe_uint(v):
+    return is_int(v) and 0 <= v <= SAFE

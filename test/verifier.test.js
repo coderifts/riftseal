@@ -14,6 +14,7 @@ import { loadKeys } from '../src/fixtures/keys.js';
 import { buildBundle } from '../src/fixtures/bundle-build.js';
 import { generateBundles, toBundle } from '../src/fixtures/bundles.js';
 import { coverageMarkdown } from '../src/fixtures/coverage.js';
+import { generateExpectedOutputs } from '../src/fixtures/expected-outputs.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -170,6 +171,12 @@ test('verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózo
   assert.equal(r.output.mip_version, old);
   assert.equal(r.output.receipt_verdict, 'SIGNATURE_VALID');
   assert.equal(r.output.proves, 'request');
+});
+
+test('conformance/expected-outputs: a JS mostani kimenete minden bundle-re (a Python paritás-teszt alapja, MIP-VER-25)', () => {
+  const files = generateExpectedOutputs();
+  assert.equal(Object.keys(files).length, BUNDLES.length);
+  for (const [p, c] of Object.entries(files)) assert.equal(read(p), c, p);
 });
 
 test('két bundle-generátor-futás bájt-azonos, és egyezik a commitolt fájlokkal', () => {

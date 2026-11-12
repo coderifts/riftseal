@@ -1,0 +1,162 @@
+"""MIP-VER-1–8 verdikt-tábla aláírónként, MIP-VER-19 láncolt pillanatképek (a legújabb láncelem dönt),
+MIP-OBJ-21/22 és MIP-VER-10 ellenjegyzés, MIP-VER-20 napló-teljesség."""
+from ..cbor import encode, decode, CborError
+from ..digest import digest
+from ..merkle import verify_consistency
+from .constants import (
+    UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_VALID_AT_ISSUE, RETIRED_KEY_UNANCHORED,
+    SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID, ACCEPTING, RFC3161_CTT, is_int, SAFE,
+)
+
+VDP = 396
+
+
+def accepting(verdict):
+    return verdict in ACCEPTING
+
+
+# ---- láncok (kulcsállapot-pillanatkép, mandátum-történet) ----
+
+def newest_of_chain(elements):
+    """A leghosszabb lánc vége; döntetlennél a verifier saját eleme. Elem: dict id, previous, own (+ adatok)."""
+    by_id = {}
+    for e in elements:
+        if e["id"] not in by_id or e["own"]:
+            by_id[e["id"]] = e
+
+    def depth(e):
+        seen, n = set(), 0
+        while e is not None and e["id"] not in seen:
+            seen.add(e["id"])
+            n += 1
+            e = by_id.get(e["previous"]) if e["previous"] is not None else None
+        return n
+
+    best, best_depth = None, -1
+    for e in by_id.values():
+        d = depth(e)
+        if d > best_depth or (d == best_depth and e["own"] and not best["own"]):
+            best, best_depth = e, d
+    return best, by_id
+
+
+def is_ancestor_or_self(by_id, start, ancestor_id):
+    seen, e = set(), start
+    while e is not None and e["id"] not in seen:
+        if e["id"] == ancestor_id:
+            return True
+        seen.add(e["id"])
+        e = by_id.get(e["previous"]) if e["previous"] is not None else None
+    return False
+
+
+def key_state(snapshot_payload, kid):
+    """A kid key_states-bejegyzése; hiányzó vagy többszörös bejegyzésnél None (fail-closed)."""
+    hits = [s for s in snapshot_payload["key_states"] if isinstance(s, dict) and s.get("kid") == kid]
+    if len(hits) != 1:
+        return None
+    s = hits[0]
+    return {"status": s.get("status"), "retired_at": s.get("retired_at"), "compromised_at": s.get("compromised_at")}
+
+
+def verdict_row(state, sign_time, anchor_time, sound):
+    """Az első illeszkedő sor (MIP-VER-1). state: dict | None (ismeretlen) | 'not_evaluated'."""
+    if state == "not_evaluated":
+        return SIGNATURE_VALID if sound else SIGNATURE_OR_PERMIT_INVALID
+    if not isinstance(state, dict) or state.get("status") not in ("active", "retired", "revoked"):
+        return UNKNOWN_KEY_STATUS
+    if state["status"] == "revoked" or state["compromised_at"] is not None:
+        return REVOKED_KEY
+    if state["status"] == "retired" or state["retired_at"] is not None:
+        retired_at = state["retired_at"]
+        if not (is_int(retired_at) and -SAFE <= retired_at <= SAFE):
+            return UNKNOWN_KEY_STATUS
+        if sign_time > retired_at:
+            return KEY_RETIRED_AFTER_SIGNING
+        if anchor_time is not None and anchor_time <= retired_at:
+            return RETIRED_KEY_VALID_AT_ISSUE if sound else SIGNATURE_OR_PERMIT_INVALID
+        return RETIRED_KEY_UNANCHORED
+    return SIGNATURE_VALID if sound else SIGNATURE_OR_PERMIT_INVALID
+
+
+# ---- ellenjegyzés ----
+
+def _countersign_content(cs, receipt_payload_bytes, anchor):
+    issues = []
+    p = cs.payload
+    if p["receipt_core_digest"] != digest("receipt-core", receipt_payload_bytes):
+        issues.append("E_COUNTERSIGN_DIGEST")
+    mode = p["countersign_time"]
+    u = cs.unprotected if isinstance(cs.unprotected, dict) else {}
+    if mode == "anchored":
+        if anchor is None:
+            issues.append("E_COUNTERSIGN_ANCHOR")
+        elif anchor["kind"] == "tsa":
+            if u.get(RFC3161_CTT) != anchor["token"]:
+                issues.append("E_COUNTERSIGN_ANCHOR")
+        elif VDP not in u or encode(u[VDP]) != encode(anchor["vdp"]):
+            issues.append("E_COUNTERSIGN_ANCHOR")
+    elif mode == "self_asserted":
+        if anchor is not None:
+            issues.append("E_COUNTERSIGN_TIME")
+        if u:
+            issues.append("E_COUNTERSIGN_ANCHOR")
+    else:
+        issues.append("E_COUNTERSIGN_TIME")
+    return issues
+
+
+def countersign_status(cs, state_of, receipt, receipt_payload_bytes, anchor, policy, check_time):
+    """(status, a countersigner sor-verdiktje vagy None, indok-kódok)."""
+    deadline = receipt[6] + policy["countersign_deadline"] if policy is not None else None
+    late = "pending" if deadline is None or check_time <= deadline else "lapsed"
+    if cs is None:
+        return late, None, []
+    state = None if cs.unknown_signer or cs.kid is None else state_of(cs.kid)
+    if cs.structural or cs.payload is None:
+        verdict = UNKNOWN_KEY_STATUS if state is None else verdict_row(state, 0, None, False)
+        return late, verdict, ["E_COUNTERSIGN_INVALID"]
+    p = cs.payload
+    issues = _countersign_content(cs, receipt_payload_bytes, anchor)
+    cs_anchor = anchor["time"] if p["countersign_time"] == "anchored" and anchor is not None else None
+    verdict = verdict_row(state, p[6], cs_anchor, cs.sig_valid and not issues)
+    at = (anchor["time"] if anchor is not None else None) if p["countersign_time"] == "anchored" else p[6]
+    if deadline is None or at is None or at > deadline:
+        issues.append("E_COUNTERSIGN_LATE")
+    if not accepting(verdict):
+        issues.append("E_COUNTERSIGN_SIGNER")
+    return ("valid" if not issues else late), verdict, issues
+
+
+# ---- napló-teljesség (MIP-VER-20) ----
+
+_LOG_KEYS = {"consistency_path", "log", "previous_root", "previous_tree_size"}
+
+
+def log_completeness(log_anchor, consistency_bytes, checkpoints):
+    """('proven' | 'unproven', indok-kód vagy None)."""
+    if consistency_bytes is None:
+        return "unproven", None
+    if log_anchor is None:
+        return "unproven", "E_LOG_CONSISTENCY"
+    try:
+        c = decode(consistency_bytes)
+    except CborError:
+        return "unproven", "E_LOG_CONSISTENCY"
+    if not isinstance(c, dict) or set(c) != _LOG_KEYS or c["log"] != log_anchor["source"]:
+        return "unproven", "E_LOG_CONSISTENCY"
+    def _hex(h):
+        try:
+            return bytes.fromhex(h) if isinstance(h, str) else None
+        except ValueError:
+            return None
+
+    pinned = any(
+        isinstance(k, dict) and k.get("log") == c["log"] and is_int(k.get("tree_size")) and is_int(c["previous_tree_size"])
+        and k["tree_size"] == c["previous_tree_size"] and _hex(k.get("root")) == c["previous_root"]
+        for k in checkpoints or []
+    )
+    if not pinned:
+        return "unproven", "E_LOG_CONSISTENCY"
+    ok = verify_consistency(c["previous_tree_size"], log_anchor["tree_size"], c["previous_root"], log_anchor["root"], c["consistency_path"])
+    return ("proven", None) if ok else ("unproven", "E_LOG_CONSISTENCY")

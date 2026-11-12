@@ -1,0 +1,13 @@
+{
+  "bundle": "receipt-bad-signature-and-schema",
+  "conf": [],
+  "note": "MIP-VER-29: hibás aláírás és séma-hibás payload → a receipt nem bírálható (a P1b Python-paritás fogta meg a JS kivételét)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_SCHEMA"
+    ]
+  }
+}

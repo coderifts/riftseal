@@ -10,7 +10,7 @@ import { fixed } from './build.js';
 
 const hash = (alg, b) => new Uint8Array(createHash(alg).update(b).digest());
 
-/** @param o { genTime, signer?, imprint?: Uint8Array, badSignature?: boolean, serial? } */
+/** @param o { genTime, signer?, imprint?: Uint8Array, badSignature?: boolean, malformedAttrs?: boolean, serial? } */
 export function buildTsaToken(keys, receiptSignatureField, o) {
   const key = keys[o.signer ?? 'anchorTsa'];
   const ed = key.doc.jwk.kty === 'OKP';
@@ -21,6 +21,7 @@ export function buildTsaToken(keys, receiptSignatureField, o) {
     seq(oid(OID.contentType), setOf(oid(OID.tstInfo))),
     seq(oid(OID.messageDigest), setOf(octet(hash(ed ? 'sha512' : 'sha256', tst)))),
   ];
+  if (o.malformedAttrs) attrs.push(setOf(octet(new Uint8Array(3)))); // nem SEQUENCE elem a signedAttrs-ban
   const signedAttrs = setOf(...attrs); // RFC 5652 §5.4: az aláírás bemenete a SET OF (0x31) alak
   let sig = ed ? key.signRaw(signedAttrs) : p1363ToDer(key.signRaw(signedAttrs));
   if (o.badSignature) { sig = Uint8Array.from(sig); sig[sig.length - 1] ^= 0x01; }

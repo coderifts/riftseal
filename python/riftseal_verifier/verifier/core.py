@@ -1,0 +1,307 @@
+"""Offline verifier (MIP 1.2ak 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
+verziók; horgonyok; aláírók és kulcsállapot; mandátum; policy; visszavonás; receipt-mag; ellenjegyzés;
+proves-plafon; kimenet (JCS)."""
+from ..anchor import AnchorError, verify_anchor
+from ..anchor_tsa import verify_tsa_token
+from ..jcs import canonicalize
+from ..keys import pinned_keys, key_entry, find_by_kid
+from . import rules
+from .constants import (
+    MALFORMED, UNKNOWN_PROFILE_VERSION, SIGNATURE_OR_PERMIT_INVALID, EXIT_VALID, EXIT_INVALID, EXIT_UNJUDGEABLE,
+    EXIT_NO_AS_OF, AS_OF_SOURCES, VERIFIER_VERSION, MIP_VERSIONS, ANCHOR_TYP, RFC3161_CTT, SAFE,
+)
+from .objects import State, open_signed
+from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
+
+
+def _as_of(a):
+    if not isinstance(a, dict):
+        return None
+    v = a.get("value")
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= SAFE) or a.get("source") not in AS_OF_SOURCES:
+        return None
+    return {"value": v, "source": a["source"]}
+
+
+def _pin(st, pin):
+    try:
+        pin = pin or {}
+        return {
+            "owners": pinned_keys(pin.get("owner_keys"), "owner_keys"),
+            "issuers": pinned_keys(pin.get("issuer_keys"), "issuer_keys"),
+            "mandate_history": [bytes.fromhex(h) for h in pin.get("mandate_history", [])],
+            "key_status_snapshots": [bytes.fromhex(h) for h in pin.get("key_status_snapshots", [])],
+            "log_checkpoints": pin.get("log_checkpoints", []),
+        }
+    except (ValueError, KeyError, TypeError) as e:
+        st.reason("pin", "E_PIN", str(e))
+        return None
+
+
+def _register_keys(st, reg):
+    if reg is None or not reg.ok:
+        return []
+    out = []
+    for k in reg.payload["keys"]:
+        e = key_entry(k.get("public_key"), extra=k)
+        if e is not None and e.kid == k.get("kid"):
+            out.append(e)
+        else:
+            st.reason("key-register", "E_REGISTER_KID")
+    return out
+
+
+def _chain(st, items, slug, keys, own, to_element):
+    out = []
+    for data in items:
+        o = open_signed(st, slug, data, keys)
+        if o.ok:
+            out.append({**to_element(o.payload), "own": own})
+    return out
+
+
+def _kss(p):
+    return {"id": p["snapshot_id"], "previous": p["previous_snapshot_id"], "iat": p[6], "payload": p}
+
+
+def _history(p):
+    prev = p["previous_mandate_digest"]
+    return {"id": p["mandate_digest"].hex(), "previous": prev.hex() if prev is not None else None, "valid_from": p["valid_from"]}
+
+
+def _open_all(st, b, pin):
+    o = {}
+    o["policy"] = open_signed(st, "policy", b["policy"], pin["owners"], unknown_code="E_POLICY_SIGNER") if b.get("policy") is not None else None
+    o["register"] = open_signed(st, "key-register", b["key_register"], pin["issuers"]) if b.get("key_register") is not None else None
+    o["reg_keys"] = _register_keys(st, o["register"])
+    o["snapshots"] = (_chain(st, pin["key_status_snapshots"], "key-status-snapshot", pin["issuers"], True, _kss)
+                      + _chain(st, b.get("key_status_snapshots", []), "key-status-snapshot", pin["issuers"], False, _kss))
+    o["history"] = (_chain(st, pin["mandate_history"], "mandate-history", pin["owners"], True, _history)
+                    + _chain(st, b.get("mandate_history", []), "mandate-history", pin["owners"], False, _history))
+    o["revocation"] = open_signed(st, "revocation-snapshot", b["revocation_snapshot"], pin["issuers"]) if b.get("revocation_snapshot") is not None else None
+    o["receipt"] = open_signed(st, "receipt", b["receipt"], o["reg_keys"], unknown_code="E_EXECUTOR_UNKNOWN")
+    o["permit"] = open_signed(st, "permit", b["permit"], pin["issuers"], unknown_code="E_ISSUER_UNKNOWN") if b.get("permit") is not None else None
+    o["mandate"] = open_signed(st, "mandate", b["mandate"], pin["owners"], unknown_code="E_MANDATE_SIGNER") if b.get("mandate") is not None else None
+    o["countersignature"] = open_signed(st, "countersignature", b["countersignature"], pin["issuers"]) if b.get("countersignature") is not None else None
+    return o
+
+
+def _usable(opened):
+    return opened is not None and opened.payload is not None and not opened.structural
+
+
+def _anchors(st, b, o):
+    sources = o["policy"].payload["anchor_sources"] if o["policy"] is not None and o["policy"].ok else []
+    sig = o["receipt"].signature_field
+    found = []
+
+    def attempt(obj, fn):
+        try:
+            found.append(fn())
+        except AnchorError as e:
+            st.reason(obj, e.code, str(e))
+
+    if b.get("anchor") is not None:
+        st.record(ANCHOR_TYP, b["anchor"])
+        if sig is not None:
+            attempt("anchor", lambda: verify_anchor(b["anchor"], sig, sources))
+    u = o["receipt"].unprotected
+    token = u.get(RFC3161_CTT) if isinstance(u, dict) else None
+    if isinstance(u, dict) and RFC3161_CTT in u and sig is not None:
+        def tsa():
+            if not isinstance(token, bytes):
+                raise AnchorError("E_ANCHOR_FORMAT", "a 3161-ctt (270) érték bstr")
+            return verify_tsa_token(token, sig, sources)
+        attempt("anchor-tsa", tsa)
+    return found
+
+
+def _choose_anchor(anchors, as_of):
+    if as_of["source"] == "anchored":
+        for a in anchors:
+            if a["time"] == as_of["value"]:
+                return a
+    ordered = sorted(anchors, key=lambda a: (a["time"], 0 if a["kind"] == "log" else 1))
+    return ordered[0] if ordered else None
+
+
+def _trusted_transition(st, b, o, receipt):
+    if o["policy"] is None or not o["policy"].ok:
+        return False
+    servers = []
+    for s in o["policy"].payload["trusted_servers"]:
+        e = key_entry(s.get("public_key"), extra=s.get("name")) if isinstance(s, dict) else None
+        if e is not None:
+            servers.append(e)
+    ok = False
+    for data in b.get("server_statements", []):
+        s = open_signed(st, "server-statement", data, servers, unknown_code="E_SERVER_UNTRUSTED")
+        if not s.ok:
+            continue
+        p = s.payload
+        bound = p[1] == s.entry.extra and p["package_digest"] == receipt["package_digest"] and rules._eq(p["binding_index"], receipt["binding_index"])
+        if bound and p["transition_observed"] is True:
+            ok = True
+        else:
+            st.reason("server-statement", "E_SERVER_STATEMENT")
+    return ok
+
+
+def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
+    """(értékelés, állapot-lekérdező kid → dict | None | 'not_evaluated')."""
+    if mode == "none":
+        return "not_evaluated", lambda kid: "not_evaluated"
+    newest, by_id = newest_of_chain(snapshots)
+
+    def merge(kid):
+        s = key_state(newest["payload"], kid)
+        if s is None:
+            return None
+        reg = find_by_kid(reg_keys, kid)
+        r = reg.extra if reg is not None else {}
+        return {
+            "status": s["status"],
+            "retired_at": s["retired_at"] if s["retired_at"] is not None else r.get("retired_at"),
+            "compromised_at": s["compromised_at"] if s["compromised_at"] is not None else r.get("compromised_at"),
+        }
+
+    if mode == "nts":
+        if newest is None or T - newest["iat"] > ttl:
+            st.reason("key-status-snapshot", "E_SNAPSHOT_STALE")
+            return "evaluated", lambda kid: None
+        return "evaluated", merge
+    if newest is None or not is_ancestor_or_self(by_id, newest, named):
+        st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND")
+        return "not_evaluated", lambda kid: "not_evaluated"
+    return "evaluated", merge
+
+
+def _permit_content(o, receipt, policy, mode, T):
+    if not _usable(o["permit"]):
+        return ["E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING"]
+    permit = o["permit"].payload
+    out = rules.permit_binding(permit, receipt, o["receipt"].kid)
+    out += rules.revocation(permit, o["revocation"].payload if o["revocation"] is not None and o["revocation"].ok else None)
+    if o["mandate"] is None or not o["mandate"].ok:
+        return out + ["E_MANDATE_SIGNER" if o["mandate"] is not None else "E_MANDATE_MISSING"]
+    mandate = o["mandate"].payload
+    out += rules.mandate_static(mandate, o["mandate"].payload_bytes, permit, policy)
+    if mode != "none":
+        out += rules.mandate_at(mandate, permit, o["history"], T)
+    out += rules.approvals(mandate, permit, receipt, receipt["decision"])
+    return out
+
+
+def _evaluate(st, b, pin):
+    o = _open_all(st, b, pin)
+    if o["receipt"].structural:
+        return {"verdict": MALFORMED, "receipt": None}
+    receipt = o["receipt"].payload
+    permit = o["permit"].payload if _usable(o["permit"]) else None
+    v = rules.version_issue(receipt, "receipt", st.mip_versions) or (rules.version_issue(permit, "permit", st.mip_versions) if permit is not None else None)
+    if v:
+        st.reason("receipt", v)
+        return {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": receipt}
+    policy = o["policy"].payload if o["policy"] is not None and o["policy"].ok else None
+    anchors = _anchors(st, b, o)
+    anchor = _choose_anchor(anchors, st.as_of)
+    log_value, log_issue = log_completeness(next((a for a in anchors if a["kind"] == "log"), None), b.get("log_consistency"), pin["log_checkpoints"])
+    if log_issue:
+        st.reason("log-consistency", log_issue)
+    as_of = st.as_of
+    if as_of["source"] == "self_asserted":
+        mode, T = "none", as_of["value"]
+    elif as_of["source"] == "nts":
+        mode, T = "nts", as_of["value"]
+    elif anchor is not None and anchor["time"] == as_of["value"]:
+        mode, T = "anchored", anchor["time"]
+    else:
+        st.reason("as_of", "E_ASOF_ANCHOR")
+        mode, T = "none", as_of["value"]
+    trusted = _trusted_transition(st, b, o, receipt)
+    policy_content = o["policy"].payload if _usable(o["policy"]) else None
+    rctx = {"anchored": anchor is not None, "countersignature_present": o["countersignature"] is not None,
+            "policy": policy_content, "trusted_transition": trusted}
+    r_issues = rules.receipt_issues(receipt, permit, rctx)
+    if r_issues:
+        st.reasons.extend({"object": "receipt", "code": c, "message": ""} for c in r_issues)
+        return {"verdict": MALFORMED, "receipt": receipt}
+
+    p_issues = _permit_content(o, receipt, policy, mode, T)
+    permit_valid = not p_issues
+    pol_issues = rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None else ["E_POLICY_MISSING"]
+    for c in p_issues + pol_issues:
+        st.reason("permit/policy", c)
+
+    cs_payload = o["countersignature"].payload if _usable(o["countersignature"]) else None
+    named = cs_payload["key_status_snapshot_id"] if cs_payload is not None else receipt["key_status_snapshot_id"]
+    ttl = rules.permit_ttl(permit) if permit is not None else 0
+    key_eval, state_of_kid = _key_status(st, o["snapshots"], mode, T, ttl, named, o["reg_keys"])
+
+    def state_of(opened):
+        return None if opened.unknown_signer or opened.kid is None else state_of_kid(opened.kid)
+
+    anchor_time = anchor["time"] if anchor is not None else None
+    w_issues = rules.writer_epoch(receipt, o["revocation"].payload if o["revocation"] is not None and o["revocation"].ok else None)
+    executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues)
+    issuer = (verdict_row(state_of(o["permit"]), permit[6], anchor_time, o["permit"].sig_valid and permit_valid)
+              if permit is not None else SIGNATURE_OR_PERMIT_INVALID)
+    cs_status, countersigner, cs_issues = countersign_status(o["countersignature"], state_of_kid, receipt, o["receipt"].payload_bytes, anchor, policy, as_of["value"])
+    for c in w_issues:
+        st.reason("receipt", c)
+    for c in cs_issues:
+        st.reason("countersignature", c)
+    mandate_eval = "not_evaluated" if mode == "none" else "evaluated"
+    proves, ceiling = rules.effective_proves({
+        "executor": executor, "issuer": issuer, "countersign": cs_status, "policy_accepted": policy is not None and not pol_issues,
+        "policy": policy, "permit": permit, "receipt": receipt, "anchor": anchor, "as_of": as_of,
+        "key_status_evaluation": key_eval, "mandate_status_evaluation": mandate_eval, "row": rules.row_ceiling(receipt, rctx),
+    })
+    return {"receipt": receipt, "executor": executor, "issuer": issuer, "countersigner": countersigner, "countersign": cs_status,
+            "key_status_evaluation": key_eval, "mandate_status_evaluation": mandate_eval, "proves": proves, "ceiling": ceiling,
+            "log_completeness": log_value, "anchor": anchor}
+
+
+def _output(st, r):
+    inputs = sorted(st.inputs, key=lambda x: (x["typ"].encode("utf-8"), x["raw"]))
+    unjudgeable = "verdict" in r
+    executor = r["verdict"] if unjudgeable else r["executor"]
+    issuer = r["verdict"] if unjudgeable else r["issuer"]
+    out = {
+        "mip_version": r["receipt"].get("mip_version") if r["receipt"] is not None else None,
+        "verifier_version": VERIFIER_VERSION,
+        "as_of": {"value": st.as_of["value"], "source": st.as_of["source"]},
+        "inputs": [{"typ": x["typ"], "digest": x["digest"]} for x in inputs],
+        "signers": {"countersigner": None if unjudgeable else r["countersigner"], "executor": executor, "issuer": issuer},
+        "receipt_verdict": executor,
+        "key_status_evaluation": "not_evaluated" if unjudgeable else r["key_status_evaluation"],
+        "mandate_status_evaluation": "not_evaluated" if unjudgeable else r["mandate_status_evaluation"],
+        "log_completeness": "unproven" if unjudgeable else r["log_completeness"],
+        "countersign": "pending" if unjudgeable else r["countersign"],
+        "proves": "none" if unjudgeable else r["proves"],
+        "proves_ceiling": "none_unjudgeable" if unjudgeable else r["ceiling"],
+    }
+    if unjudgeable:
+        code = EXIT_UNJUDGEABLE
+    else:
+        code = EXIT_VALID if accepting(executor) and accepting(issuer) else EXIT_INVALID
+    return out, code
+
+
+def verify_bundle(bundle, mip_versions=MIP_VERSIONS):
+    """A bundle ellenőrzése. Eredmény: dict exit_code, output (dict vagy None), json (JCS-szöveg vagy None), reasons."""
+    as_of = _as_of(bundle.get("as_of"))
+    if as_of is None:
+        return {"exit_code": EXIT_NO_AS_OF, "output": None, "json": None, "reasons": [{"object": "as_of", "code": "E_NO_AS_OF"}]}
+    st = State(as_of, tuple(mip_versions))
+    pin = _pin(st, bundle.get("pin"))
+    if pin is None or bundle.get("receipt") is None:
+        if bundle.get("receipt") is None:
+            st.reason("receipt", "E_RECEIPT_MISSING")
+        r = {"verdict": MALFORMED, "receipt": None}
+    else:
+        r = _evaluate(st, bundle, pin)
+    out, code = _output(st, r)
+    return {"exit_code": code, "output": out, "json": canonicalize(out), "reasons": st.reasons}
