@@ -20,3 +20,14 @@ export function inclusionPath(m, leaves) {
   if (m < k) return [...inclusionPath(m, leaves.slice(0, k)), mth(leaves.slice(k))];
   return [...inclusionPath(m - k, leaves.slice(k)), mth(leaves.slice(0, k))];
 }
+
+/** RFC 6962 §2.1.2 PROOF(m, D[n]) = SUBPROOF(m, D[n], true). */
+export function consistencyProof(m, leaves) {
+  const sub = (mm, d, b) => {
+    if (mm === d.length) return b ? [] : [mth(d)];
+    const k = split(d.length);
+    if (mm <= k) return [...sub(mm, d.slice(0, k), b), mth(d.slice(k))];
+    return [...sub(mm - k, d.slice(k), false), mth(d.slice(0, k))];
+  };
+  return sub(m, leaves, true);
+}

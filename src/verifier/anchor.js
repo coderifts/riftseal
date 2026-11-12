@@ -56,12 +56,13 @@ function parse(bytes) {
 
 /**
  * A horgony ellenőrzése a receipt signature mezőjéhez és a policy `anchor_sources` listájához.
- * @returns {{ time: number, source: string, vdp: Map }}
+ * @returns {{ kind: 'log', time: number, source: string, vdp: Map, root: Uint8Array, treeSize: number }}
  */
 export function verifyAnchor(bytes, receiptSignatureField, anchorSources) {
   const a = parse(bytes);
   const leaf = leafHash(anchorLeafData(receiptSignatureField));
   let root = null;
+  let treeSize = null;
   for (const p of a.proofs) {
     let arr;
     try { arr = p instanceof Uint8Array ? decode(p) : null; } catch { arr = null; }
@@ -70,6 +71,7 @@ export function verifyAnchor(bytes, receiptSignatureField, anchorSources) {
     if (!r) throw new AnchorError('E_ANCHOR_PROOF', 'érvénytelen inclusion proof');
     if (root && !sameBytes(root, r)) throw new AnchorError('E_ANCHOR_PROOF', 'a bizonyítékok gyökere eltér');
     root = r;
+    treeSize ??= arr[0];
   }
   const kid = a.ph.get(4);
   const alg = a.ph.get(1);
@@ -83,5 +85,5 @@ export function verifyAnchor(bytes, receiptSignatureField, anchorSources) {
     : alg === -9 && t === 'ec' ? a.sig.length === 64 && cryptoVerify('sha256', tbs, { key: src.entry.key, dsaEncoding: 'ieee-p1363' }, a.sig)
       : false;
   if (!ok) throw new AnchorError('E_ANCHOR_SIGNATURE', 'a napló aláírása a kiszámolt gyökéren érvénytelen');
-  return { time: a.time, source: src.name, vdp: a.vdp };
+  return { kind: 'log', time: a.time, source: src.name, vdp: a.vdp, root, treeSize };
 }

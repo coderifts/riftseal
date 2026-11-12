@@ -17,28 +17,28 @@ export const DYNAMIC = {
   ],
   'MIP-CONF-379': ['verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz)'],
   'MIP-CONF-114': ['verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti'],
+  'MIP-CONF-334': ['verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózott ellenőrzése (nem UNKNOWN_PROFILE_VERSION)'],
+  'MIP-CONF-211': ['tsa: elutasítva: más imprint, más receipt, nem listázott TSA, rossz aláírás, a napló kulcsa TSA-ként, szemét'],
 };
 
 /** A fixture-ből ebben a fázisban nem futtatható esetek (ok-kategória az 5. pont szerint). */
 export const PENDING = {
-  'MIP-CONF-588': ['RFC 3161', 'az aláírt TSA-token mint anchored as_of: a DER-olvasó a P1-4-ben'],
-  'MIP-CONF-648': ['tár-oldali objektum', 'a fejlánc-újraszámolás (MIP-PROTO-19/44) a tár és a kibocsátó horgonyzásának bemenete, nem a verifier bundle-é'],
-  'MIP-CONF-758': ['tár-oldali objektum', 'a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár oldalán hat; a receipt-bundle nem hordozza'],
-  'MIP-CONF-768': ['telepítési', 'a tulajdonosi aláírókulcs telepítési helye (MIP-DEF-21) nem aláírt objektum'],
-  'MIP-CONF-210': ['egyéb', 'az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); sem a 2.1 server-statement (a megbízható szerver állítása), sem más 1.2ak-objektum nem hordozza, így a DEF-18 állítás nem fedi'],
-  'MIP-CONF-250': ['egyéb', 'az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); sem a 2.1 server-statement (a megbízható szerver állítása), sem más 1.2ak-objektum nem hordozza, így a DEF-18 állítás nem fedi'],
-  'MIP-CONF-212': ['egyéb', 'a quote és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben'],
-  'MIP-CONF-334': ['egyéb', 'egyetlen regisztrált MIP-verzió van (riftseal-mip/1.0); régi verziójú receipt nincs'],
-  'MIP-CONF-407': ['egyéb', 'a „ki nem küldött” megfigyelés nem verifier-bemenet: a receipt REQUEST_DISPATCHED outcome-ja önmagában érvényes alak'],
-  'MIP-CONF-433': ['egyéb', 'a regisztrációkori attesztáció-ellenőrzés a kibocsátó dolga; a mandátum nem hordozza az attesztációs bizonyítékot'],
-  'MIP-CONF-434': ['egyéb', 'a szóló profil nem azonosítható a bundle-ből (a BE-bit tilalma profilfüggő)'],
-  'MIP-CONF-539': ['egyéb', 'a merge group PR-száma nem receipt-mező'],
+  'MIP-CONF-648': ['tár-oldali objektum', 'a fejlánc újraszámolása (MIP-PROTO-19/44) a tár TPM-fejeiből és a kibocsátó horgony-nyilvántartásából áll; ezek nem a receipt-bundle részei'],
+  'MIP-CONF-758': ['tár-oldali objektum', 'a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár kötés-nyilvántartásán hat; a receipt-bundle nem hordozza, és a verifier kimenetében nincs hatása'],
+  'MIP-CONF-768': ['telepítési', 'a tulajdonosi aláírókulcs telepítési helye (ügynök vagy végrehajtó gépe, HSM, OS-kulcstár) nem aláírt objektum, ezért bundle-ből nem mérhető'],
+  'MIP-CONF-210': ['egyéb', 'az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); egyetlen 1.2ak-objektum (a server-statement sem) hordozza, így bundle-ből nem állítható elő'],
+  'MIP-CONF-250': ['egyéb', 'ugyanaz, mint a CONF-210: a vetület-mező issuer_verified jelölése egyetlen 1.2ak-objektumban sem mező'],
+  'MIP-CONF-212': ['egyéb', 'a quote profil-hashe és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben, ezért a bundle nem hordozhatja'],
+  'MIP-CONF-407': ['egyéb', 'a „jóváhagyott, de ki nem küldött” a végrehajtó megfigyelése (MIP-OBJ-39); a receipt REQUEST_DISPATCHED outcome-ja mellett semmilyen bundle-mező nem mutatja, hogy a küldés elmaradt'],
+  'MIP-CONF-433': ['egyéb', 'a szoftverkulcs attesztáció nélküli key_class A regisztrációja a kibocsátó regisztrációkori ellenőrzése; a mandátum a key_class-t hordozza, az attesztációs bizonyítékot nem'],
+  'MIP-CONF-434': ['egyéb', 'a BE-bit tilalma a szóló profilhoz kötött, és a profil (MIP-SOLO) nem bundle-mező; a BE-bit maga olvasható, de a profil nélkül a szabály nem dönthető el'],
+  'MIP-CONF-539': ['egyéb', 'a merge group PR-száma nem receipt-mező, ezért a required_check_post jogosultsága nem mérhető a bundle-ből'],
 };
 
 /** Részleges lefedés: a teszt a CONF egy részét méri, a maradék oka. */
 export const PARTIAL = {
   'MIP-CONF-118': 'a HMAC-alapú alg (5) esete; „alg: none” COSE-azonosító nincs, a hiányzó alg a P1-2 vektorokban',
-  'MIP-CONF-211': 'a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision)',
+  'MIP-CONF-211': 'a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision); RFC 9942 és RFC 3161 horgonyra is',
   'MIP-CONF-309': 'az enumon kívüli outcome; a „nem a megfigyelt érték” nem verifier-bemenet',
   'MIP-CONF-398': 'az üres outcome; a „küldés történt” megfigyelés nem verifier-bemenet',
   'MIP-CONF-465': 'a bundle aláíratlan jelzése; a COSE unprotected fejlécben álló változat a MIP-WIRE-16 szerint séma-hiba (MALFORMED)',

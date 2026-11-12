@@ -103,7 +103,7 @@ export function policyPayload(keys) {
     [6, T0 - 2 * 86400],
     ['anchor_grace', 300], ['anchor_batch_max', 300], ['max_time_error_bound', 250], ['mandate_max_validity', 90 * 86400],
     ['delivery_bound', 30], ['read_operations', []], ['inference_egress', M([['mode', 'off']])], ['interactive_patterns', []],
-    ['anchor_sources', [M([['kind', 'log'], ['name', 'log-test'], ['public_key', keys.anchorLog.coseKey]])]], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
+    ['anchor_sources', [M([['kind', 'log'], ['name', 'log-test'], ['public_key', keys.anchorLog.coseKey]]), M([['kind', 'tsa'], ['name', 'tsa-test'], ['public_key', keys.anchorTsa.coseKey]])]], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
     ['dedup_window', 86400], ['tpm_vendor_roots', []], ['retry_limit', 3], ['nts_sources', ['nts1.example', 'nts2.example']],
     ['anchor_mode', 'timestamp'], ['split_threshold_hunks', 50], ['split_threshold_files', 20],
     ['cedar_policy', 'permit(principal, action, resource);'], ['inference_allowlist', []],

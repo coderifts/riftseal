@@ -9,8 +9,8 @@ import {
 const issue = (code, message) => ({ object: 'receipt', code, message });
 
 /** UNKNOWN_PROFILE_VERSION-hiba vagy null (MIP-VER-21). */
-export function versionIssue(payload, object) {
-  if (!MIP_VERSIONS.includes(payload.get('mip_version'))) return { object, code: 'E_UNKNOWN_MIP_VERSION', message: `ismeretlen mip_version: ${payload.get('mip_version')}` };
+export function versionIssue(payload, object, registered = MIP_VERSIONS) {
+  if (!registered.includes(payload.get('mip_version'))) return { object, code: 'E_UNKNOWN_MIP_VERSION', message: `ismeretlen mip_version: ${payload.get('mip_version')}` };
   if (object === 'receipt' && !PROJECTION_VERSIONS.includes(payload.get('projection_version'))) {
     return { object, code: 'E_UNKNOWN_PROJECTION_VERSION', message: `ismeretlen projection_version: ${payload.get('projection_version')}` };
   }

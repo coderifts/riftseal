@@ -9,6 +9,8 @@ import { accepting, verdictRow } from './status.js';
 import { V } from './constants.js';
 import { VDP } from './anchor.js';
 
+const RFC3161_CTT = 270;
+
 function contentIssues(cs, receiptPayloadBytes, anchor) {
   const out = [];
   const add = (code, message) => out.push({ object: 'countersignature', code, message });
@@ -18,7 +20,9 @@ function contentIssues(cs, receiptPayloadBytes, anchor) {
   const u = cs.unprotected instanceof Map ? cs.unprotected : new Map();
   if (mode === 'anchored') {
     if (!anchor) add('E_COUNTERSIGN_ANCHOR', 'anchored ellenjegyzés érvényes horgony nélkül (MIP-OBJ-21)');
-    else if (!u.has(VDP) || !sameBytes(encode(u.get(VDP)), encode(anchor.vdp))) add('E_COUNTERSIGN_ANCHOR', 'az anchored ellenjegyzés vdp-je nem a horgonyé (MIP-OBJ-21)');
+    else if (anchor.kind === 'tsa' ? !sameBytes(u.get(RFC3161_CTT), anchor.token) : !u.has(VDP) || !sameBytes(encode(u.get(VDP)), encode(anchor.vdp))) {
+      add('E_COUNTERSIGN_ANCHOR', 'az anchored ellenjegyzés horgony-fejléce (vdp, illetve 3161-ctt) nem a receipt horgonyáé (MIP-OBJ-21)');
+    }
   } else if (mode === 'self_asserted') {
     if (anchor) add('E_COUNTERSIGN_TIME', 'horgonyzott receipt ellenjegyzése self_asserted (MIP-OBJ-21)');
     if (u.size) add('E_COUNTERSIGN_ANCHOR', 'self_asserted ellenjegyzés horgonyt hordoz (MIP-OBJ-21)');

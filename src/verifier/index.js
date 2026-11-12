@@ -3,7 +3,7 @@
 // Lépések a MIP sorrendjében: pin; boríték és payload; aláírók és kulcsállapot; mandátum; policy; visszavonás;
 // receipt-mag; ellenjegyzés; proves-plafon; horgony; kimenet.
 import { canonicalize } from '../jcs.js';
-import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP } from './constants.js';
+import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP, MIP_VERSIONS } from './constants.js';
 import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
 import { createState, reason, openSigned, recordInputTyp } from './inputs.js';
 import { newestOfChain, isAncestorOrSelf, keyState, verdictRow, accepting } from './status.js';
@@ -14,6 +14,10 @@ import { receiptIssues, versionIssue, rowCeiling } from './receipt.js';
 import { countersignStatus } from './countersign.js';
 import { effectiveProves } from './proves.js';
 import { verifyAnchor, AnchorError } from './anchor.js';
+import { verifyTsaToken } from '../anchor-tsa.js';
+import { logCompleteness } from './log.js';
+
+const RFC3161_CTT = 270; // RFC 9921 §3.1: a 3161-ctt védetlen fejléc
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const fromHex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
@@ -30,6 +34,7 @@ function loadPin(st, pin) {
       issuers: pinnedKeys(pin?.issuer_keys, 'issuer_keys'),
       mandateHistory: (pin?.mandate_history ?? []).map(fromHex),
       keyStatusSnapshots: (pin?.key_status_snapshots ?? []).map(fromHex),
+      logCheckpoints: pin?.log_checkpoints ?? [],
     };
   } catch (e) {
     reason(st, 'pin', 'E_PIN', e.message);
@@ -111,17 +116,38 @@ const historyElement = (p) => ({
   validFrom: p.get('valid_from'), version: p.get('mandate_version'),
 });
 
-function anchorOf(st, b, o) {
-  if (b.anchor) recordInputTyp(st, ANCHOR_TYP, b.anchor);
-  if (!b.anchor || !o.receipt.signatureField) return null;
-  try {
-    const sources = o.policy?.ok ? o.policy.payload.get('anchor_sources') : [];
-    return verifyAnchor(b.anchor, o.receipt.signatureField, sources);
-  } catch (e) {
-    if (!(e instanceof AnchorError)) throw e;
-    reason(st, 'anchor', e.code, e.message);
-    return null;
+/** A receipt érvényes horgonyai (MIP-OBJ-28): az RFC 9942 bundle-horgony és a receipt 270-es fejlécének RFC 3161 tokenje. */
+function anchorsOf(st, b, o) {
+  const sources = o.policy?.ok ? o.policy.payload.get('anchor_sources') : [];
+  const sig = o.receipt.signatureField;
+  const found = [];
+  const attempt = (object, fn) => {
+    try { found.push(fn()); } catch (e) {
+      if (!(e instanceof AnchorError)) throw e;
+      reason(st, object, e.code, e.message);
+    }
+  };
+  if (b.anchor) {
+    recordInputTyp(st, ANCHOR_TYP, b.anchor);
+    if (sig) attempt('anchor', () => verifyAnchor(b.anchor, sig, sources));
   }
+  const token = o.receipt.unprotected instanceof Map ? o.receipt.unprotected.get(RFC3161_CTT) : undefined;
+  if (token !== undefined && sig) {
+    attempt('anchor-tsa', () => {
+      if (!(token instanceof Uint8Array)) throw new AnchorError('E_ANCHOR_FORMAT', 'a 3161-ctt (270) érték bstr');
+      return verifyTsaToken(token, sig, sources);
+    });
+  }
+  return found;
+}
+
+/** A bírálat horgonya: anchored as_of mellett az as_of idejű, különben a legkorábbi (a napló az egyenlőségnél előbb). */
+function chooseAnchor(anchors, asOf) {
+  if (asOf.source === 'anchored') {
+    const hit = anchors.find((a) => a.time === asOf.value);
+    if (hit) return hit;
+  }
+  return [...anchors].sort((x, y) => x.time - y.time || (x.kind === 'log' ? -1 : 1))[0] ?? null;
 }
 
 function evaluationMode(st, asOf, anchor) {
@@ -168,12 +194,15 @@ function evaluate(st, b, pin) {
   const o = openAll(st, b, pin);
   if (o.receipt.structural) return unjudgeable(V.MALFORMED, null);
   const receipt = o.receipt.payload;
-  const vReceipt = versionIssue(receipt, 'receipt');
-  const vPermit = o.permit?.payload && !o.permit.structural ? versionIssue(o.permit.payload, 'permit') : null;
+  const vReceipt = versionIssue(receipt, 'receipt', st.mipVersions);
+  const vPermit = o.permit?.payload && !o.permit.structural ? versionIssue(o.permit.payload, 'permit', st.mipVersions) : null;
   if (vReceipt || vPermit) { st.reasons.push(vReceipt || vPermit); return unjudgeable(V.UNKNOWN_PROFILE_VERSION, receipt); }
   const permit = o.permit?.payload && !o.permit.structural ? o.permit.payload : null;
   const policy = o.policy?.ok ? o.policy.payload : null;
-  const anchor = anchorOf(st, b, o);
+  const anchors = anchorsOf(st, b, o);
+  const anchor = chooseAnchor(anchors, st.asOf);
+  const log = logCompleteness(anchors.find((a) => a.kind === 'log') ?? null, b.logConsistency, pin.logCheckpoints);
+  if (log.issue) st.reasons.push(log.issue);
   const { mode, T } = evaluationMode(st, st.asOf, anchor);
   const trusted = trustedTransition(st, b, o, receipt);
   // a claims alapjához a policy tartalma kell (DELAY_BOUNDED); a bizalmi mezők (anchor_sources, trusted_servers)
@@ -209,6 +238,7 @@ function evaluate(st, b, pin) {
   return {
     receiptPayload: receipt, executor, issuer, countersigner: cs.verdict, countersign: cs.status,
     keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, proves: pv.proves, ceiling: pv.ceiling, caps: pv.caps, anchor,
+    logCompleteness: log.value,
   };
 }
 
@@ -230,7 +260,7 @@ function output(st, r) {
     receipt_verdict: executor,
     key_status_evaluation: malformed ? 'not_evaluated' : r.keyStatusEvaluation,
     mandate_status_evaluation: malformed ? 'not_evaluated' : r.mandateStatusEvaluation,
-    log_completeness: 'unproven',
+    log_completeness: malformed ? 'unproven' : r.logCompleteness,
     countersign: malformed ? 'pending' : r.countersign,
     proves: malformed ? 'none' : r.proves,
     proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
@@ -247,10 +277,11 @@ function output(st, r) {
  * pin (a pin.json tartalma) és asOf {value, source}.
  * @returns {{ exitCode: number, output: object|null, json: string|null, detail: object }}
  */
-export function verifyBundle(bundle) {
+export function verifyBundle(bundle, { mipVersions = MIP_VERSIONS } = {}) {
   const asOf = normalizeAsOf(bundle.asOf);
   if (!asOf) return { exitCode: EXIT.NO_AS_OF, output: null, json: null, detail: { reasons: [{ object: 'as_of', code: 'E_NO_AS_OF', message: 'az as_of hiányzik' }] } };
   const st = createState(asOf);
+  st.mipVersions = mipVersions; // MIP-VER-22: a regisztrált verziók listája (alapból a MIP_VERSIONS)
   const pin = loadPin(st, bundle.pin);
   let r;
   if (!pin || !bundle.receipt) {
@@ -261,7 +292,7 @@ export function verifyBundle(bundle) {
   }
   const { out, exitCode } = output(st, r);
   const detail = {
-    caps: r.caps ?? [], reasons: st.reasons, anchor_time: r.anchor ? r.anchor.time : null,
+    caps: r.caps ?? [], reasons: st.reasons, anchor_time: r.anchor ? r.anchor.time : null, anchor_kind: r.anchor ? r.anchor.kind : null,
   };
   return { exitCode, output: out, json: canonicalize(out), detail };
 }

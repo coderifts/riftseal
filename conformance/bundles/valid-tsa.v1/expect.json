@@ -1,0 +1,19 @@
+{
+  "bundle": "valid-tsa.v1",
+  "conf": [
+    "MIP-CONF-588"
+  ],
+  "note": "RFC 3161 token a receipt 270-es fejlécében, anchored as_of a genTime-mal; az ellenjegyzés 270-es eleme ugyanez a token",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "countersigner": "SIGNATURE_VALID",
+    "log": "unproven"
+  }
+}

@@ -7,6 +7,7 @@ import { sigStructure } from '../cose.js';
 import { digest } from '../digest.js';
 import { T0, M, fixed, JTI, assertionRecord, keyEntry } from './build.js';
 import { kstate, DEFAULT_KSS, signObject } from './bundle-build.js';
+import { otherImprint } from './tsa-build.js';
 
 const set = (pairs) => (m) => { const c = new Map(m); for (const [k, v] of pairs) c.set(k, v); return c; };
 const pipe = (...fns) => (m, ctx) => fns.reduce((x, f) => f(x, ctx), m);
@@ -259,6 +260,21 @@ export function scenarios() {
   add('outcome-empty', ['MIP-CONF-398'], { receipt: set([['outcome', '']]) }, malformed('E_RECEIPT_ENUM'));
   add('outcome-outside-enum', ['MIP-CONF-309'], { receipt: set([['outcome', 'RESOURCE_TRANSITION']]) }, malformed('E_RECEIPT_ENUM'));
   add('receipt-chain-inconsistent', [], { receipt: set([['receipt_seq', 1]]) }, malformed('E_RECEIPT_CHAIN'), 'MIP-OBJ-23 receipt_seq ↔ previous_receipt_core_digest');
+
+  // ---- RFC 3161 horgony (MIP-OBJ-28, MIP-VER-27) és a napló teljessége (MIP-VER-20) ----
+  const tsaBroken = (code) => ({ ...ACCEPT, countersign: 'pending', countersigner: 'SIGNATURE_OR_PERMIT_INVALID', key: 'not_evaluated', mandate: 'not_evaluated', proves: 'decision', ceiling: 'decision_countersign', reasons: [code, 'E_COUNTERSIGN_ANCHOR'] });
+  add('valid-tsa.v1', ['MIP-CONF-588'], { anchor: null, tsa: {} }, ok('request', { ceiling: 'request_row', countersigner: 'SIGNATURE_VALID', log: 'unproven' }),
+    'RFC 3161 token a receipt 270-es fejlécében, anchored as_of a genTime-mal; az ellenjegyzés 270-es eleme ugyanez a token');
+  add('tsa-wrong-message-imprint', [], { anchor: null, tsa: { imprint: otherImprint() } }, tsaBroken('E_TSA_IMPRINT'), 'MIP-OBJ-28: a messageImprint nem a receipt signature-mezőjének SHA-256-ja');
+  add('tsa-gentime-after-grace', [], { anchor: null, tsa: { genTime: T0 + 700 }, countersig: { iat: T0 + 710 } },
+    { ...ACCEPT, countersign: 'valid', proves: 'decision', ceiling: 'decision_anchor_window' }, 'MIP-VER-27: a genTime a not_after + anchor_grace után (a horgony-feltétel bukik)');
+  add('tsa-unlisted-source', [], { anchor: null, tsa: { signer: 'def18' } }, tsaBroken('E_ANCHOR_SOURCE'), 'MIP-OBJ-21: a tokent nem a policy anchor_sources TSA-ja adta (Ed25519 aláíró)');
+  add('tsa-bad-signature', [], { anchor: null, tsa: { badSignature: true } }, tsaBroken('E_ANCHOR_SIGNATURE'), 'RFC 5652 §5.4: a TSA aláírása érvénytelen');
+  add('valid-log-consistent.v1', ['MIP-CONF-333'], { logConsistency: {} }, ok('request', { ceiling: 'request_row', log: 'proven' }),
+    'MIP-VER-20: RFC 6962 §2.1.2 consistency proof a pinelt előző gyökértől (2 levél) a horgony gyökeréig (4 levél)');
+  add('log-consistency-bad-proof', [], { logConsistency: { badPath: true } }, ok('request', { log: 'unproven', reasons: ['E_LOG_CONSISTENCY'] }), 'MIP-VER-20: rossz consistency proof → unproven');
+  add('log-consistency-unpinned-previous', [], { logConsistency: { unpinned: true } }, ok('request', { log: 'unproven', reasons: ['E_LOG_CONSISTENCY'] }),
+    'MIP-VER-20: az előző gyökér nincs a verifier pin-anyagában → unproven');
 
   // ---- horgony és boríték (OBJ-28, VER-20, WIRE-15/16/17, VER-29) ----
   add('anchor-invalid-inclusion-proof', ['MIP-CONF-211'], { anchor: { badIndex: 7 } },

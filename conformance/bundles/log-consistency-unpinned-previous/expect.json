@@ -1,0 +1,18 @@
+{
+  "bundle": "log-consistency-unpinned-previous",
+  "conf": [],
+  "note": "MIP-VER-20: az előző gyökér nincs a verifier pin-anyagában → unproven",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "log": "unproven",
+    "reasons": [
+      "E_LOG_CONSISTENCY"
+    ]
+  }
+}

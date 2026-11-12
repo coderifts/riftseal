@@ -1,8 +1,8 @@
 # P1-3 lefedettség: a 142 verifier-CONF azonosító
 
 - összesen: 142
-- fedett: 130 (ebből részleges: 7)
-- pending: 12 (egyéb: 8, RFC 3161: 1, tár-oldali objektum: 2, telepítési: 1)
+- fedett: 132 (ebből részleges: 7)
+- pending: 10 (egyéb: 7, tár-oldali objektum: 2, telepítési: 1)
 
 Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.
 
@@ -33,12 +33,12 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” o
 | MIP-CONF-207 | fedett | bundle observe-overclaim<br>bundle observe-with-invalid-issuer-signature |
 | MIP-CONF-208 | fedett | bundle complete-effect-anchored |
 | MIP-CONF-209 | fedett | bundle unknown-mip-version<br>bundle unknown-projection-version |
-| MIP-CONF-210 | pending (egyéb) | az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); sem a 2.1 server-statement (a megbízható szerver állítása), sem más 1.2ak-objektum nem hordozza, így a DEF-18 állítás nem fedi |
-| MIP-CONF-211 | fedett | bundle anchor-invalid-inclusion-proof<br>bundle anchor-forged-log-signature<br>részleges: a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision) |
-| MIP-CONF-212 | pending (egyéb) | a quote és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben |
+| MIP-CONF-210 | pending (egyéb) | az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); egyetlen 1.2ak-objektum (a server-statement sem) hordozza, így bundle-ből nem állítható elő |
+| MIP-CONF-211 | fedett | bundle anchor-invalid-inclusion-proof<br>bundle anchor-forged-log-signature<br>tsa: elutasítva: más imprint, más receipt, nem listázott TSA, rossz aláírás, a napló kulcsa TSA-ként, szemét<br>részleges: a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision); RFC 9942 és RFC 3161 horgonyra is |
+| MIP-CONF-212 | pending (egyéb) | a quote profil-hashe és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben, ezért a bundle nem hordozhatja |
 | MIP-CONF-213 | fedett | bundle nts-snapshot-older-than-ttl |
 | MIP-CONF-249 | fedett | bundle complete-effect-anchored |
-| MIP-CONF-250 | pending (egyéb) | az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); sem a 2.1 server-statement (a megbízható szerver állítása), sem más 1.2ak-objektum nem hordozza, így a DEF-18 állítás nem fedi |
+| MIP-CONF-250 | pending (egyéb) | ugyanaz, mint a CONF-210: a vetület-mező issuer_verified jelölése egyetlen 1.2ak-objektumban sem mező |
 | MIP-CONF-309 | fedett | bundle outcome-outside-enum<br>részleges: az enumon kívüli outcome; a „nem a megfigyelt érték” nem verifier-bemenet |
 | MIP-CONF-310 | fedett | bundle issuer-key-revoked<br>bundle countersign-missing-lapsed |
 | MIP-CONF-312 | fedett | bundle issuer-key-retired-after-signing |
@@ -49,17 +49,17 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” o
 | MIP-CONF-330 | fedett | verifier: MIP-CONF-330 receipt-mag mezőnként (37 mező) egy elrontott példány → MALFORMED |
 | MIP-CONF-331 | fedett | bundle composite-revoked-and-retired<br>bundle composite-unknown-and-retired<br>bundle composite-active-and-retired |
 | MIP-CONF-332 | fedett | bundle issuer-key-revoked |
-| MIP-CONF-333 | fedett | bundle valid.v1 |
-| MIP-CONF-334 | pending (egyéb) | egyetlen regisztrált MIP-verzió van (riftseal-mip/1.0); régi verziójú receipt nincs |
+| MIP-CONF-333 | fedett | bundle valid.v1<br>bundle valid-log-consistent.v1 |
+| MIP-CONF-334 | fedett | verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózott ellenőrzése (nem UNKNOWN_PROFILE_VERSION) |
 | MIP-CONF-379 | fedett | bundle claim-forbidden-379<br>verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz) |
 | MIP-CONF-398 | fedett | bundle outcome-empty<br>részleges: az üres outcome; a „küldés történt” megfigyelés nem verifier-bemenet |
 | MIP-CONF-401 | fedett | bundle countersign-checked-after-deadline |
-| MIP-CONF-407 | pending (egyéb) | a „ki nem küldött” megfigyelés nem verifier-bemenet: a receipt REQUEST_DISPATCHED outcome-ja önmagában érvényes alak |
+| MIP-CONF-407 | pending (egyéb) | a „jóváhagyott, de ki nem küldött” a végrehajtó megfigyelése (MIP-OBJ-39); a receipt REQUEST_DISPATCHED outcome-ja mellett semmilyen bundle-mező nem mutatja, hogy a küldés elmaradt |
 | MIP-CONF-408 | fedett | bundle read-only-race-overclaim |
 | MIP-CONF-409 | fedett | bundle untrusted-server-overclaim |
 | MIP-CONF-415 | fedett | bundle mandate-digest-policy-prefix |
-| MIP-CONF-433 | pending (egyéb) | a regisztrációkori attesztáció-ellenőrzés a kibocsátó dolga; a mandátum nem hordozza az attesztációs bizonyítékot |
-| MIP-CONF-434 | pending (egyéb) | a szóló profil nem azonosítható a bundle-ből (a BE-bit tilalma profilfüggő) |
+| MIP-CONF-433 | pending (egyéb) | a szoftverkulcs attesztáció nélküli key_class A regisztrációja a kibocsátó regisztrációkori ellenőrzése; a mandátum a key_class-t hordozza, az attesztációs bizonyítékot nem |
+| MIP-CONF-434 | pending (egyéb) | a BE-bit tilalma a szóló profilhoz kötött, és a profil (MIP-SOLO) nem bundle-mező; a BE-bit maga olvasható, de a profil nélkül a szabály nem dönthető el |
 | MIP-CONF-441 | fedett | bundle permit-cnf-as-identifier<br>vektor permit-invalid-19 (verifier) |
 | MIP-CONF-459 | fedett | bundle anchor-after-batch-window |
 | MIP-CONF-463 | fedett | bundle countersign-missing-pending |
@@ -84,7 +84,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” o
 | MIP-CONF-532 | fedett | bundle policy-anchor-grace-above-ttl<br>vektor policy-invalid-14 (verifier) |
 | MIP-CONF-533 | fedett | bundle policy-batch-max-above-ttl |
 | MIP-CONF-534 | fedett | bundle unanchored-self-asserted-as-of |
-| MIP-CONF-539 | pending (egyéb) | a merge group PR-száma nem receipt-mező |
+| MIP-CONF-539 | pending (egyéb) | a merge group PR-száma nem receipt-mező, ezért a required_check_post jogosultsága nem mérhető a bundle-ből |
 | MIP-CONF-548 | fedett | bundle claim-forbidden-548 |
 | MIP-CONF-554 | fedett | bundle claim-forbidden-554 |
 | MIP-CONF-555 | fedett | bundle claims-neither-enforce-nor-observe<br>bundle claims-both-enforce-and-observe |
@@ -101,7 +101,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” o
 | MIP-CONF-584 | fedett | bundle claim-enforce-active-under-observe<br>bundle claim-enforce-active-without-attestation |
 | MIP-CONF-585 | fedett | bundle claim-observe-only-without-observe |
 | MIP-CONF-586 | fedett | bundle git-receipt-without-new-tip-oid |
-| MIP-CONF-588 | pending (RFC 3161) | az aláírt TSA-token mint anchored as_of: a DER-olvasó a P1-4-ben |
+| MIP-CONF-588 | fedett | bundle valid-tsa.v1 |
 | MIP-CONF-594 | fedett | bundle claim-forbidden-594 |
 | MIP-CONF-605 | fedett | bundle claim-forbidden-605 |
 | MIP-CONF-606 | fedett | bundle inventory-clean-over-tainted-permit |
@@ -118,7 +118,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” o
 | MIP-CONF-643 | fedett | bundle verifier-newer-snapshot-revokes |
 | MIP-CONF-644 | fedett | bundle claim-forbidden-644 |
 | MIP-CONF-646 | fedett | bundle claim-forbidden-646 |
-| MIP-CONF-648 | pending (tár-oldali objektum) | a fejlánc-újraszámolás (MIP-PROTO-19/44) a tár és a kibocsátó horgonyzásának bemenete, nem a verifier bundle-é |
+| MIP-CONF-648 | pending (tár-oldali objektum) | a fejlánc újraszámolása (MIP-PROTO-19/44) a tár TPM-fejeiből és a kibocsátó horgony-nyilvántartásából áll; ezek nem a receipt-bundle részei |
 | MIP-CONF-700 | fedett | bundle claim-forbidden-700 |
 | MIP-CONF-726 | fedett | bundle claim-forbidden-726 |
 | MIP-CONF-743 | fedett | bundle approval-short-nonce<br>bundle approval-without-nonce<br>részleges: a hiányzó és a rövid nonce; az elhasznált nonce a kibocsátó állapota |
@@ -129,13 +129,13 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” o
 | MIP-CONF-753 | fedett | bundle approval-credential-not-in-mandate |
 | MIP-CONF-754 | fedett | bundle approval-display-digest-mismatch |
 | MIP-CONF-757 | fedett | bundle approval-credential-only-in-register |
-| MIP-CONF-758 | pending (tár-oldali objektum) | a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár oldalán hat; a receipt-bundle nem hordozza |
+| MIP-CONF-758 | pending (tár-oldali objektum) | a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár kötés-nyilvántartásán hat; a receipt-bundle nem hordozza, és a verifier kimenetében nincs hatása |
 | MIP-CONF-761 | fedett | bundle transition-untrusted-server |
 | MIP-CONF-762 | fedett | bundle valid-request.v1 |
 | MIP-CONF-764 | fedett | bundle mandate-signed-by-issuer<br>vektor mandate-invalid-14 (cose) |
 | MIP-CONF-765 | fedett | bundle mandate-digest-mismatch<br>vektor permit-invalid-13 (verifier) |
 | MIP-CONF-767 | fedett | bundle claim-forbidden-767 |
-| MIP-CONF-768 | pending (telepítési) | a tulajdonosi aláírókulcs telepítési helye (MIP-DEF-21) nem aláírt objektum |
+| MIP-CONF-768 | pending (telepítési) | a tulajdonosi aláírókulcs telepítési helye (ügynök vagy végrehajtó gépe, HSM, OS-kulcstár) nem aláírt objektum, ezért bundle-ből nem mérhető |
 | MIP-CONF-769 | fedett | bundle valid.v1 |
 | MIP-CONF-770 | fedett | bundle mandate-signed-by-rogue-owner<br>részleges: a policy tulajdonosi kulcsot nem nevez (2.1); a hamis kulcs a kibocsátói regiszterben áll |
 | MIP-CONF-776 | fedett | bundle claim-forbidden-776 |

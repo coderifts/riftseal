@@ -1,0 +1,18 @@
+{
+  "bundle": "valid-log-consistent.v1",
+  "conf": [
+    "MIP-CONF-333"
+  ],
+  "note": "MIP-VER-20: RFC 6962 §2.1.2 consistency proof a pinelt előző gyökértől (2 levél) a horgony gyökeréig (4 levél)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "log": "proven"
+  }
+}

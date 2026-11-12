@@ -1,0 +1,13 @@
+{
+  "bundle": "tsa-gentime-after-grace",
+  "conf": [],
+  "note": "MIP-VER-27: a genTime a not_after + anchor_grace után (a horgony-feltétel bukik)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "proves": "decision",
+    "ceiling": "decision_anchor_window"
+  }
+}

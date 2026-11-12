@@ -17,6 +17,7 @@ export const KEY_FILES = {
   issuer2: 'issuer-signing-2.esp256.json',
   rogueOwner: 'rogue-owner.ed25519.json',
   rogueWebauthn: 'rogue.webauthn-p256.json',
+  anchorTsa: 'anchor-tsa.esp256.json',
 };
 
 function load(name) {

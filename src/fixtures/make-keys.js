@@ -19,6 +19,8 @@ const SPEC = [
   { file: 'issuer-signing-2.esp256.json', role: 'második kibocsátói aláírókulcs (ESP256; revoked/retired esetek)', type: 'ec', alg: -9 },
   { file: 'rogue-owner.ed25519.json', role: 'hamis tulajdonosi aláírókulcs (nem a pinelt; MIP-CONF-770)', type: 'ed25519', alg: -19 },
   { file: 'rogue.webauthn-p256.json', role: 'a mandátumban nem szereplő WebAuthn-credential (MIP-CONF-753, -757, -788)', type: 'ec', alg: -7, webauthn: 'approver' },
+  // P1-4: az RFC 3161 horgonyhoz
+  { file: 'anchor-tsa.esp256.json', role: 'RFC 3161 TSA aláírókulcsa (közvetlen kulcs-pin, MIP-OBJ-28)', type: 'ec', alg: -9 },
 ];
 
 mkdirSync(DIR, { recursive: true });

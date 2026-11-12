@@ -12,19 +12,20 @@ Használat:
   riftseal-verify --bundle <könyvtár> [--as-of <unix>:<forrás>] [--out <fájl>]
   riftseal-verify --receipt <f> --permit <f> --mandate <f> --policy <f> --key-register <f>
                   --key-status-snapshot <f> [...] --revocation-snapshot <f> --pin <pin.json>
-                  [--countersignature <f>] [--anchor <f>] [--server-statement <f> ...]
+                  [--countersignature <f>] [--anchor <f>] [--log-consistency <f>] [--server-statement <f> ...]
                   [--mandate-history <f> ...] --as-of <unix>:<forrás> [--out <fájl>]
 
 Kapcsolók:
   --bundle <könyvtár>            a bundle könyvtára (receipt.cbor, permit.cbor, mandate.cbor, policy.cbor,
                                  key-register.cbor, key-status-snapshot.<n>.cbor, revocation-snapshot.cbor,
-                                 countersignature.cbor, anchor.cbor, server-statement.<n>.cbor,
+                                 countersignature.cbor, anchor.cbor, log-consistency.cbor, server-statement.<n>.cbor,
                                  mandate-history.<n>.cbor, pin.json, as-of.json)
   --receipt, --permit, --mandate, --policy, --key-register, --revocation-snapshot,
-  --countersignature, --anchor <fájl>      egy-egy bemeneti objektum (COSE_Sign1, illetve RFC 9942 horgony)
+  --countersignature, --anchor, --log-consistency <fájl>   egy-egy bemeneti objektum (COSE_Sign1, RFC 9942 horgony,
+                                 illetve a VER-20 consistency proof; az RFC 3161 token a receipt 270-es fejlécében)
   --key-status-snapshot, --server-statement, --mandate-history <fájl>   ismételhető
   --pin <pin.json>               a verifier pin-anyaga: owner_keys, issuer_keys, mandate_history,
-                                 key_status_snapshots
+                                 key_status_snapshots, log_checkpoints
   --as-of <unix>:<forrás>        az as_of {value, source}; forrás: ${AS_OF_SOURCES.join(' | ')}
                                  (felülírja a bundle as-of.json-ját)
   --out <fájl>                   a JCS-kimenet ide (különben a szabványos kimenetre)
@@ -42,7 +43,7 @@ const OPTIONS = {
   help: { type: 'boolean' }, bundle: { type: 'string' }, 'as-of': { type: 'string' }, out: { type: 'string' },
   receipt: { type: 'string' }, permit: { type: 'string' }, mandate: { type: 'string' }, policy: { type: 'string' },
   'key-register': { type: 'string' }, 'revocation-snapshot': { type: 'string' }, countersignature: { type: 'string' },
-  anchor: { type: 'string' }, pin: { type: 'string' },
+  anchor: { type: 'string' }, 'log-consistency': { type: 'string' }, pin: { type: 'string' },
   'key-status-snapshot': { type: 'string', multiple: true }, 'server-statement': { type: 'string', multiple: true },
   'mandate-history': { type: 'string', multiple: true },
 };
@@ -66,7 +67,7 @@ function main() {
   try {
     bundle = args.bundle ? loadBundleDir(args.bundle) : loadBundlePaths({
       receipt: args.receipt, permit: args.permit, mandate: args.mandate, policy: args.policy, keyRegister: args['key-register'],
-      revocationSnapshot: args['revocation-snapshot'], countersignature: args.countersignature, anchor: args.anchor, pin: args.pin,
+      revocationSnapshot: args['revocation-snapshot'], countersignature: args.countersignature, anchor: args.anchor, logConsistency: args['log-consistency'], pin: args.pin,
       keyStatusSnapshots: args['key-status-snapshot'] ?? [], serverStatements: args['server-statement'] ?? [], mandateHistory: args['mandate-history'] ?? [],
     });
   } catch (e) { fail(`a bemenet nem olvasható: ${e.message}`); }

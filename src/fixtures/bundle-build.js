@@ -6,7 +6,8 @@ import { signWith, sigStructure } from '../cose.js';
 import { digest } from '../digest.js';
 import { SCHEMA_OF } from '../verifier/schema.js';
 import { anchorLeafData, VDS, VDP, CWT_CLAIMS } from '../verifier/anchor.js';
-import { mth, inclusionPath } from './merkle.js';
+import { mth, inclusionPath, consistencyProof } from './merkle.js';
+import { buildTsaToken } from './tsa-build.js';
 import {
   T0, M, fixed, RENDER, effectPackage, assertionRecord, policyPayload, mandatePayload, keyRegisterPayload,
   revocationPayload, permitPayload, receiptPayload,
@@ -14,6 +15,7 @@ import {
 
 const id = (x) => x;
 const hex = (b) => Buffer.from(b).toString('hex');
+const RFC3161_CTT = 270;
 const algOf = (key) => (key.doc.jwk.kty === 'EC' ? -9 : -19);
 
 export function signObject(key, slug, payload, unprotected = new Map()) {
@@ -46,7 +48,7 @@ export function buildAnchor(keys, receiptBytes, a) {
   const pb = encode(M([[1, algOf(key)], [4, key.kid], [CWT_CLAIMS, M([[6, a.time]])], [VDS, 1]]));
   const vdp = M([[-1, [encode([leaves.length, a.badIndex ?? index, path])]]]);
   const sig = key.signRaw(sigStructure(pb, a.forgeRoot ? fixed('forged-root', 32) : root));
-  return { bytes: new Uint8Array([0xd2, ...encode([pb, M([[VDP, vdp]]), null, sig])]), vdp, time: a.time };
+  return { bytes: new Uint8Array([0xd2, ...encode([pb, M([[VDP, vdp]]), null, sig])]), vdp, time: a.time, leaves };
 }
 
 function approvalsFor(keys, o, d) {
@@ -78,7 +80,14 @@ export function buildBundle(keys, o = {}) {
   d.display = digest('display-digest', encode(RENDER));
   const permit = (o.permit ?? id)(permitPayload(keys, d, approvalsFor(keys, o, d)), { keys, d });
   const receipt = (o.receipt ?? id)(receiptPayload(keys, d), { keys, d, permit });
-  const receiptBytes = signObject(keys[o.receiptSigner ?? 'executor'], 'receipt', receipt);
+  let receiptBytes = signObject(keys[o.receiptSigner ?? 'executor'], 'receipt', receipt);
+  // RFC 3161 horgony a receipt 270-es (3161-ctt) védetlen fejlécében; az aláírás ettől változatlan (MIP-OBJ-28)
+  const tsa = o.tsa ? { genTime: T0 + 200, ...o.tsa } : null;
+  const tsaToken = tsa ? buildTsaToken(keys, decode(receiptBytes)[3], tsa) : null;
+  if (tsaToken) {
+    const [pb, , payload, sig] = decode(receiptBytes);
+    receiptBytes = encode([pb, M([[RFC3161_CTT, tsaToken]]), payload, sig]);
+  }
   d.receipt_core = digest('receipt-core', encode(receipt));
   const files = {
     'policy.cbor': signObject(keys[o.policySigner ?? 'owner'], 'policy', policy),
@@ -89,11 +98,11 @@ export function buildBundle(keys, o = {}) {
   const anchorOpt = o.anchor === null ? null : { time: T0 + 200, ...(o.anchor ?? {}) };
   const anchor = anchorOpt ? buildAnchor(keys, receiptBytes, anchorOpt) : null;
   if (anchor) files['anchor.cbor'] = anchor.bytes;
-  const csOpt = o.countersig === null ? null : { mode: anchor ? 'anchored' : 'self_asserted', iat: T0 + 250, ...(o.countersig ?? {}) };
+  const csOpt = o.countersig === null ? null : { mode: anchor || tsaToken ? 'anchored' : 'self_asserted', iat: T0 + 250, ...(o.countersig ?? {}) };
   if (csOpt) {
     const cs = M([[1, 'issuer.riftseal.test'], [6, csOpt.iat], ['countersign_time', csOpt.mode], ['receipt_core_digest', csOpt.digest ?? d.receipt_core], ['key_status_snapshot_id', csOpt.snapshotId ?? 'kss-2']]);
-    const withVdp = csOpt.unprotected ?? (csOpt.mode === 'anchored' ? 'vdp' : 'none');
-    const u = withVdp === 'vdp' && anchor ? M([[VDP, anchor.vdp]]) : new Map();
+    const withVdp = csOpt.unprotected ?? (csOpt.mode === 'anchored' ? (anchor ? 'vdp' : 'tsa') : 'none');
+    const u = withVdp === 'vdp' && anchor ? M([[VDP, anchor.vdp]]) : withVdp === 'tsa' && tsaToken ? M([[RFC3161_CTT, tsaToken]]) : new Map();
     files['countersignature.cbor'] = signObject(keys[csOpt.signer ?? 'issuer'], 'countersignature', cs, u);
   }
   const kss = o.kss ?? {};
@@ -115,9 +124,18 @@ export function buildBundle(keys, o = {}) {
     mandate_history: ownHistory.map(hex),
     key_status_snapshots: ownKss.map(hex),
   };
-  const asOf = o.asOf === null ? null : (o.asOf ?? (anchor ? { value: anchor.time, source: 'anchored' } : { value: T0 + 200, source: 'nts' }));
+  if (o.logConsistency && anchor) {
+    // MIP-VER-20: a verifier korábban horgonyzott gyökere (2 levél) és a consistency proof a mostani (4 levél) gyökérig
+    const c = o.logConsistency;
+    const prev = anchor.leaves.slice(0, 2);
+    files['pin.json'].log_checkpoints = c.unpinned ? [] : [{ log: 'log-test', tree_size: prev.length, root: hex(mth(prev)) }];
+    const path = consistencyProof(prev.length, anchor.leaves).map((x, i) => (c.badPath && i === 0 ? fixed('bad-consistency', 32) : x));
+    files['log-consistency.cbor'] = encode(M([['log', 'log-test'], ['previous_tree_size', prev.length], ['previous_root', mth(prev)], ['consistency_path', path]]));
+  }
+  const anchorTime = anchor ? anchor.time : tsa ? tsa.genTime : null;
+  const asOf = o.asOf === null ? null : (o.asOf ?? (anchorTime !== null ? { value: anchorTime, source: 'anchored' } : { value: T0 + 200, source: 'nts' }));
   if (asOf) files['as-of.json'] = asOf;
   Object.assign(files, o.extraFiles ?? {});
   if (o.post) o.post(files, { keys, d, policy, mandate, permit, receipt });
-  return { files, asOf, digests: d, anchorTime: anchor ? anchor.time : null };
+  return { files, asOf, digests: d, anchorTime };
 }

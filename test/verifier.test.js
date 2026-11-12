@@ -34,6 +34,7 @@ function checkExpect(r, e) {
   if (e.proves) assert.equal(o.proves, e.proves);
   if (e.ceiling) assert.equal(o.proves_ceiling, e.ceiling);
   if (e.countersigner !== undefined) assert.equal(o.signers.countersigner, e.countersigner);
+  if (e.log) assert.equal(o.log_completeness, e.log);
   for (const code of e.reasons ?? []) assert.ok(r.detail.reasons.some((x) => x.code === code), `hiányzó indok ${code}: ${JSON.stringify(r.detail.reasons)}`);
 }
 
@@ -156,6 +157,19 @@ test('a conformance/verifier-conf.v1.json a MIP 1.2ak 12.9 Komponens-oszlopábó
 test('verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti', () => {
   const sec = read('spec/mip/riftseal-mip-v1.2ak.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
   assert.deepEqual([...sec.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]), [...PROVES_CEILINGS]);
+});
+
+test('verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózott ellenőrzése (nem UNKNOWN_PROFILE_VERSION)', () => {
+  const old = 'riftseal-mip/0.9';
+  const { files } = buildBundle(keys, { receipt: (m) => new Map(m).set('mip_version', old), permit: (m) => new Map(m).set('mip_version', old) });
+  const unregistered = verifyBundle(toBundle(files));
+  assert.equal(unregistered.exitCode, 2);
+  assert.equal(unregistered.output.receipt_verdict, 'UNKNOWN_PROFILE_VERSION');
+  const r = verifyBundle(toBundle(files), { mipVersions: ['riftseal-mip/1.0', old] });
+  assert.equal(r.exitCode, 0, JSON.stringify(r.detail.reasons));
+  assert.equal(r.output.mip_version, old);
+  assert.equal(r.output.receipt_verdict, 'SIGNATURE_VALID');
+  assert.equal(r.output.proves, 'request');
 });
 
 test('két bundle-generátor-futás bájt-azonos, és egyezik a commitolt fájlokkal', () => {

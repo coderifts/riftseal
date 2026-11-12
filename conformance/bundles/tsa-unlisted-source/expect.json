@@ -1,0 +1,20 @@
+{
+  "bundle": "tsa-unlisted-source",
+  "conf": [],
+  "note": "MIP-OBJ-21: a tokent nem a policy anchor_sources TSA-ja adta (Ed25519 aláíró)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_SOURCE",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

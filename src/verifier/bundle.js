@@ -12,6 +12,7 @@ export const BUNDLE_FILES = Object.freeze({
   revocationSnapshot: 'revocation-snapshot.cbor',
   countersignature: 'countersignature.cbor',
   anchor: 'anchor.cbor',
+  logConsistency: 'log-consistency.cbor',
   pin: 'pin.json',
   asOf: 'as-of.json',
 });

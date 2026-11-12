@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mth, inclusionPath } from '../src/fixtures/merkle.js';
-import { leafHash, rootFromInclusion } from '../src/verifier/merkle.js';
+import { mth, inclusionPath, consistencyProof } from '../src/fixtures/merkle.js';
+import { leafHash, rootFromInclusion, verifyConsistency } from '../src/verifier/merkle.js';
 
 const leaves = (n) => Array.from({ length: n }, (_, i) => new Uint8Array(createHash('sha256').update(`leaf-${i}`).digest()));
 
@@ -35,4 +35,26 @@ test('rossz index, rossz méret, módosított út: nem az MTH', () => {
   assert.notDeepEqual(rootFromInclusion(leafHash(ls[2]), 2, 4, path), root);
   const bad = path.map((p, i) => (i === 0 ? new Uint8Array(32) : p));
   assert.notDeepEqual(rootFromInclusion(leafHash(ls[2]), 2, 5, bad), root);
+});
+
+test('RFC 6962 §2.1.2 / RFC 9162 §2.1.4.2: a consistency proof minden 1 ≤ m < n ≤ 16 párra érvényes', () => {
+  let n = 0;
+  for (let size = 2; size <= 16; size++) {
+    const ls = leaves(size);
+    for (let m = 1; m < size; m++) {
+      assert.ok(verifyConsistency(m, size, mth(ls.slice(0, m)), mth(ls), consistencyProof(m, ls)), `${m}→${size}`);
+      n++;
+    }
+  }
+  assert.equal(n, 120);
+});
+
+test('consistency proof: módosított út, rossz régi gyökér, felcserélt méret és üres út elbukik', () => {
+  const ls = leaves(7);
+  const proof = consistencyProof(3, ls);
+  const old = mth(ls.slice(0, 3));
+  assert.equal(verifyConsistency(3, 7, old, mth(ls), proof.map((p, i) => (i === 0 ? new Uint8Array(32) : p))), false);
+  assert.equal(verifyConsistency(3, 7, mth(ls.slice(0, 2)), mth(ls), proof), false);
+  assert.equal(verifyConsistency(7, 3, old, mth(ls), proof), false);
+  assert.equal(verifyConsistency(3, 7, old, mth(ls), []), false);
 });

@@ -1,0 +1,13 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "RFC 3161 TSA aláírókulcsa (közvetlen kulcs-pin, MIP-OBJ-28)",
+  "alg": -9,
+  "jwk": {
+    "kty": "EC",
+    "x": "5yIx_GMbZQ9DpXyPp35kb8xkJt8gADMOOqwOTThICgY",
+    "y": "sVHSJ9B1OTpZ5kFi7FdDjXIK9WXMg6Z1baKel81qoC4",
+    "crv": "P-256",
+    "d": "vGKncvqbJ_zoJcI5-aai8JrkixR86tgVwgUWVBZ3rvg"
+  },
+  "kid_hex": "9a4e91e936552dbb928ff1f51258c4091e8a8d4f6af04043eba0befb55b0cda2"
+}

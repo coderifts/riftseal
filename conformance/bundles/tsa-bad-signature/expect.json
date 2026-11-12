@@ -1,0 +1,20 @@
+{
+  "bundle": "tsa-bad-signature",
+  "conf": [],
+  "note": "RFC 5652 §5.4: a TSA aláírása érvénytelen",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_SIGNATURE",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

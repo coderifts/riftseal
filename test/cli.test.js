@@ -15,7 +15,7 @@ const golden = JSON.parse(readFileSync(join(ROOT, 'conformance/vectors/verifier-
 test('cli: --help a kapcsolókat és az exit kódokat sorolja', () => {
   const r = run('--help');
   assert.equal(r.status, 0);
-  for (const s of ['--bundle', '--receipt', '--as-of', '--out', '--pin', '--key-status-snapshot', '0  VALID', '1  INVALID', '2  nem bírálható', '3  —']) {
+  for (const s of ['--bundle', '--receipt', '--as-of', '--out', '--pin', '--key-status-snapshot', '--log-consistency', '0  VALID', '1  INVALID', '2  nem bírálható', '3  —']) {
     assert.ok(r.stdout.includes(s), s);
   }
 });
