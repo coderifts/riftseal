@@ -1,0 +1,17 @@
+{
+  "bundle": "outcome-uncertain",
+  "conf": [
+    "MIP-CONF-482",
+    "MIP-CONF-114"
+  ],
+  "note": "VER-16 (4)/(5) sor",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

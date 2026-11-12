@@ -1,0 +1,15 @@
+{
+  "bundle": "outcome-empty",
+  "conf": [
+    "MIP-CONF-398"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_RECEIPT_ENUM"
+    ]
+  }
+}

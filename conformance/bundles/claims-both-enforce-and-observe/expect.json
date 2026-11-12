@@ -1,0 +1,15 @@
+{
+  "bundle": "claims-both-enforce-and-observe",
+  "conf": [
+    "MIP-CONF-555"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_ENFORCE_PAIR"
+    ]
+  }
+}

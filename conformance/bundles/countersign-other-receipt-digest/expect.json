@@ -1,0 +1,17 @@
+{
+  "bundle": "countersign-other-receipt-digest",
+  "conf": [
+    "MIP-CONF-134"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "proves": "decision",
+    "reasons": [
+      "E_COUNTERSIGN_DIGEST"
+    ]
+  }
+}

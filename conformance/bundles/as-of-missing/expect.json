@@ -1,0 +1,10 @@
+{
+  "bundle": "as-of-missing",
+  "conf": [
+    "MIP-CONF-796"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 3
+  }
+}

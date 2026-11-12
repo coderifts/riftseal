@@ -1,0 +1,15 @@
+{
+  "bundle": "inventory-clean-over-tainted-permit",
+  "conf": [
+    "MIP-CONF-606"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_INVENTORY_ISSUANCE"
+    ]
+  }
+}

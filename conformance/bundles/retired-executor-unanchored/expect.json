@@ -1,0 +1,12 @@
+{
+  "bundle": "retired-executor-unanchored",
+  "conf": [
+    "MIP-CONF-203"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "RETIRED_KEY_UNANCHORED",
+    "proves": "none"
+  }
+}

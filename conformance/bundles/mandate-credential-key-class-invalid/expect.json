@@ -1,0 +1,17 @@
+{
+  "bundle": "mandate-credential-key-class-invalid",
+  "conf": [
+    "MIP-CONF-133"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_MANDATE_CREDENTIAL",
+      "E_APPROVAL_KEY_CLASS"
+    ]
+  }
+}

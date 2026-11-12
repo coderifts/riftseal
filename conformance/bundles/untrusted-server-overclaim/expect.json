@@ -1,0 +1,15 @@
+{
+  "bundle": "untrusted-server-overclaim",
+  "conf": [
+    "MIP-CONF-409"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PROVES_CEILING"
+    ]
+  }
+}

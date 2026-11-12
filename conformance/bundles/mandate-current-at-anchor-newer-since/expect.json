@@ -1,0 +1,16 @@
+{
+  "bundle": "mandate-current-at-anchor-newer-since",
+  "conf": [
+    "MIP-CONF-784"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

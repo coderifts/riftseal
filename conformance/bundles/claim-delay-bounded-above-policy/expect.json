@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-delay-bounded-above-policy",
+  "conf": [
+    "MIP-CONF-582"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

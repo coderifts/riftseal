@@ -1,0 +1,16 @@
+{
+  "bundle": "receipt-signature-invalid",
+  "conf": [
+    "MIP-CONF-798"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "none",
+    "reasons": [
+      "E_SIGNATURE"
+    ]
+  }
+}

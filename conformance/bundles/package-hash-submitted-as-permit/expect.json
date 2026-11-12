@@ -1,0 +1,16 @@
+{
+  "bundle": "package-hash-submitted-as-permit",
+  "conf": [
+    "MIP-CONF-125"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_STRUCTURE"
+    ]
+  }
+}

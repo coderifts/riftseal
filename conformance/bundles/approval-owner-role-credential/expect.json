@@ -1,0 +1,14 @@
+{
+  "bundle": "approval-owner-role-credential",
+  "conf": [],
+  "note": "MIP-VER-28: nem approver szerepű credential",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_APPROVAL_ROLE"
+    ]
+  }
+}

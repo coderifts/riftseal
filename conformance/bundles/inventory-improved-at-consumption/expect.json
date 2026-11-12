@@ -1,0 +1,15 @@
+{
+  "bundle": "inventory-improved-at-consumption",
+  "conf": [
+    "MIP-CONF-625"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_INVENTORY_IMPROVED"
+    ]
+  }
+}

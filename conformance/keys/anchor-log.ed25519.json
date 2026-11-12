@@ -1,0 +1,12 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "RFC 9942 napló aláírókulcsa (MIP-OBJ-28 horgony)",
+  "alg": -19,
+  "jwk": {
+    "crv": "Ed25519",
+    "d": "adt7nZyzW4DZD15aNA1iaYqRG6tyO5Y9mCYuLcNBbUE",
+    "x": "AjWdyFekuz9xiw1EkrmFLklwlvC3HdSTrupW-g3kmps",
+    "kty": "OKP"
+  },
+  "kid_hex": "39e6b50d2468fe766f0622b29618a8681aea458620386f6e7943ef5042c16dc8"
+}

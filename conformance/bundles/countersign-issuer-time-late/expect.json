@@ -1,0 +1,17 @@
+{
+  "bundle": "countersign-issuer-time-late",
+  "conf": [
+    "MIP-CONF-464"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "lapsed",
+    "proves": "decision",
+    "reasons": [
+      "E_COUNTERSIGN_LATE"
+    ]
+  }
+}

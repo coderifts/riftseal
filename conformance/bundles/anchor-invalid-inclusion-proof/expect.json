@@ -1,0 +1,19 @@
+{
+  "bundle": "anchor-invalid-inclusion-proof",
+  "conf": [
+    "MIP-CONF-211"
+  ],
+  "note": "a horgony elutasítva; a receipt horgonyozatlanként bírálva",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "reasons": [
+      "E_ANCHOR_PROOF"
+    ]
+  }
+}

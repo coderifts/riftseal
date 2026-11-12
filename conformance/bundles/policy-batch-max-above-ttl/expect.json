@@ -1,0 +1,16 @@
+{
+  "bundle": "policy-batch-max-above-ttl",
+  "conf": [
+    "MIP-CONF-533"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "decision",
+    "reasons": [
+      "E_POLICY_BATCH_MAX"
+    ]
+  }
+}

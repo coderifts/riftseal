@@ -1,0 +1,11 @@
+{
+  "bundle": "composite-active-and-retired",
+  "conf": [
+    "MIP-CONF-331"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "KEY_RETIRED_AFTER_SIGNING"
+  }
+}

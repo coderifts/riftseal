@@ -1,0 +1,15 @@
+{
+  "bundle": "countersign-missing-lapsed",
+  "conf": [
+    "MIP-CONF-205",
+    "MIP-CONF-310"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "lapsed",
+    "proves": "decision"
+  }
+}

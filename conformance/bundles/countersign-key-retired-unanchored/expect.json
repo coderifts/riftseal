@@ -1,0 +1,18 @@
+{
+  "bundle": "countersign-key-retired-unanchored",
+  "conf": [
+    "MIP-CONF-313"
+  ],
+  "note": "ütközés: az 5.1 signers csak executor/issuer kulcsot ad; az ellenjegyző sor-verdiktje a detail.countersignature_signer-ben",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "proves": "decision",
+    "csSigner": "RETIRED_KEY_UNANCHORED",
+    "reasons": [
+      "E_COUNTERSIGN_SIGNER"
+    ]
+  }
+}

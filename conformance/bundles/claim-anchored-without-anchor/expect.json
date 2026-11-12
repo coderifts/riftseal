@@ -1,0 +1,16 @@
+{
+  "bundle": "claim-anchored-without-anchor",
+  "conf": [
+    "MIP-CONF-556",
+    "MIP-CONF-579"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

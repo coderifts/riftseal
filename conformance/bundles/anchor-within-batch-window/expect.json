@@ -1,0 +1,16 @@
+{
+  "bundle": "anchor-within-batch-window",
+  "conf": [
+    "MIP-CONF-505"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

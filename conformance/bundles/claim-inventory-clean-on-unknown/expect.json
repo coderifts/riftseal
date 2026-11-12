@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-inventory-clean-on-unknown",
+  "conf": [
+    "MIP-CONF-583"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

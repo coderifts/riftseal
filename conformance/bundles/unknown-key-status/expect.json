@@ -1,0 +1,13 @@
+{
+  "bundle": "unknown-key-status",
+  "conf": [
+    "MIP-CONF-199"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "UNKNOWN_KEY_STATUS",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "none"
+  }
+}

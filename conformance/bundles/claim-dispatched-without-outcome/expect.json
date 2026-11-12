@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-dispatched-without-outcome",
+  "conf": [
+    "MIP-CONF-577"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

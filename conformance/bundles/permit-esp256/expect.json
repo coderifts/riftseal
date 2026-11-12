@@ -1,0 +1,16 @@
+{
+  "bundle": "permit-esp256",
+  "conf": [
+    "MIP-CONF-484"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

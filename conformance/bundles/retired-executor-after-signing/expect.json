@@ -1,0 +1,12 @@
+{
+  "bundle": "retired-executor-after-signing",
+  "conf": [
+    "MIP-CONF-201"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "KEY_RETIRED_AFTER_SIGNING",
+    "proves": "none"
+  }
+}

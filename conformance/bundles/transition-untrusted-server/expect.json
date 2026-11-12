@@ -1,0 +1,18 @@
+{
+  "bundle": "transition-untrusted-server",
+  "conf": [
+    "MIP-CONF-489",
+    "MIP-CONF-761",
+    "MIP-CONF-114"
+  ],
+  "note": "VER-16 (7) sor; a CONF-761 nem atomi visszaolvasása a receiptben ugyanez az alak",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

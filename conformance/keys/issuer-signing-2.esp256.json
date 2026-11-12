@@ -1,0 +1,13 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "második kibocsátói aláírókulcs (ESP256; revoked/retired esetek)",
+  "alg": -9,
+  "jwk": {
+    "kty": "EC",
+    "x": "WmZCoNKeE1Xoc6bgKITkpBhGmLjFd9jq93Srs_Fhf5A",
+    "y": "RyguF3-V5VjgkCEFNe-NtJWLwCe80E5dJgNap0m37Wc",
+    "crv": "P-256",
+    "d": "-660Rk6-6HZX6NvzQ8rGZcnv7X3i8BLEMlXfnaHdSYI"
+  },
+  "kid_hex": "af3ad78d960b70a02b4f64116eccbe8b2d3b27ed2659a23a2122aa69bf25aac5"
+}

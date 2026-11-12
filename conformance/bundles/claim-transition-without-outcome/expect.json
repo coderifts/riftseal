@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-transition-without-outcome",
+  "conf": [
+    "MIP-CONF-576"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

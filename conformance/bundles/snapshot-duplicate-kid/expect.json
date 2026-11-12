@@ -1,0 +1,10 @@
+{
+  "bundle": "snapshot-duplicate-kid",
+  "conf": [],
+  "note": "ugyanarra a kid-re két key_states-bejegyzés: ismeretlen állapot (fail-closed)",
+  "expect": {
+    "exit": 1,
+    "executor": "UNKNOWN_KEY_STATUS",
+    "proves": "none"
+  }
+}

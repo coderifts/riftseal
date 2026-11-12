@@ -1,0 +1,14 @@
+{
+  "bundle": "anchor-after-batch-window",
+  "conf": [
+    "MIP-CONF-459"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "proves": "decision"
+  }
+}

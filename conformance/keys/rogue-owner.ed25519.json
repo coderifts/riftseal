@@ -1,0 +1,12 @@
+{
+  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
+  "role": "hamis tulajdonosi aláírókulcs (nem a pinelt; MIP-CONF-770)",
+  "alg": -19,
+  "jwk": {
+    "crv": "Ed25519",
+    "d": "g-Zq2MQmD8ELA8ZcRswTVt-egwJA48WO6JRJ1YkEWnE",
+    "x": "VSKU-fp0E73GbtH1wAwBmsip8QM4MsoT7BKZlcferGc",
+    "kty": "OKP"
+  },
+  "kid_hex": "dd964837d37526b156d373b8c26623c1fd56a966798a5dba3382d65674f614cf"
+}

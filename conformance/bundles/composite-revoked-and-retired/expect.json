@@ -1,0 +1,11 @@
+{
+  "bundle": "composite-revoked-and-retired",
+  "conf": [
+    "MIP-CONF-331"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "REVOKED_KEY"
+  }
+}

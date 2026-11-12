@@ -1,0 +1,16 @@
+{
+  "bundle": "policy-anchor-grace-above-ttl",
+  "conf": [
+    "MIP-CONF-532"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "decision",
+    "reasons": [
+      "E_POLICY_ANCHOR_GRACE"
+    ]
+  }
+}

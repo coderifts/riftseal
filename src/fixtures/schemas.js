@@ -95,9 +95,28 @@ export function jsonSchemaFor(slug, fields, source) {
   };
 }
 
+// A verifier payload-sémája (src/verifier/schema21.js): a 8 COSE-objektum 2.1 mezősorai gépi alakban.
+export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot'];
+
+function schemaModule(t21) {
+  const lines = [
+    '// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ai 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.',
+    '// A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.',
+    'export const SCHEMA21 = Object.freeze({',
+  ];
+  for (const slug of VERIFIER_OBJECTS) {
+    const { typ, fields } = t21[slug];
+    lines.push(`  '${slug}': { typ: '${typ}', fields: [`);
+    for (const f of fields) lines.push(`    ${JSON.stringify({ path: f.path, key: f.key, type: f.type })},`);
+    lines.push('  ] },');
+  }
+  lines.push('});', '');
+  return lines.join('\n');
+}
+
 export function generateSchemas() {
   const t21 = readTable21();
-  const files = {};
+  const files = { 'src/verifier/schema21.js': schemaModule(t21) };
   for (const slug of SCHEMA_OBJECTS) {
     const { fields } = t21[slug];
     files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2ai 2.1');
@@ -110,6 +129,7 @@ export function generateSchemas() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   mkdirSync(new URL('schemas/', ROOT), { recursive: true });
+  mkdirSync(new URL('src/verifier/', ROOT), { recursive: true });
   const files = generateSchemas();
   for (const [p, c] of Object.entries(files)) writeFileSync(new URL(p, ROOT), c);
   console.log(`${Object.keys(files).length} sémafájl írva`);

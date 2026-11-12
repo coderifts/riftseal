@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-store-root-anchored",
+  "conf": [
+    "MIP-CONF-581"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-enforce-active-without-attestation",
+  "conf": [
+    "MIP-CONF-584"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

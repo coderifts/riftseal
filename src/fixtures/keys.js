@@ -13,6 +13,10 @@ export const KEY_FILES = {
   approver2: 'approver-2.webauthn-p256.json',
   ownerWebauthn: 'owner.webauthn-p256.json',
   def18: 'def18-server.ed25519.json',
+  anchorLog: 'anchor-log.ed25519.json',
+  issuer2: 'issuer-signing-2.esp256.json',
+  rogueOwner: 'rogue-owner.ed25519.json',
+  rogueWebauthn: 'rogue.webauthn-p256.json',
 };
 
 function load(name) {

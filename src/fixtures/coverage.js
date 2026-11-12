@@ -1,0 +1,96 @@
+// A 142 verifier-CONF azonosító lefedettsége (docs/reports/p1-3-coverage.md): fedett (a tesztek neve szerint) vagy
+// pending (ok-kategória és indok). A forrás a bundle-esetek és az arany vektorok `conf` mezője és a dinamikus
+// tesztek listája; `node src/fixtures/coverage.js` kiírja, a test/verifier.test.js a fájlt ezzel egyezteti.
+import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { scenarios } from './scenarios.js';
+
+const ROOT = new URL('../../', import.meta.url);
+const readJson = (p) => JSON.parse(readFileSync(new URL(p, ROOT), 'utf8'));
+
+/** A test/verifier.test.js tábla-vezérelt tesztjei (nem bundle és nem vektor). */
+export const DYNAMIC = {
+  'MIP-CONF-330': ['verifier: MIP-CONF-330 receipt-mag mezőnként (32 mező) egy elrontott példány → MALFORMED'],
+  'MIP-CONF-117': ['verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példány → elutasítva'],
+  'MIP-CONF-796': [
+    'verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és az exit kód a négy feltételre',
+    'cli: --bundle valid.v1 → exit 0, a kimenet a verifier-output.v1.json',
+  ],
+  'MIP-CONF-379': ['verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz)'],
+};
+
+/** A fixture-ből ebben a fázisban nem futtatható esetek (ok-kategória az 5. pont szerint). */
+export const PENDING = {
+  'MIP-CONF-588': ['RFC 3161', 'az aláírt TSA-token mint anchored as_of: a DER-olvasó a P1-4-ben'],
+  'MIP-CONF-648': ['tár-oldali objektum', 'a fejlánc-újraszámolás (MIP-PROTO-19/44) a tár és a kibocsátó horgonyzásának bemenete, nem a verifier bundle-é'],
+  'MIP-CONF-758': ['tár-oldali objektum', 'a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár oldalán hat; a receipt-bundle nem hordozza'],
+  'MIP-CONF-768': ['telepítési', 'a tulajdonosi aláírókulcs telepítési helye (MIP-DEF-21) nem aláírt objektum'],
+  'MIP-CONF-210': ['egyéb', 'a vetület-mező issuer_verified jelölésének nincs mezője a MIP 1.2ai 2.1 objektumaiban'],
+  'MIP-CONF-250': ['egyéb', 'a vetület-mező issuer_verified jelölésének nincs mezője a MIP 1.2ai 2.1 objektumaiban'],
+  'MIP-CONF-212': ['egyéb', 'a quote és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben'],
+  'MIP-CONF-334': ['egyéb', 'egyetlen regisztrált MIP-verzió van (riftseal-mip/1.0); régi verziójú receipt nincs'],
+  'MIP-CONF-407': ['egyéb', 'a „ki nem küldött” megfigyelés nem verifier-bemenet: a receipt REQUEST_DISPATCHED outcome-ja önmagában érvényes alak'],
+  'MIP-CONF-433': ['egyéb', 'a regisztrációkori attesztáció-ellenőrzés a kibocsátó dolga; a mandátum nem hordozza az attesztációs bizonyítékot'],
+  'MIP-CONF-434': ['egyéb', 'a szóló profil nem azonosítható a bundle-ből (a BE-bit tilalma profilfüggő)'],
+  'MIP-CONF-539': ['egyéb', 'a merge group PR-száma nem receipt-mező'],
+};
+
+/** Részleges lefedés: a teszt a CONF egy részét méri, a maradék oka. */
+export const PARTIAL = {
+  'MIP-CONF-114': 'a (9) sor (complete_effect) feltételei nem receipt-mezők; a (9) csak elutasító esetként (MIP-CONF-208)',
+  'MIP-CONF-118': 'a HMAC-alapú alg (5) esete; „alg: none” COSE-azonosító nincs, a hiányzó alg a P1-2 vektorokban',
+  'MIP-CONF-211': 'a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision)',
+  'MIP-CONF-309': 'az enumon kívüli outcome; a „nem a megfigyelt érték” nem verifier-bemenet',
+  'MIP-CONF-398': 'az üres outcome; a „küldés történt” megfigyelés nem verifier-bemenet',
+  'MIP-CONF-465': 'a bundle aláíratlan jelzése; a COSE unprotected fejlécben álló változat a MIP-WIRE-16 szerint séma-hiba (MALFORMED)',
+  'MIP-CONF-743': 'a hiányzó és a rövid nonce; az elhasznált nonce a kibocsátó állapota',
+  'MIP-CONF-770': 'a policy tulajdonosi kulcsot nem nevez (2.1); a hamis kulcs a kibocsátói regiszterben áll',
+};
+
+export function coverage() {
+  const { ids } = readJson('conformance/verifier-conf.v1.json');
+  const tests = new Map(ids.map((id) => [id, []]));
+  const push = (id, name) => { if (tests.has(id)) tests.get(id).push(name); };
+  for (const s of scenarios()) for (const id of s.conf) push(id, `bundle ${s.name}`);
+  for (const f of readdirSync(new URL('conformance/vectors/', ROOT)).sort()) {
+    const d = readJson(`conformance/vectors/${f}`);
+    for (const c of d.invalid ?? []) push(c.conf, `vektor ${c.name} (${c.expect.layer})`);
+  }
+  for (const [id, names] of Object.entries(DYNAMIC)) for (const n of names) push(id, n);
+  return ids.map((id) => ({ id, tests: tests.get(id), pending: PENDING[id] ?? null, partial: PARTIAL[id] ?? null }));
+}
+
+export function coverageMarkdown() {
+  const rows = coverage();
+  const covered = rows.filter((r) => r.tests.length && !r.pending);
+  const pending = rows.filter((r) => !r.tests.length || r.pending);
+  const byCat = {};
+  for (const r of pending) { const c = r.pending ? r.pending[0] : 'NINCS OK'; byCat[c] = (byCat[c] ?? 0) + 1; }
+  const lines = [
+    '# P1-3 lefedettség: a 142 verifier-CONF azonosító',
+    '',
+    `- összesen: ${rows.length}`,
+    `- fedett: ${covered.length} (ebből részleges: ${covered.filter((r) => r.partial).length})`,
+    `- pending: ${pending.length} (${Object.entries(byCat).map(([k, v]) => `${k}: ${v}`).join(', ')})`,
+    '',
+    'Forrás: `conformance/verifier-conf.v1.json` (a P1-leltár szabály→komponens besorolása, MIP 1.2ai). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.',
+    '',
+    '| Azonosító | Állapot | Tesztek / ok |',
+    '|---|---|---|',
+  ];
+  for (const r of rows) {
+    if (r.pending || !r.tests.length) {
+      const [cat, why] = r.pending ?? ['NINCS OK', '—'];
+      lines.push(`| ${r.id} | pending (${cat}) | ${why} |`);
+    } else {
+      const note = r.partial ? `<br>részleges: ${r.partial}` : '';
+      lines.push(`| ${r.id} | fedett | ${r.tests.join('<br>')}${note} |`);
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  mkdirSync(new URL('docs/reports/', ROOT), { recursive: true });
+  writeFileSync(new URL('docs/reports/p1-3-coverage.md', ROOT), coverageMarkdown());
+  console.log('docs/reports/p1-3-coverage.md írva');
+}

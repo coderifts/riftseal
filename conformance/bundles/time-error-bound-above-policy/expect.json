@@ -1,0 +1,14 @@
+{
+  "bundle": "time-error-bound-above-policy",
+  "conf": [
+    "MIP-CONF-504"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "proves": "decision"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-forbidden-594",
+  "conf": [
+    "MIP-CONF-594"
+  ],
+  "note": "a DUAL_APP_COMPROMISE_PROTECTED kód nincs a zárt enumban",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_UNKNOWN"
+    ]
+  }
+}

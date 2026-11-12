@@ -1,0 +1,279 @@
+// A verifier-bundle esetei: név, a fedett MIP-CONF azonosítók, az összeállítás opciói és a várt eredmény.
+// A várt eredmény kézzel rögzített (nem a verifier kimenetéből): exit kód, aláírói verdiktek, countersign,
+// kulcs- és mandátum-értékelés, a `proves` és a kötelező indok-kódok.
+import { createHash } from 'node:crypto';
+import { encode, decode } from '../cbor.js';
+import { sigStructure } from '../cose.js';
+import { digest } from '../digest.js';
+import { T0, M, fixed, JTI, assertionRecord, keyEntry } from './build.js';
+import { kstate, DEFAULT_KSS, signObject } from './bundle-build.js';
+
+const set = (pairs) => (m) => { const c = new Map(m); for (const [k, v] of pairs) c.set(k, v); return c; };
+const pipe = (...fns) => (m, ctx) => fns.reduce((x, f) => f(x, ctx), m);
+const claims = (list) => set([['claims', list]]);
+const swapClaim = (from, to) => (r) => claims(r.get('claims').map((c) => (c === from ? to : c)))(r);
+const addClaim = (c) => (r) => claims([...r.get('claims'), c])(r);
+const dropClaim = (c) => (r) => claims(r.get('claims').filter((x) => x !== c))(r);
+const syncRef = (r, { permit }) => set([['permit_ref', M([['jti', permit.get(7)], ['aud', permit.get(3)], ['issued_at', permit.get(6)], ['not_before', permit.get(5)], ['not_after', permit.get(4)]])]])(r);
+
+/** A kss-2 állapotai módosítva (a bemutatott lánc kss-1 → kss-2). */
+const kss2 = (states) => ({ presented: [DEFAULT_KSS[0], { ...DEFAULT_KSS[1], states }] });
+const execState = (...a) => (keys) => [kstate(keys.issuer), kstate(keys.issuer2), kstate(keys.executor, ...a)];
+const issuer2State = (...a) => (keys) => [kstate(keys.issuer), kstate(keys.issuer2, ...a), kstate(keys.executor)];
+/** A verifier saját, frissebb láncelme (kss-3) az nts-ellenőrzéshez. */
+const freshOwn = (iat, states) => ({ own: [{ id: 'kss-3', previous: 'kss-2', iat, states }] });
+
+const UNANCHORED = { anchor: null };
+const nts = (value) => ({ asOf: { value, source: 'nts' } });
+const transitionTrusted = { receipt: pipe(set([['outcome', 'TRANSITION_OBSERVED'], ['proves', 'resource_transition']]), swapClaim('REQUEST_DISPATCHED', 'TRANSITION_OBSERVED')), serverStatements: [{}] };
+const observeReceipt = pipe(set([['enforcement', 'observe'], ['proves', 'decision']]), swapClaim('ENFORCE_ACTIVE', 'OBSERVE_ONLY'));
+
+const ACCEPT = { exit: 0, executor: 'SIGNATURE_VALID', issuer: 'SIGNATURE_VALID' };
+const ok = (proves, extra = {}) => ({ ...ACCEPT, countersign: 'valid', key: 'evaluated', mandate: 'evaluated', proves, ...extra });
+const malformed = (...reasons) => ({ exit: 2, executor: 'MALFORMED', issuer: 'MALFORMED', reasons });
+const permitInvalid = (...reasons) => ({ exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_OR_PERMIT_INVALID', proves: 'none', reasons });
+
+function approvalsWith(second) {
+  return (list, ctx) => [list[0], second(ctx)];
+}
+
+function vetoSwapped({ keys, d }) {
+  const rec = assertionRecord(keys.approver2, ['veto', d.package, d.display], { nonce: fixed('nonce/veto', 16) });
+  return set([['content', ['approve', d.package, d.display]]])(rec);
+}
+
+function rawPermit(files, { keys, permit }, protectedMap) {
+  const pb = encode(protectedMap);
+  const payload = encode(permit);
+  files['permit.cbor'] = encode([pb, new Map(), payload, keys.issuer.signRaw(sigStructure(pb, payload))]);
+}
+
+
+/** Az esetek; a `files` alá kerülő bundle-t a bundle-build.js állítja elő. */
+export function scenarios() {
+  const S = [];
+  const add = (name, conf, opts, expect, note = '') => S.push({ name, conf, opts, expect, note });
+
+  // ---- érvényes és pozitív esetek ----
+  add('valid.v1', ['MIP-CONF-100', 'MIP-CONF-102', 'MIP-CONF-115', 'MIP-CONF-204', 'MIP-CONF-333', 'MIP-CONF-481', 'MIP-CONF-762', 'MIP-CONF-769'], {}, ok('request'),
+    'horgonyzott receipt, horgonyzott ellenjegyzés, anchored as_of; a CONF-762 REJECTED/cas_conflict állapota nem receipt-mező, a receipt alakja ugyanez');
+  add('permit-esp256', ['MIP-CONF-484'], { permitSigner: 'issuer2' }, ok('request'));
+  add('unanchored-self-asserted-countersign', ['MIP-CONF-467'], { ...UNANCHORED, ...nts(T0 + 200) }, ok('request'));
+  add('countersign-checked-after-deadline', ['MIP-CONF-401'], { ...nts(T0 + 3760), kss: freshOwn(T0 + 3700) }, ok('request'));
+  add('retired-executor-anchored', ['MIP-CONF-202'], {
+    anchor: { time: T0 + 100 },
+    kss: { presented: [...DEFAULT_KSS, { id: 'kss-3', previous: 'kss-2', iat: T0 + 190, states: execState('retired', T0 + 150) }] },
+  }, ok('request', { executor: 'RETIRED_KEY_VALID_AT_ISSUE' }));
+  add('outcome-approved-request', ['MIP-CONF-480', 'MIP-CONF-114'], { receipt: pipe(set([['outcome', 'APPROVED_REQUEST']]), dropClaim('REQUEST_DISPATCHED')) }, ok('request'), 'VER-16 (2) sor');
+  add('outcome-uncertain', ['MIP-CONF-482', 'MIP-CONF-114'], { receipt: pipe(set([['outcome', 'UNCERTAIN']]), dropClaim('REQUEST_DISPATCHED')) }, ok('request'), 'VER-16 (4)/(5) sor');
+  add('transition-trusted-server', ['MIP-CONF-483', 'MIP-CONF-114'], transitionTrusted, ok('resource_transition'), 'VER-16 (6) sor');
+  add('transition-untrusted-server', ['MIP-CONF-489', 'MIP-CONF-761', 'MIP-CONF-114'], {
+    receipt: pipe(set([['outcome', 'TRANSITION_OBSERVED']]), swapClaim('REQUEST_DISPATCHED', 'TRANSITION_OBSERVED')),
+  }, ok('request'), 'VER-16 (7) sor; a CONF-761 nem atomi visszaolvasása a receiptben ugyanez az alak');
+  add('observe-and-request-ceiling', ['MIP-CONF-473', 'MIP-CONF-114'], { receipt: observeReceipt }, ok('decision'), 'VER-16 (1) sor');
+  add('inventory-tainted-at-consumption', ['MIP-CONF-624'], {
+    receipt: pipe(set([['inventory_state_at_consumption', 'tainted'], ['enforcement', 'observe'], ['proves', 'decision']]), claims(['EFFECT_PERMITTED', 'REQUEST_DISPATCHED', 'DELAY_BOUNDED', 'OBSERVE_ONLY'])),
+  }, ok('decision'));
+  add('anchor-within-batch-window', ['MIP-CONF-505'], { anchor: { time: T0 + 400 }, countersig: { iat: T0 + 450 } }, ok('request'));
+  add('mandate-current-at-anchor-newer-since', ['MIP-CONF-784'], {
+    history: { own: [{ version: 1, validFrom: T0 - 86400, digest: 'self' }, { version: 2, validFrom: T0 + 1000, digest: fixed('mandate-v2', 32), previous: 'self' }] },
+  }, ok('request'));
+  add('verifier-snapshot-newer-than-anchor', ['MIP-CONF-626', 'MIP-CONF-115'], { kss: { own: [{ id: 'kss-3', previous: 'kss-2', iat: T0 + 5000 }] } }, ok('request'));
+
+  // ---- kulcsállapot (VER-1–8, VER-19) ----
+  add('unknown-key-status', ['MIP-CONF-199'], { kss: kss2((keys) => [kstate(keys.issuer), kstate(keys.issuer2)]) },
+    { exit: 1, executor: 'UNKNOWN_KEY_STATUS', issuer: 'SIGNATURE_VALID', proves: 'none' });
+  add('revoked-executor-before-signing', ['MIP-CONF-200'], { kss: kss2(execState('revoked', null, T0 + 30)) }, { exit: 1, executor: 'REVOKED_KEY', issuer: 'SIGNATURE_VALID', proves: 'none' });
+  add('revoked-executor-after-signing', ['MIP-CONF-200'], { kss: kss2(execState('revoked', null, T0 + 100)) }, { exit: 1, executor: 'REVOKED_KEY', issuer: 'SIGNATURE_VALID', proves: 'none' });
+  add('retired-executor-after-signing', ['MIP-CONF-201'], { kss: kss2(execState('retired', T0 + 30)) }, { exit: 1, executor: 'KEY_RETIRED_AFTER_SIGNING', proves: 'none' });
+  add('retired-executor-unanchored', ['MIP-CONF-203'], { ...UNANCHORED, ...nts(T0 + 200), kss: kss2(execState('retired', T0 + 150)) },
+    { exit: 1, executor: 'RETIRED_KEY_UNANCHORED', proves: 'none' });
+  add('composite-revoked-and-retired', ['MIP-CONF-331'], { kss: kss2(execState('revoked', T0 + 30)) }, { exit: 1, executor: 'REVOKED_KEY' });
+  add('composite-unknown-and-retired', ['MIP-CONF-331'], { kss: kss2(execState('suspended', T0 + 30)) }, { exit: 1, executor: 'UNKNOWN_KEY_STATUS' });
+  add('composite-active-and-retired', ['MIP-CONF-331'], { kss: kss2(execState('active', T0 + 30)) }, { exit: 1, executor: 'KEY_RETIRED_AFTER_SIGNING' });
+  add('issuer-key-revoked', ['MIP-CONF-206', 'MIP-CONF-332', 'MIP-CONF-310'], { permitSigner: 'issuer2', kss: kss2(issuer2State('revoked', null, T0 - 10)) },
+    { exit: 1, executor: 'SIGNATURE_VALID', issuer: 'REVOKED_KEY', countersign: 'valid', proves: 'none' });
+  add('issuer-key-retired-after-signing', ['MIP-CONF-312'], { permitSigner: 'issuer2', kss: kss2(issuer2State('retired', T0 - 10)) },
+    { exit: 1, executor: 'SIGNATURE_VALID', issuer: 'KEY_RETIRED_AFTER_SIGNING', countersign: 'valid', proves: 'none' });
+  add('countersign-key-retired-unanchored', ['MIP-CONF-313'], { ...UNANCHORED, ...nts(T0 + 200), countersig: { signer: 'issuer2' }, kss: kss2(issuer2State('retired', T0 + 300)) },
+    { ...ACCEPT, countersign: 'pending', proves: 'decision', csSigner: 'RETIRED_KEY_UNANCHORED', reasons: ['E_COUNTERSIGN_SIGNER'] },
+    'ütközés: az 5.1 signers csak executor/issuer kulcsot ad; az ellenjegyző sor-verdiktje a detail.countersignature_signer-ben');
+  add('nts-snapshot-older-than-ttl', ['MIP-CONF-213', 'MIP-CONF-617'], { ...UNANCHORED, ...nts(T0 + 400) },
+    { exit: 1, executor: 'UNKNOWN_KEY_STATUS', issuer: 'UNKNOWN_KEY_STATUS', key: 'evaluated', proves: 'none', reasons: ['E_SNAPSHOT_STALE'] });
+  add('anchored-own-snapshot-behind-named', ['MIP-CONF-616'], { ...transitionTrusted, kss: { presented: [], own: [DEFAULT_KSS[0]] } },
+    { ...ACCEPT, key: 'not_evaluated', proves: 'request', reasons: ['E_SNAPSHOT_BEHIND'] });
+  add('anchored-presented-snapshot-behind-named', ['MIP-CONF-638'], { ...transitionTrusted, kss: { presented: [DEFAULT_KSS[0]] } },
+    { ...ACCEPT, key: 'not_evaluated', proves: 'request', reasons: ['E_SNAPSHOT_BEHIND'] });
+  add('snapshot-duplicate-kid', [], { kss: kss2((keys) => [kstate(keys.issuer), kstate(keys.issuer2), kstate(keys.executor), kstate(keys.executor, 'revoked', null, T0 - 10)]) },
+    { exit: 1, executor: 'UNKNOWN_KEY_STATUS', proves: 'none' }, 'ugyanarra a kid-re két key_states-bejegyzés: ismeretlen állapot (fail-closed)');
+  add('verifier-newer-snapshot-revokes', ['MIP-CONF-643'], { kss: { own: [{ id: 'kss-3', previous: 'kss-2', iat: T0 + 5000, states: execState('revoked', null, T0 + 4000) }] } },
+    { exit: 1, executor: 'REVOKED_KEY', proves: 'none' });
+
+  // ---- ellenjegyzés (OBJ-21/22, VER-10) ----
+  add('countersign-missing-pending', ['MIP-CONF-463'], { countersig: null }, { ...ACCEPT, countersign: 'pending', proves: 'decision' });
+  add('countersign-missing-lapsed', ['MIP-CONF-205', 'MIP-CONF-310'], { countersig: null, ...nts(T0 + 3760), kss: freshOwn(T0 + 3700) }, { ...ACCEPT, countersign: 'lapsed', proves: 'decision' });
+  add('countersign-issuer-time-late', ['MIP-CONF-464'], { ...UNANCHORED, countersig: { iat: T0 + 3700 }, ...nts(T0 + 3760), kss: freshOwn(T0 + 3700) },
+    { ...ACCEPT, countersign: 'lapsed', proves: 'decision', reasons: ['E_COUNTERSIGN_LATE'] });
+  add('countersign-unsigned-envelope-claim', ['MIP-CONF-465'], { countersig: null, extraFiles: { 'countersign-claim.json': { countersign: 'valid' } } },
+    { ...ACCEPT, countersign: 'pending', proves: 'decision' }, 'a bundle aláíratlan „countersign: valid” jelzését a verifier nem olvassa');
+  add('countersign-anchored-without-anchor-header', ['MIP-CONF-466'], { countersig: { unprotected: 'none' } },
+    { ...ACCEPT, countersign: 'pending', proves: 'decision', reasons: ['E_COUNTERSIGN_ANCHOR'] });
+  add('countersign-anchor-after-deadline', ['MIP-CONF-507'], { anchor: { time: T0 + 3700 }, countersig: { iat: T0 + 3710 } },
+    { ...ACCEPT, countersign: 'lapsed', proves: 'decision', reasons: ['E_COUNTERSIGN_LATE'] });
+  add('anchor-from-unlisted-source', ['MIP-CONF-507'], { anchor: { signer: 'def18' } },
+    { ...ACCEPT, countersign: 'pending', key: 'not_evaluated', mandate: 'not_evaluated', proves: 'decision', reasons: ['E_ANCHOR_SOURCE', 'E_COUNTERSIGN_ANCHOR'] });
+  add('countersign-other-receipt-digest', ['MIP-CONF-134'], { countersig: { digest: new Uint8Array(32) } },
+    { ...ACCEPT, countersign: 'pending', proves: 'decision', reasons: ['E_COUNTERSIGN_DIGEST'] });
+
+  // ---- proves-plafon (VER-16/18/26, OBJ-38) ----
+  add('observe-overclaim', ['MIP-CONF-207'], { receipt: pipe(observeReceipt, set([['outcome', 'TRANSITION_OBSERVED'], ['proves', 'resource_transition']]), swapClaim('REQUEST_DISPATCHED', 'TRANSITION_OBSERVED')), serverStatements: [{}] },
+    malformed('E_PROVES_CEILING'));
+  add('observe-with-invalid-issuer-signature', ['MIP-CONF-207'], { receipt: observeReceipt, permitSigner: 'issuer2', kss: kss2(issuer2State('revoked', null, T0 - 10)) },
+    { exit: 1, executor: 'SIGNATURE_VALID', issuer: 'REVOKED_KEY', proves: 'none' });
+  add('complete-effect-anchored', ['MIP-CONF-208', 'MIP-CONF-249'], { ...transitionTrusted, receipt: pipe(transitionTrusted.receipt, set([['proves', 'complete_effect']])) }, malformed('E_PROVES_CEILING'));
+  add('complete-effect-unanchored', ['MIP-CONF-168'], { ...transitionTrusted, ...UNANCHORED, ...nts(T0 + 200), receipt: pipe(transitionTrusted.receipt, set([['proves', 'complete_effect']])) }, malformed('E_PROVES_CEILING'));
+  add('read-only-race-overclaim', ['MIP-CONF-408'], { receipt: pipe(set([['outcome', 'UNCERTAIN'], ['proves', 'resource_transition']]), dropClaim('REQUEST_DISPATCHED')), serverStatements: [{}] }, malformed('E_PROVES_CEILING'));
+  add('untrusted-server-overclaim', ['MIP-CONF-409'], { receipt: transitionTrusted.receipt }, malformed('E_PROVES_CEILING'));
+  add('revoked-executor-claims-transition', ['MIP-CONF-472'], { ...transitionTrusted, kss: kss2(execState('revoked', null, T0 + 30)) }, { exit: 1, executor: 'REVOKED_KEY', proves: 'none' });
+
+  // ---- verzió, idő, policy (VER-21, VER-27) ----
+  add('unknown-mip-version', ['MIP-CONF-209'], { receipt: set([['mip_version', 'riftseal-mip/9.9']]) }, { exit: 2, executor: 'UNKNOWN_PROFILE_VERSION', issuer: 'UNKNOWN_PROFILE_VERSION', reasons: ['E_UNKNOWN_MIP_VERSION'] });
+  add('unknown-projection-version', ['MIP-CONF-209'], { receipt: set([['projection_version', '9']]) }, { exit: 2, executor: 'UNKNOWN_PROFILE_VERSION', reasons: ['E_UNKNOWN_PROJECTION_VERSION'] });
+  add('anchor-after-batch-window', ['MIP-CONF-459'], { anchor: { time: T0 + 700 }, countersig: { iat: T0 + 750 } }, { ...ACCEPT, countersign: 'valid', proves: 'decision' });
+  add('time-error-bound-above-policy', ['MIP-CONF-504'], { receipt: pipe(set([['time_error_bound', 500]]), dropClaim('DELAY_BOUNDED')) }, { ...ACCEPT, countersign: 'valid', proves: 'decision' });
+  add('unanchored-after-grace', ['MIP-CONF-506'], { ...UNANCHORED, ...nts(T0 + 700), kss: freshOwn(T0 + 650) }, { ...ACCEPT, countersign: 'valid', proves: 'decision' });
+  add('unanchored-self-asserted-as-of', ['MIP-CONF-534'], { ...UNANCHORED, asOf: { value: T0 + 200, source: 'self_asserted' } },
+    { ...ACCEPT, key: 'not_evaluated', mandate: 'not_evaluated', proves: 'decision', source: 'self_asserted' });
+  add('policy-anchor-grace-above-ttl', ['MIP-CONF-532'], { policy: set([['anchor_grace', 600]]) }, { ...ACCEPT, proves: 'decision', reasons: ['E_POLICY_ANCHOR_GRACE'] });
+  add('policy-batch-max-above-ttl', ['MIP-CONF-533'], { policy: set([['anchor_batch_max', 600]]) }, { ...ACCEPT, proves: 'decision', reasons: ['E_POLICY_BATCH_MAX'] });
+  add('policy-signed-by-issuer', ['MIP-CONF-797'], { policySigner: 'issuer' }, { ...ACCEPT, proves: 'decision', reasons: ['E_POLICY_SIGNER'] });
+
+  // ---- mandátum (DEF-21) ----
+  add('mandate-signed-by-issuer', ['MIP-CONF-764'], { mandateSigner: 'issuer' }, permitInvalid('E_MANDATE_SIGNER'));
+  add('mandate-signed-by-rogue-owner', ['MIP-CONF-770'], { mandateSigner: 'rogueOwner', register: (r) => set([['keys', [...r.get('keys'), keyEntryOf('rogueOwner')]]])(r) }, permitInvalid('E_MANDATE_SIGNER'));
+  add('mandate-digest-mismatch', ['MIP-CONF-765'], { permit: set([['mandate_digest', new Uint8Array(32)]]) }, permitInvalid('E_MANDATE_DIGEST'));
+  for (const [conf, label, fn] of [
+    ['MIP-CONF-327', 'no-prefix', (b) => createHash('sha256').update(b).digest()],
+    ['MIP-CONF-415', 'policy-prefix', (b) => digest('policy-digest', b)],
+    ['MIP-CONF-326', 'sha3-256', (b) => createHash('sha3-256').update(b).digest()],
+  ]) {
+    add(`mandate-digest-${label}`, [conf], { permit: (p, { d, keys }) => set([['mandate_digest', new Uint8Array(fn(mandateBytes(keys, d)))]])(p) }, permitInvalid('E_MANDATE_DIGEST'));
+  }
+  const v2 = { version: 2, validFrom: T0 + 100, digest: fixed('mandate-v2', 32), previous: 'self' };
+  add('mandate-not-current-at-as-of', ['MIP-CONF-778'], { history: { own: [{ version: 1, validFrom: T0 - 86400, digest: 'self' }, v2] } }, permitInvalid('E_MANDATE_NOT_CURRENT'));
+  add('mandate-older-history-presented', ['MIP-CONF-785'], { history: { own: [{ version: 1, validFrom: T0 - 86400, digest: 'self' }, v2], presented: [{ version: 1, validFrom: T0 - 86400, digest: 'self' }] } },
+    permitInvalid('E_MANDATE_NOT_CURRENT'));
+  add('mandate-self-asserted-as-of', ['MIP-CONF-786'], { ...transitionTrusted, asOf: { value: T0 + 200, source: 'self_asserted' } },
+    { ...ACCEPT, key: 'not_evaluated', mandate: 'not_evaluated', proves: 'request', source: 'self_asserted' });
+  add('mandate-expired-at-as-of', ['MIP-CONF-780'], { mandate: set([[4, T0 + 100]]) }, permitInvalid('E_MANDATE_EXPIRED'));
+
+  // ---- approvals (VER-28, DEF-20, OBJ-17/18/19) ----
+  add('approvals-one-of-two', ['MIP-CONF-117'], { approvals: (list) => [list[0]] }, permitInvalid('E_APPROVALS_THRESHOLD'));
+  add('approval-veto-swapped-to-approve', ['MIP-CONF-744'], { approvals: approvalsWith(vetoSwapped) }, permitInvalid('E_APPROVAL_CHALLENGE'));
+  add('approval-other-package', ['MIP-CONF-745'], { approvals: approvalsWith(({ keys, d }) => assertionRecord(keys.approver2, ['approve', new Uint8Array(32), d.display], { nonce: fixed('nonce/other-package', 16) })) },
+    permitInvalid('E_APPROVAL_PACKAGE'));
+  add('approval-short-nonce', ['MIP-CONF-746', 'MIP-CONF-743'], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.approver2, content, { nonce: fixed('nonce/short', 15) })) },
+    permitInvalid('E_APPROVAL_NONCE'));
+  add('approval-without-nonce', ['MIP-CONF-746', 'MIP-CONF-743'], { approvals: approvalsWith(({ keys, content }) => { const r = new Map(assertionRecord(keys.approver2, content, { nonce: fixed('nonce/none', 16) })); r.delete('nonce'); return r; }) },
+    permitInvalid('E_APPROVAL_FORMAT'));
+  add('approval-without-uv', ['MIP-CONF-132'], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.approver2, content, { nonce: fixed('nonce/no-uv', 16), uv: false })) },
+    permitInvalid('E_APPROVAL_UV'));
+  add('approval-credential-not-in-mandate', ['MIP-CONF-753', 'MIP-CONF-788'], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.rogueWebauthn, content, { nonce: fixed('nonce/rogue', 16) })) },
+    permitInvalid('E_APPROVAL_CREDENTIAL'));
+  add('approval-credential-only-in-register', ['MIP-CONF-757'], {
+    approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.rogueWebauthn, content, { nonce: fixed('nonce/rogue-register', 16) })),
+    register: (r) => set([['keys', [...r.get('keys'), keyEntryOf('rogueWebauthn')]]])(r),
+  }, permitInvalid('E_APPROVAL_CREDENTIAL'));
+  add('approval-owner-role-credential', [], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.ownerWebauthn, content, { nonce: fixed('nonce/owner', 16) })) },
+    permitInvalid('E_APPROVAL_ROLE'), 'MIP-VER-28: nem approver szerepű credential');
+  add('approval-display-digest-mismatch', ['MIP-CONF-754'], { receipt: set([['display_digest', new Uint8Array(32)]]) }, permitInvalid('E_APPROVAL_DISPLAY'));
+  add('mandate-credential-key-class-invalid', ['MIP-CONF-133'], {
+    mandate: (m) => set([['credentials', m.get('credentials').map((c, i) => (i === 0 ? set([['key_class', 'C']])(c) : c))]])(m),
+  }, permitInvalid('E_MANDATE_CREDENTIAL', 'E_APPROVAL_KEY_CLASS'));
+
+  // ---- Permit (OBJ-1/3/4/6, PROTO-20) ----
+  add('permit-ttl-above-3600', ['MIP-CONF-119'], { permit: set([[4, T0 + 3700]]), receipt: syncRef }, permitInvalid('E_PERMIT_TTL'));
+  add('permit-not-before-in-future', ['MIP-CONF-120'], { permit: set([[5, T0 + 100]]), receipt: syncRef }, permitInvalid('E_PERMIT_NOT_YET'));
+  add('permit-expired-at-consumption', ['MIP-CONF-121'], { receipt: set([[6, T0 + 400]]), anchor: { time: T0 + 450 }, countersig: { iat: T0 + 460 } }, permitInvalid('E_PERMIT_EXPIRED'));
+  add('permit-wrong-cnf', ['MIP-CONF-124'], { permit: (p, { keys }) => set([[8, M([[3, keys.issuer.kid]])]])(p) }, permitInvalid('E_CNF'));
+  add('permit-cnf-as-identifier', ['MIP-CONF-441'], { permit: set([[8, 'wl-test-1']]) }, permitInvalid('E_SCHEMA', 'E_PERMIT_STRUCTURE'));
+  add('package-hash-submitted-as-permit', ['MIP-CONF-125'], { post: (files, { keys, d }) => { files['permit.cbor'] = signRawPayload(keys.issuer, 'permit', encode(d.package)); } },
+    permitInvalid('E_PERMIT_STRUCTURE'));
+  add('permit-alg-hmac', ['MIP-CONF-118'], { post: (files, ctx) => rawPermit(files, ctx, M([[1, 5], [4, ctx.keys.issuer.kid], [16, 'application/vnd.riftseal.permit.v1+cwt']])) },
+    permitInvalid('E_ALG', 'E_PERMIT_STRUCTURE'));
+  add('permit-jti-revoked', [], { revocation: set([['revoked_jtis', [JTI]]]) }, permitInvalid('E_REVOKED_JTI'), 'MIP-PROTO-20, MIP-OBJ-27');
+  add('permit-mandate-epoch-revoked', [], { revocation: set([['mandate_epoch', 2]]) }, permitInvalid('E_REVOKED_EPOCH'), 'MIP-PROTO-20, MIP-OBJ-5');
+
+  // ---- receipt-mag és claims (OBJ-23, OBJ-34, OBJ-41, DIV) ----
+  const forbidden = {
+    'MIP-CONF-379': 'SOURCE_SEAL_OF_BUILD_OUTPUT', 'MIP-CONF-508': 'ISSUER_LIE_PROTECTED', 'MIP-CONF-522': 'HOSTED_APP_COMPROMISE_PROTECTED',
+    'MIP-CONF-548': 'UNKNOWN_CLAIM', 'MIP-CONF-554': 'STORE_PROTECTED_FROM_EXECUTOR', 'MIP-CONF-594': 'DUAL_APP_COMPROMISE_PROTECTED',
+    'MIP-CONF-605': 'BACKDATING_PROTECTED', 'MIP-CONF-614': 'DUAL_NTS_COMPROMISE_PROTECTED', 'MIP-CONF-621': 'STORE_COMPROMISE_PREVENTED',
+    'MIP-CONF-644': 'POST_SNAPSHOT_COMPROMISE_DETECTED', 'MIP-CONF-646': 'CANARY_UNDETECTABLE', 'MIP-CONF-700': 'DOUBLE_EFFECT_EXCLUDED',
+    'MIP-CONF-726': 'DB_RELEASE_PROVEN', 'MIP-CONF-749': 'ISSUER_REGISTRY_PROTECTED', 'MIP-CONF-767': 'OWNER_KEY_COMPROMISE_PROTECTED',
+    'MIP-CONF-776': 'HOSTED_ENFORCE_LIE_PROTECTED', 'MIP-CONF-789': 'WITHHELD_MANDATE_LINK_PROTECTED',
+  };
+  for (const [conf, code] of Object.entries(forbidden)) {
+    add(`claim-forbidden-${conf.slice(9)}`, [conf], { receipt: addClaim(code) }, malformed('E_CLAIM_UNKNOWN'), `a ${code} kód nincs a zárt enumban`);
+  }
+  add('claims-neither-enforce-nor-observe', ['MIP-CONF-555'], { receipt: dropClaim('ENFORCE_ACTIVE') }, malformed('E_CLAIM_ENFORCE_PAIR'));
+  add('claims-both-enforce-and-observe', ['MIP-CONF-555'], { receipt: addClaim('OBSERVE_ONLY') }, malformed('E_CLAIM_ENFORCE_PAIR'));
+  add('claim-anchored-without-anchor', ['MIP-CONF-556', 'MIP-CONF-579'], { ...UNANCHORED, ...nts(T0 + 200), receipt: addClaim('ANCHORED') }, malformed('E_CLAIM_BASIS'));
+  add('claim-enforce-active-under-observe', ['MIP-CONF-556', 'MIP-CONF-584'], { receipt: set([['enforcement', 'observe'], ['proves', 'decision']]) }, malformed('E_CLAIM_BASIS'));
+  add('claim-effect-permitted-on-deny', ['MIP-CONF-575'], { receipt: set([['decision', 'deny'], ['proves', 'decision']]) }, malformed('E_CLAIM_BASIS'));
+  add('claim-transition-without-outcome', ['MIP-CONF-576'], { receipt: addClaim('TRANSITION_OBSERVED') }, malformed('E_CLAIM_BASIS'));
+  add('claim-dispatched-without-outcome', ['MIP-CONF-577'], { receipt: set([['outcome', 'UNCERTAIN']]) }, malformed('E_CLAIM_BASIS'));
+  add('claim-no-dispatch-proven', ['MIP-CONF-578'], { receipt: addClaim('NO_DISPATCH_PROVEN') }, malformed('E_CLAIM_BASIS'));
+  add('claim-countersigned-without-object', ['MIP-CONF-580'], { countersig: null, receipt: addClaim('COUNTERSIGNED') }, malformed('E_CLAIM_BASIS'));
+  add('claim-store-root-anchored', ['MIP-CONF-581'], { receipt: addClaim('STORE_ROOT_ANCHORED') }, malformed('E_CLAIM_BASIS'));
+  add('claim-delay-bounded-above-policy', ['MIP-CONF-582'], { receipt: set([['time_error_bound', 500]]) }, malformed('E_CLAIM_BASIS'));
+  add('claim-inventory-clean-on-unknown', ['MIP-CONF-583'], {
+    receipt: pipe(set([['inventory_state_at_consumption', 'unknown'], ['enforcement', 'observe'], ['proves', 'decision']]), swapClaim('ENFORCE_ACTIVE', 'OBSERVE_ONLY')),
+  }, malformed('E_CLAIM_BASIS'));
+  add('claim-enforce-active-without-attestation', ['MIP-CONF-584'], { receipt: set([['attestation_result', M([['status', 'not_evaluated'], ['evidence_digest', null]])]]) }, malformed('E_CLAIM_BASIS'));
+  add('claim-observe-only-without-observe', ['MIP-CONF-585'], { receipt: swapClaim('ENFORCE_ACTIVE', 'OBSERVE_ONLY') }, malformed('E_CLAIM_BASIS'));
+  add('git-receipt-without-new-tip-oid', ['MIP-CONF-586'], { permit: set([['enforcement', 'server_hook']]), receipt: set([['enforcement', 'server_hook']]) }, malformed('E_NEW_TIP_OID'));
+  add('inventory-clean-over-tainted-permit', ['MIP-CONF-606'], { permit: set([['inventory_state', 'tainted']]) }, malformed('E_INVENTORY_ISSUANCE'));
+  add('inventory-improved-at-consumption', ['MIP-CONF-625'], {
+    permit: set([['inventory_state', 'tainted']]),
+    receipt: pipe(set([['inventory_state_at_issuance', 'tainted'], ['enforcement', 'observe'], ['proves', 'decision']]), claims(['EFFECT_PERMITTED', 'REQUEST_DISPATCHED', 'DELAY_BOUNDED', 'OBSERVE_ONLY'])),
+  }, malformed('E_INVENTORY_IMPROVED'));
+  add('inventory-unknown-with-enforce-active', ['MIP-CONF-639'], {
+    receipt: pipe(set([['inventory_state_at_consumption', 'unknown'], ['enforcement', 'observe'], ['proves', 'decision']]), dropClaim('INVENTORY_CLEAN')),
+  }, malformed('E_CLAIM_BASIS'));
+  add('inventory-unknown-without-observe', ['MIP-CONF-640'], {
+    receipt: pipe(set([['inventory_state_at_consumption', 'unknown']]), claims(['EFFECT_PERMITTED', 'REQUEST_DISPATCHED', 'DELAY_BOUNDED', 'OBSERVE_ONLY'])),
+  }, malformed('E_INVENTORY_ENFORCEMENT'));
+  add('outcome-empty', ['MIP-CONF-398'], { receipt: set([['outcome', '']]) }, malformed('E_RECEIPT_ENUM'));
+  add('outcome-outside-enum', ['MIP-CONF-309'], { receipt: set([['outcome', 'RESOURCE_TRANSITION']]) }, malformed('E_RECEIPT_ENUM'));
+  add('receipt-chain-inconsistent', [], { receipt: set([['receipt_seq', 1]]) }, malformed('E_RECEIPT_CHAIN'), 'MIP-OBJ-23 receipt_seq ↔ previous_receipt_core_digest');
+
+  // ---- horgony és boríték (OBJ-28, VER-20, WIRE-15/16/17, VER-29) ----
+  add('anchor-invalid-inclusion-proof', ['MIP-CONF-211'], { anchor: { badIndex: 7 } },
+    { ...ACCEPT, countersign: 'pending', key: 'not_evaluated', mandate: 'not_evaluated', proves: 'decision', reasons: ['E_ANCHOR_PROOF'] }, 'a horgony elutasítva; a receipt horgonyozatlanként bírálva');
+  add('anchor-forged-log-signature', ['MIP-CONF-211'], { anchor: { forgeRoot: true } },
+    { ...ACCEPT, countersign: 'pending', key: 'not_evaluated', mandate: 'not_evaluated', proves: 'decision', reasons: ['E_ANCHOR_SIGNATURE'] }, 'a horgony elutasítva; a receipt horgonyozatlanként bírálva');
+  add('receipt-signature-invalid', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = flipLastSignatureByte(files['receipt.cbor']); } },
+    { exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_VALID', proves: 'none', reasons: ['E_SIGNATURE'] });
+  add('receipt-tagged-cose', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = new Uint8Array([0xd2, ...files['receipt.cbor']]); } }, malformed('E_CBOR'));
+  add('as-of-missing', ['MIP-CONF-796'], { asOf: null }, { exit: 3 });
+  return S;
+}
+
+let KEYS_FOR_REGISTER = null;
+/** A regiszter-bejegyzés egy nevezett tesztkulcsra (a scenario-futtató állítja be a kulcskészletet). */
+function keyEntryOf(name) { return keyEntry(KEYS_FOR_REGISTER[name]); }
+export function bindKeys(keys) { KEYS_FOR_REGISTER = keys; }
+
+function mandateBytes(keys, d) { return d.mandateBytes; }
+
+function signRawPayload(key, slug, payloadBytes) {
+  return signObject(key, slug, decode(payloadBytes));
+}
+
+function flipLastSignatureByte(bytes) {
+  const arr = decode(bytes);
+  const sig = Uint8Array.from(arr[3]);
+  sig[sig.length - 1] ^= 0x01;
+  return encode([arr[0], arr[1], arr[2], sig]);
+}

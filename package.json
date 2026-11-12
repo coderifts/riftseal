@@ -4,13 +4,16 @@
   "private": true,
   "description": "RiftSeal effect permit: MIP reference implementation (verifier first).",
   "type": "module",
+  "bin": {
+    "riftseal-verify": "bin/riftseal-verify.js"
+  },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "lint": "eslint src/ test/ --max-warnings 0",
+    "lint": "eslint src/ test/ bin/ --max-warnings 0",
     "test": "node --test test/*.test.js",
-    "fixtures": "node src/fixtures/generate.js && node src/fixtures/schemas.js"
+    "fixtures": "node src/fixtures/generate.js && node src/fixtures/schemas.js && node src/fixtures/bundles.js && node src/fixtures/coverage.js"
   },
   "license": "Apache-2.0",
   "devDependencies": {

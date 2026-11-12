@@ -1,0 +1,16 @@
+{
+  "bundle": "policy-signed-by-issuer",
+  "conf": [
+    "MIP-CONF-797"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "decision",
+    "reasons": [
+      "E_POLICY_SIGNER"
+    ]
+  }
+}

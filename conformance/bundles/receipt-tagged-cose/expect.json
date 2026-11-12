@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-tagged-cose",
+  "conf": [
+    "MIP-CONF-798"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CBOR"
+    ]
+  }
+}

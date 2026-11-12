@@ -1,0 +1,16 @@
+{
+  "bundle": "permit-ttl-above-3600",
+  "conf": [
+    "MIP-CONF-119"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_TTL"
+    ]
+  }
+}

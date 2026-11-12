@@ -1,0 +1,12 @@
+{
+  "bundle": "revoked-executor-claims-transition",
+  "conf": [
+    "MIP-CONF-472"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "REVOKED_KEY",
+    "proves": "none"
+  }
+}

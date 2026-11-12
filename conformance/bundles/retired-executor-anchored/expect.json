@@ -1,0 +1,16 @@
+{
+  "bundle": "retired-executor-anchored",
+  "conf": [
+    "MIP-CONF-202"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "RETIRED_KEY_VALID_AT_ISSUE",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

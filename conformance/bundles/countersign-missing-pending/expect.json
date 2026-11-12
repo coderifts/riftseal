@@ -1,0 +1,14 @@
+{
+  "bundle": "countersign-missing-pending",
+  "conf": [
+    "MIP-CONF-463"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "proves": "decision"
+  }
+}

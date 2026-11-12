@@ -1,0 +1,14 @@
+{
+  "bundle": "permit-jti-revoked",
+  "conf": [],
+  "note": "MIP-PROTO-20, MIP-OBJ-27",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_REVOKED_JTI"
+    ]
+  }
+}

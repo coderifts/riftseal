@@ -1,0 +1,268 @@
+// Offline verifier (MIP 1.2ai 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben és az exit
+// kód; a `detail` a könyvtár-hívónak a `proves`-t, a plafonokat és az indokokat adja (az 5.1-ben nincs ilyen mező).
+// Lépések a MIP sorrendjében: pin; boríték és payload; aláírók és kulcsállapot; mandátum; policy; visszavonás;
+// receipt-mag; ellenjegyzés; proves-plafon; horgony; kimenet.
+import { canonicalize } from '../jcs.js';
+import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION } from './constants.js';
+import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
+import { createState, reason, openSigned } from './inputs.js';
+import { newestOfChain, isAncestorOrSelf, keyState, verdictRow, accepting } from './status.js';
+import { checkMandateStatic, checkMandateAt } from './mandate.js';
+import { checkApprovals } from './approvals.js';
+import { permitBindingIssues, revocationIssues, policyIssues, permitTtl } from './permit.js';
+import { receiptIssues, versionIssue } from './receipt.js';
+import { countersignStatus } from './countersign.js';
+import { effectiveProves } from './proves.js';
+import { verifyAnchor, AnchorError } from './anchor.js';
+
+const hex = (b) => Buffer.from(b).toString('hex');
+const fromHex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+
+function normalizeAsOf(a) {
+  if (!a || !Number.isSafeInteger(a.value) || a.value < 0 || !AS_OF_SOURCES.includes(a.source)) return null;
+  return { value: a.value, source: a.source };
+}
+
+function loadPin(st, pin) {
+  try {
+    return {
+      owners: pinnedKeys(pin?.owner_keys, 'owner_keys'),
+      issuers: pinnedKeys(pin?.issuer_keys, 'issuer_keys'),
+      mandateHistory: (pin?.mandate_history ?? []).map(fromHex),
+      keyStatusSnapshots: (pin?.key_status_snapshots ?? []).map(fromHex),
+    };
+  } catch (e) {
+    reason(st, 'pin', 'E_PIN', e.message);
+    return null;
+  }
+}
+
+function registerKeys(st, reg) {
+  if (!reg?.ok) return [];
+  const out = [];
+  for (const k of reg.payload.get('keys')) {
+    const e = keyEntry(k.get('public_key'));
+    if (e && sameBytes(e.kid, k.get('kid'))) out.push({ ...e, register: k });
+    else reason(st, 'key-register', 'E_REGISTER_KID', 'a bejegyzés kid-je nem a kulcs RFC 9679 thumbprintje');
+  }
+  return out;
+}
+
+function chainElements(st, list, slug, keys, own, toElement) {
+  const out = [];
+  for (const bytes of list) {
+    const o = openSigned(st, slug, bytes, keys);
+    if (o.ok) out.push({ ...toElement(o.payload), own });
+  }
+  return out;
+}
+
+/** A kulcsállapot-értékelés módja és az állapot-lekérdező (MIP-VER-19). */
+function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
+  if (mode === 'none') return { evaluation: 'not_evaluated', stateOf: () => 'not_evaluated' };
+  const { newest, byId } = newestOfChain(snapshots);
+  const merge = (kid) => {
+    const s = keyState(newest.payload, kid);
+    if (!s) return null;
+    const r = findByKid(regKeys, kid)?.register;
+    return { status: s.status, retired_at: s.retired_at ?? r?.get('retired_at') ?? null, compromised_at: s.compromised_at ?? r?.get('compromised_at') ?? null };
+  };
+  if (mode === 'nts') {
+    if (!newest || T - newest.iat > ttl) {
+      reason(st, 'key-status-snapshot', 'E_SNAPSHOT_STALE', 'nts as_of mellett nincs a Permit TTL-jénél frissebb pillanatkép (MIP-VER-19, MIP-PROTO-21)');
+      return { evaluation: 'evaluated', stateOf: () => null };
+    }
+    return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
+  }
+  if (!newest || !isAncestorOrSelf(byId, newest, named)) {
+    reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', 'a használt pillanatkép a láncban korábbi az ellenjegyzésben nevezettnél (MIP-VER-19)');
+    return { evaluation: 'not_evaluated', stateOf: () => 'not_evaluated' };
+  }
+  return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
+}
+
+const unjudgeable = (verdict, receiptPayload) => ({ verdict, receiptPayload });
+
+/** Az aláírt bemenetek megnyitása; a receipt-hibák a „nem bírálható” ágat adják. */
+function openAll(st, b, pin) {
+  const o = {};
+  o.policy = b.policy ? openSigned(st, 'policy', b.policy, pin.owners, { unknownCode: 'E_POLICY_SIGNER' }) : null;
+  o.register = b.keyRegister ? openSigned(st, 'key-register', b.keyRegister, pin.issuers) : null;
+  o.regKeys = registerKeys(st, o.register);
+  o.snapshots = [
+    ...chainElements(st, pin.keyStatusSnapshots, 'key-status-snapshot', pin.issuers, true, kssElement),
+    ...chainElements(st, b.keyStatusSnapshots ?? [], 'key-status-snapshot', pin.issuers, false, kssElement),
+  ];
+  o.history = [
+    ...chainElements(st, pin.mandateHistory, 'mandate-history', pin.owners, true, historyElement),
+    ...chainElements(st, b.mandateHistory ?? [], 'mandate-history', pin.owners, false, historyElement),
+  ];
+  o.revocation = b.revocationSnapshot ? openSigned(st, 'revocation-snapshot', b.revocationSnapshot, pin.issuers) : null;
+  o.receipt = openSigned(st, 'receipt', b.receipt, o.regKeys, { unknownCode: 'E_EXECUTOR_UNKNOWN' });
+  o.permit = b.permit ? openSigned(st, 'permit', b.permit, pin.issuers, { unknownCode: 'E_ISSUER_UNKNOWN' }) : null;
+  o.mandate = b.mandate ? openSigned(st, 'mandate', b.mandate, pin.owners, { unknownCode: 'E_MANDATE_SIGNER' }) : null;
+  o.countersignature = b.countersignature ? openSigned(st, 'countersignature', b.countersignature, pin.issuers) : null;
+  return o;
+}
+
+const kssElement = (p) => ({ id: p.get('snapshot_id'), previous: p.get('previous_snapshot_id'), iat: p.get(6), payload: p });
+const historyElement = (p) => ({
+  id: hex(p.get('mandate_digest')), previous: p.get('previous_mandate_digest') === null ? null : hex(p.get('previous_mandate_digest')),
+  validFrom: p.get('valid_from'), version: p.get('mandate_version'),
+});
+
+function anchorOf(st, b, o) {
+  if (!b.anchor || !o.receipt.signatureField) return null;
+  try {
+    const sources = o.policy?.ok ? o.policy.payload.get('anchor_sources') : [];
+    return verifyAnchor(b.anchor, o.receipt.signatureField, sources);
+  } catch (e) {
+    if (!(e instanceof AnchorError)) throw e;
+    reason(st, 'anchor', e.code, e.message);
+    return null;
+  }
+}
+
+function evaluationMode(st, asOf, anchor) {
+  if (asOf.source === 'self_asserted') return { mode: 'none', T: asOf.value };
+  if (asOf.source === 'nts') return { mode: 'nts', T: asOf.value };
+  if (anchor && anchor.time === asOf.value) return { mode: 'anchored', T: anchor.time };
+  reason(st, 'as_of', 'E_ASOF_ANCHOR', 'anchored as_of érvényes, egyező idejű horgony nélkül');
+  return { mode: 'none', T: asOf.value };
+}
+
+function trustedTransition(st, b, o, receipt) {
+  if (!o.policy?.ok) return false;
+  const servers = o.policy.payload.get('trusted_servers').map((s) => (s instanceof Map ? { name: s.get('name'), ...keyEntry(s.get('public_key')) } : null)).filter((s) => s?.key);
+  let ok = false;
+  for (const bytes of b.serverStatements ?? []) {
+    const s = openSigned(st, 'server-statement', bytes, servers, { unknownCode: 'E_SERVER_UNTRUSTED' });
+    if (!s.ok) continue;
+    const p = s.payload;
+    const bound = p.get(1) === s.entry.name && sameBytes(p.get('package_digest'), receipt.get('package_digest')) && p.get('binding_index') === receipt.get('binding_index');
+    if (bound && p.get('transition_observed') === true) ok = true;
+    else reason(st, 'server-statement', 'E_SERVER_STATEMENT', 'a DEF-18 állítás nem erre a kötésre szól, vagy nem állít átmenetet');
+  }
+  return ok;
+}
+
+/** A Permit tartalmi hibái (mandátum, approvals, visszavonás, kötések). */
+function permitContentIssues(o, ctx) {
+  const permit = o.permit?.payload && !o.permit.structural ? o.permit.payload : null;
+  if (!permit) return [{ object: 'permit', code: o.permit ? 'E_PERMIT_STRUCTURE' : 'E_PERMIT_MISSING', message: 'nincs bírálható Permit' }];
+  const out = [...permitBindingIssues(permit, ctx.receipt, o.receipt.kid)];
+  out.push(...revocationIssues(permit, o.revocation?.ok ? o.revocation.payload : null));
+  if (!o.mandate?.ok) {
+    out.push({ object: 'mandate', code: o.mandate ? 'E_MANDATE_SIGNER' : 'E_MANDATE_MISSING', message: 'nincs a pinelt tulajdonosi kulccsal érvényesen aláírt mandátum (MIP-DEF-21)' });
+    return out;
+  }
+  const mandate = o.mandate.payload;
+  out.push(...checkMandateStatic({ mandate, mandateBytes: o.mandate.payloadBytes, permit, policy: ctx.policy }));
+  if (ctx.mode !== 'none') out.push(...checkMandateAt({ mandate, permit, history: o.history, T: ctx.T }));
+  out.push(...checkApprovals({ mandate, permit, receipt: ctx.receipt, decision: ctx.receipt.get('decision') }));
+  return out;
+}
+
+function evaluate(st, b, pin) {
+  const o = openAll(st, b, pin);
+  if (o.receipt.structural) return unjudgeable(V.MALFORMED, null);
+  const receipt = o.receipt.payload;
+  const vReceipt = versionIssue(receipt, 'receipt');
+  const vPermit = o.permit?.payload && !o.permit.structural ? versionIssue(o.permit.payload, 'permit') : null;
+  if (vReceipt || vPermit) { st.reasons.push(vReceipt || vPermit); return unjudgeable(V.UNKNOWN_PROFILE_VERSION, receipt); }
+  const permit = o.permit?.payload && !o.permit.structural ? o.permit.payload : null;
+  const policy = o.policy?.ok ? o.policy.payload : null;
+  const anchor = anchorOf(st, b, o);
+  const { mode, T } = evaluationMode(st, st.asOf, anchor);
+  const trusted = trustedTransition(st, b, o, receipt);
+  // a claims alapjához a policy tartalma kell (DELAY_BOUNDED); a bizalmi mezők (anchor_sources, trusted_servers)
+  // csak a pinelt tulajdonosi aláírással érvényes policyból jönnek
+  const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
+  const rIssues = receiptIssues(receipt, permit, { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted });
+  if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
+
+  const pIssues = permitContentIssues(o, { receipt, policy, mode, T });
+  st.reasons.push(...pIssues);
+  const permitValid = pIssues.length === 0;
+  const polIssues = policy ? policyIssues(policy, o.policy.payloadBytes, permit) : [{ object: 'policy', code: 'E_POLICY_MISSING', message: 'nincs a tulajdonosi pinnel érvényes policy' }];
+  st.reasons.push(...polIssues);
+
+  const csPayload = o.countersignature?.payload && !o.countersignature.structural ? o.countersignature.payload : null;
+  const named = csPayload ? csPayload.get('key_status_snapshot_id') : receipt.get('key_status_snapshot_id');
+  const ks = keyStatusMode(st, { snapshots: o.snapshots, mode, T, ttl: permit ? permitTtl(permit) : 0, named, regKeys: o.regKeys });
+  const stateOf = (signed) => (signed.unknownSigner || !signed.kid ? null : ks.stateOf(signed.kid));
+  const anchorTime = anchor ? anchor.time : null;
+  const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid);
+  const issuer = permit ? verdictRow(stateOf(o.permit), permit.get(6), anchorTime, o.permit.sigValid && permitValid) : V.SIGNATURE_OR_PERMIT_INVALID;
+  let csVerdict = null;
+  if (csPayload) {
+    const csAnchor = csPayload.get('countersign_time') === 'anchored' ? anchorTime : null;
+    csVerdict = verdictRow(stateOf(o.countersignature), csPayload.get(6), csAnchor, o.countersignature.sigValid);
+  }
+  const cs = countersignStatus({ cs: o.countersignature, csVerdict, receipt, receiptPayloadBytes: o.receipt.payloadBytes, anchor, policy, checkTime: st.asOf.value });
+  st.reasons.push(...cs.issues);
+  const mandateStatusEvaluation = mode === 'none' ? 'not_evaluated' : 'evaluated';
+  const pv = effectiveProves({
+    executor, issuer, countersign: cs.status, policyAccepted: Boolean(policy) && polIssues.length === 0, policy, permit, receipt,
+    anchor, asOf: st.asOf, keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation,
+  });
+  return {
+    receiptPayload: receipt, executor, issuer, countersign: cs.status, countersignatureSigner: csVerdict,
+    keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, proves: pv.proves, caps: pv.caps, anchor,
+  };
+}
+
+function compareBytes(a, b) {
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+/** Az 5.1 kimenet (JSON-érték) és az exit kód. */
+function output(st, r) {
+  const inputs = [...st.inputs].sort((x, y) => compareBytes(x.typ, y.typ) || Buffer.compare(Buffer.from(x.digest, 'hex'), Buffer.from(y.digest, 'hex')));
+  const malformed = r.verdict !== undefined;
+  const executor = malformed ? r.verdict : r.executor;
+  const issuer = malformed ? r.verdict : r.issuer;
+  const out = {
+    mip_version: r.receiptPayload ? r.receiptPayload.get('mip_version') : null,
+    verifier_version: VERIFIER_VERSION,
+    as_of: { value: st.asOf.value, source: st.asOf.source },
+    inputs,
+    signers: { executor, issuer },
+    receipt_verdict: executor,
+    key_status_evaluation: malformed ? 'not_evaluated' : r.keyStatusEvaluation,
+    mandate_status_evaluation: malformed ? 'not_evaluated' : r.mandateStatusEvaluation,
+    log_completeness: 'unproven',
+    countersign: malformed ? 'pending' : r.countersign,
+  };
+  let exitCode;
+  if (malformed) exitCode = EXIT.UNJUDGEABLE;
+  else exitCode = accepting(executor) && accepting(issuer) ? EXIT.VALID : EXIT.INVALID;
+  return { out, exitCode };
+}
+
+/**
+ * A bundle ellenőrzése. A bundle: { receipt, permit, mandate, policy, keyRegister, keyStatusSnapshots[],
+ * revocationSnapshot, countersignature?, anchor?, serverStatements[], mandateHistory[] } (Uint8Array-ek),
+ * pin (a pin.json tartalma) és asOf {value, source}.
+ * @returns {{ exitCode: number, output: object|null, json: string|null, detail: object }}
+ */
+export function verifyBundle(bundle) {
+  const asOf = normalizeAsOf(bundle.asOf);
+  if (!asOf) return { exitCode: EXIT.NO_AS_OF, output: null, json: null, detail: { reasons: [{ object: 'as_of', code: 'E_NO_AS_OF', message: 'az as_of hiányzik' }] } };
+  const st = createState(asOf);
+  const pin = loadPin(st, bundle.pin);
+  let r;
+  if (!pin || !bundle.receipt) {
+    if (!bundle.receipt) reason(st, 'receipt', 'E_RECEIPT_MISSING', 'nincs receipt');
+    r = { verdict: V.MALFORMED, receiptPayload: null };
+  } else {
+    r = evaluate(st, bundle, pin);
+  }
+  const { out, exitCode } = output(st, r);
+  const detail = {
+    proves: r.proves ?? null, caps: r.caps ?? [], reasons: st.reasons,
+    countersignature_signer: r.countersignatureSigner ?? null, anchor_time: r.anchor ? r.anchor.time : null,
+  };
+  return { exitCode, output: out, json: canonicalize(out), detail };
+}
+

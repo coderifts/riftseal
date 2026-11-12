@@ -1,0 +1,16 @@
+{
+  "bundle": "issuer-key-revoked",
+  "conf": [
+    "MIP-CONF-206",
+    "MIP-CONF-332",
+    "MIP-CONF-310"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "REVOKED_KEY",
+    "countersign": "valid",
+    "proves": "none"
+  }
+}

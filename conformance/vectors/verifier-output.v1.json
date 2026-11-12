@@ -1,0 +1,11 @@
+{
+  "vector": "verifier-output",
+  "version": 1,
+  "source": {
+    "mip": "spec/mip/riftseal-mip-v1.2ai.md",
+    "sha256": "934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808"
+  },
+  "bundle": "conformance/bundles/valid.v1",
+  "exit_code": 0,
+  "output_jcs": "{\"as_of\":{\"source\":\"anchored\",\"value\":1794355400},\"countersign\":\"valid\",\"inputs\":[{\"digest\":\"d89ab223f156d151b4c0da22f331f4273c8ad4157e016feb17be561ae73a9c5a\",\"typ\":\"application/vnd.riftseal.countersignature.v1+cwt\"},{\"digest\":\"73bf8477144c84cc6dc42ed6e68c1171173ad4d3d9f6ee4e7b174f8021200e49\",\"typ\":\"application/vnd.riftseal.key-register.v1+cwt\"},{\"digest\":\"22ebebd31d41ceeb5c4e06dc39f1d8d9a540a047d9da65cb062e86e324240864\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"26989501823dba7bc8207db37acb066740a8237a54507441c6fceda8affcfbca\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"988220085c89e8f78449caaffac80940d7303f0aae980c80098a8083dfc4ff92\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"09bd0123e8d29062b55937de0038301c309a0cf783ce61251a6b224061cb87c0\",\"typ\":\"application/vnd.riftseal.mandate.v1+cwt\"},{\"digest\":\"34bc978537ecfd4af78573db8b1f7dcb94508ad1b3ae2b3672949f8d33f14326\",\"typ\":\"application/vnd.riftseal.permit.v1+cwt\"},{\"digest\":\"98e3245fc4634bc5ea0b14163041706349572bd29519eb061c3a8c5ea1a554ca\",\"typ\":\"application/vnd.riftseal.policy.v1+cwt\"},{\"digest\":\"7ff7edad7ecd635f956f78fe4bbcbe4fa3b7513de2e6ba00ed32b57c13901ec4\",\"typ\":\"application/vnd.riftseal.receipt.v1+cwt\"},{\"digest\":\"cb5ad1acbfb840b9d0b7a0c6e6703bbee8ccfaa0196c44ae8eeeadb1496dbb3d\",\"typ\":\"application/vnd.riftseal.revocation-snapshot.v1+cwt\"}],\"key_status_evaluation\":\"evaluated\",\"log_completeness\":\"unproven\",\"mandate_status_evaluation\":\"evaluated\",\"mip_version\":\"riftseal-mip/1.0\",\"receipt_verdict\":\"SIGNATURE_VALID\",\"signers\":{\"executor\":\"SIGNATURE_VALID\",\"issuer\":\"SIGNATURE_VALID\"},\"verifier_version\":\"riftseal-verify-js/0.1.0\"}"
+}

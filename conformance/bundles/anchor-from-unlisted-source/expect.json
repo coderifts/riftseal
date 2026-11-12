@@ -1,0 +1,20 @@
+{
+  "bundle": "anchor-from-unlisted-source",
+  "conf": [
+    "MIP-CONF-507"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "reasons": [
+      "E_ANCHOR_SOURCE",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

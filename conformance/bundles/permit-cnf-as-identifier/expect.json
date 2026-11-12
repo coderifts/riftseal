@@ -1,0 +1,17 @@
+{
+  "bundle": "permit-cnf-as-identifier",
+  "conf": [
+    "MIP-CONF-441"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_SCHEMA",
+      "E_PERMIT_STRUCTURE"
+    ]
+  }
+}

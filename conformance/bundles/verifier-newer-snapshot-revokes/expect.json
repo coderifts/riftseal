@@ -1,0 +1,12 @@
+{
+  "bundle": "verifier-newer-snapshot-revokes",
+  "conf": [
+    "MIP-CONF-643"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "REVOKED_KEY",
+    "proves": "none"
+  }
+}

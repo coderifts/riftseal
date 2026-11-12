@@ -1,0 +1,14 @@
+{
+  "bundle": "unanchored-after-grace",
+  "conf": [
+    "MIP-CONF-506"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "proves": "decision"
+  }
+}

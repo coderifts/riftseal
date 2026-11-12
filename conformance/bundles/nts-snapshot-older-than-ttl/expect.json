@@ -1,0 +1,18 @@
+{
+  "bundle": "nts-snapshot-older-than-ttl",
+  "conf": [
+    "MIP-CONF-213",
+    "MIP-CONF-617"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "UNKNOWN_KEY_STATUS",
+    "issuer": "UNKNOWN_KEY_STATUS",
+    "key": "evaluated",
+    "proves": "none",
+    "reasons": [
+      "E_SNAPSHOT_STALE"
+    ]
+  }
+}

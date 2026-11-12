@@ -1,0 +1,16 @@
+{
+  "bundle": "approvals-one-of-two",
+  "conf": [
+    "MIP-CONF-117"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_APPROVALS_THRESHOLD"
+    ]
+  }
+}

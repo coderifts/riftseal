@@ -1,0 +1,17 @@
+{
+  "bundle": "anchored-own-snapshot-behind-named",
+  "conf": [
+    "MIP-CONF-616"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "key": "not_evaluated",
+    "proves": "request",
+    "reasons": [
+      "E_SNAPSHOT_BEHIND"
+    ]
+  }
+}

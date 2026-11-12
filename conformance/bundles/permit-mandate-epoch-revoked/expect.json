@@ -1,0 +1,14 @@
+{
+  "bundle": "permit-mandate-epoch-revoked",
+  "conf": [],
+  "note": "MIP-PROTO-20, MIP-OBJ-5",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_REVOKED_EPOCH"
+    ]
+  }
+}

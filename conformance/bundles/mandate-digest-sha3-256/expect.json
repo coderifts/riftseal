@@ -1,0 +1,16 @@
+{
+  "bundle": "mandate-digest-sha3-256",
+  "conf": [
+    "MIP-CONF-326"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_MANDATE_DIGEST"
+    ]
+  }
+}

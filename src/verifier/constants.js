@@ -1,0 +1,52 @@
+// A verifier rögzített névkészletei és határértékei (MIP 1.2ai).
+
+export const VERIFIER_VERSION = 'riftseal-verify-js/0.1.0';
+
+/** A regisztrált MIP- és vetület-verziók (MIP-VER-21/22): a receipt `mip_version`-je a 0. szakasz azonosító-karakterlánca. */
+export const MIP_VERSIONS = Object.freeze(['riftseal-mip/1.0']);
+export const PROJECTION_VERSIONS = Object.freeze(['1']);
+
+/** Verdikt-nevek (0. szakasz; v5.6a §7 státusz-tábla, UNKNOWN_PROFILE_VERSION, és az 5.1 két aktív-kulcs neve). */
+export const V = Object.freeze({
+  UNKNOWN_KEY_STATUS: 'UNKNOWN_KEY_STATUS',
+  REVOKED_KEY: 'REVOKED_KEY',
+  KEY_RETIRED_AFTER_SIGNING: 'KEY_RETIRED_AFTER_SIGNING',
+  RETIRED_KEY_VALID_AT_ISSUE: 'RETIRED_KEY_VALID_AT_ISSUE',
+  RETIRED_KEY_UNANCHORED: 'RETIRED_KEY_UNANCHORED',
+  SIGNATURE_VALID: 'SIGNATURE_VALID',
+  SIGNATURE_OR_PERMIT_INVALID: 'SIGNATURE_OR_PERMIT_INVALID',
+  MALFORMED: 'MALFORMED',
+  UNKNOWN_PROFILE_VERSION: 'UNKNOWN_PROFILE_VERSION',
+});
+
+/** Az 5.1 szerint elfogadó verdiktek; minden más aláírói verdikt elutasító. */
+export const ACCEPTING = Object.freeze([V.SIGNATURE_VALID, V.RETIRED_KEY_VALID_AT_ISSUE]);
+
+/** Exit kódok (5.1). */
+export const EXIT = Object.freeze({ VALID: 0, INVALID: 1, UNJUDGEABLE: 2, NO_AS_OF: 3 });
+
+export const AS_OF_SOURCES = Object.freeze(['nts', 'anchored', 'self_asserted']);
+
+/** MIP-OBJ-34 zárt enumok; a `proves` sorrendje a „legfeljebb” értelmezéséhez. */
+export const PROVES = Object.freeze(['none', 'decision', 'request', 'resource_transition', 'complete_effect']);
+export const OUTCOMES = Object.freeze(['APPROVED_REQUEST', 'REQUEST_DISPATCHED', 'UNCERTAIN', 'TRANSITION_OBSERVED']);
+export const DECISIONS = Object.freeze(['approve', 'auto', 'deny']);
+export const ENFORCEMENT = Object.freeze(['server_hook', 'required_check_post', 'broker', 'db_adapter', 'observe']);
+export const GIT_ENFORCEMENT = Object.freeze(['server_hook', 'required_check_post']);
+export const INVENTORY = Object.freeze(['clean', 'unknown', 'tainted']); // csak romolhat: clean → unknown → tainted
+export const ATTESTATION_STATUS = Object.freeze(['pass', 'fail', 'not_evaluated']);
+
+/** MIP-OBJ-41 zárt `claims` enum. */
+export const CLAIMS = Object.freeze([
+  'EFFECT_PERMITTED', 'TRANSITION_OBSERVED', 'REQUEST_DISPATCHED', 'NO_DISPATCH_PROVEN', 'ANCHORED', 'COUNTERSIGNED',
+  'STORE_ROOT_ANCHORED', 'DELAY_BOUNDED', 'INVENTORY_CLEAN', 'ENFORCE_ACTIVE', 'OBSERVE_ONLY',
+]);
+
+/** MIP-OBJ-4: a Permit TTL-je legfeljebb 3600 s, az órák közti leeway 30 s. */
+export const PERMIT_MAX_TTL = 3600;
+export const LEEWAY = 30;
+/** MIP-PROTO-41: a `max_time_error_bound` felső határa a MAXDIST = 1 s = 1000 ms. */
+export const MAX_TIME_ERROR_BOUND = 1000;
+
+export const minProves = (a, b) => (PROVES.indexOf(a) <= PROVES.indexOf(b) ? a : b);
+export const provesAbove = (a, b) => PROVES.indexOf(a) > PROVES.indexOf(b);

@@ -1,0 +1,17 @@
+{
+  "bundle": "approval-credential-not-in-mandate",
+  "conf": [
+    "MIP-CONF-753",
+    "MIP-CONF-788"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_APPROVAL_CREDENTIAL"
+    ]
+  }
+}

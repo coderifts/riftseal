@@ -1,0 +1,17 @@
+{
+  "bundle": "verifier-snapshot-newer-than-anchor",
+  "conf": [
+    "MIP-CONF-626",
+    "MIP-CONF-115"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

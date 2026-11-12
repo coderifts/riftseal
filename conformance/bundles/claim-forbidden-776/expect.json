@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-forbidden-776",
+  "conf": [
+    "MIP-CONF-776"
+  ],
+  "note": "a HOSTED_ENFORCE_LIE_PROTECTED kód nincs a zárt enumban",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_UNKNOWN"
+    ]
+  }
+}

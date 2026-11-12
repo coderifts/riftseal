@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-forbidden-749",
+  "conf": [
+    "MIP-CONF-749"
+  ],
+  "note": "a ISSUER_REGISTRY_PROTECTED kód nincs a zárt enumban",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_UNKNOWN"
+    ]
+  }
+}

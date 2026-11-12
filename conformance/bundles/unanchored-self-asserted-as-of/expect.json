@@ -1,0 +1,16 @@
+{
+  "bundle": "unanchored-self-asserted-as-of",
+  "conf": [
+    "MIP-CONF-534"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "source": "self_asserted"
+  }
+}

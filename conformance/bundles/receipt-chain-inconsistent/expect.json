@@ -1,0 +1,13 @@
+{
+  "bundle": "receipt-chain-inconsistent",
+  "conf": [],
+  "note": "MIP-OBJ-23 receipt_seq ↔ previous_receipt_core_digest",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_RECEIPT_CHAIN"
+    ]
+  }
+}

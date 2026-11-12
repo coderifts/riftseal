@@ -1,0 +1,16 @@
+{
+  "bundle": "mandate-self-asserted-as-of",
+  "conf": [
+    "MIP-CONF-786"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "request",
+    "source": "self_asserted"
+  }
+}

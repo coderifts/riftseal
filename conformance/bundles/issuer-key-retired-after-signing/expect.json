@@ -1,0 +1,14 @@
+{
+  "bundle": "issuer-key-retired-after-signing",
+  "conf": [
+    "MIP-CONF-312"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "KEY_RETIRED_AFTER_SIGNING",
+    "countersign": "valid",
+    "proves": "none"
+  }
+}

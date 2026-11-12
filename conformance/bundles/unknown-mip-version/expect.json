@@ -1,0 +1,15 @@
+{
+  "bundle": "unknown-mip-version",
+  "conf": [
+    "MIP-CONF-209"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "UNKNOWN_PROFILE_VERSION",
+    "issuer": "UNKNOWN_PROFILE_VERSION",
+    "reasons": [
+      "E_UNKNOWN_MIP_VERSION"
+    ]
+  }
+}

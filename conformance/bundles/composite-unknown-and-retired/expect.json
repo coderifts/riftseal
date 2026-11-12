@@ -1,0 +1,11 @@
+{
+  "bundle": "composite-unknown-and-retired",
+  "conf": [
+    "MIP-CONF-331"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "UNKNOWN_KEY_STATUS"
+  }
+}

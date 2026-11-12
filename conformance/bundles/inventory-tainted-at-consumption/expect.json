@@ -1,0 +1,16 @@
+{
+  "bundle": "inventory-tainted-at-consumption",
+  "conf": [
+    "MIP-CONF-624"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "decision"
+  }
+}

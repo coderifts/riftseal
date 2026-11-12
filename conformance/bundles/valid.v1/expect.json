@@ -1,0 +1,23 @@
+{
+  "bundle": "valid.v1",
+  "conf": [
+    "MIP-CONF-100",
+    "MIP-CONF-102",
+    "MIP-CONF-115",
+    "MIP-CONF-204",
+    "MIP-CONF-333",
+    "MIP-CONF-481",
+    "MIP-CONF-762",
+    "MIP-CONF-769"
+  ],
+  "note": "horgonyzott receipt, horgonyzott ellenjegyzés, anchored as_of; a CONF-762 REJECTED/cas_conflict állapota nem receipt-mező, a receipt alakja ugyanez",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

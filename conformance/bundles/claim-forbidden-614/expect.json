@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-forbidden-614",
+  "conf": [
+    "MIP-CONF-614"
+  ],
+  "note": "a DUAL_NTS_COMPROMISE_PROTECTED kód nincs a zárt enumban",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_UNKNOWN"
+    ]
+  }
+}

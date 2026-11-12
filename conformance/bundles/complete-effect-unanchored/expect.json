@@ -1,0 +1,15 @@
+{
+  "bundle": "complete-effect-unanchored",
+  "conf": [
+    "MIP-CONF-168"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PROVES_CEILING"
+    ]
+  }
+}

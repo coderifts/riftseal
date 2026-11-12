@@ -1,0 +1,13 @@
+{
+  "bundle": "revoked-executor-before-signing",
+  "conf": [
+    "MIP-CONF-200"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "REVOKED_KEY",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "none"
+  }
+}

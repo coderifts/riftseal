@@ -1,6 +1,6 @@
-// Az arany fájlok (conformance/vectors/*.v1.json) ellenőrzése a P1-1 rétegen: minden érvényes eset dekódol és a
-// tesztkulccsal érvényes az aláírása; minden érvénytelen eset a várt okkal bukik a jelenlegi rétegen; ahol az ok
-// a verifier logikája (P1-3), az eset „pending” (node:test todo), nem bukó teszt. Két generátor-futás bájt-azonos.
+// Az arany fájlok (conformance/vectors/*.v1.json) ellenőrzése: minden érvényes eset dekódol és a tesztkulccsal
+// érvényes az aláírása; minden érvénytelen eset a várt okkal bukik a saját rétegén (cose, cbor, vagy a P1-3
+// verifier: az objektum a valid.v1 bundle-ben a helyére kerül). Két generátor-futás bájt-azonos.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -10,17 +10,32 @@ import { verify, CoseError } from '../src/cose.js';
 import { generateVectors } from '../src/fixtures/generate.js';
 import { KEY_FILES } from '../src/fixtures/keys.js';
 import { rfc6979k, signP256 } from '../src/fixtures/ecdsa-p256.js';
+import { loadBundleDir } from '../src/verifier/bundle.js';
+import { verifyBundle } from '../src/verifier/index.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
-const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && f !== 'digest-prefix.v1.json');
+const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json'].includes(f));
 const pub = (file) => {
   const { jwk } = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
   const { d, ...publicJwk } = jwk;
   return createPublicKey({ key: publicJwk, format: 'jwk' });
 };
 const keyFile = (name) => `conformance/keys/${KEY_FILES[name]}`;
+const VALID_BUNDLE = new URL('conformance/bundles/valid.v1/', ROOT).pathname;
+const SLOT = {
+  policy: 'policy', mandate: 'mandate', 'key-register': 'keyRegister', 'revocation-snapshot': 'revocationSnapshot',
+  permit: 'permit', receipt: 'receipt', countersignature: 'countersignature',
+};
+
+/** A valid.v1 bundle, benne a `slug` objektum helyén a megadott bájtokkal. */
+function bundleWith(slug, b) {
+  const bundle = loadBundleDir(VALID_BUNDLE);
+  if (slug === 'key-status-snapshot') bundle.keyStatusSnapshots = [b, ...bundle.keyStatusSnapshots.slice(1)];
+  else bundle[SLOT[slug]] = b;
+  return bundle;
+}
 
 function codeOf(fn) {
   try { fn(); } catch (e) {
@@ -61,11 +76,11 @@ for (const file of VECTORS) {
 
   for (const c of doc.invalid) {
     const title = `${c.name} (${c.conf}): ${c.mutation}`;
-    if (c.expect.layer === 'pending') {
-      test(title, { todo: `P1-3 verifier: ${c.expect.reason}` }, () => {
-        // a P1-1 réteg még átengedi: a burok és az aláírás érvényes, az elutasítás a verifier dolga
-        const key = c.expect.verifyKey ? pub(keyFile(c.expect.verifyKey)) : signerKey;
-        assert.ok(decode(verify(bytes(c.hex), key, { expectedTyp: doc.typ }).payload) instanceof Map);
+    if (c.expect.layer === 'verifier') {
+      test(title, () => {
+        const r = verifyBundle(bundleWith(doc.vector, bytes(c.hex)));
+        assert.ok(r.detail.reasons.some((x) => x.object === c.expect.object && x.code === c.expect.code), JSON.stringify(r.detail.reasons));
+        assert.equal(r.exitCode, c.expect.exit);
       });
       continue;
     }

@@ -1,0 +1,15 @@
+{
+  "bundle": "observe-overclaim",
+  "conf": [
+    "MIP-CONF-207"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PROVES_CEILING"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "bundle": "claim-forbidden-700",
+  "conf": [
+    "MIP-CONF-700"
+  ],
+  "note": "a DOUBLE_EFFECT_EXCLUDED kód nincs a zárt enumban",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_UNKNOWN"
+    ]
+  }
+}

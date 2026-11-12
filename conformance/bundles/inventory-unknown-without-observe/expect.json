@@ -1,0 +1,15 @@
+{
+  "bundle": "inventory-unknown-without-observe",
+  "conf": [
+    "MIP-CONF-640"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_INVENTORY_ENFORCEMENT"
+    ]
+  }
+}

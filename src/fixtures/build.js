@@ -23,9 +23,10 @@ export const TYP = Object.freeze({
 });
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
-const fixed = (label, n) => sha256(new TextEncoder().encode(`riftseal-fixture/${label}`)).subarray(0, n);
+export const fixed = (label, n) => sha256(new TextEncoder().encode(`riftseal-fixture/${label}`)).subarray(0, n);
 const hex = (b) => Buffer.from(b).toString('hex');
-const M = (entries) => new Map(entries);
+export const M = (entries) => new Map(entries);
+export const MIP_VERSION = 'riftseal-mip/1.0'; // a 0. szakasz azonosító-karakterlánca, nem a dokumentum-revízió
 
 function cose(key, alg, slug, payload, unprotected) {
   return signWith({ alg, kid: key.kid, typ: TYP[slug], payload, unprotected }, key.signRaw);
@@ -57,7 +58,7 @@ function salted(fieldPath, value, label) {
   return digest('salted-commitment', encode([fixed(`salt/${label}`, 16), fieldPath, value]));
 }
 
-function effectPackage({ policyDigest, mandateDigest }) {
+export function effectPackage({ policyDigest, mandateDigest }) {
   return M([
     ['bindings', [actionBinding()]],
     ['reads', M([['pinned', []], ['observed', []]])],
@@ -73,7 +74,7 @@ function effectPackage({ policyDigest, mandateDigest }) {
   ]);
 }
 
-const RENDER = M([['summary', 'PATCH refs/heads/main on o/r'], ['sections', ['ref: main → aa']], ['warnings', []], ['unrendered', []]]);
+export const RENDER = M([['summary', 'PATCH refs/heads/main on o/r'], ['sections', ['ref: main → aa']], ['warnings', []], ['unrendered', []]]);
 
 // ---- DEF-20 assertion-rekord (szintetikus WebAuthn) ----
 
@@ -96,12 +97,12 @@ export function assertionRecord(cred, content, { nonce, uv = true, signCount = 1
 
 // ---- az aláírt objektumok payloadja ----
 
-function policyPayload(keys) {
+export function policyPayload(keys) {
   return M([
     [6, T0 - 2 * 86400],
     ['anchor_grace', 300], ['anchor_batch_max', 300], ['max_time_error_bound', 250], ['mandate_max_validity', 90 * 86400],
     ['delivery_bound', 30], ['read_operations', []], ['inference_egress', M([['mode', 'off']])], ['interactive_patterns', []],
-    ['anchor_sources', []], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
+    ['anchor_sources', [M([['kind', 'log'], ['name', 'log-test'], ['public_key', keys.anchorLog.coseKey]])]], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
     ['dedup_window', 86400], ['tpm_vendor_roots', []], ['retry_limit', 3], ['nts_sources', ['nts1.example', 'nts2.example']],
     ['anchor_mode', 'timestamp'], ['split_threshold_hunks', 50], ['split_threshold_files', 20],
     ['cedar_policy', 'permit(principal, action, resource);'], ['inference_allowlist', []],
@@ -118,7 +119,7 @@ function credentialEntry(cred, role) {
   ]);
 }
 
-function mandatePayload(keys, policyDigest, { validFrom = T0 - 86400, exp = T0 + 30 * 86400, version = 1 } = {}) {
+export function mandatePayload(keys, policyDigest, { validFrom = T0 - 86400, exp = T0 + 30 * 86400, version = 1 } = {}) {
   return M([
     [6, T0 - 86400], [5, validFrom], [4, exp],
     ['mandate_id', 'mandate-test-1'], ['mandate_version', version], ['template_id', 'solo-coder-v1'],
@@ -129,31 +130,31 @@ function mandatePayload(keys, policyDigest, { validFrom = T0 - 86400, exp = T0 +
     ])],
     ['ci_execution', false],
     ['credentials', [credentialEntry(keys.approver1, 'approver'), credentialEntry(keys.approver2, 'approver'), credentialEntry(keys.ownerWebauthn, 'owner')]],
-    ['m_of_n', M([['m', 2], ['n', 3]])], ['translator_digests', [fixed('translator-f1', 32)]], ['policy_digest', policyDigest],
+    ['m_of_n', M([['m', 2], ['n', 2]])], ['translator_digests', [fixed('translator-f1', 32)]], ['policy_digest', policyDigest],
   ]);
 }
 
-function keyEntry(key) {
+export function keyEntry(key) {
   return M([['kid', key.kid], ['public_key', key.coseKey], ['status', 'active'], ['retired_at', null], ['compromised_at', null]]);
 }
 
-function keyRegisterPayload(keys) {
-  return M([[1, 'issuer.riftseal.test'], [6, T0 - 3600], ['keys', [keyEntry(keys.issuer), keyEntry(keys.executor)]]]);
+export function keyRegisterPayload(keys) {
+  return M([[1, 'issuer.riftseal.test'], [6, T0 - 3600], ['keys', [keyEntry(keys.issuer), keyEntry(keys.issuer2), keyEntry(keys.executor)]]]);
 }
 
-function keyStatusPayload(keys, id, previous, iat) {
+export function keyStatusPayload(keys, id, previous, iat) {
   const st = (k) => M([['kid', k.kid], ['status', 'active'], ['retired_at', null], ['compromised_at', null]]);
-  return M([[1, 'issuer.riftseal.test'], [6, iat], ['snapshot_id', id], ['previous_snapshot_id', previous], ['key_states', [st(keys.issuer), st(keys.executor)]]]);
+  return M([[1, 'issuer.riftseal.test'], [6, iat], ['snapshot_id', id], ['previous_snapshot_id', previous], ['key_states', [st(keys.issuer), st(keys.issuer2), st(keys.executor)]]]);
 }
 
-function revocationPayload() {
+export function revocationPayload() {
   return M([[1, 'issuer.riftseal.test'], [6, T0 - 60], ['policy_epoch', 1], ['mandate_epoch', 1], ['revoked_jtis', []], ['revoked_writer_epochs', []]]);
 }
 
-const JTI = fixed('permit-jti', 16);
-const AUD = 'executor:exec-test-1';
+export const JTI = fixed('permit-jti', 16);
+export const AUD = 'executor:exec-test-1';
 
-function permitPayload(keys, d, approvals) {
+export function permitPayload(keys, d, approvals) {
   return M([
     [1, 'issuer.riftseal.test'], [3, AUD], [7, JTI], [6, T0], [5, T0], [4, T0 + 300], [8, M([[3, keys.executor.kid]])],
     ['package_digest', d.package], ['policy_digest', d.policy], ['mandate_digest', d.mandate], ['policy_epoch', 1], ['mandate_epoch', 1],
@@ -161,24 +162,25 @@ function permitPayload(keys, d, approvals) {
     ['broker_transform', M([['transform_id', 'bt-github-rest'], ['transform_version', '1']])],
     ['attestation_profile', 'none-test'], ['approvals', approvals], ['approvals_satisfied', true], ['binding_index', 0],
     ['target_scope', M([['provider', 'github'], ['host', 'api.github.com'], ['route_template', '/repos/{owner}/{repo}/git/refs/{ref}']])],
-    ['inventory_state', 'clean'], ['enforcement', 'broker'], ['mip_version', '1.2ai'],
+    ['inventory_state', 'clean'], ['enforcement', 'broker'], ['mip_version', MIP_VERSION],
   ]);
 }
 
-function receiptPayload(keys, d) {
+export function receiptPayload(keys, d) {
   return M([
     [6, T0 + 60],
     ['package_digest', d.package], ['binding_index', 0], ['decision', 'approve'],
     ['permit_ref', M([['jti', JTI], ['aud', AUD], ['issued_at', T0], ['not_before', T0], ['not_after', T0 + 300]])],
     ['key_status_snapshot_id', 'kss-2'], ['outcome', 'REQUEST_DISPATCHED'], ['new_generation', 8], ['assurance_level', 'L1'],
     ['isolation_profile', 'resource-profile'], ['ceiling_profile_digest', fixed('ceiling', 32)],
-    ['attestation_result', M([['status', 'not_evaluated'], ['evidence_digest', null]])], ['attestation_profile', 'none-test'],
+    ['attestation_result', M([['status', 'pass'], ['evidence_digest', fixed('attestation-evidence', 32)]])], ['attestation_profile', 'none-test'],
     ['translator_digests', [fixed('translator-f1', 32)]], ['display_digest', d.display], ['workload_id', 'wl-test-1'],
     ['egress_rule_version', '1'],
     ['inference_egress_summary', M([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
     ['revert_package_commitment', null], ['proves', 'request'], ['enforcement', 'broker'],
     ['inventory_state_at_issuance', 'clean'], ['inventory_state_at_consumption', 'clean'], ['new_tip_oid', null],
-    ['mip_version', '1.2ai'], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', 120], ['claims', []],
+    ['mip_version', MIP_VERSION], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', 120],
+    ['claims', ['EFFECT_PERMITTED', 'REQUEST_DISPATCHED', 'DELAY_BOUNDED', 'INVENTORY_CLEAN', 'ENFORCE_ACTIVE']],
     ['wire_digest', fixed('wire', 32)], ['receipt_seq', 0], ['previous_receipt_core_digest', null],
   ]);
 }
@@ -245,11 +247,19 @@ function resignProtected(key, protectedMap, payloadBytes, unprotected = new Map(
 
 function withField(map, k, v) { const m = new Map(map); m.set(k, v); return m; }
 
+// A verifier-rétegű esetek: az objektum a valid.v1 bundle-ben a helyére kerül, és a verifier az `object` objektumra
+// a `code` indokot adja, a folyamat exit kódja `exit` (5.1).
+const verifierExpect = (object, code, exit) => ({ layer: 'verifier', object, code, exit });
+// A 2.1 szerinti séma-hiba (MIP-CONF-793) hatása objektumonként a valid.v1 bundle-ben: a receipt nem bírálható (2);
+// a Permit, a mandátum, a kulcsregiszter és a visszavonási pillanatkép hibája elutasító verdiktet ad (1); a policy-,
+// a pillanatkép- és az ellenjegyzés-hiba csak a proves-plafonban hat (0).
+const SCHEMA_EXIT = { receipt: 2, permit: 1, mandate: 1, 'key-register': 1, 'revocation-snapshot': 1, policy: 0, 'key-status-snapshot': 0, countersignature: 0 };
+
 /**
  * Érvénytelen esetek objektumonként. Az `expect.layer`:
  *  - `cose`: a P1-1 COSE-réteg (src/cose.js verify) a `code`-dal utasítja el;
  *  - `cbor`: a payload CBOR-dekódolása (src/cbor.js) a `code`-dal utasítja el;
- *  - `pending`: az elutasítás a verifier logikája (P1-3), a `reason` szöveggel.
+ *  - `verifier`: a P1-3 verifier a valid.v1 bundle-be helyezve az `object`-re a `code` indokot és az `exit` kódot adja.
  */
 export function buildInvalid(keys, v) {
   const out = {};
@@ -287,29 +297,29 @@ export function buildInvalid(keys, v) {
     const keyType = firstInt !== undefined
       ? new Map([...s.payload.entries()].map(([k, x]) => [k === firstInt ? ({ 1: 'iss', 3: 'aud', 4: 'exp', 5: 'nbf', 6: 'iat', 7: 'cti', 8: 'cnf' })[k] : k, x]))
       : null;
-    if (keyType) add(slug, { conf: 'MIP-CONF-793', mutation: `a ${firstInt}-es claim szöveg-kulccsal`, bytes: resignProtected(key, base, encode(keyType)), expect: { layer: 'pending', reason: 'séma-hiba: szabványos claim szöveg-kulccsal (MIP-WIRE-15); a payload-séma ellenőrzése P1-3' } });
+    if (keyType) add(slug, { conf: 'MIP-CONF-793', mutation: `a ${firstInt}-es claim szöveg-kulccsal`, bytes: resignProtected(key, base, encode(keyType)), expect: verifierExpect(slug, 'E_SCHEMA', SCHEMA_EXIT[slug]) });
   }
 
   // Permit és mandátum: a verifier-logika esetei (P1-3)
   const P = S.permit; const issuer = keys.issuer;
   const permitWith = (k, x) => cose(issuer, ALG.Ed25519, 'permit', encode(withField(P.payload, k, x)));
-  add('permit', { conf: 'MIP-CONF-765', mutation: 'a mandate_digest nem a bemutatott mandátum digestje', bytes: permitWith('mandate_digest', new Uint8Array(32)), expect: { layer: 'pending', reason: 'a mandate_digest-eltérés a verifier logikája (MIP-DEF-21, MIP-VER-28)' } });
-  add('permit', { conf: 'MIP-CONF-117', mutation: '1 jóváhagyás a 2-of-3 küszöb mellett', bytes: permitWith('approvals', [v.approvals[0]]), expect: { layer: 'pending', reason: 'M-of-N kielégülés (MIP-OBJ-3 approvals) a verifier logikája' } });
+  add('permit', { conf: 'MIP-CONF-765', mutation: 'a mandate_digest nem a bemutatott mandátum digestje', bytes: permitWith('mandate_digest', new Uint8Array(32)), expect: verifierExpect('mandate', 'E_MANDATE_DIGEST', 1) });
+  add('permit', { conf: 'MIP-CONF-117', mutation: '1 jóváhagyás a 2-of-2 küszöb mellett', bytes: permitWith('approvals', [v.approvals[0]]), expect: verifierExpect('permit', 'E_APPROVALS_THRESHOLD', 1) });
   const shortNonce = assertionRecord(keys.approver2, v.content, { nonce: fixed('nonce/short', 15) });
-  add('permit', { conf: 'MIP-CONF-746', mutation: '15 bájtos nonce az egyik approvals-elemben', bytes: permitWith('approvals', [v.approvals[0], shortNonce]), expect: { layer: 'pending', reason: '16 bájtnál rövidebb nonce (MIP-DEF-20, MIP-VER-28)' } });
+  add('permit', { conf: 'MIP-CONF-746', mutation: '15 bájtos nonce az egyik approvals-elemben', bytes: permitWith('approvals', [v.approvals[0], shortNonce]), expect: verifierExpect('permit', 'E_APPROVAL_NONCE', 1) });
   const otherPkg = assertionRecord(keys.approver2, ['approve', new Uint8Array(32), v.digests.display], { nonce: fixed('nonce/other-package', 16) });
-  add('permit', { conf: 'MIP-CONF-745', mutation: 'az egyik approvals-elem content package_digest-je eltér', bytes: permitWith('approvals', [v.approvals[0], otherPkg]), expect: { layer: 'pending', reason: 'package_digest-eltérés az assertion content-jében (MIP-VER-28)' } });
+  add('permit', { conf: 'MIP-CONF-745', mutation: 'az egyik approvals-elem content package_digest-je eltér', bytes: permitWith('approvals', [v.approvals[0], otherPkg]), expect: verifierExpect('permit', 'E_APPROVAL_PACKAGE', 1) });
   const noUv = assertionRecord(keys.approver2, v.content, { nonce: fixed('nonce/no-uv', 16), uv: false });
-  add('permit', { conf: 'MIP-CONF-132', mutation: 'UV-bit nélküli WebAuthn-assertion', bytes: permitWith('approvals', [v.approvals[0], noUv]), expect: { layer: 'pending', reason: 'UV-bit (MIP-OBJ-18)' } });
-  add('permit', { conf: 'MIP-CONF-123', mutation: 'rossz aud', bytes: permitWith(3, 'executor:other'), expect: { layer: 'pending', reason: 'aud-egyeztetés a fogyasztóval (MIP-PROTO-24)' } });
-  add('permit', { conf: 'MIP-CONF-441', mutation: 'cnf azonosítóként (workload-név) kulcs helyett', bytes: permitWith(8, 'wl-test-1'), expect: { layer: 'pending', reason: 'cnf-séma (MIP-OBJ-6)' } });
+  add('permit', { conf: 'MIP-CONF-132', mutation: 'UV-bit nélküli WebAuthn-assertion', bytes: permitWith('approvals', [v.approvals[0], noUv]), expect: verifierExpect('permit', 'E_APPROVAL_UV', 1) });
+  add('permit', { conf: 'MIP-CONF-123', mutation: 'rossz aud', bytes: permitWith(3, 'executor:other'), expect: verifierExpect('permit', 'E_PERMIT_REF', 1) });
+  add('permit', { conf: 'MIP-CONF-441', mutation: 'cnf azonosítóként (workload-név) kulcs helyett', bytes: permitWith(8, 'wl-test-1'), expect: verifierExpect('permit', 'E_SCHEMA', 1) });
   const M2 = S.mandate;
   const staleMandate = cose(keys.owner, ALG.Ed25519, 'mandate', encode(mandatePayload(keys, v.digests.policy, { validFrom: T0 - 90 * 86400, exp: T0 - 86400 })));
-  add('mandate', { conf: 'MIP-CONF-780', mutation: 'lejárt mandátum (exp a receipt as_of-ja előtt)', bytes: staleMandate, expect: { layer: 'pending', reason: 'lejárt vagy nem aktuális mandátum (MIP-DEF-21)' } });
+  add('mandate', { conf: 'MIP-CONF-780', mutation: 'lejárt mandátum (exp a receipt as_of-ja előtt)', bytes: staleMandate, expect: verifierExpect('mandate', 'E_MANDATE_EXPIRED', 1) });
   add('mandate', { conf: 'MIP-CONF-764', mutation: 'a mandátumot nem a tulajdonosi pinelt kulcs írta alá (a kibocsátó kulcsa)', bytes: cose(keys.issuer, ALG.Ed25519, 'mandate', M2.payloadBytes), expect: { layer: 'cose', code: 'E_KID', verifyKey: 'owner' } });
   add('policy', { conf: 'MIP-CONF-797', mutation: 'a policy-t nem a tulajdonosi pinelt kulcs írta alá (a kibocsátó kulcsa)', bytes: cose(keys.issuer, ALG.Ed25519, 'policy', S.policy.payloadBytes), expect: { layer: 'cose', code: 'E_KID', verifyKey: 'owner' } });
-  add('policy', { conf: 'MIP-CONF-532', mutation: 'anchor_grace (600) nagyobb a Permit TTL-jénél (300)', bytes: cose(keys.owner, ALG.Ed25519, 'policy', encode(withField(S.policy.payload, 'anchor_grace', 600))), expect: { layer: 'pending', reason: 'a policy anchor_grace ≤ Permit TTL (MIP-VER-27)' } });
-  add('countersignature', { conf: 'MIP-CONF-134', mutation: 'az ellenjegyzés más receipt-core-digestre szól', bytes: cose(keys.issuer, ALG.Ed25519, 'countersignature', encode(withField(S.countersignature.payload, 'receipt_core_digest', new Uint8Array(32)))), expect: { layer: 'pending', reason: 'a receipt_core_digest egyeztetése (MIP-OBJ-21)' } });
+  add('policy', { conf: 'MIP-CONF-532', mutation: 'anchor_grace (600) nagyobb a Permit TTL-jénél (300)', bytes: cose(keys.owner, ALG.Ed25519, 'policy', encode(withField(S.policy.payload, 'anchor_grace', 600))), expect: verifierExpect('policy', 'E_POLICY_ANCHOR_GRACE', 0) });
+  add('countersignature', { conf: 'MIP-CONF-134', mutation: 'az ellenjegyzés más receipt-core-digestre szól', bytes: cose(keys.issuer, ALG.Ed25519, 'countersignature', encode(withField(S.countersignature.payload, 'receipt_core_digest', new Uint8Array(32)))), expect: verifierExpect('countersignature', 'E_COUNTERSIGN_DIGEST', 0) });
   return out;
 }
 

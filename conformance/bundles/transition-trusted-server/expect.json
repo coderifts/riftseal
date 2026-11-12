@@ -1,0 +1,17 @@
+{
+  "bundle": "transition-trusted-server",
+  "conf": [
+    "MIP-CONF-483",
+    "MIP-CONF-114"
+  ],
+  "note": "VER-16 (6) sor",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "resource_transition"
+  }
+}

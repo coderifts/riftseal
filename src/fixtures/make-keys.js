@@ -1,7 +1,7 @@
-// A tesztkulcsok egyszeri előállítása (TEST ONLY). Csak akkor fut, ha a conformance/keys/ még üres: a meglévő
-// kulcsot soha nem írja felül, mert a fixture-ök bájtjai ezekre a kulcsokra rögzítettek.
+// A tesztkulcsok egyszeri előállítása (TEST ONLY). Csak a hiányzó kulcsfájlt írja: a meglévő kulcsot soha nem
+// írja felül, mert a fixture-ök bájtjai ezekre a kulcsokra rögzítettek.
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readdirSync } from 'node:fs';
 import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
 
 const DIR = new URL('../../conformance/keys/', import.meta.url);
@@ -14,14 +14,21 @@ const SPEC = [
   { file: 'approver-2.webauthn-p256.json', role: 'jóváhagyói WebAuthn-credential', type: 'ec', alg: -7, webauthn: 'approver' },
   { file: 'owner.webauthn-p256.json', role: 'tulajdonosi WebAuthn-credential', type: 'ec', alg: -7, webauthn: 'owner' },
   { file: 'def18-server.ed25519.json', role: 'MIP-DEF-18 megbízható erőforrás-szerver kulcsa', type: 'ed25519', alg: -19 },
+  // P1-3: a verifier-esetekhez
+  { file: 'anchor-log.ed25519.json', role: 'RFC 9942 napló aláírókulcsa (MIP-OBJ-28 horgony)', type: 'ed25519', alg: -19 },
+  { file: 'issuer-signing-2.esp256.json', role: 'második kibocsátói aláírókulcs (ESP256; revoked/retired esetek)', type: 'ec', alg: -9 },
+  { file: 'rogue-owner.ed25519.json', role: 'hamis tulajdonosi aláírókulcs (nem a pinelt; MIP-CONF-770)', type: 'ed25519', alg: -19 },
+  { file: 'rogue.webauthn-p256.json', role: 'a mandátumban nem szereplő WebAuthn-credential (MIP-CONF-753, -757, -788)', type: 'ec', alg: -7, webauthn: 'approver' },
 ];
 
-if (existsSync(DIR) && readdirSync(DIR).some((f) => f.endsWith('.json'))) {
-  console.error('conformance/keys/ már tartalmaz kulcsot; a make-keys nem ír felül.');
+mkdirSync(DIR, { recursive: true });
+const present = new Set(readdirSync(DIR));
+const missing = SPEC.filter((s) => !present.has(s.file));
+if (missing.length === 0) {
+  console.error('conformance/keys/ minden kulcsot tartalmaz; a make-keys nem ír felül.');
   process.exit(1);
 }
-mkdirSync(DIR, { recursive: true });
-for (const s of SPEC) {
+for (const s of missing) {
   const { privateKey } = s.type === 'ec' ? generateKeyPairSync('ec', { namedCurve: 'P-256' }) : generateKeyPairSync('ed25519');
   const doc = {
     warning: WARNING,
@@ -35,4 +42,4 @@ for (const s of SPEC) {
   }
   writeFileSync(new URL(s.file, DIR), JSON.stringify(doc, null, 2) + '\n');
 }
-console.log(`${SPEC.length} tesztkulcs írva a conformance/keys/ alá`);
+console.log(`${missing.length} tesztkulcs írva a conformance/keys/ alá: ${missing.map((s) => s.file).join(', ')}`);

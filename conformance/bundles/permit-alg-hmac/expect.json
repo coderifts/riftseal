@@ -1,0 +1,17 @@
+{
+  "bundle": "permit-alg-hmac",
+  "conf": [
+    "MIP-CONF-118"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_ALG",
+      "E_PERMIT_STRUCTURE"
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "bundle": "countersign-unsigned-envelope-claim",
+  "conf": [
+    "MIP-CONF-465"
+  ],
+  "note": "a bundle aláíratlan „countersign: valid” jelzését a verifier nem olvassa",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "proves": "decision"
+  }
+}

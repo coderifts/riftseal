@@ -1,0 +1,13 @@
+{
+  "bundle": "observe-with-invalid-issuer-signature",
+  "conf": [
+    "MIP-CONF-207"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "REVOKED_KEY",
+    "proves": "none"
+  }
+}
