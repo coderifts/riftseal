@@ -1,4 +1,4 @@
-; policy.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; policy.v1.cddl — a MIP 1.2ak 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 policy = {
   6: uint,  ; iat (2.1: uint)
@@ -10,7 +10,7 @@ policy = {
   "read_operations": [* any],  ; read_operations (2.1: array)
   "inference_egress": { * (tstr / int) => any },  ; inference_egress (2.1: map)
   "interactive_patterns": [* any],  ; interactive_patterns (2.1: array)
-  "anchor_sources": [* any],  ; anchor_sources (2.1: array)
+  "anchor_sources": [* { * (tstr / int) => any }],  ; anchor_sources (2.1: array (map))
   "countersign_deadline": uint,  ; countersign_deadline (2.1: uint)
   "classification_table": { * (tstr / int) => any },  ; classification_table (2.1: map)
   "classification_labels": [* tstr],  ; classification_labels (2.1: array (tstr))

@@ -1,16 +1,16 @@
-// Offline verifier (MIP 1.2ai 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben és az exit
-// kód; a `detail` a könyvtár-hívónak a `proves`-t, a plafonokat és az indokokat adja (az 5.1-ben nincs ilyen mező).
+// Offline verifier (MIP 1.2ak 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben (köztük a
+// `proves`, a `proves_ceiling` és a `signers.countersigner`) és az exit kód; a `detail` a plafonokat és az indokokat adja.
 // Lépések a MIP sorrendjében: pin; boríték és payload; aláírók és kulcsállapot; mandátum; policy; visszavonás;
 // receipt-mag; ellenjegyzés; proves-plafon; horgony; kimenet.
 import { canonicalize } from '../jcs.js';
-import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION } from './constants.js';
+import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP } from './constants.js';
 import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
-import { createState, reason, openSigned } from './inputs.js';
+import { createState, reason, openSigned, recordInputTyp } from './inputs.js';
 import { newestOfChain, isAncestorOrSelf, keyState, verdictRow, accepting } from './status.js';
 import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
-import { permitBindingIssues, revocationIssues, policyIssues, permitTtl } from './permit.js';
-import { receiptIssues, versionIssue } from './receipt.js';
+import { permitBindingIssues, revocationIssues, policyIssues, permitTtl, writerEpochIssues } from './permit.js';
+import { receiptIssues, versionIssue, rowCeiling } from './receipt.js';
 import { countersignStatus } from './countersign.js';
 import { effectiveProves } from './proves.js';
 import { verifyAnchor, AnchorError } from './anchor.js';
@@ -112,6 +112,7 @@ const historyElement = (p) => ({
 });
 
 function anchorOf(st, b, o) {
+  if (b.anchor) recordInputTyp(st, ANCHOR_TYP, b.anchor);
   if (!b.anchor || !o.receipt.signatureField) return null;
   try {
     const sources = o.policy?.ok ? o.policy.payload.get('anchor_sources') : [];
@@ -178,7 +179,8 @@ function evaluate(st, b, pin) {
   // a claims alapjához a policy tartalma kell (DELAY_BOUNDED); a bizalmi mezők (anchor_sources, trusted_servers)
   // csak a pinelt tulajdonosi aláírással érvényes policyból jönnek
   const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
-  const rIssues = receiptIssues(receipt, permit, { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted });
+  const rctx = { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted };
+  const rIssues = receiptIssues(receipt, permit, rctx);
   if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
 
   const pIssues = permitContentIssues(o, { receipt, policy, mode, T });
@@ -192,33 +194,30 @@ function evaluate(st, b, pin) {
   const ks = keyStatusMode(st, { snapshots: o.snapshots, mode, T, ttl: permit ? permitTtl(permit) : 0, named, regKeys: o.regKeys });
   const stateOf = (signed) => (signed.unknownSigner || !signed.kid ? null : ks.stateOf(signed.kid));
   const anchorTime = anchor ? anchor.time : null;
-  const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid);
+  // MIP-PROTO-20: a receipt (store_id, writer_epoch) párja a visszavont írói epochok között → a receipt nem fogadható
+  const wIssues = writerEpochIssues(receipt, o.revocation?.ok ? o.revocation.payload : null);
+  st.reasons.push(...wIssues);
+  const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid && wIssues.length === 0);
   const issuer = permit ? verdictRow(stateOf(o.permit), permit.get(6), anchorTime, o.permit.sigValid && permitValid) : V.SIGNATURE_OR_PERMIT_INVALID;
-  let csVerdict = null;
-  if (csPayload) {
-    const csAnchor = csPayload.get('countersign_time') === 'anchored' ? anchorTime : null;
-    csVerdict = verdictRow(stateOf(o.countersignature), csPayload.get(6), csAnchor, o.countersignature.sigValid);
-  }
-  const cs = countersignStatus({ cs: o.countersignature, csVerdict, receipt, receiptPayloadBytes: o.receipt.payloadBytes, anchor, policy, checkTime: st.asOf.value });
+  const cs = countersignStatus({ cs: o.countersignature, stateOf: ks.stateOf, receipt, receiptPayloadBytes: o.receipt.payloadBytes, anchor, policy, checkTime: st.asOf.value });
   st.reasons.push(...cs.issues);
   const mandateStatusEvaluation = mode === 'none' ? 'not_evaluated' : 'evaluated';
   const pv = effectiveProves({
     executor, issuer, countersign: cs.status, policyAccepted: Boolean(policy) && polIssues.length === 0, policy, permit, receipt,
-    anchor, asOf: st.asOf, keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation,
+    anchor, asOf: st.asOf, keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, row: rowCeiling(receipt, rctx),
   });
   return {
-    receiptPayload: receipt, executor, issuer, countersign: cs.status, countersignatureSigner: csVerdict,
-    keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, proves: pv.proves, caps: pv.caps, anchor,
+    receiptPayload: receipt, executor, issuer, countersigner: cs.verdict, countersign: cs.status,
+    keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, proves: pv.proves, ceiling: pv.ceiling, caps: pv.caps, anchor,
   };
 }
 
-function compareBytes(a, b) {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-}
 
 /** Az 5.1 kimenet (JSON-érték) és az exit kód. */
 function output(st, r) {
-  const inputs = [...st.inputs].sort((x, y) => compareBytes(x.typ, y.typ) || Buffer.compare(Buffer.from(x.digest, 'hex'), Buffer.from(y.digest, 'hex')));
+  const inputs = [...st.inputs]
+    .sort((x, y) => Buffer.compare(Buffer.from(x.typ, 'utf8'), Buffer.from(y.typ, 'utf8')) || Buffer.compare(Buffer.from(x.raw), Buffer.from(y.raw)))
+    .map(({ typ, digest }) => ({ typ, digest }));
   const malformed = r.verdict !== undefined;
   const executor = malformed ? r.verdict : r.executor;
   const issuer = malformed ? r.verdict : r.issuer;
@@ -227,12 +226,14 @@ function output(st, r) {
     verifier_version: VERIFIER_VERSION,
     as_of: { value: st.asOf.value, source: st.asOf.source },
     inputs,
-    signers: { executor, issuer },
+    signers: { countersigner: malformed ? null : r.countersigner, executor, issuer },
     receipt_verdict: executor,
     key_status_evaluation: malformed ? 'not_evaluated' : r.keyStatusEvaluation,
     mandate_status_evaluation: malformed ? 'not_evaluated' : r.mandateStatusEvaluation,
     log_completeness: 'unproven',
     countersign: malformed ? 'pending' : r.countersign,
+    proves: malformed ? 'none' : r.proves,
+    proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
   };
   let exitCode;
   if (malformed) exitCode = EXIT.UNJUDGEABLE;
@@ -260,8 +261,7 @@ export function verifyBundle(bundle) {
   }
   const { out, exitCode } = output(st, r);
   const detail = {
-    proves: r.proves ?? null, caps: r.caps ?? [], reasons: st.reasons,
-    countersignature_signer: r.countersignatureSigner ?? null, anchor_time: r.anchor ? r.anchor.time : null,
+    caps: r.caps ?? [], reasons: st.reasons, anchor_time: r.anchor ? r.anchor.time : null,
   };
   return { exitCode, output: out, json: canonicalize(out), detail };
 }

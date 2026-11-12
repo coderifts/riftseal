@@ -1,0 +1,9 @@
+; mandate-history.v1.cddl — a MIP 1.2ak 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+mandate-history = {
+  6: uint,  ; iat (2.1: uint)
+  "mandate_version": uint,  ; mandate_version (2.1: uint)
+  "mandate_digest": bstr .size 32,  ; mandate_digest (2.1: bstr, 32)
+  "valid_from": uint,  ; valid_from (2.1: uint)
+  "previous_mandate_digest": (bstr .size 32 / null),  ; previous_mandate_digest (2.1: bstr, 32 / null)
+}

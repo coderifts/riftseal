@@ -34,7 +34,7 @@ export function generateBundles() {
     if (s.name === 'valid.v1') {
       const r = verifyBundle(toBundle(files));
       out['conformance/vectors/verifier-output.v1.json'] = asText({
-        vector: 'verifier-output', version: 1, source: { mip: 'spec/mip/riftseal-mip-v1.2ai.md', sha256: MIP_SHA256 },
+        vector: 'verifier-output', version: 1, source: { mip: 'spec/mip/riftseal-mip-v1.2ak.md', sha256: MIP_SHA256 },
         bundle: dir, exit_code: r.exitCode, output_jcs: r.json,
       });
     }

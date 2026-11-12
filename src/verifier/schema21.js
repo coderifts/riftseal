@@ -1,4 +1,4 @@
-// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ai 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
+// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ak 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
 // A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.
 export const SCHEMA21 = Object.freeze({
   'permit': { typ: 'application/vnd.riftseal.permit.v1+cwt', fields: [
@@ -62,6 +62,11 @@ export const SCHEMA21 = Object.freeze({
     {"path":"wire_digest","key":{"text":"wire_digest"},"type":{"base":"bstr","size":32,"nullable":true}},
     {"path":"receipt_seq","key":{"text":"receipt_seq"},"type":{"base":"uint","nullable":false}},
     {"path":"previous_receipt_core_digest","key":{"text":"previous_receipt_core_digest"},"type":{"base":"bstr","size":32,"nullable":true}},
+    {"path":"precondition","key":{"text":"precondition"},"type":{"base":"tstr","nullable":false}},
+    {"path":"propagation_modeled","key":{"text":"propagation_modeled"},"type":{"base":"bool","nullable":false}},
+    {"path":"egress_closed","key":{"text":"egress_closed"},"type":{"base":"bool","nullable":false}},
+    {"path":"store_id","key":{"text":"store_id"},"type":{"base":"tstr","nullable":false}},
+    {"path":"writer_epoch","key":{"text":"writer_epoch"},"type":{"base":"uint","nullable":false}},
   ] },
   'countersignature': { typ: 'application/vnd.riftseal.countersignature.v1+cwt', fields: [
     {"path":"iss","key":{"int":1},"type":{"base":"tstr","nullable":false}},
@@ -111,7 +116,7 @@ export const SCHEMA21 = Object.freeze({
     {"path":"read_operations","key":{"text":"read_operations"},"type":{"base":"array","nullable":false}},
     {"path":"inference_egress","key":{"text":"inference_egress"},"type":{"base":"map","nullable":false}},
     {"path":"interactive_patterns","key":{"text":"interactive_patterns"},"type":{"base":"array","nullable":false}},
-    {"path":"anchor_sources","key":{"text":"anchor_sources"},"type":{"base":"array","nullable":false}},
+    {"path":"anchor_sources","key":{"text":"anchor_sources"},"type":{"base":"array","of":{"base":"map","nullable":false},"nullable":false}},
     {"path":"countersign_deadline","key":{"text":"countersign_deadline"},"type":{"base":"uint","nullable":false}},
     {"path":"classification_table","key":{"text":"classification_table"},"type":{"base":"map","nullable":false}},
     {"path":"classification_labels","key":{"text":"classification_labels"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
@@ -153,5 +158,19 @@ export const SCHEMA21 = Object.freeze({
     {"path":"snapshot_id","key":{"text":"snapshot_id"},"type":{"base":"tstr","nullable":false}},
     {"path":"previous_snapshot_id","key":{"text":"previous_snapshot_id"},"type":{"base":"tstr","nullable":true}},
     {"path":"key_states","key":{"text":"key_states"},"type":{"base":"array","of":{"base":"map","nullable":false},"nullable":false}},
+  ] },
+  'server-statement': { typ: 'application/vnd.riftseal.server-statement.v1+cwt', fields: [
+    {"path":"iss","key":{"int":1},"type":{"base":"tstr","nullable":false}},
+    {"path":"iat","key":{"int":6},"type":{"base":"uint","nullable":false}},
+    {"path":"package_digest","key":{"text":"package_digest"},"type":{"base":"bstr","size":32,"nullable":false}},
+    {"path":"binding_index","key":{"text":"binding_index"},"type":{"base":"uint","nullable":false}},
+    {"path":"transition_observed","key":{"text":"transition_observed"},"type":{"base":"bool","nullable":false}},
+  ] },
+  'mandate-history': { typ: 'application/vnd.riftseal.mandate-history.v1+cwt', fields: [
+    {"path":"iat","key":{"int":6},"type":{"base":"uint","nullable":false}},
+    {"path":"mandate_version","key":{"text":"mandate_version"},"type":{"base":"uint","nullable":false}},
+    {"path":"mandate_digest","key":{"text":"mandate_digest"},"type":{"base":"bstr","size":32,"nullable":false}},
+    {"path":"valid_from","key":{"text":"valid_from"},"type":{"base":"uint","nullable":false}},
+    {"path":"previous_mandate_digest","key":{"text":"previous_mandate_digest"},"type":{"base":"bstr","size":32,"nullable":true}},
   ] },
 });

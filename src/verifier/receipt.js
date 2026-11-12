@@ -3,7 +3,7 @@
 // nem bírálható (MALFORMED); az ismeretlen MIP- vagy vetület-verzió UNKNOWN_PROFILE_VERSION (MIP-VER-21).
 import {
   MIP_VERSIONS, PROJECTION_VERSIONS, PROVES, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY,
-  ATTESTATION_STATUS, CLAIMS, provesAbove,
+  ATTESTATION_STATUS, CLAIMS, PRECONDITIONS, provesAbove,
 } from './constants.js';
 
 const issue = (code, message) => ({ object: 'receipt', code, message });
@@ -22,6 +22,7 @@ function enumIssues(r) {
   const inEnum = (field, list) => { if (!list.includes(r.get(field))) out.push(issue('E_RECEIPT_ENUM', `${field} ∉ zárt enum (${r.get(field)})`)); };
   inEnum('decision', DECISIONS); inEnum('outcome', OUTCOMES); inEnum('proves', PROVES); inEnum('enforcement', ENFORCEMENT);
   inEnum('inventory_state_at_issuance', INVENTORY); inEnum('inventory_state_at_consumption', INVENTORY);
+  inEnum('precondition', PRECONDITIONS);
   if (r.get('clock_source') !== 'nts') out.push(issue('E_RECEIPT_ENUM', 'clock_source ≠ nts (MIP-OBJ-23)'));
   const ar = r.get('attestation_result');
   if (ar.size !== 2 || !ATTESTATION_STATUS.includes(ar.get('status')) || !(ar.get('evidence_digest') === null || (ar.get('evidence_digest') instanceof Uint8Array && ar.get('evidence_digest').length === 32))) {
@@ -86,15 +87,18 @@ function claimIssues(r, ctx) {
 }
 
 /**
- * A proves–outcome tábla sor-plafonja a receipt mezőiből (MIP-VER-16): (1) observe → decision; (2)–(5), (7), (8)
- * → request; (6) TRANSITION_OBSERVED megbízható erőforrás-szerver (MIP-DEF-18) aláírt állításával → resource_transition.
- * A (9) sor (complete_effect) feltételei (atomic_on_write cél, modellezett tovagyűrűzés, egress-zárás) nem receipt-
- * vagy bundle-mezők a MIP 1.2ai-ban: a plafon itt legfeljebb resource_transition.
+ * A proves–outcome tábla sor-plafonja a receipt mezőiből és a bizonyítékból (MIP-VER-16, MIP-VER-17, MIP-VER-18):
+ * (1) observe → decision; (6) TRANSITION_OBSERVED atomi írással (`precondition: atomic_on_write`) és megbízható
+ * erőforrás-szerver (MIP-DEF-18) aláírt állításával → resource_transition; (9) ehhez `propagation_modeled`,
+ * `egress_closed` és érvényes horgony → complete_effect; minden más sor ((2)–(5), (7), (8)) → request.
+ * @returns {{ value: string, code: string }}
  */
-export function rowCeiling(r, trustedTransition) {
-  if (r.get('assurance_level') === 'observe' || r.get('enforcement') === 'observe') return 'decision';
-  if (r.get('outcome') === 'TRANSITION_OBSERVED' && trustedTransition) return 'resource_transition';
-  return 'request';
+export function rowCeiling(r, { trustedTransition, anchored }) {
+  if (r.get('assurance_level') === 'observe' || r.get('enforcement') === 'observe') return { value: 'decision', code: 'decision_observe' };
+  const atomicTransition = r.get('outcome') === 'TRANSITION_OBSERVED' && r.get('precondition') === 'atomic_on_write' && trustedTransition;
+  if (atomicTransition && r.get('propagation_modeled') === true && r.get('egress_closed') === true && anchored) return { value: 'complete_effect', code: 'complete_effect' };
+  if (atomicTransition) return { value: 'resource_transition', code: 'resource_transition_row' };
+  return { value: 'request', code: 'request_row' };
 }
 
 /** A receipt összes séma-hibája (üres lista: bírálható). */
@@ -102,9 +106,9 @@ export function receiptIssues(r, permit, ctx) {
   const out = [...enumIssues(r)];
   if (out.length) return out;
   out.push(...bindingIssues(r, permit), ...claimIssues(r, ctx));
-  const ceiling = rowCeiling(r, ctx.trustedTransition);
-  if (provesAbove(r.get('proves'), ceiling)) {
-    out.push(issue('E_PROVES_CEILING', `proves: ${r.get('proves')} a sor plafonja (${ceiling}) fölött (MIP-VER-16, MIP-VER-18)`));
+  const ceiling = rowCeiling(r, ctx);
+  if (provesAbove(r.get('proves'), ceiling.value)) {
+    out.push(issue('E_PROVES_CEILING', `proves: ${r.get('proves')} a sor plafonja (${ceiling.value}) fölött (MIP-VER-16, MIP-VER-18, MIP-OBJ-38)`));
   }
   return out;
 }

@@ -3,14 +3,15 @@
   "conf": [
     "MIP-CONF-313"
   ],
-  "note": "ütközés: az 5.1 signers csak executor/issuer kulcsot ad; az ellenjegyző sor-verdiktje a detail.countersignature_signer-ben",
+  "note": "MIP-VER-10: az ellenjegyző elutasító sora a signers.countersigner-ben, exit 0, proves decision",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",
     "issuer": "SIGNATURE_VALID",
     "countersign": "pending",
     "proves": "decision",
-    "csSigner": "RETIRED_KEY_UNANCHORED",
+    "ceiling": "decision_countersign",
+    "countersigner": "RETIRED_KEY_UNANCHORED",
     "reasons": [
       "E_COUNTERSIGN_SIGNER"
     ]

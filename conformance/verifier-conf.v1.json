@@ -1,6 +1,6 @@
 {
-  "source": "MIP 1.2ai 12.1–12.2; a verifier komponens tesztjei a P1-leltár (2026-11-11) szabály→komponens besorolása szerint",
-  "mip_sha256": "934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808",
+  "source": "MIP 1.2ak 12.9 „Komponens” oszlop: a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration (a test/verifier.test.js származtatja és egyezteti)",
+  "mip_sha256": "a6ca84116f3677746766c95ecdc32cbb1dea2102580d6c1296b54efcb118c82f",
   "count": 142,
   "ids": [
     "MIP-CONF-100",

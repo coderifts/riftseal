@@ -1,0 +1,9 @@
+; server-statement.v1.cddl — a MIP 1.2ak 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+server-statement = {
+  1: tstr,  ; iss (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "package_digest": bstr .size 32,  ; package_digest (2.1: bstr, 32)
+  "binding_index": uint,  ; binding_index (2.1: uint)
+  "transition_observed": bool,  ; transition_observed (2.1: bool)
+}

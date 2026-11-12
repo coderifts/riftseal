@@ -3,9 +3,10 @@
 // bstr → base64url szöveg kitöltés nélkül, minden más azonos). `node src/fixtures/schemas.js` kiírja őket.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
+import { specialSchemaFiles } from './schemas-special.js';
 
 const ROOT = new URL('../../', import.meta.url);
-export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'effect-package', 'action-binding', 'broker-transform'];
+export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'effect-package', 'action-binding', 'broker-transform'];
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
 
@@ -95,12 +96,12 @@ export function jsonSchemaFor(slug, fields, source) {
   };
 }
 
-// A verifier payload-sémája (src/verifier/schema21.js): a 8 COSE-objektum 2.1 mezősorai gépi alakban.
-export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot'];
+// A verifier payload-sémája (src/verifier/schema21.js): a 10 CWT-claims COSE-objektum 2.1 mezősorai gépi alakban.
+export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history'];
 
 function schemaModule(t21) {
   const lines = [
-    '// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ai 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.',
+    '// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ak 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.',
     '// A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.',
     'export const SCHEMA21 = Object.freeze({',
   ];
@@ -119,12 +120,12 @@ export function generateSchemas() {
   const files = { 'src/verifier/schema21.js': schemaModule(t21) };
   for (const slug of SCHEMA_OBJECTS) {
     const { fields } = t21[slug];
-    files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2ai 2.1');
-    files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, 'MIP 1.2ai 2.1'), null, 2) + '\n';
+    files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2ak 2.1');
+    files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, 'MIP 1.2ak 2.1'), null, 2) + '\n';
   }
-  files['schemas/assertion-record.v1.cddl'] = cddlFor('assertion-record', DEF20, 'MIP 1.2ai DEF-20');
-  files['schemas/assertion-record.v1.schema.json'] = JSON.stringify(jsonSchemaFor('assertion-record', DEF20, 'MIP 1.2ai DEF-20'), null, 2) + '\n';
-  return files;
+  files['schemas/assertion-record.v1.cddl'] = cddlFor('assertion-record', DEF20, 'MIP 1.2ak DEF-20');
+  files['schemas/assertion-record.v1.schema.json'] = JSON.stringify(jsonSchemaFor('assertion-record', DEF20, 'MIP 1.2ak DEF-20'), null, 2) + '\n';
+  return { ...files, ...specialSchemaFiles() };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -2,8 +2,8 @@
   "vector": "key-status-snapshot",
   "version": 1,
   "source": {
-    "mip": "spec/mip/riftseal-mip-v1.2ai.md",
-    "sha256": "934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808"
+    "mip": "spec/mip/riftseal-mip-v1.2ak.md",
+    "sha256": "a6ca84116f3677746766c95ecdc32cbb1dea2102580d6c1296b54efcb118c82f"
   },
   "typ": "application/vnd.riftseal.key-status-snapshot.v1+cwt",
   "signer": {

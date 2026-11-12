@@ -1,16 +1,16 @@
 # P1-3 lefedettség: a 142 verifier-CONF azonosító
 
 - összesen: 142
-- fedett: 130 (ebből részleges: 8)
+- fedett: 130 (ebből részleges: 7)
 - pending: 12 (egyéb: 8, RFC 3161: 1, tár-oldali objektum: 2, telepítési: 1)
 
-Forrás: `conformance/verifier-conf.v1.json` (a P1-leltár szabály→komponens besorolása, MIP 1.2ai). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.
+Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ak 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.
 
 | Azonosító | Állapot | Tesztek / ok |
 |---|---|---|
 | MIP-CONF-100 | fedett | bundle valid.v1 |
 | MIP-CONF-102 | fedett | bundle valid.v1 |
-| MIP-CONF-114 | fedett | bundle outcome-approved-request<br>bundle outcome-uncertain<br>bundle transition-trusted-server<br>bundle transition-untrusted-server<br>bundle observe-and-request-ceiling<br>részleges: a (9) sor (complete_effect) feltételei nem receipt-mezők; a (9) csak elutasító esetként (MIP-CONF-208) |
+| MIP-CONF-114 | fedett | bundle valid.v1<br>bundle valid-request.v1<br>bundle outcome-approved-request<br>bundle outcome-uncertain<br>bundle valid-resource-transition.v1<br>bundle transition-untrusted-server<br>bundle observe-and-request-ceiling<br>verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti |
 | MIP-CONF-115 | fedett | bundle valid.v1<br>bundle verifier-snapshot-newer-than-anchor |
 | MIP-CONF-118 | fedett | bundle permit-alg-hmac<br>részleges: a HMAC-alapú alg (5) esete; „alg: none” COSE-azonosító nincs, a hiányzó alg a P1-2 vektorokban |
 | MIP-CONF-119 | fedett | bundle permit-ttl-above-3600 |
@@ -33,12 +33,12 @@ Forrás: `conformance/verifier-conf.v1.json` (a P1-leltár szabály→komponens 
 | MIP-CONF-207 | fedett | bundle observe-overclaim<br>bundle observe-with-invalid-issuer-signature |
 | MIP-CONF-208 | fedett | bundle complete-effect-anchored |
 | MIP-CONF-209 | fedett | bundle unknown-mip-version<br>bundle unknown-projection-version |
-| MIP-CONF-210 | pending (egyéb) | a vetület-mező issuer_verified jelölésének nincs mezője a MIP 1.2ai 2.1 objektumaiban |
+| MIP-CONF-210 | pending (egyéb) | az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); sem a 2.1 server-statement (a megbízható szerver állítása), sem más 1.2ak-objektum nem hordozza, így a DEF-18 állítás nem fedi |
 | MIP-CONF-211 | fedett | bundle anchor-invalid-inclusion-proof<br>bundle anchor-forged-log-signature<br>részleges: a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision) |
 | MIP-CONF-212 | pending (egyéb) | a quote és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben |
 | MIP-CONF-213 | fedett | bundle nts-snapshot-older-than-ttl |
 | MIP-CONF-249 | fedett | bundle complete-effect-anchored |
-| MIP-CONF-250 | pending (egyéb) | a vetület-mező issuer_verified jelölésének nincs mezője a MIP 1.2ai 2.1 objektumaiban |
+| MIP-CONF-250 | pending (egyéb) | az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); sem a 2.1 server-statement (a megbízható szerver állítása), sem más 1.2ak-objektum nem hordozza, így a DEF-18 állítás nem fedi |
 | MIP-CONF-309 | fedett | bundle outcome-outside-enum<br>részleges: az enumon kívüli outcome; a „nem a megfigyelt érték” nem verifier-bemenet |
 | MIP-CONF-310 | fedett | bundle issuer-key-revoked<br>bundle countersign-missing-lapsed |
 | MIP-CONF-312 | fedett | bundle issuer-key-retired-after-signing |
@@ -46,7 +46,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a P1-leltár szabály→komponens 
 | MIP-CONF-326 | fedett | bundle mandate-digest-sha3-256 |
 | MIP-CONF-327 | fedett | bundle mandate-digest-no-prefix |
 | MIP-CONF-328 | fedett | vektor countersignature-invalid-01 (cose)<br>vektor countersignature-invalid-02 (cose)<br>vektor key-register-invalid-01 (cose)<br>vektor key-register-invalid-02 (cose)<br>vektor key-status-snapshot-invalid-01 (cose)<br>vektor key-status-snapshot-invalid-02 (cose)<br>vektor mandate-invalid-01 (cose)<br>vektor mandate-invalid-02 (cose)<br>vektor permit-invalid-01 (cose)<br>vektor permit-invalid-02 (cose)<br>vektor policy-invalid-01 (cose)<br>vektor policy-invalid-02 (cose)<br>vektor receipt-invalid-01 (cose)<br>vektor receipt-invalid-02 (cose)<br>vektor revocation-snapshot-invalid-01 (cose)<br>vektor revocation-snapshot-invalid-02 (cose) |
-| MIP-CONF-330 | fedett | verifier: MIP-CONF-330 receipt-mag mezőnként (32 mező) egy elrontott példány → MALFORMED |
+| MIP-CONF-330 | fedett | verifier: MIP-CONF-330 receipt-mag mezőnként (37 mező) egy elrontott példány → MALFORMED |
 | MIP-CONF-331 | fedett | bundle composite-revoked-and-retired<br>bundle composite-unknown-and-retired<br>bundle composite-active-and-retired |
 | MIP-CONF-332 | fedett | bundle issuer-key-revoked |
 | MIP-CONF-333 | fedett | bundle valid.v1 |
@@ -70,9 +70,9 @@ Forrás: `conformance/verifier-conf.v1.json` (a P1-leltár szabály→komponens 
 | MIP-CONF-472 | fedett | bundle revoked-executor-claims-transition |
 | MIP-CONF-473 | fedett | bundle observe-and-request-ceiling |
 | MIP-CONF-480 | fedett | bundle outcome-approved-request |
-| MIP-CONF-481 | fedett | bundle valid.v1 |
+| MIP-CONF-481 | fedett | bundle valid-request.v1 |
 | MIP-CONF-482 | fedett | bundle outcome-uncertain |
-| MIP-CONF-483 | fedett | bundle transition-trusted-server |
+| MIP-CONF-483 | fedett | bundle valid-resource-transition.v1 |
 | MIP-CONF-484 | fedett | bundle permit-esp256 |
 | MIP-CONF-489 | fedett | bundle transition-untrusted-server |
 | MIP-CONF-504 | fedett | bundle time-error-bound-above-policy |
@@ -131,7 +131,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a P1-leltár szabály→komponens 
 | MIP-CONF-757 | fedett | bundle approval-credential-only-in-register |
 | MIP-CONF-758 | pending (tár-oldali objektum) | a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár oldalán hat; a receipt-bundle nem hordozza |
 | MIP-CONF-761 | fedett | bundle transition-untrusted-server |
-| MIP-CONF-762 | fedett | bundle valid.v1 |
+| MIP-CONF-762 | fedett | bundle valid-request.v1 |
 | MIP-CONF-764 | fedett | bundle mandate-signed-by-issuer<br>vektor mandate-invalid-14 (cose) |
 | MIP-CONF-765 | fedett | bundle mandate-digest-mismatch<br>vektor permit-invalid-13 (verifier) |
 | MIP-CONF-767 | fedett | bundle claim-forbidden-767 |

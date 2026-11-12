@@ -1,0 +1,19 @@
+{
+  "bundle": "valid-request.v1",
+  "conf": [
+    "MIP-CONF-481",
+    "MIP-CONF-762",
+    "MIP-CONF-114"
+  ],
+  "note": "a request plafon (VER-16 (3)/(8)); a CONF-762 REJECTED/cas_conflict állapota nem receipt-mező, a receipt alakja ugyanez; az arany vektorok ebbe a bundle-be kerülnek",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row"
+  }
+}

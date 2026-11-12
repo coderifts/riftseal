@@ -1,6 +1,6 @@
 // A bundle objektumainak megnyitása: aláíró kiválasztása a kid szerint a megadott kulcskészletből, boríték,
 // payload, séma; a hibák indokként (reason) gyűlnek. Az 5.1 `inputs` listája minden bemeneti COSE-objektumot
-// rögzít {typ, digest} alakban (typ a bemenet helyének typ-ja, digest a 2.2 `input`-digest).
+// rögzít {typ, digest} alakban (typ a bemenet helyének typ-ja, digest a 2.2 `input`-digest base64url-ben).
 import { digest } from '../digest.js';
 import { peek, open, openStructure, EnvelopeError } from './envelope.js';
 import { SCHEMA_OF } from './schema.js';
@@ -14,8 +14,14 @@ export function reason(st, object, code, message = '') {
   st.reasons.push({ object, code, message });
 }
 
+/** Bemeneti objektum az 5.1 `inputs`-ba: typ és a 2.2 `input`-digest (a JSON-vetítésben base64url, 4.1). */
+export function recordInputTyp(st, typ, bytes) {
+  const d = digest('input', bytes);
+  st.inputs.push({ typ, digest: Buffer.from(d).toString('base64url'), raw: d });
+}
+
 export function recordInput(st, slug, bytes) {
-  st.inputs.push({ typ: SCHEMA_OF[slug].typ, digest: Buffer.from(digest('input', bytes)).toString('hex') });
+  recordInputTyp(st, SCHEMA_OF[slug].typ, bytes);
 }
 
 /**

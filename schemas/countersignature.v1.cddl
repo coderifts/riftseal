@@ -1,4 +1,4 @@
-; countersignature.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; countersignature.v1.cddl — a MIP 1.2ak 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 countersignature = {
   1: tstr,  ; iss (2.1: tstr)

@@ -1,6 +1,6 @@
 // Az arany fájlok (conformance/vectors/*.v1.json) ellenőrzése: minden érvényes eset dekódol és a tesztkulccsal
 // érvényes az aláírása; minden érvénytelen eset a várt okkal bukik a saját rétegén (cose, cbor, vagy a P1-3
-// verifier: az objektum a valid.v1 bundle-ben a helyére kerül). Két generátor-futás bájt-azonos.
+// verifier: az objektum a valid-request.v1 bundle-ben a helyére kerül). Két generátor-futás bájt-azonos.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -23,13 +23,13 @@ const pub = (file) => {
   return createPublicKey({ key: publicJwk, format: 'jwk' });
 };
 const keyFile = (name) => `conformance/keys/${KEY_FILES[name]}`;
-const VALID_BUNDLE = new URL('conformance/bundles/valid.v1/', ROOT).pathname;
+const VALID_BUNDLE = new URL('conformance/bundles/valid-request.v1/', ROOT).pathname;
 const SLOT = {
   policy: 'policy', mandate: 'mandate', 'key-register': 'keyRegister', 'revocation-snapshot': 'revocationSnapshot',
   permit: 'permit', receipt: 'receipt', countersignature: 'countersignature',
 };
 
-/** A valid.v1 bundle, benne a `slug` objektum helyén a megadott bájtokkal. */
+/** A valid-request.v1 bundle, benne a `slug` objektum helyén a megadott bájtokkal. */
 function bundleWith(slug, b) {
   const bundle = loadBundleDir(VALID_BUNDLE);
   if (slug === 'key-status-snapshot') bundle.keyStatusSnapshots = [b, ...bundle.keyStatusSnapshots.slice(1)];

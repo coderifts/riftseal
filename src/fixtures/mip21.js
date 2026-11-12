@@ -1,8 +1,8 @@
-// A MIP 1.2ai 2.1 mezőtáblájának gépi kiolvasása (objektumonként: mezőút, kulcs, CBOR-típus) a séma-generátornak
+// A MIP 1.2ak 2.1 mezőtáblájának gépi kiolvasása (objektumonként: mezőút, kulcs, CBOR-típus) a séma-generátornak
 // és a fixture-ök táblához mérésének. A 2.1 a normatív (MIP-SEAL-24): a séma ezt tükrözi.
 import { readFileSync } from 'node:fs';
 
-const MIP = new URL('../../spec/mip/riftseal-mip-v1.2ai.md', import.meta.url);
+const MIP = new URL('../../spec/mip/riftseal-mip-v1.2ak.md', import.meta.url);
 const NON_COSE = {
   EffectPackage: 'effect-package',
   ActionBinding: 'action-binding',
@@ -24,6 +24,14 @@ export function parseType(s) {
   throw new Error(`ismeretlen 2.1 típus: ${s}`);
 }
 
+/** A horgony fejléc-táblájának típusai: a 2.1 CBOR-típusai, és az `int` és a `nil` (leválasztott payload). */
+export function parseHeaderType(s) {
+  const t = s.trim();
+  if (t === 'int') return { base: 'int' };
+  if (t === 'nil') return { base: 'nil' };
+  return parseType(t);
+}
+
 export function parseKey(s) {
   const m = /^(-?\d+)/.exec(s.trim());
   if (m) return { int: Number(m[1]) };
@@ -32,22 +40,41 @@ export function parseKey(s) {
   throw new Error(`ismeretlen 2.1 kulcs: ${s}`);
 }
 
-/** { slug: { name, typ|null, fields: [{ path, key, type, raw }] } } a 2.1 szakaszból. */
+/**
+ * { slug: { name, typ|null, fields: [{ path, key, type, raw }] } } a 2.1 szakaszból. A horgony (`anchor`, `+cbor` typ)
+ * fejléc-táblát hordoz: { name, typ, fields: [], header: [{ name, label, place, type, raw }] }.
+ */
 export function readTable21() {
   const text = readFileSync(MIP, 'utf8');
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;
   for (const line of sec.split('\n')) {
-    const h = /^\*\*(.+?)\*\* — (?:`typ` `application\/vnd\.riftseal\.([a-z-]+)\.v1\+cwt` — )?/.exec(line);
+    const h = /^\*\*(.+?)\*\* — (?:`typ` `application\/vnd\.riftseal\.([a-z-]+)\.v1\+(cwt|cbor)`[^—]* — )?/.exec(line);
     if (h) {
       const slug = h[2] || NON_COSE[h[1]];
-      cur = slug ? (out[slug] = { name: h[1], typ: h[2] ? `application/vnd.riftseal.${h[2]}.v1+cwt` : null, fields: [] }) : null;
+      cur = slug ? (out[slug] = { name: h[1], typ: h[2] ? `application/vnd.riftseal.${h[2]}.v1+${h[3]}` : null, fields: [] }) : null;
+      if (cur && h[3] === 'cbor') cur.header = [];
       continue;
     }
     if (!cur) continue;
+    if (cur.header) {
+      const a = /^\| `([^`]+)` \| (?:(-?\d+) \((protected|unprotected)\)|—) \| (.+?) \| (.*) \|$/.exec(line);
+      if (a) cur.header.push({ name: a[1], label: a[2] === undefined ? null : Number(a[2]), place: a[3] ?? null, type: parseHeaderType(a[4]), raw: a[4].trim() });
+      continue;
+    }
     const r = /^\| `([^`]+)` \| (.+?) \| (.+?) \| (.*) \|$/.exec(line);
     if (r && r[1] !== 'Mező') cur.fields.push({ path: r[1], key: parseKey(r[2]), type: parseType(r[3]), raw: r[3].trim() });
   }
   return out;
+}
+
+/** Az 5.1 tábla mezőnevei és a `proves_ceiling` zárt listája (a „zárt listája” bekezdés kódjai, sorrendben). */
+export function readTable51() {
+  const text = readFileSync(MIP, 'utf8');
+  const sec = text.slice(text.indexOf('### 5.1'), text.indexOf('## 6.'));
+  const fields = [...sec.matchAll(/^\| `([a-z_]+)` \| /gm)].map((m) => m[1]);
+  const para = sec.split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
+  const ceilings = [...para.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]);
+  return { fields, ceilings };
 }

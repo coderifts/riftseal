@@ -1,10 +1,7 @@
 {
-  "bundle": "transition-trusted-server",
-  "conf": [
-    "MIP-CONF-483",
-    "MIP-CONF-114"
-  ],
-  "note": "VER-16 (6) sor",
+  "bundle": "receipt-other-writer-epoch-revoked",
+  "conf": [],
+  "note": "MIP-PROTO-20: csak a receipt saját párja számít",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",
@@ -12,6 +9,7 @@
     "countersign": "valid",
     "key": "evaluated",
     "mandate": "evaluated",
-    "proves": "resource_transition"
+    "proves": "request",
+    "ceiling": "request_row"
   }
 }

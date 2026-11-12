@@ -55,6 +55,13 @@ export function revocationIssues(permit, rev) {
   return out;
 }
 
+/** MIP-PROTO-20 / MIP-OBJ-27 (1.2ak): a receipt (store_id, writer_epoch) párja a visszavont írói epochok között. */
+export function writerEpochIssues(receipt, rev) {
+  if (!rev) return [{ object: 'receipt', code: 'E_WRITER_EPOCH_UNVERIFIABLE', message: 'nincs érvényes visszavonási pillanatkép: az írói epoch nem ellenőrizhető (fail-closed, MIP-PROTO-20)' }];
+  const hit = rev.get('revoked_writer_epochs').some((w) => w instanceof Map && w.get('store_id') === receipt.get('store_id') && w.get('writer_epoch') === receipt.get('writer_epoch'));
+  return hit ? [{ object: 'receipt', code: 'E_REVOKED_WRITER_EPOCH', message: 'a receipt tárának írói epochja visszavonva (MIP-PROTO-20): a receipt nem fogadható' }] : [];
+}
+
 /** MIP-VER-27: a policy elfogadása (tulajdonosi aláírás külön), a Permit policy_digest-je és a TTL-korlátok. */
 export function policyIssues(policy, policyBytes, permit) {
   const out = [];

@@ -1,4 +1,4 @@
-; action-binding.v1.cddl — a MIP 1.2ai 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; action-binding.v1.cddl — a MIP 1.2ak 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 action-binding = {
   "form": tstr,  ; form (2.1: tstr)

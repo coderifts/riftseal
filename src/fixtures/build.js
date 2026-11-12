@@ -1,4 +1,4 @@
-// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2ai 2.1, 2.2, DEF-20, DEF-21).
+// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2ak 2.1, 2.2, DEF-20, DEF-21).
 // Minden érték rögzített (idők, nonce-ok, sók, azonosítók); véletlen csak a kulcsok egyszeri előállításakor volt.
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
@@ -8,7 +8,8 @@ import { p1363ToDer } from './ecdsa-p256.js';
 import { diag, encodeMapUnsorted } from './diag.js';
 
 export const T0 = 1794355200; // 2026-11-11T00:00:00Z
-export const MIP_SHA256 = '934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808';
+export const MIP_SHA256 = 'a6ca84116f3677746766c95ecdc32cbb1dea2102580d6c1296b54efcb118c82f';
+export const MIP_FILE = 'spec/mip/riftseal-mip-v1.2ak.md';
 export const RP_ID = 'approver.riftseal.test';
 export const ORIGIN = `https://${RP_ID}`;
 export const TYP = Object.freeze({
@@ -182,6 +183,7 @@ export function receiptPayload(keys, d) {
     ['mip_version', MIP_VERSION], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', 120],
     ['claims', ['EFFECT_PERMITTED', 'REQUEST_DISPATCHED', 'DELAY_BOUNDED', 'INVENTORY_CLEAN', 'ENFORCE_ACTIVE']],
     ['wire_digest', fixed('wire', 32)], ['receipt_seq', 0], ['previous_receipt_core_digest', null],
+    ['precondition', 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', 'exec-store-1'], ['writer_epoch', 1],
   ]);
 }
 
@@ -247,10 +249,10 @@ function resignProtected(key, protectedMap, payloadBytes, unprotected = new Map(
 
 function withField(map, k, v) { const m = new Map(map); m.set(k, v); return m; }
 
-// A verifier-rétegű esetek: az objektum a valid.v1 bundle-ben a helyére kerül, és a verifier az `object` objektumra
+// A verifier-rétegű esetek: az objektum a valid-request.v1 bundle-ben a helyére kerül, és a verifier az `object` objektumra
 // a `code` indokot adja, a folyamat exit kódja `exit` (5.1).
 const verifierExpect = (object, code, exit) => ({ layer: 'verifier', object, code, exit });
-// A 2.1 szerinti séma-hiba (MIP-CONF-793) hatása objektumonként a valid.v1 bundle-ben: a receipt nem bírálható (2);
+// A 2.1 szerinti séma-hiba (MIP-CONF-793) hatása objektumonként a valid-request.v1 bundle-ben: a receipt nem bírálható (2);
 // a Permit, a mandátum, a kulcsregiszter és a visszavonási pillanatkép hibája elutasító verdiktet ad (1); a policy-,
 // a pillanatkép- és az ellenjegyzés-hiba csak a proves-plafonban hat (0).
 const SCHEMA_EXIT = { receipt: 2, permit: 1, mandate: 1, 'key-register': 1, 'revocation-snapshot': 1, policy: 0, 'key-status-snapshot': 0, countersignature: 0 };
@@ -259,7 +261,7 @@ const SCHEMA_EXIT = { receipt: 2, permit: 1, mandate: 1, 'key-register': 1, 'rev
  * Érvénytelen esetek objektumonként. Az `expect.layer`:
  *  - `cose`: a P1-1 COSE-réteg (src/cose.js verify) a `code`-dal utasítja el;
  *  - `cbor`: a payload CBOR-dekódolása (src/cbor.js) a `code`-dal utasítja el;
- *  - `verifier`: a P1-3 verifier a valid.v1 bundle-be helyezve az `object`-re a `code` indokot és az `exit` kódot adja.
+ *  - `verifier`: a P1-3 verifier a valid-request.v1 bundle-be helyezve az `object`-re a `code` indokot és az `exit` kódot adja.
  */
 export function buildInvalid(keys, v) {
   const out = {};

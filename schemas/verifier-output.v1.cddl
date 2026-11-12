@@ -1,0 +1,21 @@
+; verifier-output.v1.cddl — a MIP 1.2ak 5.1 táblájából (MIP-VER-29); a kimenet JCS-ben sorosított JSON, a bstr base64url
+; szövegként áll (4.1 JSON-vetítés). Generálva (src/fixtures/schemas-special.js).
+
+verifier-output = {
+  "mip_version": tstr / null,
+  "verifier_version": tstr,
+  "as_of": { "source": "nts" / "anchored" / "self_asserted", "value": uint },
+  "inputs": [* { "digest": bstr .size 32, "typ": tstr }],
+  "signers": { "countersigner": verdict / null, "executor": verdict, "issuer": verdict },
+  "receipt_verdict": verdict,
+  "key_status_evaluation": "evaluated" / "not_evaluated",
+  "mandate_status_evaluation": "evaluated" / "not_evaluated",
+  "log_completeness": "proven" / "unproven",
+  "countersign": "valid" / "pending" / "lapsed",
+  "proves": proves,
+  "proves_ceiling": proves-ceiling,
+}
+
+verdict = "UNKNOWN_KEY_STATUS" / "REVOKED_KEY" / "KEY_RETIRED_AFTER_SIGNING" / "RETIRED_KEY_VALID_AT_ISSUE" / "RETIRED_KEY_UNANCHORED" / "SIGNATURE_VALID" / "SIGNATURE_OR_PERMIT_INVALID" / "MALFORMED" / "UNKNOWN_PROFILE_VERSION"
+proves = "none" / "decision" / "request" / "resource_transition" / "complete_effect"
+proves-ceiling = "none_unjudgeable" / "none_invalid_receipt" / "none_invalid_permit" / "decision_observe" / "decision_countersign" / "decision_policy" / "decision_time_error_bound" / "decision_anchor_window" / "decision_grace" / "request_key_status" / "request_mandate" / "request_row" / "resource_transition_row" / "complete_effect" / "receipt_claim"

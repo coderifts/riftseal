@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/verifier-output.v1.schema.json",
+  "title": "verifier-output (MIP-VER-29)",
+  "description": "A MIP 1.2ak 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.",
+  "type": "object",
+  "properties": {
+    "mip_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verifier_version": {
+      "type": "string"
+    },
+    "as_of": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "enum": [
+            "nts",
+            "anchored",
+            "self_asserted"
+          ]
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "source",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "contentEncoding": "base64url",
+            "minLength": 43,
+            "maxLength": 43
+          },
+          "typ": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "typ"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "signers": {
+      "type": "object",
+      "properties": {
+        "countersigner": {
+          "enum": [
+            "UNKNOWN_KEY_STATUS",
+            "REVOKED_KEY",
+            "KEY_RETIRED_AFTER_SIGNING",
+            "RETIRED_KEY_VALID_AT_ISSUE",
+            "RETIRED_KEY_UNANCHORED",
+            "SIGNATURE_VALID",
+            "SIGNATURE_OR_PERMIT_INVALID",
+            "MALFORMED",
+            "UNKNOWN_PROFILE_VERSION",
+            null
+          ]
+        },
+        "executor": {
+          "enum": [
+            "UNKNOWN_KEY_STATUS",
+            "REVOKED_KEY",
+            "KEY_RETIRED_AFTER_SIGNING",
+            "RETIRED_KEY_VALID_AT_ISSUE",
+            "RETIRED_KEY_UNANCHORED",
+            "SIGNATURE_VALID",
+            "SIGNATURE_OR_PERMIT_INVALID",
+            "MALFORMED",
+            "UNKNOWN_PROFILE_VERSION"
+          ]
+        },
+        "issuer": {
+          "enum": [
+            "UNKNOWN_KEY_STATUS",
+            "REVOKED_KEY",
+            "KEY_RETIRED_AFTER_SIGNING",
+            "RETIRED_KEY_VALID_AT_ISSUE",
+            "RETIRED_KEY_UNANCHORED",
+            "SIGNATURE_VALID",
+            "SIGNATURE_OR_PERMIT_INVALID",
+            "MALFORMED",
+            "UNKNOWN_PROFILE_VERSION"
+          ]
+        }
+      },
+      "required": [
+        "countersigner",
+        "executor",
+        "issuer"
+      ],
+      "additionalProperties": false
+    },
+    "receipt_verdict": {
+      "enum": [
+        "UNKNOWN_KEY_STATUS",
+        "REVOKED_KEY",
+        "KEY_RETIRED_AFTER_SIGNING",
+        "RETIRED_KEY_VALID_AT_ISSUE",
+        "RETIRED_KEY_UNANCHORED",
+        "SIGNATURE_VALID",
+        "SIGNATURE_OR_PERMIT_INVALID",
+        "MALFORMED",
+        "UNKNOWN_PROFILE_VERSION"
+      ]
+    },
+    "key_status_evaluation": {
+      "enum": [
+        "evaluated",
+        "not_evaluated"
+      ]
+    },
+    "mandate_status_evaluation": {
+      "enum": [
+        "evaluated",
+        "not_evaluated"
+      ]
+    },
+    "log_completeness": {
+      "enum": [
+        "proven",
+        "unproven"
+      ]
+    },
+    "countersign": {
+      "enum": [
+        "valid",
+        "pending",
+        "lapsed"
+      ]
+    },
+    "proves": {
+      "enum": [
+        "none",
+        "decision",
+        "request",
+        "resource_transition",
+        "complete_effect"
+      ]
+    },
+    "proves_ceiling": {
+      "enum": [
+        "none_unjudgeable",
+        "none_invalid_receipt",
+        "none_invalid_permit",
+        "decision_observe",
+        "decision_countersign",
+        "decision_policy",
+        "decision_time_error_bound",
+        "decision_anchor_window",
+        "decision_grace",
+        "request_key_status",
+        "request_mandate",
+        "request_row",
+        "resource_transition_row",
+        "complete_effect",
+        "receipt_claim"
+      ]
+    }
+  },
+  "required": [
+    "mip_version",
+    "verifier_version",
+    "as_of",
+    "inputs",
+    "signers",
+    "receipt_verdict",
+    "key_status_evaluation",
+    "mandate_status_evaluation",
+    "log_completeness",
+    "countersign",
+    "proves",
+    "proves_ceiling"
+  ],
+  "additionalProperties": false
+}

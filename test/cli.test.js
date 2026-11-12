@@ -36,7 +36,7 @@ test('cli: egyenkénti kapcsolók és --out ugyanazt adják', () => {
       '--receipt', join(dir, 'receipt.cbor'), '--permit', join(dir, 'permit.cbor'), '--mandate', join(dir, 'mandate.cbor'),
       '--policy', join(dir, 'policy.cbor'), '--key-register', join(dir, 'key-register.cbor'),
       '--revocation-snapshot', join(dir, 'revocation-snapshot.cbor'), '--countersignature', join(dir, 'countersignature.cbor'),
-      '--anchor', join(dir, 'anchor.cbor'), '--pin', join(dir, 'pin.json'), ...lists('key-status-snapshot', '--key-status-snapshot'),
+      '--anchor', join(dir, 'anchor.cbor'), '--pin', join(dir, 'pin.json'), ...lists('key-status-snapshot', '--key-status-snapshot'), ...lists('server-statement', '--server-statement'),
       '--as-of', '1794355400:anchored', '--out', out,
     );
     assert.equal(r.status, 0, r.stderr);

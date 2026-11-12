@@ -6,11 +6,10 @@
     "MIP-CONF-115",
     "MIP-CONF-204",
     "MIP-CONF-333",
-    "MIP-CONF-481",
-    "MIP-CONF-762",
-    "MIP-CONF-769"
+    "MIP-CONF-769",
+    "MIP-CONF-114"
   ],
-  "note": "horgonyzott receipt, horgonyzott ellenjegyzés, anchored as_of; a CONF-762 REJECTED/cas_conflict állapota nem receipt-mező, a receipt alakja ugyanez",
+  "note": "VER-16 (9) sor: atomic_on_write + propagation_modeled + egress_closed + horgony + DEF-18 állítás; horgonyzott ellenjegyzés, anchored as_of",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",
@@ -18,6 +17,8 @@
     "countersign": "valid",
     "key": "evaluated",
     "mandate": "evaluated",
-    "proves": "request"
+    "proves": "complete_effect",
+    "ceiling": "complete_effect",
+    "countersigner": "SIGNATURE_VALID"
   }
 }

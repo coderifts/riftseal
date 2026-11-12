@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/mandate-history.v1.schema.json",
+  "title": "mandate-history (JSON-vetítés)",
+  "description": "A MIP 1.2ak 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mandate_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mandate_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "valid_from": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "previous_mandate_digest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "6",
+    "mandate_version",
+    "mandate_digest",
+    "valid_from",
+    "previous_mandate_digest"
+  ],
+  "additionalProperties": false
+}

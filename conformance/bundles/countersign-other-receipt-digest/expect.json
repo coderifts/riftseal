@@ -3,13 +3,14 @@
   "conf": [
     "MIP-CONF-134"
   ],
-  "note": "",
+  "note": "MIP-VER-29 (1.2ak): a hibás ellenjegyzés a countersigner 6. sorában SIGNATURE_OR_PERMIT_INVALID",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",
     "issuer": "SIGNATURE_VALID",
     "countersign": "pending",
     "proves": "decision",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
     "reasons": [
       "E_COUNTERSIGN_DIGEST"
     ]

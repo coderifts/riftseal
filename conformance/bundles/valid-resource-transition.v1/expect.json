@@ -1,0 +1,18 @@
+{
+  "bundle": "valid-resource-transition.v1",
+  "conf": [
+    "MIP-CONF-483",
+    "MIP-CONF-114"
+  ],
+  "note": "VER-16 (6) sor (propagation_modeled és egress_closed false)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "resource_transition",
+    "ceiling": "resource_transition_row"
+  }
+}

@@ -1,40 +1,54 @@
-// MIP-OBJ-21/22, MIP-VER-10: az ellenjegyzés-objektum érvényessége és a `countersign` állapot. Érvényes
-// ellenjegyzés nélkül a határidőig `pending`, utána `lapsed`; a határidő a receipt iat-ja + a policy
-// countersign_deadline-ja, horgonyzott ellenjegyzésnél a horgony ideje méri, horgonyozatlannál a kibocsátói iat.
+// MIP-OBJ-21/22, MIP-VER-10, MIP-VER-29 (1.2ak): az ellenjegyzés-objektum. A boríték- és tartalmi hiba (rossz
+// receipt_core_digest, countersign_time, horgony-fejléc) a `countersigner` 6. sorában SIGNATURE_OR_PERMIT_INVALID; a
+// határidőn túli idő nem érvényes ellenjegyzés, de a sor-verdiktet nem érinti. Érvényes ellenjegyzés nélkül a
+// határidőig (a receipt iat-ja + a policy countersign_deadline-ja) `pending`, utána `lapsed`.
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { sameBytes } from './keys.js';
-import { accepting } from './status.js';
+import { accepting, verdictRow } from './status.js';
+import { V } from './constants.js';
 import { VDP } from './anchor.js';
 
-/**
- * @param cs  az openSigned eredménye (vagy null, ha nincs objektum)
- * @returns {{ status: 'valid'|'pending'|'lapsed', issues: object[] }}
- */
-export function countersignStatus({ cs, csVerdict, receipt, receiptPayloadBytes, anchor, policy, checkTime }) {
-  const issues = [];
-  const add = (code, message) => issues.push({ object: 'countersignature', code, message });
-  const deadline = policy ? receipt.get(6) + policy.get('countersign_deadline') : null;
-  if (cs && cs.payload && !cs.structural) {
-    const p = cs.payload;
-    if (!sameBytes(p.get('receipt_core_digest'), digest('receipt-core', receiptPayloadBytes))) add('E_COUNTERSIGN_DIGEST', 'az ellenjegyzés más receipt-core-digestre szól (MIP-OBJ-21)');
-    const mode = p.get('countersign_time');
-    const u = cs.unprotected instanceof Map ? cs.unprotected : new Map();
-    if (mode === 'anchored') {
-      if (!anchor) add('E_COUNTERSIGN_ANCHOR', 'anchored ellenjegyzés érvényes horgony nélkül (MIP-OBJ-21)');
-      else if (!u.has(VDP) || !sameBytes(encode(u.get(VDP)), encode(anchor.vdp))) add('E_COUNTERSIGN_ANCHOR', 'az anchored ellenjegyzés unprotected fejlécéből hiányzik a horgony (MIP-OBJ-21)');
-      else if (deadline === null || anchor.time > deadline) add('E_COUNTERSIGN_LATE', 'a horgony ideje a határidőn túl (MIP-VER-10)');
-    } else if (mode === 'self_asserted') {
-      if (anchor) add('E_COUNTERSIGN_TIME', 'horgonyzott receipt ellenjegyzése self_asserted (MIP-OBJ-21)');
-      if (u.size) add('E_COUNTERSIGN_ANCHOR', 'self_asserted ellenjegyzés horgonyt hordoz (MIP-OBJ-21)');
-      if (deadline === null || p.get(6) > deadline) add('E_COUNTERSIGN_LATE', 'a kibocsátói idő a határidőn túl (MIP-VER-10)');
-    } else {
-      add('E_COUNTERSIGN_TIME', `countersign_time ∉ {anchored, self_asserted} (${mode})`);
-    }
-    if (!accepting(csVerdict)) add('E_COUNTERSIGN_SIGNER', `az ellenjegyző aláírás sor-verdiktje ${csVerdict} (MIP-VER-10)`);
-  } else if (cs) {
-    add('E_COUNTERSIGN_INVALID', 'hibás ellenjegyzés-objektum (MIP-VER-10)');
+function contentIssues(cs, receiptPayloadBytes, anchor) {
+  const out = [];
+  const add = (code, message) => out.push({ object: 'countersignature', code, message });
+  const p = cs.payload;
+  if (!sameBytes(p.get('receipt_core_digest'), digest('receipt-core', receiptPayloadBytes))) add('E_COUNTERSIGN_DIGEST', 'az ellenjegyzés más receipt-core-digestre szól (MIP-OBJ-21)');
+  const mode = p.get('countersign_time');
+  const u = cs.unprotected instanceof Map ? cs.unprotected : new Map();
+  if (mode === 'anchored') {
+    if (!anchor) add('E_COUNTERSIGN_ANCHOR', 'anchored ellenjegyzés érvényes horgony nélkül (MIP-OBJ-21)');
+    else if (!u.has(VDP) || !sameBytes(encode(u.get(VDP)), encode(anchor.vdp))) add('E_COUNTERSIGN_ANCHOR', 'az anchored ellenjegyzés vdp-je nem a horgonyé (MIP-OBJ-21)');
+  } else if (mode === 'self_asserted') {
+    if (anchor) add('E_COUNTERSIGN_TIME', 'horgonyzott receipt ellenjegyzése self_asserted (MIP-OBJ-21)');
+    if (u.size) add('E_COUNTERSIGN_ANCHOR', 'self_asserted ellenjegyzés horgonyt hordoz (MIP-OBJ-21)');
+  } else {
+    add('E_COUNTERSIGN_TIME', `countersign_time ∉ {anchored, self_asserted} (${mode})`);
   }
-  if (cs && cs.payload && !cs.structural && issues.length === 0) return { status: 'valid', issues };
-  return { status: deadline !== null && checkTime <= deadline ? 'pending' : 'lapsed', issues };
+  return out;
+}
+
+/**
+ * @param cs  az openSigned eredménye, vagy null (nincs ellenjegyzés-objektum)
+ * @param stateOf  a kulcsállapot-lekérdező (MIP-VER-19)
+ * @returns {{ status: 'valid'|'pending'|'lapsed', verdict: string|null, issues: object[] }}
+ */
+export function countersignStatus({ cs, stateOf, receipt, receiptPayloadBytes, anchor, policy, checkTime }) {
+  const deadline = policy ? receipt.get(6) + policy.get('countersign_deadline') : null;
+  const late = (deadline === null || checkTime <= deadline) ? 'pending' : 'lapsed';
+  if (!cs) return { status: late, verdict: null, issues: [] };
+  const state = cs.unknownSigner || !cs.kid ? null : stateOf(cs.kid);
+  if (cs.structural || !cs.payload) {
+    const verdict = state === null ? V.UNKNOWN_KEY_STATUS : verdictRow(state, 0, null, false);
+    return { status: late, verdict, issues: [{ object: 'countersignature', code: 'E_COUNTERSIGN_INVALID', message: 'hibás ellenjegyzés-objektum (MIP-VER-10)' }] };
+  }
+  const p = cs.payload;
+  const issues = contentIssues(cs, receiptPayloadBytes, anchor);
+  const csAnchor = p.get('countersign_time') === 'anchored' && anchor ? anchor.time : null;
+  const verdict = verdictRow(state, p.get(6), csAnchor, cs.sigValid && issues.length === 0);
+  const add = (code, message) => issues.push({ object: 'countersignature', code, message });
+  const at = p.get('countersign_time') === 'anchored' ? anchor?.time : p.get(6);
+  if (deadline === null || at === undefined || at > deadline) add('E_COUNTERSIGN_LATE', 'az ellenjegyzés ideje a határidőn túl (MIP-VER-10)');
+  if (!accepting(verdict)) add('E_COUNTERSIGN_SIGNER', `az ellenjegyző sor-verdiktje ${verdict} (MIP-VER-10)`);
+  return { status: issues.length === 0 ? 'valid' : late, verdict, issues };
 }

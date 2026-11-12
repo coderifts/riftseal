@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-writer-epoch-revoked",
+  "conf": [],
+  "note": "MIP-PROTO-20 (1.2ak): a receipt (store_id, writer_epoch) párja visszavonva",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "none",
+    "ceiling": "none_invalid_receipt",
+    "reasons": [
+      "E_REVOKED_WRITER_EPOCH"
+    ]
+  }
+}

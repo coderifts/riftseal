@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/anchor.v1.schema.json",
+  "title": "anchor (JSON-vetítés)",
+  "description": "A MIP 1.2ak 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.",
+  "type": "array",
+  "prefixItems": [
+    {
+      "type": "object",
+      "properties": {
+        "1": {
+          "enum": [
+            -19,
+            -9
+          ]
+        },
+        "4": {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        "15": {
+          "type": "object",
+          "properties": {
+            "6": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "6"
+          ],
+          "additionalProperties": false
+        },
+        "395": {
+          "const": 1
+        }
+      },
+      "required": [
+        "1",
+        "4",
+        "15",
+        "395"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "396": {
+          "type": "object",
+          "properties": {
+            "-1": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "contentEncoding": "base64url"
+              }
+            }
+          },
+          "required": [
+            "-1"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "396"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "null"
+    },
+    {
+      "type": "string",
+      "contentEncoding": "base64url"
+    }
+  ],
+  "items": false,
+  "minItems": 4
+}

@@ -1,4 +1,4 @@
-// A verifier rögzített névkészletei és határértékei (MIP 1.2ai).
+// A verifier rögzített névkészletei és határértékei (MIP 1.2ak).
 
 export const VERIFIER_VERSION = 'riftseal-verify-js/0.1.0';
 
@@ -29,11 +29,21 @@ export const AS_OF_SOURCES = Object.freeze(['nts', 'anchored', 'self_asserted'])
 
 /** MIP-OBJ-34 zárt enumok; a `proves` sorrendje a „legfeljebb” értelmezéséhez. */
 export const PROVES = Object.freeze(['none', 'decision', 'request', 'resource_transition', 'complete_effect']);
+/** Az 5.1 `proves_ceiling` zárt listája, az elsőbbség sorrendjében (több, a hatályos értéket adó plafon közül az első áll). */
+export const PROVES_CEILINGS = Object.freeze([
+  'none_unjudgeable', 'none_invalid_receipt', 'none_invalid_permit', 'decision_observe', 'decision_countersign', 'decision_policy',
+  'decision_time_error_bound', 'decision_anchor_window', 'decision_grace', 'request_key_status', 'request_mandate', 'request_row',
+  'resource_transition_row', 'complete_effect', 'receipt_claim',
+]);
+/** A horgony 2.1 typ-ja: az 5.1 `inputs` azonosítója (a protected fejléc nem hordozza). */
+export const ANCHOR_TYP = 'application/vnd.riftseal.anchor.v1+cbor';
 export const OUTCOMES = Object.freeze(['APPROVED_REQUEST', 'REQUEST_DISPATCHED', 'UNCERTAIN', 'TRANSITION_OBSERVED']);
 export const DECISIONS = Object.freeze(['approve', 'auto', 'deny']);
 export const ENFORCEMENT = Object.freeze(['server_hook', 'required_check_post', 'broker', 'db_adapter', 'observe']);
 export const GIT_ENFORCEMENT = Object.freeze(['server_hook', 'required_check_post']);
 export const INVENTORY = Object.freeze(['clean', 'unknown', 'tainted']); // csak romolhat: clean → unknown → tainted
+/** MIP-OBJ-14 előfeltétel (a receipt `precondition`-je, MIP-OBJ-23). */
+export const PRECONDITIONS = Object.freeze(['atomic_on_write', 'read_only', 'none']);
 export const ATTESTATION_STATUS = Object.freeze(['pass', 'fail', 'not_evaluated']);
 
 /** MIP-OBJ-41 zárt `claims` enum. */

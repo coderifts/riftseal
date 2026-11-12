@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # MIP 1.2af: 2.1 mezőtábla CBOR-típussal, 2.2 prefixek, 4.1 sémák, 5.1 verifier-kimenet.
 # MIP 1.2aj: a szerver-állítás, a mandátum-történet és a horgony sora; a receipt-mag VER-17/PROTO-20 mezői; az 5.1 proves-mezői.
+# MIP 1.2ak: a horgony typ-ja (+cbor), a nem-receipt hiba hatása és a CLI használati hibája az 5.1-ben.
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
 G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
@@ -285,7 +286,7 @@ def wire_annex():
         for n, k, t, d, s in fs:
             A(f"| `{n}` | {k if k != 'tstr' else '`' + n.split('.')[-1].replace('[]', '') + '` (tstr)'} | {t} | {d} |")
         A("")
-    A(f"**Horgony (RFC 9942 Receipt_For_Inclusion)** — `typ` `{typ('anchor')}` (az 5.1 `inputs` azonosítója; a protected fejléc `typ`-ot nem hordoz) — MIP-OBJ-28, MIP-VER-20")
+    A(f"**Horgony (RFC 9942 Receipt_For_Inclusion)** — `typ` `application/vnd.riftseal.anchor.v1+cbor` (az 5.1 `inputs` azonosítója; a payload nem CWT-claims, ezért `+cbor`; a protected fejléc `typ`-ot nem hordoz) — MIP-OBJ-28, MIP-VER-20")
     A("")
     A("#6.18 címkés COSE_Sign1 (a MIP-WIRE-17 címke-tilalmának egyetlen kivétele), leválasztott payloaddal: a jelölt bejegyzés (levél) a receipt signature mezőjének CBOR-kódolásán számolt SHA-256, és az aláírás a levélből és az inclusion proofból számolt Merkle-gyökéren érvényes (RFC 9942 §5.2.1). A napló kulcsa a policy `anchor_sources` `kind: log` bejegyzésének `public_key`-e. Az `anchored` ellenjegyzés `vdp` (396) eleme bájtra ennek a `vdp`-je (MIP-OBJ-21).")
     A("")
@@ -384,12 +385,14 @@ def ver_annex():
     A("")
     A("**Nem bírálható bemenet (exit 2) kimenete:** `signers.executor` és `signers.issuer` a MALFORMED, illetve az UNKNOWN_PROFILE_VERSION, `signers.countersigner` null, a `receipt_verdict` ugyanez, a két értékelés `not_evaluated`, a `countersign` `pending`, a `proves` `none`, a `proves_ceiling` `none_unjudgeable`, a `mip_version` null, ha a receipt nem olvasható. Exit 3 mellett nincs JSON-kimenet.")
     A("")
+    A("**A nem-receipt objektum hibája (MIP-VER-29)** nem MALFORMED: a Permit, a mandátum és a visszavonási pillanatkép boríték- vagy tartalmi hibája a végrehajtó és a kibocsátó 6. sorában SIGNATURE_OR_PERMIT_INVALID (a Permit érvénytelen); az ellenjegyzés-objektumé a `countersigner` 6. sorában SIGNATURE_OR_PERMIT_INVALID, és a `countersign` `pending` vagy `lapsed` (MIP-VER-10); a kulcsregiszteré: a végrehajtói kulcs nem oldható fel, 1. sor (UNKNOWN_KEY_STATUS); a kulcsállapot-pillanatképé: a hibás láncelem nem használható (MIP-VER-19); a policyé a MIP-VER-27 szerinti elutasítás (legfeljebb `proves: decision`); a horgonyé: a receipt horgonyozatlan (MIP-VER-27).")
+    A("")
     A("**Az aktív kulcs (6. sor, MIP-VER-7) két neve:** SIGNATURE_VALID (elfogadó: az aláírás és a Permit érvényes) és SIGNATURE_OR_PERMIT_INVALID (elutasító: az aláírás vagy a Permit érvénytelen).")
     A("")
     A("| Exit kód | Név | Feltétel |"); A("|---|---|---|")
     A("| 0 | VALID | sem az `executor`, sem az `issuer` verdiktje nem elutasító (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE; a `countersigner` verdiktje a `countersign`-ban és a `proves`-ban hat, MIP-VER-10); ide tartozik a `key_status_evaluation: not_evaluated` `self_asserted` `as_of` mellett, és a `countersign: lapsed` (a `proves` legfeljebb `decision`, MIP-VER-10) |")
     A("| 1 | INVALID | az `executor` vagy az `issuer` verdiktje elutasító: UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_UNANCHORED, SIGNATURE_OR_PERMIT_INVALID |")
-    A("| 2 | nem bírálható | a bemenet nem bírálható: MALFORMED vagy UNKNOWN_PROFILE_VERSION (a MIP-VER-21 szerint ez nem MALFORMED; a 2-es kód neve „nem bírálható”) |")
+    A("| 2 | nem bírálható | a bemenet nem bírálható: MALFORMED vagy UNKNOWN_PROFILE_VERSION (a MIP-VER-21 szerint ez nem MALFORMED; a 2-es kód neve „nem bírálható”); a CLI használati hibája (ismeretlen kapcsoló, olvashatatlan fájl, rossz `as_of`-alak) is 2, kimenet nélkül |")
     A("| 3 | — | kizárólag: az `as_of` hiányzik |")
     A("")
     A("A VALID, az INVALID és a „nem bírálható” az exit kód neve, nem verdikt-név (MIP-VER-8).")

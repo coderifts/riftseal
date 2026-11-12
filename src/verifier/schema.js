@@ -90,32 +90,5 @@ export function checkPayload(slug, payload) {
 
 export const TYP = Object.freeze(Object.fromEntries(Object.entries(SCHEMA21).map(([slug, s]) => [slug, s.typ])));
 
-/**
- * Ideiglenes objektumok, amelyeknek a MIP 1.2ai-ban nincs 2.1 sora (ütközés, a riportban): a DEF-21 mandátum-történet
- * lánceleme és a DEF-18 szerver-állítás. A mezősor a 2.1 alakját követi.
- */
-export const PROVISIONAL = Object.freeze({
-  'mandate-history': {
-    typ: 'application/vnd.riftseal.mandate-history.v1+cwt',
-    fields: [
-      { path: 'iat', key: { int: 6 }, type: { base: 'uint' } },
-      { path: 'mandate_version', key: { text: 'mandate_version' }, type: { base: 'uint' } },
-      { path: 'mandate_digest', key: { text: 'mandate_digest' }, type: { base: 'bstr', size: 32 } },
-      { path: 'valid_from', key: { text: 'valid_from' }, type: { base: 'uint' } },
-      { path: 'previous_mandate_digest', key: { text: 'previous_mandate_digest' }, type: { base: 'bstr', size: 32, nullable: true } },
-    ],
-  },
-  'server-statement': {
-    typ: 'application/vnd.riftseal.server-statement.v1+cwt',
-    fields: [
-      { path: 'iss', key: { int: 1 }, type: { base: 'tstr' } },
-      { path: 'iat', key: { int: 6 }, type: { base: 'uint' } },
-      { path: 'package_digest', key: { text: 'package_digest' }, type: { base: 'bstr', size: 32 } },
-      { path: 'binding_index', key: { text: 'binding_index' }, type: { base: 'uint' } },
-      { path: 'transition_observed', key: { text: 'transition_observed' }, type: { base: 'bool' } },
-    ],
-  },
-});
-
-/** Minden ellenőrzött objektum mezősora és typ-ja: a 2.1 nyolc objektuma és a két ideiglenes. */
-export const SCHEMA_OF = Object.freeze({ ...SCHEMA21, ...PROVISIONAL });
+/** Minden ellenőrzött objektum mezősora és typ-ja: a 2.1 tíz CWT-claims objektuma (a szerver-állítás és a mandátum-történet is). */
+export const SCHEMA_OF = SCHEMA21;

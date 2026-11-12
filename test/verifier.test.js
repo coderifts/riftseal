@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { verifyBundle } from '../src/verifier/index.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
-import { CLAIMS, V } from '../src/verifier/constants.js';
+import { CLAIMS, V, PROVES, PROVES_CEILINGS } from '../src/verifier/constants.js';
 import { SCHEMA21 } from '../src/verifier/schema21.js';
 import { canonicalize } from '../src/jcs.js';
 import { loadKeys } from '../src/fixtures/keys.js';
@@ -19,7 +19,7 @@ const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const BUNDLES = readdirSync(new URL('conformance/bundles/', ROOT)).sort();
 const VERDICTS = new Set(Object.values(V));
-const FIELDS_51 = ['as_of', 'countersign', 'inputs', 'key_status_evaluation', 'log_completeness', 'mandate_status_evaluation', 'mip_version', 'receipt_verdict', 'signers', 'verifier_version'];
+const FIELDS_51 = ['as_of', 'countersign', 'inputs', 'key_status_evaluation', 'log_completeness', 'mandate_status_evaluation', 'mip_version', 'proves', 'proves_ceiling', 'receipt_verdict', 'signers', 'verifier_version'];
 
 function checkExpect(r, e) {
   assert.equal(r.exitCode, e.exit, `exit; indokok: ${JSON.stringify(r.detail.reasons)}`);
@@ -31,8 +31,9 @@ function checkExpect(r, e) {
   if (e.key) assert.equal(o.key_status_evaluation, e.key);
   if (e.mandate) assert.equal(o.mandate_status_evaluation, e.mandate);
   if (e.source) assert.equal(o.as_of.source, e.source);
-  if (e.proves) assert.equal(r.detail.proves, e.proves);
-  if (e.csSigner) assert.equal(r.detail.countersignature_signer, e.csSigner);
+  if (e.proves) assert.equal(o.proves, e.proves);
+  if (e.ceiling) assert.equal(o.proves_ceiling, e.ceiling);
+  if (e.countersigner !== undefined) assert.equal(o.signers.countersigner, e.countersigner);
   for (const code of e.reasons ?? []) assert.ok(r.detail.reasons.some((x) => x.code === code), `hiányzó indok ${code}: ${JSON.stringify(r.detail.reasons)}`);
 }
 
@@ -65,13 +66,18 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
     const o = r.output;
     assert.deepEqual(Object.keys(o).sort(), FIELDS_51, name);
     assert.equal(r.json, canonicalize(JSON.parse(r.json)), name);
-    assert.deepEqual(Object.keys(o.signers), ['executor', 'issuer'], name);
+    assert.deepEqual(Object.keys(o.signers), ['countersigner', 'executor', 'issuer'], name);
     assert.ok(VERDICTS.has(o.signers.executor) && VERDICTS.has(o.signers.issuer), name);
+    assert.ok(o.signers.countersigner === null || VERDICTS.has(o.signers.countersigner), name);
+    assert.ok(PROVES.includes(o.proves) && PROVES_CEILINGS.includes(o.proves_ceiling), name);
+    assert.ok(['evaluated', 'not_evaluated'].includes(o.key_status_evaluation) && ['evaluated', 'not_evaluated'].includes(o.mandate_status_evaluation), name);
+    assert.ok(['proven', 'unproven'].includes(o.log_completeness), name);
     assert.equal(o.receipt_verdict, o.signers.executor, `${name}: MIP-VER-9`);
     assert.ok(['nts', 'anchored', 'self_asserted'].includes(o.as_of.source));
     assert.ok(['valid', 'pending', 'lapsed'].includes(o.countersign));
-    const keys = o.inputs.map((x) => `${x.typ}\u0000${x.digest}`);
-    assert.deepEqual(keys, [...keys].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))), `${name}: inputs rendezése`);
+    const cmp = (x, y) => Buffer.compare(Buffer.from(x.typ), Buffer.from(y.typ)) || Buffer.compare(Buffer.from(x.digest, 'base64url'), Buffer.from(y.digest, 'base64url'));
+    assert.deepEqual(o.inputs, [...o.inputs].sort(cmp), `${name}: inputs rendezése (typ, majd a digest bájtjai)`);
+    assert.ok(o.inputs.every((x) => /^[A-Za-z0-9_-]{43}$/.test(x.digest)), `${name}: base64url digest`);
     const accepting = ['SIGNATURE_VALID', 'RETIRED_KEY_VALID_AT_ISSUE'];
     const expected = [o.signers.executor, o.signers.issuer].some((v) => v === 'MALFORMED' || v === 'UNKNOWN_PROFILE_VERSION') ? 2
       : [o.signers.executor, o.signers.issuer].every((v) => accepting.includes(v)) ? 0 : 1;
@@ -82,9 +88,9 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
 
 const keys = loadKeys();
 
-test('verifier: MIP-CONF-330 receipt-mag mezőnként (32 mező) egy elrontott példány → MALFORMED', () => {
+test('verifier: MIP-CONF-330 receipt-mag mezőnként (37 mező) egy elrontott példány → MALFORMED', () => {
   const fields = SCHEMA21.receipt.fields.filter((f) => !f.path.includes('.'));
-  assert.equal(fields.length, 32);
+  assert.equal(fields.length, 37);
   for (const f of fields) {
     const k = f.key.int ?? f.key.text;
     const { files } = buildBundle(keys, { receipt: (m) => { const c = new Map(m); c.delete(k); return c; } });
@@ -116,13 +122,40 @@ test('verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példá
 });
 
 test('verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz)', () => {
-  const mip = read('spec/mip/riftseal-mip-v1.2ai.md');
+  const mip = read('spec/mip/riftseal-mip-v1.2ak.md');
   const row = mip.split('\n').find((l) => l.startsWith('| MIP-OBJ-41 |'));
   // a kódok a „kód ↔ alap” párok bal oldalán állnak (a pontosvesszővel tagolt felsorolásban)
   const fromMip = [...new Set(row.split(';').filter((part) => part.includes('↔'))
     .flatMap((part) => [...part.split('↔')[0].matchAll(/`([A-Z_]+)`/g)].map((m) => m[1])))];
   assert.equal(fromMip.length, 11);
   assert.deepEqual([...CLAIMS].sort(), [...fromMip].sort());
+});
+
+test('a conformance/verifier-conf.v1.json a MIP 1.2ak 12.9 Komponens-oszlopából származtatható (142 verifier-teszt)', () => {
+  const mip = read('spec/mip/riftseal-mip-v1.2ak.md');
+  const sec = mip.slice(mip.indexOf('### 12.9'), mip.indexOf('## 13.'));
+  const comp = new Map(); const byTest = new Map();
+  for (const m of sec.matchAll(/^\| (MIP-[A-Z]+-\d+) \| MUST(?: NOT)? \| (.*?) \| .*? \| .*? \| .*? \| (.*?) \|$/gm)) {
+    comp.set(m[1], m[3]);
+    for (const t of m[2].match(/MIP-CONF-\d+/g) ?? []) byTest.set(t, [...(byTest.get(t) ?? []), m[1]]);
+  }
+  const verifier = [];
+  for (const [t, rules] of byTest) {
+    const counts = {};
+    for (const r of rules) counts[comp.get(r)] = (counts[comp.get(r)] ?? 0) + 1;
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    const c = top.length > 1 && top[0][1] === top[1][1] ? 'integration' : top[0][0];
+    if (c === 'verifier') verifier.push(t);
+  }
+  verifier.sort((a, b) => Number(a.slice(9)) - Number(b.slice(9)));
+  const doc = JSON.parse(read('conformance/verifier-conf.v1.json'));
+  assert.equal(verifier.length, 142);
+  assert.deepEqual(verifier, doc.ids);
+});
+
+test('verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti', () => {
+  const sec = read('spec/mip/riftseal-mip-v1.2ak.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
+  assert.deepEqual([...sec.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]), [...PROVES_CEILINGS]);
 });
 
 test('két bundle-generátor-futás bájt-azonos, és egyezik a commitolt fájlokkal', () => {
