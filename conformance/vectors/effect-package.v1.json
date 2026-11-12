@@ -2,8 +2,8 @@
   "vector": "effect-package",
   "version": 1,
   "source": {
-    "mip": "spec/mip/riftseal-mip-v1.2ak.md",
-    "sha256": "a6ca84116f3677746766c95ecdc32cbb1dea2102580d6c1296b54efcb118c82f"
+    "mip": "spec/mip/riftseal-mip-v1.2al.md",
+    "sha256": "bc315bda72bfc6b67e14d35be118ae7ef52a71fdcd2b43c20528a1c986ccd5aa"
   },
   "signed": false,
   "valid": {

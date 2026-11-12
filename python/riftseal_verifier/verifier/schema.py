@@ -1,6 +1,6 @@
 """Payload-séma a 2.1 tábla szerint (MIP-WIRE-15): a mezőlista és a kulcstípus kötött; hiányzó vagy többlet mező,
 szöveg-kulcsos szabványos claim vagy egész kulcsos MIP-mező séma-hiba."""
-from .constants import is_int
+from .constants import is_int, SAFE
 from .schema21 import SCHEMA21
 
 
@@ -33,7 +33,8 @@ def _check_type(path, t, v, fields, field_path):
         if not isinstance(v, str):
             raise SchemaError(f"{path}: tstr kell")
     elif base == "uint":
-        if not (is_int(v) and v >= 0):
+        # MIP 1.2al 2.1: minden uint és int mező abszolút értéke legfeljebb 2^53 − 1; nagyobb érték séma-hiba
+        if not (is_int(v) and 0 <= v <= SAFE):
             raise SchemaError(f"{path}: uint kell")
     elif base == "bool":
         if not isinstance(v, bool):

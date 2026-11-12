@@ -1,4 +1,4 @@
-"""A Python 2.1 payload-séma (riftseal_verifier/verifier/schema21.py) a MIP 1.2ak 2.1 táblájának mostani tartalma."""
+"""A Python 2.1 payload-séma (riftseal_verifier/verifier/schema21.py) a MIP 1.2al 2.1 táblájának mostani tartalma."""
 import importlib.util
 
 from conftest import path

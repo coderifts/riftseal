@@ -336,10 +336,12 @@ def receipt_issues(r, permit, ctx):
     out = _enum_issues(r)
     if out:
         return out
-    out = _binding_issues(r, permit) + _claim_issues(r, ctx)
-    if proves_above(r["proves"], row_ceiling(r, ctx)[0]):
-        out.append("E_PROVES_CEILING")
-    return out
+    return _binding_issues(r, permit) + _claim_issues(r, ctx)
+
+
+def overclaim(r, ctx):
+    """A sor-plafon fölötti saját proves (MIP-OBJ-38); MIP 1.2al VER-29: csak elfogadó végrehajtói verdikt mellett számít."""
+    return proves_above(r["proves"], row_ceiling(r, ctx)[0])
 
 
 # ---- proves (MIP-OBJ-38, 5.1) ----

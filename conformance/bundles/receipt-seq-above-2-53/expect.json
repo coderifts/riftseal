@@ -1,0 +1,13 @@
+{
+  "bundle": "receipt-seq-above-2-53",
+  "conf": [],
+  "note": "MIP 1.2al 2.1: a uint felső határa 2^53 − 1; a 2^53 séma-hiba",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_SCHEMA"
+    ]
+  }
+}

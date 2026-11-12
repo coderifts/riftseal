@@ -1,6 +1,6 @@
 # MIP-generátor
 
-Ebből a könyvtárból áll elő a MIP belső fájlja (`spec/mip/riftseal-mip-v1.2ak.md`) és a bírálati másolata (`spec/mip/review/hatasengedelyezo-mip-v1.2ak-biralati.md`). Az előző kiadások (1.2ai, 1.2aj) fájljai a `spec/mip/` alatt maradnak; a generátor korábbi állapota a git-történetben él (1.2ai: `a085d1e`, 1.2aj: `7f7a8d8`).
+Ebből a könyvtárból áll elő a MIP belső fájlja (`spec/mip/riftseal-mip-v1.2al.md`) és a bírálati másolata (`spec/mip/review/hatasengedelyezo-mip-v1.2al-biralati.md`). Az előző kiadások (1.2ai, 1.2aj, 1.2ak) fájljai a `spec/mip/` alatt maradnak; a generátor korábbi állapota a git-történetben él (1.2ai: `a085d1e`, 1.2aj: `7f7a8d8`, 1.2ak: `5f45065`).
 
 ## Fájlok
 
@@ -16,8 +16,8 @@ Ebből a könyvtárból áll elő a MIP belső fájlja (`spec/mip/riftseal-mip-v
 
 ```
 cd spec/mip/generator
-python3 gen.py     # → out/riftseal-mip-v1.2ak.md és out/stats.json
-python3 copy.py    # → out/hatasengedelyezo-mip-v1.2ak-biralati.md (stdout: cserék és tiltott-szó mérés)
+python3 gen.py     # → out/riftseal-mip-v1.2al.md és out/stats.json
+python3 copy.py    # → out/hatasengedelyezo-mip-v1.2al-biralati.md (stdout: cserék és tiltott-szó mérés)
 ```
 
 A kimeneti könyvtár alapból `out/` (gitignore-olt). A környezeti változók felülírják:
@@ -35,7 +35,7 @@ Külső függőség nincs: Python 3 és a standard könyvtár.
 
 - Minden MIP-kiadás előtt a generátor a változatlan adatból bájtra reprodukálja az előző kiadást. A kimenet sha256-ja egyezzen a közzétett fájléval, a `cmp` is egyezzen. Csak ezután módosítható az adat. (Terv, 13.4 (14).)
 - A jelenlegi elvárt értékek:
-  - `out/riftseal-mip-v1.2ak.md`: `a6ca84116f3677746766c95ecdc32cbb1dea2102580d6c1296b54efcb118c82f`;
-  - `out/hatasengedelyezo-mip-v1.2ak-biralati.md`: `94f39bf6c723bbc2a5705fb10c5806bec86bda4a3eacfd263276b7b3a8d9e3c1`.
+  - `out/riftseal-mip-v1.2al.md`: `bc315bda72bfc6b67e14d35be118ae7ef52a71fdcd2b43c20528a1c986ccd5aa`;
+  - `out/hatasengedelyezo-mip-v1.2al-biralati.md`: `b377e71f22cf02ba613c93939a0ecad4b99ff67d8d6f1c649ad6773433a1f306`.
 - A közzétett fájlt nem a generátor írja felül. A kimenet az `out/`-ba megy, és a `spec/mip/` példánya csak az egyezés után cserélhető.
 - A fagyasztás után minden változás build-javító kiadás (1. út): verziózott javítás, konzisztencia-menet, panel nélkül (terv, Fagyasztás).

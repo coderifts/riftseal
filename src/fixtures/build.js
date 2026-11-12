@@ -1,4 +1,4 @@
-// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2ak 2.1, 2.2, DEF-20, DEF-21).
+// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2al 2.1, 2.2, DEF-20, DEF-21).
 // Minden érték rögzített (idők, nonce-ok, sók, azonosítók); véletlen csak a kulcsok egyszeri előállításakor volt.
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
@@ -8,8 +8,8 @@ import { p1363ToDer } from './ecdsa-p256.js';
 import { diag, encodeMapUnsorted } from './diag.js';
 
 export const T0 = 1794355200; // 2026-11-11T00:00:00Z
-export const MIP_SHA256 = 'a6ca84116f3677746766c95ecdc32cbb1dea2102580d6c1296b54efcb118c82f';
-export const MIP_FILE = 'spec/mip/riftseal-mip-v1.2ak.md';
+export const MIP_SHA256 = 'bc315bda72bfc6b67e14d35be118ae7ef52a71fdcd2b43c20528a1c986ccd5aa';
+export const MIP_FILE = 'spec/mip/riftseal-mip-v1.2al.md';
 export const RP_ID = 'approver.riftseal.test';
 export const ORIGIN = `https://${RP_ID}`;
 export const TYP = Object.freeze({

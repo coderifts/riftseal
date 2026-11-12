@@ -15,7 +15,7 @@ BUNDLES = sorted(os.listdir(path("conformance", "bundles")))
 def test_bundle_set_matches_expected_outputs():
     expected = sorted(f[:-5] for f in os.listdir(path("conformance", "expected-outputs")) if f.endswith(".json"))
     assert BUNDLES == expected
-    assert len(BUNDLES) >= 139
+    assert len(BUNDLES) >= 143
 
 
 @pytest.mark.parametrize("name", BUNDLES)

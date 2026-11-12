@@ -11,7 +11,7 @@ const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding' };
 
 function table21() {
-  const text = read('spec/mip/riftseal-mip-v1.2ak.md');
+  const text = read('spec/mip/riftseal-mip-v1.2al.md');
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;

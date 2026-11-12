@@ -2,6 +2,7 @@
 # MIP 1.2af: 2.1 mezőtábla CBOR-típussal, 2.2 prefixek, 4.1 sémák, 5.1 verifier-kimenet.
 # MIP 1.2aj: a szerver-állítás, a mandátum-történet és a horgony sora; a receipt-mag VER-17/PROTO-20 mezői; az 5.1 proves-mezői.
 # MIP 1.2ak: a horgony typ-ja (+cbor), a nem-receipt hiba hatása és a CLI használati hibája az 5.1-ben.
+# MIP 1.2al: egész-határ (2^53 − 1), a log_checkpoints és a log-consistency sora, a verifier_version jelentése, a hiba-elsőbbség.
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
 G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
@@ -277,7 +278,7 @@ def wire_annex():
     L = []; A = L.append
     A("### 2.1 COSE-objektumok: `typ`, fejlécek és mezőtábla (MIP-WIRE-15, MIP-WIRE-16, MIP-WIRE-17)")
     A("")
-    A("A payload a MIP-WIRE-1 szerinti determinisztikus CBOR-ban kódolt CWT-claims map (RFC 8392). A protected fejléc: `alg` (1), `kid` (4; az RFC 9679 COSE Key Thumbprint, MIP-WIRE-16), `typ` (16, RFC 9596, a táblabeli media type); az unprotected fejlécben kizárólag a MIP-OBJ-28 horgony-mezői állnak; a boríték a MIP-WIRE-17 szerinti. A „Kulcs” oszlopban az egész az IANA-claim kulcsa, a `tstr` a mező nevével azonos szöveg-kulcs. A `jti` 16 bájt kriptográfiai véletlen; az idők egész másodpercek (NumericDate, tört rész nélkül). A pontozott név (`a.b`) beágyazott map mezője, a `[]` a lista elemeinek mezője. A CBOR-típus oszlopban a szám a bstr rögzített hossza bájtban, a `/ null` a null-értékű mezőt jelöli, az időkorlátok (`time_error_bound`, `max_time_error_bound`) ezredmásodpercben állnak.")
+    A("A payload a MIP-WIRE-1 szerinti determinisztikus CBOR-ban kódolt CWT-claims map (RFC 8392). A protected fejléc: `alg` (1), `kid` (4; az RFC 9679 COSE Key Thumbprint, MIP-WIRE-16), `typ` (16, RFC 9596, a táblabeli media type); az unprotected fejlécben kizárólag a MIP-OBJ-28 horgony-mezői állnak; a boríték a MIP-WIRE-17 szerinti. A „Kulcs” oszlopban az egész az IANA-claim kulcsa, a `tstr` a mező nevével azonos szöveg-kulcs. A `jti` 16 bájt kriptográfiai véletlen; az idők egész másodpercek (NumericDate, tört rész nélkül). A pontozott név (`a.b`) beágyazott map mezője, a `[]` a lista elemeinek mezője. A CBOR-típus oszlopban a szám a bstr rögzített hossza bájtban, a `/ null` a null-értékű mezőt jelöli, az időkorlátok (`time_error_bound`, `max_time_error_bound`) ezredmásodpercben állnak. Minden `uint` és `int` mező (a horgony fejlécéé is) abszolút értéke legfeljebb 2^53 − 1 (9007199254740991); nagyobb érték séma-hiba.")
     A("")
     for name, slug, src, fs in OBJ:
         A(f"**{name}** — `typ` `{typ(slug)}` — {src}")
@@ -311,6 +312,23 @@ def wire_annex():
         for n, k, t, d, s in fs:
             A(f"| `{n}` | `{n.split('.')[-1]}` (tstr) | {t} | {d} |")
         A("")
+    A("A napló-teljesség (MIP-VER-20) két nem aláírt eleme: a verifier pin-anyagának `log_checkpoints` listája (JSON, a verifier saját, korábban horgonyzott gyökerei; a bemutató nem írhatja felül, MIP-VER-19 mintájára) és a bundle `log-consistency` eleme (determinisztikus CBOR map szöveg-kulcsokkal). A consistency proof csak a `log_checkpoints` listáján álló előző gyökérből bizonyít (`log_completeness: proven`), különben `unproven`.")
+    A("")
+    A("**Pin-anyag `log_checkpoints[]` eleme (JSON)** — MIP-VER-20")
+    A("")
+    A("| Mező | Kulcs | Típus | Leírás |"); A("|---|---|---|---|")
+    A("| `log` | `log` (JSON-szöveg) | szöveg | a napló neve (a policy `anchor_sources` `kind: log` bejegyzésének `name`-je) |")
+    A("| `tree_size` | `tree_size` (JSON-szöveg) | egész, ≤ 2^53 − 1 | a korábban horgonyzott fa mérete |")
+    A("| `root` | `root` (JSON-szöveg) | szöveg, 64 hex-jegy | a fa RFC 9162 §2.1.1 gyökere |")
+    A("")
+    A("**Bundle `log-consistency` eleme (CBOR)** — MIP-VER-20, RFC 6962 §2.1.2, RFC 9162 §2.1.4.2")
+    A("")
+    A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+    A("| `log` | `log` (tstr) | tstr | a napló neve (a horgony forrásával egyezik) |")
+    A("| `previous_tree_size` | `previous_tree_size` (tstr) | uint | az előző fa mérete (a `log_checkpoints` eleméé) |")
+    A("| `previous_root` | `previous_root` (tstr) | bstr, 32 | az előző fa gyökere (a `log_checkpoints` eleméé) |")
+    A("| `consistency_path` | `consistency_path` (tstr) | array (bstr, 32) | a consistency proof a horgony fájáig (RFC 6962 §2.1.2) |")
+    A("")
     A("### 2.2 Domén-prefixek (MIP-WIRE-13)")
     A("")
     A("A prefix bájtsora a táblabeli ASCII-karakterlánc és utána egyetlen 0x00. A hash bemenete prefix ‖ preimage; a preimage a MIP-WIRE-1 szerinti determinisztikus CBOR, ahol a tábla mást nem ír. Ahol egy szabály egy táblabeli digestfajtára `SHA-256(x)`-et vagy „SHA-256 az x-en” alakot ír, ott a hash bemenete prefix ‖ x. Az `input`-digest bármely nyers bájtsor változatlan bájtjain áll (bemeneti objektum, kérés-törzs, blob, tárolt bizonyíték).")
@@ -367,7 +385,7 @@ def ver_annex():
     A("| Mező | Tartalom | Forrás |"); A("|---|---|---|")
     for f, c, s in [
      ("`mip_version`", "a bírált objektumok MIP-verziója; null, ha a receipt nem olvasható", "0. szakasz, MIP-VER-21"),
-     ("`verifier_version`", "a verifier saját verziója", "MIP-VER-25"),
+     ("`verifier_version`", "a referencia-szemantika verziója, `riftseal-verify/<verzió>` alakban; minden megfelelő implementáció ugyanazt írja (nem az implementáció neve), a MIP-VER-25 bájt-azonossága erre is áll", "MIP-VER-25"),
      ("`as_of`", "{`value`, `source`}, a `source` ∈ {`nts`, `anchored`, `self_asserted`}", "MIP-VER-27"),
      ("`inputs`", "a bemeneti objektumok listája {`typ`, `digest`} elemekkel (`typ` a 2.1-ből, `digest` a 2.2 `input`-digestje), `typ` szerint, azon belül `digest` szerint bájtlexikografikusan rendezve; a horgony a 2.1 `anchor` `typ`-jával", "MIP-VER-29"),
      ("`signers`", "map, kulcsai (a JCS-sorrendben) `countersigner`, `executor`, `issuer`; értékük az aláíró verdikt-neve (a verdikt-tábla sora szerint, a 6. sorban az alábbi két név); a `countersigner` az ellenjegyzés-objektum aláírójára alkalmazott sor (MIP-VER-10), ellenjegyzés-objektum nélkül null", "MIP-VER-1–8, MIP-VER-10"),
@@ -386,6 +404,8 @@ def ver_annex():
     A("**Nem bírálható bemenet (exit 2) kimenete:** `signers.executor` és `signers.issuer` a MALFORMED, illetve az UNKNOWN_PROFILE_VERSION, `signers.countersigner` null, a `receipt_verdict` ugyanez, a két értékelés `not_evaluated`, a `countersign` `pending`, a `proves` `none`, a `proves_ceiling` `none_unjudgeable`, a `mip_version` null, ha a receipt nem olvasható. Exit 3 mellett nincs JSON-kimenet.")
     A("")
     A("**A nem-receipt objektum hibája (MIP-VER-29)** nem MALFORMED: a Permit, a mandátum és a visszavonási pillanatkép boríték- vagy tartalmi hibája a végrehajtó és a kibocsátó 6. sorában SIGNATURE_OR_PERMIT_INVALID (a Permit érvénytelen); az ellenjegyzés-objektumé a `countersigner` 6. sorában SIGNATURE_OR_PERMIT_INVALID, és a `countersign` `pending` vagy `lapsed` (MIP-VER-10); a kulcsregiszteré: a végrehajtói kulcs nem oldható fel, 1. sor (UNKNOWN_KEY_STATUS); a kulcsállapot-pillanatképé: a hibás láncelem nem használható (MIP-VER-19); a policyé a MIP-VER-27 szerinti elutasítás (legfeljebb `proves: decision`); a horgonyé: a receipt horgonyozatlan (MIP-VER-27).")
+    A("")
+    A("**A receipt hibáinak elsőbbsége (MIP-VER-29):** (1) boríték- vagy séma-hiba → MALFORMED (exit 2); (2) aláírás- vagy Permit-hiba, illetve a verdikt-tábla elutasító sora → exit 1; (3) a sor-plafon fölötti saját `proves` (MIP-OBJ-38) → MALFORMED (exit 2), de csak elfogadó végrehajtói verdikt mellett.")
     A("")
     A("**Az aktív kulcs (6. sor, MIP-VER-7) két neve:** SIGNATURE_VALID (elfogadó: az aláírás és a Permit érvényes) és SIGNATURE_OR_PERMIT_INVALID (elutasító: az aláírás vagy a Permit érvénytelen).")
     A("")

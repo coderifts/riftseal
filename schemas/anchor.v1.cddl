@@ -1,4 +1,4 @@
-; anchor.v1.cddl — a MIP 1.2ak 2.1 horgony-sorából (application/vnd.riftseal.anchor.v1+cbor), RFC 9942 §5.2.1; generálva (src/fixtures/schemas-special.js).
+; anchor.v1.cddl — a MIP 1.2al 2.1 horgony-sorából (application/vnd.riftseal.anchor.v1+cbor), RFC 9942 §5.2.1; generálva (src/fixtures/schemas-special.js).
 
 anchor = #6.18([
   protected: bstr .cbor anchor-protected,

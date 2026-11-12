@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/verifier-output.v1.schema.json",
   "title": "verifier-output (MIP-VER-29)",
-  "description": "A MIP 1.2ak 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.",
+  "description": "A MIP 1.2al 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.",
   "type": "object",
   "properties": {
     "mip_version": {

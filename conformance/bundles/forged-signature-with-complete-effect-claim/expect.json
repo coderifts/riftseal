@@ -1,0 +1,12 @@
+{
+  "bundle": "forged-signature-with-complete-effect-claim",
+  "conf": [],
+  "note": "MIP 1.2al VER-29 elsőbbsége: hamis aláírás (exit 1) a sor-plafon fölötti complete_effect állítás (MALFORMED) előtt",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "none",
+    "ceiling": "none_invalid_receipt"
+  }
+}

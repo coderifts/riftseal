@@ -31,7 +31,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.9', '3.12']
+        # a 3.9-es setup-python build az ubuntu-latest (Ubuntu 26.04) képhez nem elérhető (5f45065 futás); 3.10 a padló
+        python: ['3.10', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

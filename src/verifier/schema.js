@@ -11,7 +11,8 @@ export class SchemaError extends Error {
   }
 }
 
-const isUint = (v) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) || (typeof v === 'bigint' && v >= 0n);
+// MIP 1.2al 2.1: minden uint és int mező abszolút értéke legfeljebb 2^53 − 1; nagyobb (a dekódolóban BigInt) séma-hiba
+const isUint = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const keyOf = (k) => (k.int !== undefined ? k.int : k.text);
 
 function children(fields, parent) {

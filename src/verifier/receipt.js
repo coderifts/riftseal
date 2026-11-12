@@ -106,9 +106,15 @@ export function receiptIssues(r, permit, ctx) {
   const out = [...enumIssues(r)];
   if (out.length) return out;
   out.push(...bindingIssues(r, permit), ...claimIssues(r, ctx));
-  const ceiling = rowCeiling(r, ctx);
-  if (provesAbove(r.get('proves'), ceiling.value)) {
-    out.push(issue('E_PROVES_CEILING', `proves: ${r.get('proves')} a sor plafonja (${ceiling.value}) fölött (MIP-VER-16, MIP-VER-18, MIP-OBJ-38)`));
-  }
   return out;
+}
+
+/**
+ * A sor-plafon fölötti saját `proves` (MIP-OBJ-38). MIP 1.2al VER-29 elsőbbsége: csak elfogadó végrehajtói verdikt
+ * mellett MALFORMED; a hívó ezért a verdikt után kérdezi.
+ */
+export function overclaimIssue(r, ctx) {
+  const ceiling = rowCeiling(r, ctx);
+  if (!provesAbove(r.get('proves'), ceiling.value)) return null;
+  return issue('E_PROVES_CEILING', `proves: ${r.get('proves')} a sor plafonja (${ceiling.value}) fölött (MIP-VER-16, MIP-VER-18, MIP-OBJ-38)`);
 }
