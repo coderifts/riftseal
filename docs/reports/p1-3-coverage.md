@@ -1,8 +1,8 @@
 # P1-3 lefedettség: a 142 verifier-CONF azonosító
 
 - összesen: 142
-- fedett: 132 (ebből részleges: 7)
-- pending: 10 (egyéb: 7, tár-oldali objektum: 2, telepítési: 1)
+- fedett: 136 (ebből részleges: 7; ebből a P2a kibocsátói és tár-tesztjeivel: 4)
+- pending: 6 (egyéb: 5, telepítési: 1)
 
 Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2al 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.
 
@@ -58,8 +58,8 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2al 12.9 „Komponens” o
 | MIP-CONF-408 | fedett | bundle read-only-race-overclaim |
 | MIP-CONF-409 | fedett | bundle untrusted-server-overclaim |
 | MIP-CONF-415 | fedett | bundle mandate-digest-policy-prefix |
-| MIP-CONF-433 | pending (egyéb) | a szoftverkulcs attesztáció nélküli key_class A regisztrációja a kibocsátó regisztrációkori ellenőrzése; a mandátum a key_class-t hordozza, az attesztációs bizonyítékot nem |
-| MIP-CONF-434 | pending (egyéb) | a BE-bit tilalma a szóló profilhoz kötött, és a profil (MIP-SOLO) nem bundle-mező; a BE-bit maga olvasható, de a profil nélkül a szabály nem dönthető el |
+| MIP-CONF-433 | fedett | p2a test/issuer-p1-pending.test.js: attesztáció nélküli (self / none) regisztráció elutasítva (MIP-SOLO-1) |
+| MIP-CONF-434 | fedett | p2a test/issuer-p1-pending.test.js: szóló profilban a BE = 1 credential tulajdonosi assertionje elutasítva |
 | MIP-CONF-441 | fedett | bundle permit-cnf-as-identifier<br>vektor permit-invalid-19 (verifier) |
 | MIP-CONF-459 | fedett | bundle anchor-after-batch-window |
 | MIP-CONF-463 | fedett | bundle countersign-missing-pending |
@@ -118,7 +118,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2al 12.9 „Komponens” o
 | MIP-CONF-643 | fedett | bundle verifier-newer-snapshot-revokes |
 | MIP-CONF-644 | fedett | bundle claim-forbidden-644 |
 | MIP-CONF-646 | fedett | bundle claim-forbidden-646 |
-| MIP-CONF-648 | pending (tár-oldali objektum) | a fejlánc újraszámolása (MIP-PROTO-19/44) a tár TPM-fejeiből és a kibocsátó horgony-nyilvántartásából áll; ezek nem a receipt-bundle részei |
+| MIP-CONF-648 | fedett | p2a test/issuer-p1-pending.test.js: a horgonyzáskori fejlánc-újraszámolás pozitív esete (szoftveres tár, MIP-PROTO-44) |
 | MIP-CONF-700 | fedett | bundle claim-forbidden-700 |
 | MIP-CONF-726 | fedett | bundle claim-forbidden-726 |
 | MIP-CONF-743 | fedett | bundle approval-short-nonce<br>bundle approval-without-nonce<br>részleges: a hiányzó és a rövid nonce; az elhasznált nonce a kibocsátó állapota |
@@ -129,7 +129,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2al 12.9 „Komponens” o
 | MIP-CONF-753 | fedett | bundle approval-credential-not-in-mandate |
 | MIP-CONF-754 | fedett | bundle approval-display-digest-mismatch |
 | MIP-CONF-757 | fedett | bundle approval-credential-only-in-register |
-| MIP-CONF-758 | pending (tár-oldali objektum) | a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár kötés-nyilvántartásán hat; a receipt-bundle nem hordozza, és a verifier kimenetében nincs hatása |
+| MIP-CONF-758 | fedett | p2a test/issuer-p1-pending.test.js: a kibocsátói regiszterben álló, de a mandátumon kívüli vagy nem owner credential release_binding-je nem hat |
 | MIP-CONF-761 | fedett | bundle transition-untrusted-server |
 | MIP-CONF-762 | fedett | bundle valid-request.v1 |
 | MIP-CONF-764 | fedett | bundle mandate-signed-by-issuer<br>vektor mandate-invalid-14 (cose) |

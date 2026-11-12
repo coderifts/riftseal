@@ -23,16 +23,23 @@ export const DYNAMIC = {
 
 /** A fixture-ből ebben a fázisban nem futtatható esetek (ok-kategória az 5. pont szerint). */
 export const PENDING = {
-  'MIP-CONF-648': ['tár-oldali objektum', 'a fejlánc újraszámolása (MIP-PROTO-19/44) a tár TPM-fejeiből és a kibocsátó horgony-nyilvántartásából áll; ezek nem a receipt-bundle részei'],
-  'MIP-CONF-758': ['tár-oldali objektum', 'a tulajdonosi release_binding objektum (MIP-OBJ-27) a kibocsátó és a tár kötés-nyilvántartásán hat; a receipt-bundle nem hordozza, és a verifier kimenetében nincs hatása'],
   'MIP-CONF-768': ['telepítési', 'a tulajdonosi aláírókulcs telepítési helye (ügynök vagy végrehajtó gépe, HSM, OS-kulcstár) nem aláírt objektum, ezért bundle-ből nem mérhető'],
   'MIP-CONF-210': ['egyéb', 'az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); egyetlen 1.2al-objektum (a server-statement sem) hordozza, így bundle-ből nem állítható elő'],
   'MIP-CONF-250': ['egyéb', 'ugyanaz, mint a CONF-210: a vetület-mező issuer_verified jelölése egyetlen 1.2al-objektumban sem mező'],
   'MIP-CONF-212': ['egyéb', 'a quote profil-hashe és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben, ezért a bundle nem hordozhatja'],
   'MIP-CONF-407': ['egyéb', 'a „jóváhagyott, de ki nem küldött” a végrehajtó megfigyelése (MIP-OBJ-39); a receipt REQUEST_DISPATCHED outcome-ja mellett semmilyen bundle-mező nem mutatja, hogy a küldés elmaradt'],
-  'MIP-CONF-433': ['egyéb', 'a szoftverkulcs attesztáció nélküli key_class A regisztrációja a kibocsátó regisztrációkori ellenőrzése; a mandátum a key_class-t hordozza, az attesztációs bizonyítékot nem'],
-  'MIP-CONF-434': ['egyéb', 'a BE-bit tilalma a szóló profilhoz kötött, és a profil (MIP-SOLO) nem bundle-mező; a BE-bit maga olvasható, de a profil nélkül a szabály nem dönthető el'],
   'MIP-CONF-539': ['egyéb', 'a merge group PR-száma nem receipt-mező, ezért a required_check_post jogosultsága nem mérhető a bundle-ből'],
+};
+
+/**
+ * A P1-ben pending, a P2a kibocsátói és tár-tesztjeivel fedett azonosítók (külön jelölve): a tesztnév a 12.2 azonosítójával
+ * kezdődik a test/issuer-p1-pending.test.js-ben.
+ */
+export const P2A = {
+  'MIP-CONF-648': ['p2a test/issuer-p1-pending.test.js: a horgonyzáskori fejlánc-újraszámolás pozitív esete (szoftveres tár, MIP-PROTO-44)'],
+  'MIP-CONF-758': ['p2a test/issuer-p1-pending.test.js: a kibocsátói regiszterben álló, de a mandátumon kívüli vagy nem owner credential release_binding-je nem hat'],
+  'MIP-CONF-433': ['p2a test/issuer-p1-pending.test.js: attesztáció nélküli (self / none) regisztráció elutasítva (MIP-SOLO-1)'],
+  'MIP-CONF-434': ['p2a test/issuer-p1-pending.test.js: szóló profilban a BE = 1 credential tulajdonosi assertionje elutasítva'],
 };
 
 /** Részleges lefedés: a teszt a CONF egy részét méri, a maradék oka. */
@@ -56,6 +63,7 @@ export function coverage() {
     for (const c of d.invalid ?? []) push(c.conf, `vektor ${c.name} (${c.expect.layer})`);
   }
   for (const [id, names] of Object.entries(DYNAMIC)) for (const n of names) push(id, n);
+  for (const [id, names] of Object.entries(P2A)) for (const n of names) push(id, n);
   return ids.map((id) => ({ id, tests: tests.get(id), pending: PENDING[id] ?? null, partial: PARTIAL[id] ?? null }));
 }
 
@@ -69,7 +77,7 @@ export function coverageMarkdown() {
     '# P1-3 lefedettség: a 142 verifier-CONF azonosító',
     '',
     `- összesen: ${rows.length}`,
-    `- fedett: ${covered.length} (ebből részleges: ${covered.filter((r) => r.partial).length})`,
+    `- fedett: ${covered.length} (ebből részleges: ${covered.filter((r) => r.partial).length}; ebből a P2a kibocsátói és tár-tesztjeivel: ${covered.filter((r) => P2A[r.id]).length})`,
     `- pending: ${pending.length} (${Object.entries(byCat).map(([k, v]) => `${k}: ${v}`).join(', ')})`,
     '',
     'Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2al 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.',

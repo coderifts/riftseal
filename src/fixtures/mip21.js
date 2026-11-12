@@ -1,8 +1,9 @@
 // A MIP 1.2al 2.1 mezőtáblájának gépi kiolvasása (objektumonként: mezőút, kulcs, CBOR-típus) a séma-generátornak
 // és a fixture-ök táblához mérésének. A 2.1 a normatív (MIP-SEAL-24): a séma ezt tükrözi.
 import { readFileSync } from 'node:fs';
+import { MIP_FILE } from './mip-pin.js';
 
-const MIP = new URL('../../spec/mip/riftseal-mip-v1.2al.md', import.meta.url);
+const MIP = new URL(`../../${MIP_FILE}`, import.meta.url);
 const NON_COSE = {
   EffectPackage: 'effect-package',
   ActionBinding: 'action-binding',

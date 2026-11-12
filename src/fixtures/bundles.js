@@ -7,7 +7,7 @@ import { buildBundle } from './bundle-build.js';
 import { scenarios, bindKeys } from './scenarios.js';
 import { verifyBundle } from '../verifier/index.js';
 import { BUNDLE_FILES, BUNDLE_LISTS } from '../verifier/bundle.js';
-import { MIP_SHA256 } from './build.js';
+import { MIP_SHA256, MIP_FILE } from './build.js';
 
 const ROOT = new URL('../../', import.meta.url);
 const asText = (v) => (v instanceof Uint8Array ? v : JSON.stringify(v, null, 2) + '\n');
@@ -34,7 +34,7 @@ export function generateBundles() {
     if (s.name === 'valid.v1') {
       const r = verifyBundle(toBundle(files));
       out['conformance/vectors/verifier-output.v1.json'] = asText({
-        vector: 'verifier-output', version: 1, source: { mip: 'spec/mip/riftseal-mip-v1.2al.md', sha256: MIP_SHA256 },
+        vector: 'verifier-output', version: 1, source: { mip: MIP_FILE, sha256: MIP_SHA256 },
         bundle: dir, exit_code: r.exitCode, output_jcs: r.json,
       });
     }

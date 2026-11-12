@@ -8,8 +8,7 @@ import { p1363ToDer } from './ecdsa-p256.js';
 import { diag, encodeMapUnsorted } from './diag.js';
 
 export const T0 = 1794355200; // 2026-11-11T00:00:00Z
-export const MIP_SHA256 = 'bc315bda72bfc6b67e14d35be118ae7ef52a71fdcd2b43c20528a1c986ccd5aa';
-export const MIP_FILE = 'spec/mip/riftseal-mip-v1.2al.md';
+export { MIP_FILE, MIP_SHA256 } from './mip-pin.js';
 export const RP_ID = 'approver.riftseal.test';
 export const ORIGIN = `https://${RP_ID}`;
 export const TYP = Object.freeze({

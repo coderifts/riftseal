@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { loadKeys, KEY_FILES } from './keys.js';
-import { buildValid, buildInvalid, TYP, MIP_SHA256 } from './build.js';
+import { buildValid, buildInvalid, TYP, MIP_SHA256, MIP_FILE } from './build.js';
 import { diag } from './diag.js';
 
 const ROOT = new URL('../../', import.meta.url);
@@ -13,7 +13,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 
 /** A MIP 4.1 táblájának érvénytelen-eset listája objektumonként (a sorban álló MIP-CONF-azonosítók). */
 export function table41() {
-  const mip = readFileSync(new URL('spec/mip/riftseal-mip-v1.2al.md', ROOT), 'utf8');
+  const mip = readFileSync(new URL(MIP_FILE, ROOT), 'utf8');
   const sec = mip.slice(mip.indexOf('### 4.1'), mip.indexOf('## 5.'));
   const out = {};
   for (const line of sec.split('\n')) {
@@ -40,7 +40,7 @@ export function generateVectors() {
   const inv = buildInvalid(keys, v);
   const t41 = table41();
   const files = {};
-  const source = { mip: 'spec/mip/riftseal-mip-v1.2al.md', sha256: MIP_SHA256 };
+  const source = { mip: MIP_FILE, sha256: MIP_SHA256 };
   for (const [slug, s] of Object.entries(v.signed)) {
     const cases = (inv[slug] || []).map((c, i) => ({ name: `${slug}-invalid-${String(i + 1).padStart(2, '0')}`, conf: c.conf, mutation: c.mutation, hex: hex(c.bytes), expect: c.expect }));
     const covered = new Set(cases.map((c) => c.conf));

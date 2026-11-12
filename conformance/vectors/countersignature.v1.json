@@ -2,8 +2,8 @@
   "vector": "countersignature",
   "version": 1,
   "source": {
-    "mip": "spec/mip/riftseal-mip-v1.2al.md",
-    "sha256": "bc315bda72bfc6b67e14d35be118ae7ef52a71fdcd2b43c20528a1c986ccd5aa"
+    "mip": "spec/mip/riftseal-mip-v1.2am.md",
+    "sha256": "33fa335a028eacc0849e4eec73e8ada25b7c7604be7d23811edc2544c29a2619"
   },
   "typ": "application/vnd.riftseal.countersignature.v1+cwt",
   "signer": {

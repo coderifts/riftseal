@@ -1,0 +1,32 @@
+// A kötés-felszabadító bizonyíték kibocsátói ellenőrzése (MIP-OBJ-26, MIP-WIRE-8, MIP-DEF-18): a REJECTED levél
+// `wire_evidence_hash`-ének preimage-e a tárolt bizonyíték változatlan COSE-bájtja. Szolgáltatói ágon a policy
+// `trusted_servers` szerveréjének aláírt állítása arról, hogy a kötésre kérést nem ismer (`transition_observed: false`),
+// a dedup-ablakon belül, legalább az első `attempted_at` + `delivery_bound` időben. DB-célon bizonyítékos felszabadítás
+// nincs (MIP-DIV-19); a végrehajtó vagy a fogyasztási pont által összeállított állapot nem bizonyíték.
+import { verify as coseVerify } from '../cose.js';
+import { decode } from '../cbor.js';
+import { digest } from '../digest.js';
+import { keyFromCose } from '../verifier/keys.js';
+import { TYP } from './constants.js';
+
+const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+
+/** Kizárólag szolgáltatói / atomi célon, wire_mismatch-re; a cas_conflict kibocsátói saját lekérést kér (git), az itt nincs. */
+export function verifyEvidence(iss, { evidence, reason, record, targetKind, firstAttemptedAt }) {
+  if (targetKind === 'db') return false;
+  if (reason !== 'wire_mismatch') return false;
+  if (!same(digest('input', evidence), record.get('wire_evidence_hash'))) return false;
+  const policy = iss.policy.payload;
+  for (const s of policy.get('trusted_servers')) {
+    const key = keyFromCose(s.get('public_key'));
+    let p;
+    try { p = decode(coseVerify(evidence, key, { expectedTyp: TYP['server-statement'] }).payload); } catch { continue; }
+    if (p.get(1) !== s.get('name')) continue;
+    if (!same(p.get('package_digest'), record.get('package_digest')) || p.get('binding_index') !== record.get('binding_index')) return false;
+    if (p.get('transition_observed') !== false) return false;
+    const first = firstAttemptedAt ?? record.get('attempted_at');
+    const t = p.get(6);
+    return t >= first + policy.get('delivery_bound') && t <= first + policy.get('dedup_window');
+  }
+  return false;
+}

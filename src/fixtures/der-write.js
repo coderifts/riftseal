@@ -47,3 +47,15 @@ export function genTime(seconds) {
   const s = `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
   return tlv(0x18, new Uint8Array(Buffer.from(s, 'latin1')));
 }
+
+export const bitString = (b) => tlv(0x03, cat([Uint8Array.of(0), b]));
+export const utf8 = (str) => tlv(0x0c, new Uint8Array(Buffer.from(str, 'utf8')));
+export const bool = (v) => Uint8Array.of(0x01, 0x01, v ? 0xff : 0x00);
+
+/** UTCTime egész másodpercre (YYMMDDHHMMSSZ; RFC 5280 §4.1.2.5: 2049-ig UTCTime). */
+export function utcTime(seconds) {
+  const d = new Date(seconds * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  const s = `${p(d.getUTCFullYear() % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+  return tlv(0x17, new Uint8Array(Buffer.from(s, 'latin1')));
+}

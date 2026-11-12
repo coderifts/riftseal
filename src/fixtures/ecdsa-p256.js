@@ -71,6 +71,19 @@ export function rfc6979k(d, h1) {
   }
 }
 
+/** A d privát skalár nyilvános pontja (x, y 32-32 bájt); a determinisztikus teszt-tanúsítványokhoz. */
+export function publicPoint(d) {
+  const [x, y] = mul(d, G);
+  return { x: new Uint8Array(to32(x)), y: new Uint8Array(to32(y)) };
+}
+
+/** Determinisztikus P-256 privát skalár egy címkéből (1 ≤ d < n), csak tesztanyaghoz. */
+export function scalarFromLabel(label) {
+  return mod(bits2int(createHash('sha256').update(`riftseal-test-material/${label}`).digest()), N - 1n) + 1n;
+}
+
+export const scalarTo32 = (d) => new Uint8Array(to32(d));
+
 /** Determinisztikus ECDSA P-256 / SHA-256. Kimenet: r ‖ s (64 bájt, IEEE P1363). */
 export function signP256(d, message) {
   const h1 = createHash('sha256').update(message).digest();

@@ -124,7 +124,7 @@ test('verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példá
 });
 
 test('verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz)', () => {
-  const mip = read('spec/mip/riftseal-mip-v1.2al.md');
+  const mip = read('spec/mip/riftseal-mip-v1.2am.md');
   const row = mip.split('\n').find((l) => l.startsWith('| MIP-OBJ-41 |'));
   // a kódok a „kód ↔ alap” párok bal oldalán állnak (a pontosvesszővel tagolt felsorolásban)
   const fromMip = [...new Set(row.split(';').filter((part) => part.includes('↔'))
@@ -134,7 +134,7 @@ test('verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum til
 });
 
 test('a conformance/verifier-conf.v1.json a MIP 1.2al 12.9 Komponens-oszlopából származtatható (142 verifier-teszt)', () => {
-  const mip = read('spec/mip/riftseal-mip-v1.2al.md');
+  const mip = read('spec/mip/riftseal-mip-v1.2am.md');
   const sec = mip.slice(mip.indexOf('### 12.9'), mip.indexOf('## 13.'));
   const comp = new Map(); const byTest = new Map();
   for (const m of sec.matchAll(/^\| (MIP-[A-Z]+-\d+) \| MUST(?: NOT)? \| (.*?) \| .*? \| .*? \| .*? \| (.*?) \|$/gm)) {
@@ -156,7 +156,7 @@ test('a conformance/verifier-conf.v1.json a MIP 1.2al 12.9 Komponens-oszlopábó
 });
 
 test('verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti', () => {
-  const sec = read('spec/mip/riftseal-mip-v1.2al.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
+  const sec = read('spec/mip/riftseal-mip-v1.2am.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
   assert.deepEqual([...sec.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]), [...PROVES_CEILINGS]);
 });
 
