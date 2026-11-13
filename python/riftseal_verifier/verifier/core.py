@@ -12,6 +12,7 @@ from .constants import (
 )
 from .objects import State, open_signed
 from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
+from .failure_report import failure_report_field
 
 
 def _as_of(a):
@@ -196,6 +197,9 @@ def _permit_content(o, receipt, policy, mode, T):
 
 def _evaluate(st, b, pin):
     o = _open_all(st, b, pin)
+    # P3b: az opcionális bukás-jelentés a verdikttől függetlenül (nem-verdikt kimeneti mező)
+    if b.get("failure_report") is not None:
+        st.failure_report = failure_report_field(st, b["failure_report"], o["reg_keys"], None if o["receipt"].structural else o["receipt"].payload)
     if o["receipt"].structural:
         return {"verdict": MALFORMED, "receipt": None}
     receipt = o["receipt"].payload
@@ -287,6 +291,8 @@ def _output(st, r):
         "proves": "none" if unjudgeable else r["proves"],
         "proves_ceiling": "none_unjudgeable" if unjudgeable else r["ceiling"],
     }
+    if getattr(st, "failure_report", None) is not None:
+        out["failure_report"] = st.failure_report
     if unjudgeable:
         code = EXIT_UNJUDGEABLE
     else:

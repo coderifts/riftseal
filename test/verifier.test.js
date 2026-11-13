@@ -4,7 +4,7 @@
 // bájt-azonossága; a lefedettségi riport frissessége.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { verifyBundle } from '../src/verifier/index.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
 import { CLAIMS, V, PROVES, PROVES_CEILINGS } from '../src/verifier/constants.js';
@@ -66,7 +66,10 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
     exits.add(r.exitCode);
     if (r.exitCode === 3) { assert.equal(r.json, null); continue; }
     const o = r.output;
-    assert.deepEqual(Object.keys(o).sort(), FIELDS_51, name);
+    // P3b: a `failure_report` nem 5.1 mező (1.2ao-javaslat); csak failure-report.cbor-t hordozó bundle-nél áll, máshol soha
+    const hasReport = existsSync(new URL(`conformance/bundles/${name}/failure-report.cbor`, ROOT));
+    assert.equal('failure_report' in o, hasReport, `${name}: failure_report`);
+    assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report').sort(), FIELDS_51, name);
     assert.equal(r.json, canonicalize(JSON.parse(r.json)), name);
     assert.deepEqual(Object.keys(o.signers), ['countersigner', 'executor', 'issuer'], name);
     assert.ok(VERDICTS.has(o.signers.executor) && VERDICTS.has(o.signers.issuer), name);

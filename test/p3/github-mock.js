@@ -9,7 +9,7 @@ import { createServer, request } from 'node:https';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { verifyAppJwt } from '../../src/issuer/github/jwt.js';
-import { makeTree, commitOid } from './git-objects.js';
+import { makeTree, commitOid, blobOid, treeOid } from './git-objects.js';
 
 const CA_DIR = new URL('../../conformance/keys/ca/', import.meta.url);
 export const pem = (f) => readFileSync(new URL(f, CA_DIR));
@@ -30,6 +30,11 @@ const ROUTES = [
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/installation$/, 'jwt', null, 'repoInstallation'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)$/, 'token', ['metadata', 'read'], 'getRepo'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/(?:ref|refs)\/(.+)$/, 'token', ['contents', 'read'], 'getRef'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/matching-refs\/(.+)$/, 'token', ['contents', 'read'], 'matchingRefs'],
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs$/, 'token', ['contents', 'write'], 'createRef'],
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/git\/blobs$/, 'token', ['contents', 'write'], 'createBlob'],
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/git\/trees$/, 'token', ['contents', 'write'], 'createTree'],
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/git\/commits$/, 'token', ['contents', 'write'], 'createCommit'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs\/(.+)$/, 'token', ['contents', 'write'], 'patchRef'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/commits\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getCommit'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/trees\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getTree'],
@@ -80,13 +85,12 @@ export class GithubMock {
     this.apps = new Map();
     for (const [name, a] of Object.entries(apps)) {
       this.apps.set(String(a.appId), { name, ...a });
-      this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, permissions: { ...a.permissions }, down: false });
+      // `repos`: a telepítés repó-kiválasztása (null: a szervezet minden repója); más repóra 404, mint a GitHubon
+      this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, permissions: { ...a.permissions }, repos: a.repos ?? null, down: false });
     }
-    this.repo = {
-      id: repoId, full_name: `${org}/${repo}`, refs: new Map(), commits: new Map(), trees: new Map(), blobs: new Map(), order: [],
-      rulesets: new Map(), history: new Map(), collaborators: [{ login: owner, role_name: 'admin', permissions: { admin: true, maintain: true, push: true, triage: true, pull: true } }],
-      teams: [], keys: [], pulls: new Map(), checkRuns: new Map(),
-    };
+    this.owner = owner;
+    this.repo = this.#newRepo(`${org}/${repo}`, repoId);
+    this.repos = new Map([[this.repo.full_name, this.repo]]);
     this.otherInstallations = []; // más Appok telepítései a szervezetben (GET /orgs/{org}/installations)
     this.audit = [];
     this.webhook = null; // { url, secret, ca }
@@ -95,6 +99,21 @@ export class GithubMock {
     this.delivered = [];
     this.lostDeliveries = 0;
     this.timeCounter = 1767225600;
+  }
+
+  #newRepo(fullName, id) {
+    return {
+      id, full_name: fullName, refs: new Map(), commits: new Map(), trees: new Map(), blobs: new Map(), order: [],
+      rulesets: new Map(), history: new Map(), collaborators: [{ login: this.owner, role_name: 'admin', permissions: { admin: true, maintain: true, push: true, triage: true, pull: true } }],
+      teams: [], keys: [], pulls: new Map(), checkRuns: new Map(),
+    };
+  }
+
+  /** Második repó a szervezetben (P3b: a Permit-lánc külön repója, MIP-GIT-8). */
+  addRepo(name, id) {
+    const r = this.#newRepo(`${this.org}/${name}`, id);
+    this.repos.set(r.full_name, r);
+    return r;
   }
 
   // ---- szerver ----
@@ -123,6 +142,7 @@ export class GithubMock {
         const [, re, authKind, perm, fn] = route;
         const who = this.#auth(req.headers.authorization, authKind, entry);
         if (perm) this.#require(who, perm);
+        this.current = who;
         const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
         [status, body] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who });
       } catch (e) {
@@ -162,8 +182,10 @@ export class GithubMock {
   }
 
   #repoOf(m) {
-    if (`${m[0]}/${m[1]}` !== this.repo.full_name) throw new HttpError(404, 'Not Found');
-    return this.repo;
+    const r = this.repos.get(`${m[0]}/${m[1]}`);
+    const allowed = this.current?.inst?.repos;
+    if (!r || (allowed && !allowed.includes(r.full_name))) throw new HttpError(404, 'Not Found');
+    return r;
   }
 
   // ---- App és installáció ----
@@ -199,19 +221,64 @@ export class GithubMock {
   // ---- git ----
 
   /** Új commit a mockban (lapos fa). @returns oid */
-  addCommit({ parents = [], files, message = 'commit' }) {
+  addCommit({ parents = [], files, message = 'commit' }, r = this.repo) {
     const tree = makeTree(files);
-    for (const e of tree.entries) if (e.content) this.repo.blobs.set(e.sha, e.content);
-    this.repo.trees.set(tree.oid, tree.entries);
+    for (const e of tree.entries) if (e.content) r.blobs.set(e.sha, e.content);
+    r.trees.set(tree.oid, tree.entries);
+    return this.#storeCommit(r, { tree: tree.oid, parents, message });
+  }
+
+  #storeCommit(r, { tree, parents, message }) {
     this.timeCounter += 1;
-    const sha = commitOid({ tree: tree.oid, parents, message, time: this.timeCounter });
-    this.repo.commits.set(sha, { sha, parents, tree: tree.oid, message, time: this.timeCounter });
-    this.repo.order.push(sha);
+    const sha = commitOid({ tree, parents, message, time: this.timeCounter });
+    r.commits.set(sha, { sha, parents, tree, message, time: this.timeCounter });
+    r.order.push(sha);
     return sha;
   }
 
-  setRef(ref, sha) { this.repo.refs.set(ref, sha); }
-  ref(ref) { return this.repo.refs.get(ref) ?? null; }
+  setRef(ref, sha, r = this.repo) { r.refs.set(ref, sha); }
+  ref(ref, r = this.repo) { return r.refs.get(ref) ?? null; }
+
+  matchingRefs({ m }) {
+    const r = this.#repoOf(m);
+    const prefix = `refs/${m[2]}`;
+    return [200, [...r.refs].filter(([k]) => k.startsWith(prefix)).map(([ref, sha]) => ({ ref, object: { type: 'commit', sha } }))];
+  }
+
+  createRef({ m, body }) {
+    const r = this.#repoOf(m);
+    if (r.refs.has(body?.ref)) throw new HttpError(422, 'Reference already exists');
+    if (!r.commits.has(body?.sha)) throw new HttpError(422, 'Object does not exist');
+    r.refs.set(body.ref, body.sha);
+    return [201, { ref: body.ref, object: { type: 'commit', sha: body.sha } }];
+  }
+
+  createBlob({ m, body }) {
+    const r = this.#repoOf(m);
+    const content = Buffer.from(body.content, body.encoding === 'base64' ? 'base64' : 'utf8');
+    const sha = blobOid(content);
+    r.blobs.set(sha, content);
+    return [201, { sha }];
+  }
+
+  /** Lapos fa a már feltöltött blobokból (a mock csak gyökérszintű útvonalat fogad). */
+  createTree({ m, body }) {
+    const r = this.#repoOf(m);
+    const entries = body.tree.map((e) => {
+      if (e.path.includes('/') || !r.blobs.has(e.sha)) throw new HttpError(422, 'tree entry');
+      return { path: e.path, mode: e.mode, type: 'blob', sha: e.sha, content: r.blobs.get(e.sha) };
+    }).sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+    const oid = treeOid(entries);
+    r.trees.set(oid, entries);
+    return [201, { sha: oid }];
+  }
+
+  createCommit({ m, body }) {
+    const r = this.#repoOf(m);
+    if (!r.trees.has(body.tree) || !(body.parents ?? []).every((p) => r.commits.has(p))) throw new HttpError(422, 'Object does not exist');
+    const sha = this.#storeCommit(r, { tree: body.tree, parents: body.parents ?? [], message: body.message });
+    return [201, { sha, tree: { sha: body.tree }, parents: (body.parents ?? []).map((p) => ({ sha: p })), message: body.message }];
+  }
 
   getRef({ m }) {
     const r = this.#repoOf(m);
@@ -226,28 +293,28 @@ export class GithubMock {
     const ref = `refs/${m[2]}`;
     const old = r.refs.get(ref);
     if (!r.commits.has(body?.sha)) throw new HttpError(422, 'Object does not exist');
-    const ff = !old || this.isAncestor(old, body.sha);
-    if (!ff && (!body.force || this.blocksForcePush(ref))) throw new HttpError(422, 'Update is not a fast forward');
+    const ff = !old || this.isAncestor(old, body.sha, r);
+    if (!ff && (!body.force || this.blocksForcePush(ref, r))) throw new HttpError(422, 'Update is not a fast forward');
     r.refs.set(ref, body.sha);
     return [200, { ref, object: { type: 'commit', sha: body.sha } }];
   }
 
-  blocksForcePush(ref) {
-    return [...this.repo.rulesets.values()].some((s) => s.enforcement === 'active' && s.conditions.ref_name.include.includes(ref) && s.rules.some((x) => x.type === 'non_fast_forward'));
+  blocksForcePush(ref, r = this.repo) {
+    return [...r.rulesets.values()].some((s) => s.enforcement === 'active' && s.conditions.ref_name.include.includes(ref) && s.rules.some((x) => x.type === 'non_fast_forward'));
   }
 
-  ancestors(sha) {
+  ancestors(sha, r = this.repo) {
     const seen = new Set(); const stack = [sha];
     while (stack.length) {
       const s = stack.pop();
       if (!s || seen.has(s)) continue;
       seen.add(s);
-      stack.push(...(this.repo.commits.get(s)?.parents ?? []));
+      stack.push(...(r.commits.get(s)?.parents ?? []));
     }
     return seen;
   }
 
-  isAncestor(a, b) { return this.ancestors(b).has(a); }
+  isAncestor(a, b, r = this.repo) { return this.ancestors(b, r).has(a); }
 
   #commitJson(c) {
     return { sha: c.sha, commit: { message: c.message, tree: { sha: c.tree } }, parents: c.parents.map((p) => ({ sha: p })) };
@@ -272,17 +339,17 @@ export class GithubMock {
   }
 
   /** A base…head tartomány commitjai időrendben (a base ősei nélkül). */
-  range(base, head) {
-    const excl = this.ancestors(base);
-    const inc = this.ancestors(head);
-    return this.repo.order.filter((s) => inc.has(s) && !excl.has(s));
+  range(base, head, r = this.repo) {
+    const excl = this.ancestors(base, r);
+    const inc = this.ancestors(head, r);
+    return r.order.filter((s) => inc.has(s) && !excl.has(s));
   }
 
   compare({ m, query }) {
     const r = this.#repoOf(m);
     const [base, head] = [m[2], m[3]];
     if (!r.commits.has(base) || !r.commits.has(head)) throw new HttpError(404, 'Not Found');
-    const ahead = this.range(base, head); const behind = this.range(head, base);
+    const ahead = this.range(base, head, r); const behind = this.range(head, base, r);
     const status = ahead.length && behind.length ? 'diverged' : ahead.length ? 'ahead' : behind.length ? 'behind' : 'identical';
     const paged = 'per_page' in query || 'page' in query;
     let list;
@@ -299,7 +366,7 @@ export class GithubMock {
     const r = this.#repoOf(m);
     const head = /^[0-9a-f]{40}$/.test(query.sha ?? '') ? query.sha : r.refs.get(`refs/heads/${query.sha ?? 'main'}`);
     if (!head) throw new HttpError(404, 'Not Found');
-    const anc = this.ancestors(head);
+    const anc = this.ancestors(head, r);
     const all = r.order.filter((s) => anc.has(s)).reverse();
     const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
     return [200, all.slice((page - 1) * per, page * per).map((s) => this.#commitJson(r.commits.get(s)))];
@@ -311,7 +378,7 @@ export class GithubMock {
 
   commitPulls({ m }) {
     const r = this.#repoOf(m);
-    return [200, [...r.pulls.values()].filter((p) => this.isAncestor(p.head.sha, m[2]) || p.head.sha === m[2])];
+    return [200, [...r.pulls.values()].filter((p) => this.isAncestor(p.head.sha, m[2], r) || p.head.sha === m[2])];
   }
 
   getPull({ m }) {
@@ -326,8 +393,7 @@ export class GithubMock {
    * Ruleset létrehozása vagy módosítása egy actor nevében: új history-verzió a teljes állapottal (GET …/history/{version_id}).
    * @param actor { id, type: 'User' | 'Integration' }
    */
-  putRuleset(ruleset, actor = { id: 1, type: 'User' }) {
-    const r = this.repo;
+  putRuleset(ruleset, actor = { id: 1, type: 'User' }, r = this.repo) {
     const prev = r.rulesets.get(ruleset.id);
     r.rulesets.set(ruleset.id, structuredClone(ruleset));
     const versions = r.history.get(ruleset.id) ?? [];
@@ -336,7 +402,7 @@ export class GithubMock {
     return prev ?? null;
   }
 
-  ruleset(id) { return structuredClone(this.repo.rulesets.get(id)); }
+  ruleset(id, r = this.repo) { return structuredClone(r.rulesets.get(id)); }
 
   listRulesets({ m, query }) {
     const r = this.#repoOf(m);
@@ -353,14 +419,14 @@ export class GithubMock {
     return [200, out];
   }
 
-  #history(id, org) {
-    const s = this.repo.rulesets.get(id);
+  #history(id, org, r = this.repo) {
+    const s = r.rulesets.get(id);
     if (!s || (org ? s.source_type !== 'Organization' : s.source_type !== 'Repository')) throw new HttpError(404, 'Not Found');
-    return this.repo.history.get(id) ?? [];
+    return r.history.get(id) ?? [];
   }
 
-  rulesetHistory({ m }) { this.#repoOf(m); return [200, this.#history(Number(m[2]), false).map(({ state, ...v }) => v)]; }
-  rulesetVersion({ m }) { this.#repoOf(m); return [200, this.#history(Number(m[2]), false).find((v) => v.version_id === Number(m[3]))]; }
+  rulesetHistory({ m }) { const r = this.#repoOf(m); return [200, this.#history(Number(m[2]), false, r).map(({ state, ...v }) => v)]; }
+  rulesetVersion({ m }) { const r = this.#repoOf(m); return [200, this.#history(Number(m[2]), false, r).find((v) => v.version_id === Number(m[3]))]; }
   orgRulesetHistory({ m }) { return [200, this.#history(Number(m[1]), true).map(({ state, ...v }) => v)]; }
   orgRulesetVersion({ m }) { return [200, this.#history(Number(m[1]), true).find((v) => v.version_id === Number(m[2]))]; }
 

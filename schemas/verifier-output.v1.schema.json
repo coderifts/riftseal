@@ -173,6 +173,39 @@
         "complete_effect",
         "receipt_claim"
       ]
+    },
+    "failure_report": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "signature": {
+          "enum": [
+            "valid",
+            "invalid",
+            "unknown_signer",
+            "malformed"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jti_matches_receipt": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "digest",
+        "signature",
+        "reason",
+        "jti_matches_receipt"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

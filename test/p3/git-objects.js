@@ -24,6 +24,12 @@ export function makeTree(files) {
   return { oid: sha1('tree', body), entries };
 }
 
+/** Lapos tree OID-ja már kész bejegyzésekből [{ path, mode, sha }] (a git rendezése: útvonal bájtsorrendje). */
+export function treeOid(entries) {
+  const sorted = [...entries].sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  return sha1('tree', Buffer.concat(sorted.map((e) => Buffer.concat([Buffer.from(`${e.mode} ${e.path}\0`), Buffer.from(e.sha, 'hex')]))));
+}
+
 /** @returns oid; a szerző és az idő rögzített (a mock determinisztikus). */
 export function commitOid({ tree, parents, message, time }) {
   const lines = [`tree ${tree}`, ...parents.map((p) => `parent ${p}`), `author RiftSeal Test <test@riftseal.test> ${time} +0000`, `committer RiftSeal Test <test@riftseal.test> ${time} +0000`, '', message];

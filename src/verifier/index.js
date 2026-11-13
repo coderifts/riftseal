@@ -16,6 +16,7 @@ import { effectiveProves } from './proves.js';
 import { verifyAnchor, AnchorError } from './anchor.js';
 import { verifyTsaToken } from '../anchor-tsa.js';
 import { logCompleteness } from './log.js';
+import { failureReportField } from './failure-report.js';
 
 const RFC3161_CTT = 270; // RFC 9921 §3.1: a 3161-ctt védetlen fejléc
 
@@ -192,6 +193,8 @@ function permitContentIssues(o, ctx) {
 
 function evaluate(st, b, pin) {
   const o = openAll(st, b, pin);
+  // P3b: az opcionális bukás-jelentés a verdikttől függetlenül (nem-verdikt kimeneti mező)
+  if (b.failureReport) st.failureReport = failureReportField(st, b.failureReport, o.regKeys, o.receipt.structural ? null : o.receipt.payload);
   if (o.receipt.structural) return unjudgeable(V.MALFORMED, null);
   const receipt = o.receipt.payload;
   const vReceipt = versionIssue(receipt, 'receipt', st.mipVersions);
@@ -267,6 +270,7 @@ function output(st, r) {
     countersign: malformed ? 'pending' : r.countersign,
     proves: malformed ? 'none' : r.proves,
     proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
+    ...(st.failureReport ? { failure_report: st.failureReport } : {}),
   };
   let exitCode;
   if (malformed) exitCode = EXIT.UNJUDGEABLE;

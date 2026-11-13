@@ -3,7 +3,7 @@
 // kulcs- és mandátum-értékelés, a `proves` és a kötelező indok-kódok.
 import { createHash } from 'node:crypto';
 import { encode, decode } from '../cbor.js';
-import { sigStructure } from '../cose.js';
+import { sigStructure, signWith } from '../cose.js';
 import { digest } from '../digest.js';
 import { T0, M, fixed, JTI, assertionRecord, keyEntry } from './build.js';
 import { kstate, DEFAULT_KSS, signObject } from './bundle-build.js';
@@ -37,6 +37,18 @@ const ACCEPT = { exit: 0, executor: 'SIGNATURE_VALID', issuer: 'SIGNATURE_VALID'
 const ok = (proves, extra = {}) => ({ ...ACCEPT, countersign: 'valid', key: 'evaluated', mandate: 'evaluated', proves, ...extra });
 const malformed = (...reasons) => ({ exit: 2, executor: 'MALFORMED', issuer: 'MALFORMED', reasons });
 const permitInvalid = (...reasons) => ({ exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_OR_PERMIT_INVALID', proves: 'none', reasons });
+
+/** A bundle bukás-jelentése (P3b): a végrehajtói (regisztrált fogyasztási pont) kulccsal, determinisztikus mezőkkel. */
+function failureReportFixture(keys) {
+  const oid = (b) => new Uint8Array(20).fill(b);
+  const payload = M([
+    [7, JTI], [6, T0 + 30], ['parent_oid', oid(0xa1)], ['measured_head_oid', oid(0xb2)],
+    ['reason', 'a merge-eredmény fájának tree_sha256-ja nem a Permitben kötött (MIP-GIT-9, MIP-GIT-10)'],
+    ['package_digest', new Uint8Array(32).fill(0x11)], ['parents', [oid(0xa1), oid(0xc3)]],
+    ['expected_tree_sha256', new Uint8Array(32).fill(0x22)], ['observed_tree_sha256', new Uint8Array(32).fill(0x33)], ['check_run_id', 7],
+  ]);
+  return signWith({ alg: -9, kid: keys.executor.kid, typ: 'application/vnd.riftseal.failure-report.v1+cwt', payload: encode(payload) }, keys.executor.signRaw);
+}
 
 function approvalsWith(second) {
   return (list, ctx) => [list[0], second(ctx)];
@@ -218,6 +230,10 @@ export function scenarios() {
   add('receipt-writer-epoch-revoked', [], { revocation: set([['revoked_writer_epochs', [M([['store_id', 'exec-store-1'], ['writer_epoch', 1]])]]]) },
     { exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_VALID', proves: 'none', ceiling: 'none_invalid_receipt', reasons: ['E_REVOKED_WRITER_EPOCH'] },
     'MIP-PROTO-20 (1.2ak): a receipt (store_id, writer_epoch) párja visszavonva');
+  // P3b: az opcionális bukás-jelentés (MIP-GIT-17) a valid-request.v1 mellett: a verifier a kimenet nem-verdikt failure_report
+  // mezőjében nevezi; a verdikt, a proves és a többi 5.1 mező a valid-request.v1-ével azonos (test/github-p3b.test.js méri)
+  add('failure-report-present', [], { post: (files, { keys }) => { files['failure-report.cbor'] = failureReportFixture(keys); } }, ok('request', { ceiling: 'request_row' }),
+    'P3b: bukás-jelentés a bundle-ben (failure-report.cbor), a fogyasztási pont regisztrált kulcsával aláírva');
   add('receipt-other-writer-epoch-revoked', [], { revocation: set([['revoked_writer_epochs', [M([['store_id', 'exec-store-1'], ['writer_epoch', 0]])]]]) },
     ok('request', { ceiling: 'request_row' }), 'MIP-PROTO-20: csak a receipt saját párja számít');
 

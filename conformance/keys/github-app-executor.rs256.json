@@ -1,0 +1,19 @@
+{
+  "warning": "TEST ONLY — teszt-GitHub-App kulcs (P3 mock); éles rendszerben nem használható, a privát rész nyilvános és a címkéből származik.",
+  "role": "a végrehajtó publikáló Appja (MIP-GIT-7/8: a Permit-lánc repóján Contents write, máshol semmi)",
+  "alg": "RS256",
+  "app_id": 910004,
+  "installation_id": 920004,
+  "label": "github-app-executor",
+  "jwk": {
+    "kty": "RSA",
+    "n": "wFoZ7JUGNnWTlUIRPJhwG6V2QqaTtUbHtlhaJNs-q-3IzcMV_p4tZjb5yI_-AkD66AW1pTpcZ8bx6AnS30cy-gb8tlTE1lahd2ES3asiZVUrlipB-qNFVHIvAHMzEQpmdVuJStz2iFJ2I7jRqmM72oQwRDyIYI_ZEa8REzLpp1RBSC95ii_qUv1cZIDICLbAW4jmT2FDiXByc9Fl1DEmhFWpsTyswIDlGlHd1uEZItestVmTfPKn4PzIUXzTSU_QBiY7QgHTOVzl1oF_pf-1xRqbSR7xW-1TAato4VtcVcQWQIwRknjTQf5e10849lvqnlWKXwD3i9qXtw824-I2iw",
+    "e": "AQAB",
+    "d": "BsSk2OA9gbkNYlkaxikO-MoPqTS3Sc-dw1rEgTt9rwsE38iXg4gJTOluTJJUe7vRmExrIc815Sjo5iNCWjzlHEsWpUvCSVBvCgZOZaJZ6Xrft77w52LLU7dY1Ak5qMXW6RY5dHrl6dIM-iDMr9QiDQRNtnjyy4MEPk0MqsJF2m9ayts_cQAK6Mkrq5GgR00AyMZi15U4iLZ5MmXRzyPFJJnP7fuyzv9sMltzVQa5NiRwVXSS_fgHvinCTLRJJmoq9Q0Ve15TJz2eJ3tOcvp-S_lC9iSw-2q0fyHUPZmHvR6PDSfXZGdjMt5iVWe5kZaEtjjYylJAzQRuRPpozQnP4Q",
+    "p": "-c4qLLEeGnoJ2Gn3WaFuVMoCvgIMugJ0QRHKdnPe0mkxDvefkO5ocuRyZLJKhLQsncvvKlxckTV9OPuwzJ_CIX5fxCPk0kppXgeVf0bT_Oj37UcTS6AvwNZoHz_AemDxKi5pAemH77qERR6rSootVWLBP0Q24bhTAYinyrReviM",
+    "q": "xR80yAv4u40CHm3ZKCOkxmc1YZbQo4MZSe51e5enVZ56eI4jIGfwkfwvN16IHxrHpa56IATw7j00dmqaTr5__FPQ122fDhTVLfx_b8yG1awBDKibLO_zwXq2ly7XWR0zQ5UJBd0IBiMqev5Z4yzk1fuvC-soxGwmMeO6CsalyHk",
+    "dp": "djcQUlIHMvRp0FZlTa9NbSakIZMKvsQGi_yFWYT__4b0Rmb8xjNsjmJ5mBmflilFq-8kYWGQFM_BUMQbKNq5newWGdX6pWG9d1gTcUXtcBQ3r7wg73sA3jsYzyD2T3Os7Q9FdjgzskkL60HWQdIeHfg8B1qatjrqXSF0dkLhSw0",
+    "dq": "WImXr3KRGcxP81Lrgrffvq2EsHyI4ah0p1xPsF-BbVdtMtDEvj1xNGDM5FW1ViM1IRmpCNCvVpJvCfD_tfaijbcnylsWYcDBr5IFuzVmKnrDTeg9KoXsOi7f7C_B0ejnqac7EkMg44DQB8ZOoVb8wY_2I6hP-0mILkhWu5hVxiE",
+    "qi": "ZqY9PSyoZPZxwuVz8eCaqQy5cZsIuP5A2i3Yv1FxE-MOPoY7VZgxG7VA8oFDQkQCTYozrtzD0WSb7OiuHKpoLpki3dD_7dp_LfO3AbAH7JMB-Tk-MZZKTahbpxh31pZiyVhPQjAvucY6jb0ZZk9nIH7Dlc1E3u_tDi4qLbttyAY"
+  }
+}

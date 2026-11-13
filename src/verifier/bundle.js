@@ -13,6 +13,7 @@ export const BUNDLE_FILES = Object.freeze({
   countersignature: 'countersignature.cbor',
   anchor: 'anchor.cbor',
   logConsistency: 'log-consistency.cbor',
+  failureReport: 'failure-report.cbor', // P3b: opcionális bukás-jelentés (MIP-GIT-17); nem-verdikt kimeneti mező
   pin: 'pin.json',
   asOf: 'as-of.json',
 });

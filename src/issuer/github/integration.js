@@ -2,6 +2,7 @@
 // felfüggesztése (MIP-GIT-29), a receipt-párosítás, az `issuer_verified` saját lekérés az ellenjegyzéskor (MIP-GIT-25,
 // MIP-VER-23), és a `cas_conflict` kötés kibocsátói saját lekérése (MIP-OBJ-26, MIP-PROTO-14; a MIP-DEF-25 halasztás megszűnése).
 // A kibocsátó `config.inventory`-ja és `config.targetBlocker`-e ebből olvas.
+import { createHash } from 'node:crypto';
 import { decode } from '../../cbor.js';
 import { verify as coseVerify } from '../../cose.js';
 import { TYP } from '../constants.js';
@@ -13,6 +14,8 @@ const hex = (b) => Buffer.from(b).toString('hex');
 
 /** A kibocsátó által ismert vetület-mezők, amelyeket saját lekéréssel `issuer_verified`-nek jelölhet (MIP-GIT-25, MIP-VER-23). */
 export const ISSUER_PROJECTION = Object.freeze({ 1: Object.freeze(['new_tip_oid']) });
+/** A bukás-jelentés MIP 1.2an 2.1 kötelező mezői (MIP-GIT-17); a P3b bővítése (a riport U-26) nem kötelező itt. */
+const FAILURE_REPORT_FIELDS = Object.freeze([7, 6, 'parent_oid', 'measured_head_oid', 'reason']);
 
 export class GithubError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'GithubError'; this.code = code; }
@@ -30,6 +33,7 @@ export class GithubIntegration {
       onAlert: (kind, detail) => iss.alert(kind, detail), verifyReattestation: (b) => Boolean(iss.openReattestation(b)),
     });
     this.receipted = new Map(); // commit OID → jti
+    this.failureReports = new Map(); // jti → { bytes, sha256, reason, … } (P3b: a receipt-nyilvántartás mellett)
     this.suspended = new Map(); // receipt nélküli commit OID → ok
     this.lastHead = null; this.lastAt = null; this.target = 'unknown';
     iss.github = this;
@@ -107,6 +111,31 @@ export class GithubIntegration {
     this.inventory.onEvent(event, payload);
     if (event === 'push' && payload.ref === this.scope.ref) return this.reconcile();
     return null;
+  }
+
+  // ---- bukás-jelentés (MIP-GIT-17, P3b) ----
+
+  /**
+   * A hosztolt check bukás-jelentése: COSE_Sign1 a fogyasztási pont regisztrált kulcsával (más kulccsal vagy aláíratlanul: nincs
+   * hatás, MIP-CONF-699). Elfogadáskor a jelentés a receipt-nyilvántartás mellé kerül, a jti visszavonva (végleges elutasítás,
+   * MIP-CONF-690), riasztás; a jelentés terminális: ugyanarra a jti-re a második jelentésnek nincs hatása. @returns { accepted, reason? }
+   */
+  recordFailureReport(bytes) {
+    let p = null;
+    for (const e of this.iss.executors) {
+      try { p = decode(coseVerify(bytes, e.key, { expectedTyp: TYP['failure-report'] }).payload); break; } catch { /* következő kulcs */ }
+    }
+    if (!(p instanceof Map)) return { accepted: false, reason: 'aláíratlan, vagy nem a fogyasztási pont regisztrált kulcsával aláírt bukás-jelentés (MIP-CONF-699)' };
+    const missing = FAILURE_REPORT_FIELDS.filter((k) => !p.has(k));
+    if (missing.length) return { accepted: false, reason: `a bukás-jelentésből hiányzik: ${missing.join(', ')} (2.1)` };
+    const jti = hex(p.get(7));
+    if (!this.iss.permits.has(jti)) return { accepted: false, reason: 'nem e kibocsátó Permitje' };
+    if (this.failureReports.has(jti)) return { accepted: false, reason: 'a bukás-jelentés terminális: ugyanarra a jti-re már van (MIP-GIT-17)' };
+    const entry = { jti, bytes, sha256: createHash('sha256').update(bytes).digest('hex'), reason: p.get('reason'), checkRunId: p.get('check_run_id') ?? null, at: this.iss.now() };
+    this.failureReports.set(jti, entry);
+    this.iss.revoke(jti);
+    this.iss.alert('failure_report', { jti, reason: entry.reason });
+    return { accepted: true, entry };
   }
 
   // ---- ellenjegyzés saját lekéréssel ----

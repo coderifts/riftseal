@@ -88,7 +88,7 @@ test('P3 olvasó check (pull_request): az aktiválás check: read, a tárba nem 
   });
 });
 
-test('P3 Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check bukik, aktiválás és tár-írás nincs; az ok a fogyasztási pont MIP-OBJ-42 audit-rekordjában (activation_denied)', async () => {
+test('P3 Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check bukik, aktiválás és tár-írás nincs; az ok a fogyasztási pont MIP-OBJ-42 audit-rekordjában (P3b óta check_rejected)', async () => {
   await withGw({}, async (gw) => {
     const parent = gw.mock.ref('refs/heads/main');
     const bare = gw.mock.addCommit({ parents: [parent], files: FILES, message: 'no trailers\n' });
@@ -99,7 +99,7 @@ test('P3 Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check 
     await deliverMergeGroup(gw, head, parent);
     assert.equal(lastResult(gw, 'merge_group').ok, false);
     assert.equal(gw.mock.ref('refs/heads/main'), parent);
-    assert.deepEqual(gw.hook.audit.map((a) => [a.reason, a.detail]), [['activation_denied', 'nincs Permit-Proof trailer (MIP-GIT-27)'], ['activation_denied', 'nincs Permit-Proof trailer (MIP-GIT-27)']]);
+    assert.deepEqual(gw.hook.audit.map((a) => [a.reason, a.detail]), [['check_rejected', 'nincs Permit-Proof trailer (MIP-GIT-27)'], ['check_rejected', 'nincs Permit-Proof trailer (MIP-GIT-27)']]);
     const pr = openPr(gw, { number: 6 });
     gw.hook.aud = '1:2'; // más telepítés checkje (MIP-PROTO-24)
     await deliverPr(gw, pr);

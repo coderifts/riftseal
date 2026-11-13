@@ -1,0 +1,43 @@
+// A bundle opcionális bukás-jelentése (MIP-GIT-17, P3b): a verifier felismeri és a kimenet nem-verdikt `failure_report` mezőjében
+// nevezi; a verdiktet, a `proves`-t és a többi 5.1 mezőt nem érinti. Az aláíró a fogyasztási pont regisztrált (a kulcsregiszterben
+// álló) kulcsa; a mezők a MIP 1.2an 2.1 sora (jti, iat, parent_oid, measured_head_oid, reason). A mező az 1.2ao-ba javasolt (U-27).
+import { decode } from '../cbor.js';
+import { verify as coseVerify } from '../cose.js';
+import { findByKid, sameBytes } from './keys.js';
+import { recordInputTyp } from './inputs.js';
+import { peek } from './envelope.js';
+
+export const FAILURE_REPORT_TYP = 'application/vnd.riftseal.failure-report.v1+cwt';
+
+const uint = (v) => Number.isSafeInteger(v) && v >= 0;
+const bstr = (v, n) => v instanceof Uint8Array && (n === undefined || v.length === n);
+
+/** A 2.1 mezők alakja (jti 16 B, iat uint, parent_oid és measured_head_oid bstr, reason tstr). */
+function shapeOk(p) {
+  return p instanceof Map && bstr(p.get(7), 16) && uint(p.get(6)) && bstr(p.get('parent_oid')) && bstr(p.get('measured_head_oid')) && typeof p.get('reason') === 'string';
+}
+
+/**
+ * @returns { digest (base64url, a 2.2 input-digest), signature: 'valid' | 'invalid' | 'unknown_signer' | 'malformed',
+ *   reason: tstr | null, jti_matches_receipt: bool }
+ */
+export function failureReportField(st, bytes, regKeys, receiptPayload) {
+  recordInputTyp(st, FAILURE_REPORT_TYP, bytes);
+  const digest = st.inputs.at(-1).digest;
+  const out = (signature, p) => ({
+    digest, signature, reason: p && typeof p.get('reason') === 'string' ? p.get('reason') : null,
+    jti_matches_receipt: Boolean(p && receiptPayload && sameBytes(p.get(7), receiptPayload.get('permit_ref')?.get('jti'))),
+  });
+  let head;
+  try { head = peek(bytes); } catch { return out('malformed', null); }
+  const entry = findByKid(regKeys, head.kid);
+  let unverified = null;
+  try { unverified = decode(decode(bytes)[2]); } catch { unverified = null; }
+  if (!entry) return out(shapeOk(unverified) ? 'unknown_signer' : 'malformed', shapeOk(unverified) ? unverified : null);
+  try {
+    const p = decode(coseVerify(bytes, entry.key, { expectedTyp: FAILURE_REPORT_TYP }).payload);
+    return shapeOk(p) ? out('valid', p) : out('malformed', null);
+  } catch {
+    return out(shapeOk(unverified) ? 'invalid' : 'malformed', shapeOk(unverified) ? unverified : null);
+  }
+}

@@ -14,7 +14,11 @@ verifier-output = {
   "countersign": "valid" / "pending" / "lapsed",
   "proves": proves,
   "proves_ceiling": proves-ceiling,
+  ; P3b, nem MIP 1.2an mező (1.2ao-javaslat): csak failure-report.cbor-t hordozó bundle-nél
+  ? "failure_report": failure-report-summary,
 }
+
+failure-report-summary = { "digest": bstr .size 32, "signature": "valid" / "invalid" / "unknown_signer" / "malformed", "reason": tstr / null, "jti_matches_receipt": bool }
 
 verdict = "UNKNOWN_KEY_STATUS" / "REVOKED_KEY" / "KEY_RETIRED_AFTER_SIGNING" / "RETIRED_KEY_VALID_AT_ISSUE" / "RETIRED_KEY_UNANCHORED" / "SIGNATURE_VALID" / "SIGNATURE_OR_PERMIT_INVALID" / "MALFORMED" / "UNKNOWN_PROFILE_VERSION"
 proves = "none" / "decision" / "request" / "resource_transition" / "complete_effect"

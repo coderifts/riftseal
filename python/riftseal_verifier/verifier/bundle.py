@@ -7,6 +7,7 @@ FILES = {
     "receipt": "receipt.cbor", "permit": "permit.cbor", "mandate": "mandate.cbor", "policy": "policy.cbor",
     "key_register": "key-register.cbor", "revocation_snapshot": "revocation-snapshot.cbor",
     "countersignature": "countersignature.cbor", "anchor": "anchor.cbor", "log_consistency": "log-consistency.cbor",
+    "failure_report": "failure-report.cbor",
     "pin": "pin.json", "as_of": "as-of.json",
 }
 LISTS = {"key_status_snapshots": "key-status-snapshot", "server_statements": "server-statement", "mandate_history": "mandate-history"}
