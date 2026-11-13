@@ -24,6 +24,19 @@ export function httpBinding({ host, method, path, body, domain, effectClass = 'M
   ]);
 }
 
+/**
+ * Hosztolt git-kötés (P3, MIP-GIT-9, MIP-GIT-11): az action_digest a ['git', repository_id, ref, parent_oid (20 bájt),
+ * tree_sha256 (32 bájt)] tömb 2.2 `action-digest`-je; a hosztolt check a fát a merge-eredmény commiton újraszámolja.
+ */
+export function gitBinding({ repositoryId, ref, parentOid, treeSha256, domain }) {
+  return M([
+    ['form', 'request'], ['atomicity_domain', domain], ['effect_class', 'MUTATE'], ['reversibility', 'none'],
+    ['precondition', 'atomic_on_write'], ['predicates', M([])], ['action_digest', gitActionDigest({ repositoryId, ref, parentOid, treeSha256 })], ['wire_digest', null],
+  ]);
+}
+
+export const gitActionDigest = ({ repositoryId, ref, parentOid, treeSha256 }) => digest('action-digest', encode(['git', repositoryId, ref, parentOid, treeSha256]));
+
 /** MCP tools/call kötés: az action_digest a kérés JCS-bájtján (MIP-WIRE-2). */
 export function mcpBinding({ frame, domain }) {
   return M([

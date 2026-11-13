@@ -6,7 +6,7 @@
     "store": 102,
     "p2a": 177,
     "p2b": 20,
-    "deferred_p3": 23
+    "p3": 23
   },
   "p2a": {
     "issuer_stub": [
@@ -217,8 +217,8 @@
       "MIP-CONF-714"
     ]
   },
-  "deferred": {
-    "p3_github": [
+  "p3": {
+    "github": [
       "MIP-CONF-254",
       "MIP-CONF-478",
       "MIP-CONF-479",

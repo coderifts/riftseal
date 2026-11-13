@@ -127,6 +127,7 @@ export function activate(iss, body) {
   const out = answer(true, 'none');
   if (read) { iss.readDecisions.set(ck, out); return out; }
   iss.seenNonces.add(hex(ev.get('nonce')));
+  p.git = req.get('git') ?? null; // a git-úton mért OID-k (a kibocsátó saját lekéréséhez, MIP-GIT-25, MIP-OBJ-26)
   iss.markActivated(jtiHex, { storeId: req.get('store_id'), writerEpoch: req.get('writer_epoch') });
   return out;
 }

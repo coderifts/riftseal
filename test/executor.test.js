@@ -110,7 +110,10 @@ test('P2a: a kibocsátó egyetlen futásidejű függősége a @cedar-policy/ceda
   assert.equal(e.version, '4.14.0');
   assert.match(e.integrity, /^sha512-/);
   assert.equal(e.license, 'Apache-2.0');
-  const issuerSpecs = readdirSync(resolve(ROOT, 'src/issuer')).flatMap((f) => [...readFileSync(resolve(ROOT, 'src/issuer', f), 'utf8').matchAll(/(?:from|require\()\s*['"]([^'".][^'"]*)['"]/g)].map((m) => m[1]));
+  // a src/issuer/ teljes fája (a P3 src/issuer/github/ alkönyvtárával): idegen csomag csak a cedar-wasm
+  const files = readdirSync(resolve(ROOT, 'src/issuer'), { recursive: true }).filter((f) => f.endsWith('.js'));
+  assert.ok(files.includes('github/integration.js'));
+  const issuerSpecs = files.flatMap((f) => [...readFileSync(resolve(ROOT, 'src/issuer', f), 'utf8').matchAll(/(?:from|require\()\s*['"]([^'".][^'"]*)['"]/g)].map((m) => m[1]));
   assert.deepEqual([...new Set(issuerSpecs.filter((s) => !s.startsWith('node:')))], ['@cedar-policy/cedar-wasm/nodejs']);
 });
 

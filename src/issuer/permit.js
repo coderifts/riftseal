@@ -175,6 +175,8 @@ export function requestPermit(iss, body, ctx) {
   checkScope(iss, req, ctx);
   if (isExpired(iss.mandate.payload, iss.now())) throw new Rejection('E_EXPIRED', { fieldPath: 'mandate', hint: 'lejárt mandátumra Permit nem adható ki (MIP-DEF-21)' });
   const d = checkPackage(iss, req);
+  const target = iss.config.targetBlocker(req.get('target_scope'));
+  if (target) throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'target_scope', hint: target, nextAction: 'human' });
   checkBudget(iss, req);
   checkPolicyDecision(iss, req, d, ctx);
   const blocker = bindingBlocker(iss, d, req.get('binding_index'));

@@ -1,0 +1,191 @@
+// A P3-tesztek világa: a mock GitHub (test/p3/github-mock.js) a három teszt-App-pal (check, kibocsátó-App, leltár-App), a
+// kibocsátó a hosztolt célra (aud = „app_id:installation_id”, MIP-PROTO-24; target_scope {repository_id, installation_id, ref},
+// MIP-OBJ-40), az installációs mandátum (a tulajdonos a repó adminja, scope.workloads a hook SPIFFE ID-je), a GitHub-integráció
+// (leltár, egyeztetés), a hosztolt check a soft vagy a TPM-tárral, a webhook-fogadó, és a végrehajtó (az ügynök) lépései:
+// Permit, a PR fej-commitja a trailerekkel, a merge group.
+import { randomBytes } from 'node:crypto';
+import { encode } from '../../src/cbor.js';
+import { decode } from '../../src/cbor.js';
+import { verify as coseVerify } from '../../src/cose.js';
+import { digest } from '../../src/digest.js';
+import { loadGithubApp } from '../../src/fixtures/github-keys.js';
+import { restClient } from '../../src/issuer/github/rest.js';
+import { GithubApp } from '../../src/issuer/github/app.js';
+import { GithubIntegration, installationMandate } from '../../src/issuer/github/integration.js';
+import { targetScopeHash } from '../../src/issuer/activation.js';
+import { sealPackage, gitBinding } from '../../src/executor/package.js';
+import { permitRequest, assembleBundle } from '../../src/executor/stub.js';
+import { activationEvidence, signReceipt } from '../../src/executor/receipt.js';
+import { HostedCheck } from '../../src/executor/github-hook/hosted-check.js';
+import { createWebhookServer } from '../../src/executor/github-hook/webhook.js';
+import { trailerBlock } from '../../src/executor/github-hook/trailers.js';
+import { treeSha256 } from '../../src/executor/github-hook/tree.js';
+import { hostedReceiptPayload } from '../../src/executor/github-hook/receipt.js';
+import { anchorReceipt } from '../../src/issuer/anchor-tsa.js';
+import { signObject } from '../../src/fixtures/bundle-build.js';
+import { verifyBundle } from '../../src/verifier/index.js';
+import { GithubMock, protectedRuleset, pem } from './github-mock.js';
+import { makeTree, MODES } from './git-objects.js';
+import { makeWorld, consumptionPoint, approvals, anchor, signAs, DISPLAY, M } from '../p2a/world.js';
+import { tpmWorld } from '../p2a/tpm-world.js';
+
+export const HOOK_SPIFFE = 'spiffe://riftseal.test/github-hook/riftseal-check';
+export const SCOPE = Object.freeze({ org: 'o', owner: 'o', repo: 'r', ref: 'refs/heads/main', repositoryId: 424242 });
+export const WEBHOOK_SECRET = 'riftseal-test-webhook-secret';
+const hex = (b) => Buffer.from(b).toString('hex');
+const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+
+/** Az Appok jogai (MIP-GIT-19, MIP-GIT-28); a tesztek felülírhatják. */
+export const PERMISSIONS = Object.freeze({
+  check: { metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read' },
+  issuer: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' },
+  inventory: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' },
+});
+
+export const hostedScope = (checkApp) => M([['repository_id', SCOPE.repositoryId], ['installation_id', checkApp.installationId], ['ref', SCOPE.ref], ['repository_full_name', 'o/r']]);
+
+/**
+ * @param o { store: 'soft' | 'tpm', permissions, ghec, faults, limit, setup(mock) }
+ */
+export async function githubWorld(o = {}) {
+  const apps = { check: loadGithubApp('check'), issuer: loadGithubApp('issuer'), inventory: loadGithubApp('inventory') };
+  const clockHolder = { now: () => 0 };
+  const mock = new GithubMock({
+    now: () => clockHolder.now(), ghec: o.ghec ?? false,
+    apps: Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, { appId: a.appId, installationId: a.installationId, publicKey: a.publicKey, slug: a.slug, permissions: { ...PERMISSIONS[n], ...(o.permissions?.[n] ?? {}) } }])),
+  });
+  await mock.start();
+  const cps = { 'cp-hosted-1': { kind: 'hosted_check', storeId: o.store === 'tpm' ? 'tpm-store-1' : 'exec-store-1' } };
+  const config = { aud: `${apps.check.appId}:${apps.check.installationId}`, enforcement: o.store === 'tpm' ? 'required_check_post' : 'observe', consumptionPoints: cps };
+  let w; let store; let lease; let tw = null;
+  if (o.store === 'tpm') {
+    tw = await tpmWorld({ world: { config } });
+    w = tw; store = tw.tpmStore; lease = () => tw.tpmLease;
+  } else {
+    w = makeWorld({ config });
+    store = w.store; lease = () => w.lease;
+  }
+  clockHolder.now = w.now;
+  const rest = restClient({ baseUrl: mock.baseUrl, ca: mock.ca });
+  const gh = Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, new GithubApp({ name: n, slug: a.slug, appId: a.appId, installationId: a.installationId, privateKey: a.privateKey, rest, now: w.now })]));
+  // a repó kiinduló állapota: egy commit a main-en, a védett ág rulesetje (a tulajdonos írja)
+  const root = mock.addCommit({ files: [{ path: 'README.md', content: 'riftseal\n' }], message: 'init' });
+  mock.setRef('refs/heads/main', root);
+  mock.putRuleset(protectedRuleset({ checkAppId: apps.check.appId }), { id: 1, type: 'User' });
+  o.setup?.(mock, apps);
+  // az installációs mandátum: a tulajdonos a repó adminja, a hook SPIFFE ID-je a scope.workloads
+  const base = new Map(w.iss.mandate.payload);
+  base.set('mandate_version', base.get('mandate_version') + 1);
+  const mandate = await installationMandate(gh.issuer, { scope: SCOPE, adminLogin: 'owner-admin', hookSpiffe: HOOK_SPIFFE, base });
+  const mandateBytes = signAs(w.K.owner, 'mandate', mandate);
+  w.iss.installMandate(mandateBytes);
+  w.mandateBytes = mandateBytes;
+  const integ = new GithubIntegration({ iss: w.iss, issuerApp: gh.issuer, inventoryApp: gh.inventory, checkApp: apps.check, scope: SCOPE, limit: o.limit ?? 1000, ghec: o.ghec ?? false, faults: o.faults ?? {} });
+  await integ.baseline();
+  await integ.inventory.refresh();
+  const targetScope = hostedScope(apps.check);
+  const cp = consumptionPoint(w, store, lease, { id: 'cp-hosted-1', targetScope });
+  const permits = new Map(); const packages = new Map();
+  const gw = { ...w, w, tw, mock, apps, gh, integ, store, lease, cp, targetScope, permits, packages, results: [], kind: o.store ?? 'soft' };
+  gw.hook = new HostedCheck({
+    app: gh.check, scope: SCOPE, cp, permitSource: (j) => permits.get(j) ?? null, packageSource: (d) => packages.get(d) ?? null,
+    refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
+    writeReceipt: (x) => writeHostedReceipt(gw, x), onPush: (p) => integ.onEvent('push', p),
+  });
+  const srv = createWebhookServer({
+    key: pem('server.key.pem'), cert: pem('server.cert.pem'), secret: WEBHOOK_SECRET,
+    onEvent: async (event, payload) => {
+      if (['repository_ruleset', 'branch_protection_rule'].includes(event)) { await integ.onEvent(event, payload); return { ok: true }; }
+      const r = await gw.hook.handle(event, payload);
+      gw.results.push({ event, r });
+      return { ok: r?.ok ?? null, state: r?.state ?? null };
+    },
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  mock.webhook = { url: `https://127.0.0.1:${srv.address().port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
+  gw.close = async () => { await new Promise((r) => srv.close(r)); await mock.close(); if (tw) await tw.close(); };
+  return gw;
+}
+
+/** A receipt (soft: observe; TPM: required_check_post, RFC 3161-horgonnyal), az ellenjegyzés saját lekéréssel és a verifier. */
+async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory }) {
+  const { iss, K } = gw;
+  const kss = iss.latestKeyStatus();
+  const kssId = decode(coseVerify(kss, K.issuer.publicKey).payload).get('snapshot_id');
+  const tpm = enforcement === 'required_check_post';
+  let attestationDigest = null;
+  if (gw.kind === 'tpm') {
+    const a = anchor(gw.w, gw.store);
+    if (!a.accepted) throw new Error(`a TPM-tár horgonyzása bukott: ${a.reason}`);
+    attestationDigest = digest('input', gw.store.lastHead.tpm.chain.attest);
+  }
+  const payload = hostedReceiptPayload({
+    permit: permit.payload, outcome, iat: gw.now(), displayDigest: DISPLAY, workloadId: HOOK_SPIFFE, keyStatusSnapshotId: kssId,
+    storeId: gw.store.storeId, writerEpoch: gw.lease().epoch, timeErrorBound: 120, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
+    inventoryAtConsumption: inventory, receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest, enforcement, newTipOid, prCount,
+  });
+  let bytes = signReceipt(payload, K.executor.privateKey);
+  if (tpm) { gw.clock.t += 60; bytes = anchorReceipt(gw.tw.tsa, bytes, gw.now()).bytes; gw.clock.t += 10; }
+  const cs = await gw.integ.countersignVerified(bytes);
+  const m = iss.mandate.payload;
+  const hist = signObject(K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', m.get('mandate_version')], ['mandate_digest', iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
+  const bundle = assembleBundle({ receipt: bytes, permit: permit.bytes, mandateBytes: gw.mandateBytes, policyBytes: gw.policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss], countersignature: cs.countersignature, owner: K.owner, issuer: K.issuer, mandateHistory: [hist], asOf: tpm ? { value: gw.now() - 10, source: 'anchored' } : { value: gw.now(), source: 'nts' } });
+  const v = verifyBundle(bundle);
+  return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output } };
+}
+
+export const FILES = Object.freeze([{ path: 'README.md', content: 'riftseal\n' }, { path: 'app.js', content: 'export const x = 1;\n' }]);
+
+/** A fakódolás bemenete a végrehajtó saját fájljaiból (MIP-GIT-9). */
+export function treeEntries(files) {
+  return files.map((f) => ({ path: f.path, mode: f.mode ?? MODES.blob, ...(f.mode === MODES.symlink ? { target: f.target } : { content: new TextEncoder().encode(f.content) }) }));
+}
+
+/**
+ * A végrehajtó (az ügynök) lépései: Permit a kiinduló OID-ra és a fára, aktiválási bizonyíték (nonce parent_oid ‖ tree_oid), a PR
+ * fej-commitja a trailerekkel, a PR. @returns { permit, sealed, prHead, parent, treeOid, number }
+ */
+export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = HOOK_SPIFFE, domain = 'github:o/r' } = {}) {
+  const { iss, K } = gw;
+  const treeOid = makeTree(files).oid;
+  const sealed = sealPackage({
+    bindings: [gitBinding({ repositoryId: SCOPE.repositoryId, ref: SCOPE.ref, parentOid: raw(parent), treeSha256: treeSha256(treeEntries(files)), domain })],
+    policyDigest: iss.policy.digest, mandateDigest: iss.mandate.digest, workloadId, executorId: 'exec-test-1', expiresAt: gw.now() + 3600,
+    commitments: [{ path: ['base_versions', 'refs/heads/main'], value: parent }],
+  });
+  const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}` });
+  let bytes;
+  try { bytes = iss.requestPermit(req, { workloadId }); } catch (e) { return { rejection: e }; }
+  const permit = { bytes, payload: decode(coseVerify(bytes, K.issuer.publicKey).payload) };
+  const jti = hex(permit.payload.get(7));
+  gw.permits.set(jti, permit); gw.packages.set(hex(sealed.digest), sealed.pkg);
+  const proof = proofOverride ?? activationEvidence({ jti: permit.payload.get(7), aud: permit.payload.get(3), iat: gw.now(), packageDigest: sealed.digest, consumptionPointId: 'cp-hosted-1', targetScopeHash: targetScopeHash(gw.targetScope), nonce: new Uint8Array(Buffer.concat([raw(parent), raw(treeOid)])) }, K.executor.privateKey);
+  const message = `change ${number}\n\n${trailerBlock({ jti, packageDigest: hex(sealed.digest), proof })}\n`;
+  const prHead = gw.mock.addCommit({ parents: [parent], files, message });
+  gw.mock.addPull({ number, head: prHead, baseSha: parent });
+  return { permit, sealed, prHead, parent, treeOid, number, jti };
+}
+
+/** A merge queue egy-PR-es groupja: a merge-eredmény commit [parent_oid, PR-fej] szülőkkel és a PR fájával (MERGE). */
+export function mergeGroup(gw, pr, { base = pr.parent, files = FILES, extraPrs = [] } = {}) {
+  const head = gw.mock.addCommit({ parents: [base, pr.prHead], files, message: `Merge pull request #${pr.number}` });
+  gw.mock.addMergeGroup({ headSha: head, baseSha: base, prs: [pr.number, ...extraPrs] });
+  return head;
+}
+
+const repository = () => ({ id: SCOPE.repositoryId, full_name: 'o/r' });
+
+export function deliverPr(gw, pr, action = 'opened') {
+  return gw.mock.deliver('pull_request', { action, number: pr.number, pull_request: { number: pr.number, head: { sha: pr.prHead, ref: `pr-${pr.number}` }, base: { sha: pr.parent, ref: 'main' } }, repository: repository(), installation: { id: gw.apps.check.installationId }, sender: { login: 'agent' } });
+}
+
+export function deliverMergeGroup(gw, head, base) {
+  return gw.mock.deliver('merge_group', { action: 'checks_requested', merge_group: { head_sha: head, head_ref: `refs/heads/gh-readonly-queue/main/pr-1-${head}`, base_sha: base, base_ref: SCOPE.ref }, repository: repository(), installation: { id: gw.apps.check.installationId } });
+}
+
+export function deliverPush(gw, before, after, o = {}) {
+  return gw.mock.deliver('push', { ref: SCOPE.ref, before, after, repository: repository(), installation: { id: gw.apps.check.installationId }, sender: { login: 'owner-admin' } }, o);
+}
+
+export const lastResult = (gw, event) => gw.results.filter((x) => x.event === event).at(-1)?.r;
+export { encode, hex, raw };

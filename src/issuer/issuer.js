@@ -44,6 +44,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   },
   rpId: 'approver.riftseal.test',
   inventory: () => 'clean',
+  // P3: a cél (target_scope) kibocsátói blokkolása (tainted leltár, MIP-GIT-28; receipt nélküli commit, MIP-GIT-29); null: nincs
+  targetBlocker: () => null,
 });
 
 export class Issuer {

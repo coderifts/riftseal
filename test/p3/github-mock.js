@@ -1,0 +1,452 @@
+// A P3 mock GitHub-ja: helyi HTTPS-szerver a teszt-CA szerver-tanúsítványával (conformance/keys/ca/), a MIP 6. GIT szakaszához
+// szükséges REST-részhalmaz rögzített alakú válaszokkal: App-JWT → installation access token, installation- és repó-lekérés,
+// git refs olvasás / írás, git commit / tree / blob, compare (lapozással és a 250-es plafonnal), Commit List API, a commithoz
+// tartozó PR-ek, rulesetek (örökölt szervezetiekkel, history-val és a `bypass_actors` láthatóságával), collaboratorok,
+// csapatok, deploy keyek, a szervezet installációi, a GHEC audit log, check-runok (a merge queue a merge_group fejét a sikeres
+// required check után összevonja), és a webhook-kézbesítés HMAC-SHA256 X-Hub-Signature-256-tal. Minden hívás a `log`-ba kerül;
+// a tesztek ezen mérnek. Valódi GitHub-hoz semmi nem csatlakozik.
+import { createServer, request } from 'node:https';
+import { createHmac, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { verifyAppJwt } from '../../src/issuer/github/jwt.js';
+import { makeTree, commitOid } from './git-objects.js';
+
+const CA_DIR = new URL('../../conformance/keys/ca/', import.meta.url);
+export const pem = (f) => readFileSync(new URL(f, CA_DIR));
+
+/** Az unpaginated compare plafonja (GitHub REST „Compare two commits”). */
+export const COMPARE_UNPAGINATED_MAX = 250;
+const LEVEL = { none: 0, read: 1, write: 2 };
+const iso = (t) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/** A végpont → szükséges installációs jog (permissions-required-for-github-apps, mérve a MIP GIT-19/28 hivatkozásaiban). */
+const ROUTES = [
+  ['POST', /^\/app\/installations\/(\d+)\/access_tokens$/, 'jwt', null, 'accessToken'],
+  ['GET', /^\/app\/installations\/(\d+)$/, 'jwt', null, 'getInstallation'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/installation$/, 'jwt', null, 'repoInstallation'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)$/, 'token', ['metadata', 'read'], 'getRepo'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/(?:ref|refs)\/(.+)$/, 'token', ['contents', 'read'], 'getRef'],
+  ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs\/(.+)$/, 'token', ['contents', 'write'], 'patchRef'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/commits\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getCommit'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/trees\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getTree'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/blobs\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getBlob'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'compare'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits$/, 'token', ['contents', 'read'], 'listCommits'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/pulls$/, 'token', ['pull_requests', 'read'], 'commitPulls'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, 'token', ['pull_requests', 'read'], 'getPull'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/rulesets$/, 'token', ['metadata', 'read'], 'listRulesets'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/rulesets\/(\d+)$/, 'token', ['metadata', 'read'], 'getRuleset'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/rulesets\/(\d+)\/history$/, 'token', ['administration', 'write'], 'rulesetHistory'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/rulesets\/(\d+)\/history\/(\d+)$/, 'token', ['administration', 'write'], 'rulesetVersion'],
+  ['GET', /^\/orgs\/([^/]+)\/rulesets\/(\d+)\/history$/, 'token', ['organization_administration', 'write'], 'orgRulesetHistory'],
+  ['GET', /^\/orgs\/([^/]+)\/rulesets\/(\d+)\/history\/(\d+)$/, 'token', ['organization_administration', 'write'], 'orgRulesetVersion'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/collaborators$/, 'token', ['metadata', 'read'], 'collaborators'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/collaborators\/([^/]+)\/permission$/, 'token', ['metadata', 'read'], 'collaboratorPermission'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/keys$/, 'token', ['administration', 'read'], 'deployKeys'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/teams$/, 'token', ['administration', 'read'], 'teams'],
+  ['GET', /^\/orgs\/([^/]+)\/installations$/, 'token', ['organization_administration', 'read'], 'orgInstallations'],
+  ['GET', /^\/orgs\/([^/]+)\/audit-log$/, 'token', ['organization_administration', 'read'], 'auditLog'],
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/check-runs$/, 'token', ['checks', 'write'], 'createCheckRun'],
+  ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/check-runs\/(\d+)$/, 'token', ['checks', 'write'], 'updateCheckRun'],
+];
+
+/** Az alapértelmezett, enforce-képes ruleset (MIP-GIT-18): force push- és törlés-tiltás, merge queue 1/1/MERGE, required check. */
+export function protectedRuleset({ id = 1, checkAppId, enforcement = 'active', sourceType = 'Repository', source = 'o/r' } = {}) {
+  return {
+    id, name: `protect-main-${id}`, target: 'branch', source_type: sourceType, source, enforcement,
+    conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
+    rules: [
+      { type: 'non_fast_forward' }, { type: 'deletion' },
+      { type: 'merge_queue', parameters: { max_entries_to_merge: 1, max_entries_to_build: 1, merge_method: 'MERGE', grouping_strategy: 'ALLGREEN', min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, check_response_timeout_minutes: 60 } },
+      { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: 'riftseal', integration_id: checkAppId }] } },
+    ],
+    bypass_actors: [],
+  };
+}
+
+export class GithubMock {
+  /**
+   * @param o { now, apps: { név: { appId, installationId, publicKey, permissions, slug } }, org, repo, repoId, ghec, owner (admin login) }
+   */
+  constructor({ now, apps, org = 'o', repo = 'r', repoId = 424242, ghec = false, owner = 'owner-admin' }) {
+    Object.assign(this, { now, org, repoName: repo, ghec });
+    this.log = [];
+    this.tokens = new Map();
+    this.installations = new Map();
+    this.apps = new Map();
+    for (const [name, a] of Object.entries(apps)) {
+      this.apps.set(String(a.appId), { name, ...a });
+      this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, permissions: { ...a.permissions }, down: false });
+    }
+    this.repo = {
+      id: repoId, full_name: `${org}/${repo}`, refs: new Map(), commits: new Map(), trees: new Map(), blobs: new Map(), order: [],
+      rulesets: new Map(), history: new Map(), collaborators: [{ login: owner, role_name: 'admin', permissions: { admin: true, maintain: true, push: true, triage: true, pull: true } }],
+      teams: [], keys: [], pulls: new Map(), checkRuns: new Map(),
+    };
+    this.otherInstallations = []; // más Appok telepítései a szervezetben (GET /orgs/{org}/installations)
+    this.audit = [];
+    this.webhook = null; // { url, secret, ca }
+    this.mergeGroups = new Map(); // fej-OID → { base, prs, ref }
+    this.compareCap = Infinity; // a lapozott compare által visszaadható commitok felső száma (MIP-CONF-628)
+    this.delivered = [];
+    this.lostDeliveries = 0;
+    this.timeCounter = 1767225600;
+  }
+
+  // ---- szerver ----
+
+  async start() {
+    this.srv = createServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem') }, (req, res) => this.#handle(req, res));
+    await new Promise((r) => this.srv.listen(0, '127.0.0.1', r));
+    this.port = this.srv.address().port;
+    this.baseUrl = `https://127.0.0.1:${this.port}/`;
+    this.ca = pem('ca.cert.pem');
+    return this;
+  }
+
+  close() { return new Promise((r) => this.srv.close(r)); }
+
+  #handle(req, res) {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const url = new URL(req.url, 'https://localhost');
+      const entry = { method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), status: 0, auth: 'none', installationId: null };
+      let status = 200; let body;
+      try {
+        const route = ROUTES.find(([m, re]) => m === req.method && re.test(url.pathname));
+        if (!route) throw new HttpError(404, 'Not Found');
+        const [, re, authKind, perm, fn] = route;
+        const who = this.#auth(req.headers.authorization, authKind, entry);
+        if (perm) this.#require(who, perm);
+        const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+        [status, body] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who });
+      } catch (e) {
+        status = e instanceof HttpError ? e.status : 500;
+        body = { message: e.message };
+      }
+      entry.status = status;
+      this.log.push(entry);
+      const out = Buffer.from(JSON.stringify(body ?? null));
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': out.length });
+      res.end(out);
+    });
+  }
+
+  #auth(header, kind, entry) {
+    if (kind === 'jwt') {
+      const jwt = /^Bearer (.+)$/.exec(header ?? '')?.[1];
+      if (!jwt) throw new HttpError(401, 'A JSON web token could not be decoded');
+      const iss = (() => { try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).iss; } catch { return null; } })();
+      const app = this.apps.get(String(iss));
+      if (!app || !verifyAppJwt(jwt, { publicKey: app.publicKey, appId: app.appId, now: this.now() }).ok) throw new HttpError(401, "'Issued at' claim or signature invalid");
+      entry.auth = 'jwt';
+      return { app };
+    }
+    const tok = /^token (.+)$/.exec(header ?? '')?.[1];
+    const t = tok && this.tokens.get(tok);
+    if (!t || this.now() >= t.expiresAt) throw new HttpError(401, 'Bad credentials');
+    entry.auth = 'token'; entry.installationId = t.installationId;
+    const inst = this.installations.get(t.installationId);
+    if (inst.down) throw new HttpError(503, 'Service unavailable');
+    return { inst };
+  }
+
+  #require(who, [perm, level]) {
+    const have = who.inst?.permissions?.[perm] ?? 'none';
+    if (LEVEL[have] < LEVEL[level]) throw new HttpError(403, 'Resource not accessible by integration');
+  }
+
+  #repoOf(m) {
+    if (`${m[0]}/${m[1]}` !== this.repo.full_name) throw new HttpError(404, 'Not Found');
+    return this.repo;
+  }
+
+  // ---- App és installáció ----
+
+  accessToken({ m, who }) {
+    const inst = this.installations.get(Number(m[0]));
+    if (!inst || inst.appId !== who.app.appId) throw new HttpError(404, 'Not Found');
+    if (inst.down) throw new HttpError(503, 'Service unavailable');
+    const token = `ghs_${randomBytes(18).toString('hex')}`;
+    const expiresAt = this.now() + 3600;
+    this.tokens.set(token, { installationId: inst.id, expiresAt });
+    return [201, { token, expires_at: iso(expiresAt), permissions: inst.permissions, repository_selection: 'selected' }];
+  }
+
+  getInstallation({ m, who }) {
+    const inst = this.installations.get(Number(m[0]));
+    if (!inst || inst.appId !== who.app.appId) throw new HttpError(404, 'Not Found');
+    return [200, { id: inst.id, app_id: inst.appId, app_slug: inst.slug, account: { login: this.org, type: 'Organization' }, permissions: inst.permissions }];
+  }
+
+  /** A hívó App saját telepítése a repón (más Appé nem kérdezhető, MIP-GIT-18). */
+  repoInstallation({ m, who }) {
+    this.#repoOf(m);
+    const inst = [...this.installations.values()].find((i) => i.appId === who.app.appId);
+    return [200, { id: inst.id, app_id: inst.appId, app_slug: inst.slug, permissions: inst.permissions }];
+  }
+
+  getRepo({ m }) {
+    const r = this.#repoOf(m);
+    return [200, { id: r.id, full_name: r.full_name, default_branch: 'main', owner: { login: this.org, type: 'Organization' } }];
+  }
+
+  // ---- git ----
+
+  /** Új commit a mockban (lapos fa). @returns oid */
+  addCommit({ parents = [], files, message = 'commit' }) {
+    const tree = makeTree(files);
+    for (const e of tree.entries) if (e.content) this.repo.blobs.set(e.sha, e.content);
+    this.repo.trees.set(tree.oid, tree.entries);
+    this.timeCounter += 1;
+    const sha = commitOid({ tree: tree.oid, parents, message, time: this.timeCounter });
+    this.repo.commits.set(sha, { sha, parents, tree: tree.oid, message, time: this.timeCounter });
+    this.repo.order.push(sha);
+    return sha;
+  }
+
+  setRef(ref, sha) { this.repo.refs.set(ref, sha); }
+  ref(ref) { return this.repo.refs.get(ref) ?? null; }
+
+  getRef({ m }) {
+    const r = this.#repoOf(m);
+    const ref = m[2].startsWith('refs/') ? m[2] : `refs/${m[2]}`;
+    if (!r.refs.has(ref)) throw new HttpError(404, 'Not Found');
+    return [200, { ref, object: { type: 'commit', sha: r.refs.get(ref) } }];
+  }
+
+  /** PATCH ref: `force: false` mellett csak fast-forward (a régi tip az új őse); a ruleset `non_fast_forward` tiltása ugyanígy. */
+  patchRef({ m, body }) {
+    const r = this.#repoOf(m);
+    const ref = `refs/${m[2]}`;
+    const old = r.refs.get(ref);
+    if (!r.commits.has(body?.sha)) throw new HttpError(422, 'Object does not exist');
+    const ff = !old || this.isAncestor(old, body.sha);
+    if (!ff && (!body.force || this.blocksForcePush(ref))) throw new HttpError(422, 'Update is not a fast forward');
+    r.refs.set(ref, body.sha);
+    return [200, { ref, object: { type: 'commit', sha: body.sha } }];
+  }
+
+  blocksForcePush(ref) {
+    return [...this.repo.rulesets.values()].some((s) => s.enforcement === 'active' && s.conditions.ref_name.include.includes(ref) && s.rules.some((x) => x.type === 'non_fast_forward'));
+  }
+
+  ancestors(sha) {
+    const seen = new Set(); const stack = [sha];
+    while (stack.length) {
+      const s = stack.pop();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      stack.push(...(this.repo.commits.get(s)?.parents ?? []));
+    }
+    return seen;
+  }
+
+  isAncestor(a, b) { return this.ancestors(b).has(a); }
+
+  #commitJson(c) {
+    return { sha: c.sha, commit: { message: c.message, tree: { sha: c.tree } }, parents: c.parents.map((p) => ({ sha: p })) };
+  }
+
+  getCommit({ m }) {
+    const c = this.#repoOf(m).commits.get(m[2]);
+    if (!c) throw new HttpError(404, 'Not Found');
+    return [200, { sha: c.sha, tree: { sha: c.tree }, parents: c.parents.map((p) => ({ sha: p })), message: c.message }];
+  }
+
+  getTree({ m }) {
+    const t = this.#repoOf(m).trees.get(m[2]);
+    if (!t) throw new HttpError(404, 'Not Found');
+    return [200, { sha: m[2], truncated: false, tree: t.map((e) => ({ path: e.path, mode: e.mode, type: e.type, sha: e.sha, ...(e.content ? { size: e.content.length } : {}) })) }];
+  }
+
+  getBlob({ m }) {
+    const b = this.#repoOf(m).blobs.get(m[2]);
+    if (!b) throw new HttpError(404, 'Not Found');
+    return [200, { sha: m[2], encoding: 'base64', content: b.toString('base64'), size: b.length }];
+  }
+
+  /** A base…head tartomány commitjai időrendben (a base ősei nélkül). */
+  range(base, head) {
+    const excl = this.ancestors(base);
+    const inc = this.ancestors(head);
+    return this.repo.order.filter((s) => inc.has(s) && !excl.has(s));
+  }
+
+  compare({ m, query }) {
+    const r = this.#repoOf(m);
+    const [base, head] = [m[2], m[3]];
+    if (!r.commits.has(base) || !r.commits.has(head)) throw new HttpError(404, 'Not Found');
+    const ahead = this.range(base, head); const behind = this.range(head, base);
+    const status = ahead.length && behind.length ? 'diverged' : ahead.length ? 'ahead' : behind.length ? 'behind' : 'identical';
+    const paged = 'per_page' in query || 'page' in query;
+    let list;
+    if (!paged) list = ahead.slice(-COMPARE_UNPAGINATED_MAX);
+    else {
+      const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+      list = ahead.slice(0, Math.min(ahead.length, this.compareCap)).slice((page - 1) * per, page * per);
+    }
+    return [200, { status, ahead_by: ahead.length, behind_by: behind.length, total_commits: ahead.length, commits: list.map((s) => this.#commitJson(r.commits.get(s))) }];
+  }
+
+  /** Commit List API (`sha`-tól visszafelé, fordított időrendben, minden ős). */
+  listCommits({ m, query }) {
+    const r = this.#repoOf(m);
+    const head = /^[0-9a-f]{40}$/.test(query.sha ?? '') ? query.sha : r.refs.get(`refs/heads/${query.sha ?? 'main'}`);
+    if (!head) throw new HttpError(404, 'Not Found');
+    const anc = this.ancestors(head);
+    const all = r.order.filter((s) => anc.has(s)).reverse();
+    const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+    return [200, all.slice((page - 1) * per, page * per).map((s) => this.#commitJson(r.commits.get(s)))];
+  }
+
+  addPull({ number, head, base = 'main', baseSha, user = 'agent' }) {
+    this.repo.pulls.set(number, { number, head: { sha: head, ref: `pr-${number}` }, base: { ref: base, sha: baseSha }, user: { login: user }, state: 'open' });
+  }
+
+  commitPulls({ m }) {
+    const r = this.#repoOf(m);
+    return [200, [...r.pulls.values()].filter((p) => this.isAncestor(p.head.sha, m[2]) || p.head.sha === m[2])];
+  }
+
+  getPull({ m }) {
+    const p = this.#repoOf(m).pulls.get(Number(m[2]));
+    if (!p) throw new HttpError(404, 'Not Found');
+    return [200, p];
+  }
+
+  // ---- rulesetek, írók ----
+
+  /**
+   * Ruleset létrehozása vagy módosítása egy actor nevében: új history-verzió a teljes állapottal (GET …/history/{version_id}).
+   * @param actor { id, type: 'User' | 'Integration' }
+   */
+  putRuleset(ruleset, actor = { id: 1, type: 'User' }) {
+    const r = this.repo;
+    const prev = r.rulesets.get(ruleset.id);
+    r.rulesets.set(ruleset.id, structuredClone(ruleset));
+    const versions = r.history.get(ruleset.id) ?? [];
+    versions.push({ version_id: versions.length + 1, actor: { ...actor }, updated_at: iso(this.now()), state: structuredClone(ruleset) });
+    r.history.set(ruleset.id, versions);
+    return prev ?? null;
+  }
+
+  ruleset(id) { return structuredClone(this.repo.rulesets.get(id)); }
+
+  listRulesets({ m, query }) {
+    const r = this.#repoOf(m);
+    const all = [...r.rulesets.values()].filter((s) => s.source_type === 'Repository' || query.includes_parents === 'true');
+    return [200, all.map((s) => ({ id: s.id, name: s.name, target: s.target, source_type: s.source_type, source: s.source, enforcement: s.enforcement }))];
+  }
+
+  /** A `bypass_actors` csak a rulesetre írási joggal látható (MIP-GIT-19). */
+  getRuleset({ m, who }) {
+    const s = this.#repoOf(m).rulesets.get(Number(m[2]));
+    if (!s) throw new HttpError(404, 'Not Found');
+    const out = structuredClone(s);
+    if (LEVEL[who.inst.permissions.administration ?? 'none'] < LEVEL.write) delete out.bypass_actors;
+    return [200, out];
+  }
+
+  #history(id, org) {
+    const s = this.repo.rulesets.get(id);
+    if (!s || (org ? s.source_type !== 'Organization' : s.source_type !== 'Repository')) throw new HttpError(404, 'Not Found');
+    return this.repo.history.get(id) ?? [];
+  }
+
+  rulesetHistory({ m }) { this.#repoOf(m); return [200, this.#history(Number(m[2]), false).map(({ state, ...v }) => v)]; }
+  rulesetVersion({ m }) { this.#repoOf(m); return [200, this.#history(Number(m[2]), false).find((v) => v.version_id === Number(m[3]))]; }
+  orgRulesetHistory({ m }) { return [200, this.#history(Number(m[1]), true).map(({ state, ...v }) => v)]; }
+  orgRulesetVersion({ m }) { return [200, this.#history(Number(m[1]), true).find((v) => v.version_id === Number(m[2]))]; }
+
+  collaborators({ m }) { return [200, structuredClone(this.#repoOf(m).collaborators)]; }
+
+  collaboratorPermission({ m }) {
+    const c = this.#repoOf(m).collaborators.find((x) => x.login === m[2]);
+    const permission = c ? (c.permissions.admin ? 'admin' : c.permissions.push ? 'write' : 'read') : 'none';
+    return [200, { permission, role_name: c?.role_name ?? 'none', user: { login: m[2] } }];
+  }
+
+  deployKeys({ m }) { return [200, structuredClone(this.#repoOf(m).keys)]; }
+  teams({ m }) { return [200, structuredClone(this.#repoOf(m).teams)]; }
+
+  orgInstallations({ m }) {
+    if (m[0] !== this.org) throw new HttpError(404, 'Not Found');
+    const own = [...this.installations.values()].map((i) => ({ id: i.id, app_id: i.appId, app_slug: i.slug, permissions: i.permissions }));
+    const all = [...own, ...structuredClone(this.otherInstallations)];
+    return [200, { total_count: all.length, installations: all }];
+  }
+
+  /** GET /orgs/{org}/audit-log: csak GitHub Enterprise Cloud szervezeten (MIP-GIT-29). */
+  auditLog({ m, query }) {
+    if (m[0] !== this.org || !this.ghec) throw new HttpError(404, 'Not Found');
+    return [200, this.audit.filter((e) => query.include === 'git' || !e.action.startsWith('git.'))];
+  }
+
+  // ---- check-runok és merge queue ----
+
+  /** A merge queue egy-PR-es (vagy több PR-es) groupja: a fej-commitot a mock építi (szülők: [base, PR-fej …]). */
+  addMergeGroup({ headSha, baseSha, prs }) {
+    this.mergeGroups.set(headSha, { headSha, baseSha, prs, ref: `refs/heads/gh-readonly-queue/main/pr-${prs[0]}-${headSha}` });
+  }
+
+  createCheckRun({ m, body, who }) {
+    const r = this.#repoOf(m);
+    const id = r.checkRuns.size + 1;
+    const run = { id, name: body.name, head_sha: body.head_sha, status: body.status ?? 'queued', conclusion: body.conclusion ?? null, output: body.output ?? null, app: { id: who.inst.appId } };
+    r.checkRuns.set(id, run);
+    this.#maybeMerge(run);
+    return [201, run];
+  }
+
+  updateCheckRun({ m, body, who }) {
+    const run = this.#repoOf(m).checkRuns.get(Number(m[2]));
+    if (!run || run.app.id !== who.inst.appId) throw new HttpError(404, 'Not Found');
+    Object.assign(run, Object.fromEntries(Object.entries(body).filter(([k]) => ['status', 'conclusion', 'output'].includes(k))));
+    this.#maybeMerge(run);
+    return [200, run];
+  }
+
+  /**
+   * A merge queue: a merge_group fejére a required check (a ruleset `integration_id`-jű Appjától) `success`-szel zárult →
+   * a védett ág a group fejére lép, ha a group alapja még a tip (a `neutral` nem elég, MIP-GIT-16).
+   */
+  #maybeMerge(run) {
+    const g = this.mergeGroups.get(run.head_sha);
+    if (!g || g.merged || run.status !== 'completed' || run.conclusion !== 'success') return;
+    const required = [...this.repo.rulesets.values()].flatMap((s) => s.rules.filter((x) => x.type === 'required_status_checks').flatMap((x) => x.parameters.required_status_checks));
+    if (!required.some((c) => c.context === run.name && c.integration_id === run.app.id)) return;
+    if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
+    this.repo.refs.set('refs/heads/main', g.headSha);
+    g.merged = true;
+  }
+
+  // ---- webhook ----
+
+  /** A webhook-kézbesítés: POST a fogadó URL-jére, X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SHA256(secret, törzs)). */
+  async deliver(event, payload, { lose = false, signWith = null } = {}) {
+    if (lose) { this.lostDeliveries += 1; return { lost: true }; }
+    const { url, secret, ca } = this.webhook;
+    const body = Buffer.from(JSON.stringify(payload));
+    const sig = `sha256=${createHmac('sha256', signWith ?? secret).update(body).digest('hex')}`;
+    const id = randomBytes(8).toString('hex');
+    const u = new URL(url);
+    const res = await new Promise((resolve, reject) => {
+      const req = request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', ca, servername: 'localhost', headers: { 'content-type': 'application/json', 'content-length': body.length, 'x-github-event': event, 'x-github-delivery': id, 'x-hub-signature-256': sig } }, (r) => {
+        const c = []; r.on('data', (x) => c.push(x)); r.on('end', () => resolve({ status: r.statusCode, body: Buffer.concat(c).toString('utf8') }));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+    this.delivered.push({ event, id, status: res.status });
+    return res;
+  }
+
+  /** A mock hívásnaplója szűrve (metódus, útvonal-minta). */
+  calls(method, pathRe) { return this.log.filter((e) => e.method === method && pathRe.test(e.path)); }
+}

@@ -1,0 +1,19 @@
+{
+  "warning": "TEST ONLY — teszt-GitHub-App kulcs (P3 mock); éles rendszerben nem használható, a privát rész nyilvános és a címkéből származik.",
+  "role": "a hosztolt check App-ja (a fogyasztó, MIP-GIT-15, MIP-PROTO-24)",
+  "alg": "RS256",
+  "app_id": 910001,
+  "installation_id": 920001,
+  "label": "github-app-check",
+  "jwk": {
+    "kty": "RSA",
+    "n": "rW4NnUB6eKHl6-Dq0UWtet6qf5FQhDJbMdmIo2u-bRAyc88qHQt9xLUbeP9AdXc6QA6EaNlofxE3PkfNABdWV55j4Q-IDAC8JC0Zk5SDbREv1zRtcPPeHKLGRMcsJ2ZRnyycQuWwzZSI0mvMgtEGer8MxSpbFlOREHd_ZV0y_aYjvWMMCFL6fAmJ8LGNxkDzlcenN-EH2ykMm3-Uhw8yK10n8ZO_j9CctwS6hBqhAF0RfITdq_Kgc4tkYUWVqAAzbRqe7hAV6a_8QJGF3vLdU06-8iW2eCKpzUamQue2Tf8frAF4uEgGFRcfOgswmi5SwY1WDBxgLn59To2JPLmyFQ",
+    "e": "AQAB",
+    "d": "Y_dbwZi4_2_Sp_QtZhNTu889V-rbDlg4WLObHxer3BHKAxcWn0dQZ2I9Q7Fd5lejK-kySX2HzjaOMUgR0kuhaT_TMpdRRBnoWLHmXDruxp9xhAqkSsdG8BqjTmHAAbXotmdwat8a2mUTuLaKW51AruAQ7FVNy8C_jU5UEIl4Ktv1wYwscz9JSd5ev9R6PmiEYepHogmfECNTaOkr25CIDg4gqeixQukY0rhpijvwRgvBmvPhTAiYOuM-OvwBFwem19IISuz-MBV6hT-PbS9SAXy8zC9K-qo8Kli3eAQgF4NJSmAv8ikX3HjO61uUKOrCzuoxc1diQguzTIYuaX5IwQ",
+    "p": "xkbrHW-7E6J-TfcAksmD3XIBBRQTimfMJF0khNK_SXZRKgEynaxqLynfcPkCXOmXO9GZdGMHaqg1c4OBjxIQ4bZ1Ngz1PAY2VqXg9SGgca_i8knaWb0JffFfIsbGjPdMxT17LE19PuKB3MdYqLfFgsF9kvNBpmRzwVVkrZlGaC8",
+    "q": "3-tXasAy3qfU6EfYtJj3L3D8dSq7zwgAnEK3TUJ8jpzTSt5s4BoWHHmewLA_qaxSoa9T9j4eCMXWJnEoyFO78D1c3sMIyktu8vMZYlqpD3fzIUeaP-4GQioMXfavCiQJogKurCTLXFuQhRp5SKPaeYRdZP9sFzDYmqFEpmb4NPs",
+    "dp": "SdUWr_tvGjyj87xKhl5rsAZHwvBa5msIZXIZqywe9ugMCSwxAO23DKD3B0ZyTs7c9fVywxgtJtZEMSODFxePGb2rn9jraNKXYWSbhCxlZnAsfjRqDoiKBE_hMT37qXpdKAVg3HpubQBDg0boCMuFzM7oR9Q1WhSF1jRKLSqqQRk",
+    "dq": "37Gc9_EgIJ0rrg0waWKy9fr6yhYx3yaQbYqc0hsMkfALiSzhOZP16OZ6-OZaAyg6uHmN-F6f5IW3ZVoAsvgrtVmn8IaIvodTRHQlNMN7Rw--nM2KRDmGmQympCwvO4M6-FWTqDdtzUtP-hizdyTxuhnIr4AXvKc4jGl1SoNtjIc",
+    "qi": "DPEaPI63mJf5pQfccm5AbO1l6GQhhRFVqHAKLih5mg-OYmY8UVpztnHcaN42F0iwyER3PByGzSOUmur_l4BYcITZx4G6VAfTSMyOtaVJ6Uj7n_HUiOC8SF35FHRCZhmKjbAjCS0sOsx5t3uHe1wAt4bALuEehRX54IRRXqFutPs"
+  }
+}

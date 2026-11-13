@@ -1,0 +1,19 @@
+{
+  "warning": "TEST ONLY — teszt-GitHub-App kulcs (P3 mock); éles rendszerben nem használható, a privát rész nyilvános és a címkéből származik.",
+  "role": "a kibocsátó-App (MIP-GIT-28: Administration write, csak olvasásra, külön kulccsal)",
+  "alg": "RS256",
+  "app_id": 910002,
+  "installation_id": 920002,
+  "label": "github-app-issuer",
+  "jwk": {
+    "kty": "RSA",
+    "n": "2G2vJnwKCm7rLRJCF2-CnHq07EbTeml11nqcxUa1RU2W3hRskmpoyY4zwaqOV-pLB79Jy20TsaMT3nH9MX9Wti9c7tonvnG3sm7Ewn3s052XT66UE2Q4UwVoqAkKH1ZRYSOcvxL263NTbdqen_oIbYMOOAF3NidqwqDj7MH3Q0CG4XCCqtEdh_ltFtJw6V4HWziYZAEV713XntxJWU7saTaK1rZlrpF8febggl8rTzcfIxyp3OML1eNef9bwVm-TLkuOn4KFihbG49ZqIMYh_FfPvWlOO0UAbsd_bFf-2fano5DPzjU1UgUS5FlY9g28kdtBCx9zk8bZXQmRIk7UQQ",
+    "e": "AQAB",
+    "d": "anjjTsp84g8ZMU4nJ4JbPgH72bUqOrGBICen0kFr0hFOpChmFU22CVokyiTO7B8-FCyd8C7UHnK8xpVLWztq_Cumy3aVUNJ-7ZAiyg_LH3wKwU-AV13Ze7ZQe0IfMbV0SZaMeU-qG8DbjVKc8NS_qqhrqU_HRuPzWJZwKrxtmS5QVVOTfufmAVga3fS0ilWrG7z8yXWMw4F4u30d7QyKv63aJdSSQOFjeF45nf-gEQ4TNRWjbQ7NrfzpH7Gc-jCMrkCQwRFTzIrL8aEMlhersu_Wnyu8_BJ6jBk3Y5lXVupuTQ8X_VxM0w2C1R4HtJ3lWaKiQaFXHiDrHg_jbv9TAQ",
+    "p": "-0BYGaYNxvHPDeglHuGE9jF4dSkxC_rROGpRYscp5vOCDM-BqGc2pYz6RJtXKJnyVRXcaXdVaRkNXt3JfOiNZS0PMfGmuiGlz8ELqfDmFOXN77U98ij3U-gLyjCpWR8t5okb1yICeps0nWW-Bld_LKBTo5so7tr7TTLx9sJYkZE",
+    "q": "3ITaT7OQPF25xzDG0gbAIZypDSDsx9g_ob8Vms_mV85MClN5T24vbYFPr9q64QMtRK_X_Bbtdcox0XKw-1_97oZFmrgFeUaMOmjrfpFtLIjLNem9WtmngytNv4h1SbFWUYQM7jhAyDOjt4MoVYtOGJcRMhmBXN_MDcGvu7uHv7E",
+    "dp": "8ZkW3lsBxnsBGiNPhplfDInXhfm9EwL1KmV5qx1OmqkvNfhXekL9lkWw5kXlksIt90lVMAkzFSOk6sMkG7tXM6IXiXQQWc0_Lz43ZAukgxXTaBwE3BYudf2dUKhoP62uqo7POZiXf6Q8_Nk318tNG_FzW9A4lS33Fm3Vo-2P0zE",
+    "dq": "QJZcxrlGBphBAHll0kAN6ApVbTX2g_XvdTVdY5F-2rrehKu8PSp9k6orJ8t9rsfaa2LBdOFWPYiyHLFl6spLup_zJQS-_a1PBxCR4OlBO6j5M9o5DrHvITj-tZmHGMVrDccKbn9lYf3V9rrghmWdwxAEBlN4EzatMl5HVUnw0ZE",
+    "qi": "HaQpgBsrJIi8NAjJhafRY_BiNTmyQxoPo2h_DsIJZmSAsYpxuDAzB6xIPYd2JOH0QuB-FmvfBub-0xBjtK-JEQHOUy3vNmyp-MDuBn-4-jpweFqgMGr9TZsBCGnQcENT1580u1MhMqecTp3BAOG9WfkWOZkQvGTIjxWDjxUhs10"
+  }
+}
