@@ -18,21 +18,21 @@ const fromHex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 test('a conformance/issuer-conf.v1.json a MIP 1.2an 12.9 Komponens-oszlopából és a P2-felmérés bontásából származtatható (118 issuer, 102 store)', () => {
   assert.equal(read('conformance/issuer-conf.v1.json'), issuerConfText());
   const d = issuerConf();
-  assert.deepEqual(d.counts, { issuer: 118, store: 102, p2a: 177, deferred_p3: 23, deferred_p2b: 20 });
+  assert.deepEqual(d.counts, { issuer: 118, store: 102, p2a: 177, p2b: 20, deferred_p3: 23 });
   assert.equal(d.p2a.issuer_stub.length, 80); // 75 + MIP-CONF-800, 801, 803, 804, 805 (MIP 1.2an)
   assert.equal(d.p2a.issuer_soft_store.length, 15);
   assert.equal(d.p2a.store_soft.length, 82); // 80 + MIP-CONF-799, 802
 });
 
-test('a P2a 177 azonosítójának mindegyikéhez tartozik a 12.2 azonosítójával kezdődő nevű teszt, a P3 és a P2b azonosítóihoz nem', () => {
+test('a P2a 177 és a P2b 20 azonosítójának mindegyikéhez tartozik a 12.2 azonosítójával kezdődő nevű teszt, a P3 23 azonosítójához nem', () => {
   const names = new Set();
   for (const f of readdirSync(new URL('test/', ROOT)).filter((x) => x.endsWith('.test.js'))) {
     for (const m of read(`test/${f}`).matchAll(/test\('(MIP-CONF-\d+)/g)) names.add(m[1]);
   }
   const d = issuerConf();
-  const p2a = [...d.p2a.issuer_stub, ...d.p2a.issuer_soft_store, ...d.p2a.store_soft];
-  assert.deepEqual(p2a.filter((id) => !names.has(id)), []);
-  assert.deepEqual([...d.deferred.p3_github, ...d.deferred.p2b_tpm].filter((id) => names.has(id)), []);
+  const covered = [...d.p2a.issuer_stub, ...d.p2a.issuer_soft_store, ...d.p2a.store_soft, ...d.p2b.store_tpm];
+  assert.deepEqual(covered.filter((id) => !names.has(id)), []);
+  assert.deepEqual(d.deferred.p3_github.filter((id) => names.has(id)), []);
 });
 
 test('MIP-CONF-799: a teljes rekordú arany levél-vektor a generátor mostani kimenete, független újraszámolással egyezik (levél, gyökér, fejlánc), és a végső store_root a MIP által nevezett', async () => {

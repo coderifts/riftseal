@@ -23,6 +23,7 @@ import { verifyAnchorSubmission } from './anchor-check.js';
 import { verifyEvidence } from './evidence.js';
 import { countersign } from './countersign.js';
 import { mth as merkleRoot } from '../store/soft/merkle.js';
+import { tpmChallenge, registerTpmStore } from './tpm-registration.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
@@ -50,8 +51,8 @@ export class Issuer {
    * @param o { signer: { alg, kid, signRaw, publicKey, coseKey }, ownerKey (KeyObject: a tulajdonosi aláírókulcs pinje),
    *   executorKeys: [coseKey], now, config, canaryCheck?: (pkg) => bool, def17Log?: { latest(storeId) } }
    */
-  constructor({ signer, ownerKey, executorKeys, now, config = {}, canaryCheck, def17Log = null, sink = new AnchorSink() }) {
-    Object.assign(this, { signer, ownerKey, now, def17Log, sink });
+  constructor({ signer, ownerKey, executorKeys, now, config = {}, canaryCheck, def17Log = null, sink = new AnchorSink(), tsa = null }) {
+    Object.assign(this, { signer, ownerKey, now, def17Log, sink, tsa });
     this.config = { ...DEFAULT_CONFIG, ...config };
     checkTiming(this.config);
     this.executors = executorKeys.map((k) => keyEntry(k));
@@ -70,7 +71,7 @@ export class Issuer {
     Object.assign(this, {
       packages: new Map(), bindings: new Map(), permits: new Map(), attempts: new Map(), stores: new Map(),
       revokedJtis: new Set(), revokedWriterEpochs: [], alerts: [], alertReceipts: [], audit: [], ownerStore: [],
-      readDecisions: new Map(), seenNonces: new Set(), anchorNonces: new Map(), kssChain: [],
+      readDecisions: new Map(), seenNonces: new Set(), anchorNonces: new Map(), kssChain: [], tpmPending: new Map(),
     });
   }
 
@@ -274,6 +275,8 @@ export class Issuer {
   }
 
   submitAnchor(sub) { return verifyAnchorSubmission(this, sub); }
+  tpmChallenge(o) { return tpmChallenge(this, o); }
+  registerTpmStore(o) { return registerTpmStore(this, o); }
 
   // ---- aláírt pillanatképek ----
 

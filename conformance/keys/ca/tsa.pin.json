@@ -1,0 +1,5 @@
+{
+  "warning": "test material, not a secret — a teszt-TSA kulcs-pinje (MIP-OBJ-28, MIP-DEF-23)",
+  "kid": "4554fb388b93c14bf5a3c1411896a89ff2aa62a1866b33dbf8ddf10167a39130",
+  "cose_key": "a401022001215820e1133e80f5809063fc64c7092c934210cde180eee8a08dfbcd3ad31663bdc8c4225820b555fd0cd5fe395d645fe455b1fe3d571529d53c5bbe1e30549fe0e44921e0f2"
+}

@@ -43,6 +43,21 @@ export function observeReceiptPayload(o) {
   ]);
 }
 
+/**
+ * Végrehajtó módú receipt attesztáló (TPM) tárból (P2b): `enforcement` a Permit szerinti (nem observe), `assurance_level: L1`,
+ * az `attestation_result` a fej-attesztáció digestjével `pass`, a `proves` a sor szerinti `request` (MIP-VER-16), és az
+ * `ENFORCE_ACTIVE` csak clean/clean leltár mellett (MIP-OBJ-41).
+ */
+export function enforcedReceiptPayload(o) {
+  const p = observeReceiptPayload(o);
+  const claims = p.get('claims').filter((c) => c !== 'OBSERVE_ONLY');
+  if (claims.includes('INVENTORY_CLEAN')) claims.push('ENFORCE_ACTIVE');
+  return new Map([...p,
+    ['assurance_level', 'L1'], ['enforcement', o.permit.get('enforcement')], ['proves', 'request'],
+    ['attestation_result', new Map([['status', 'pass'], ['evidence_digest', o.attestationDigest]])], ['claims', claims],
+  ]);
+}
+
 export function signReceipt(payload, privateKey) {
   return coseSign({ alg: ALG.ESP256, typ: RECEIPT_TYP, payload: encode(payload) }, privateKey);
 }

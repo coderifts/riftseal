@@ -7,6 +7,7 @@ import { digest } from '../../digest.js';
 import { u64 } from './soft-tpm.js';
 
 export const ATTESTATION_SOFT = 'soft';
+export const ATTESTATION_TPM = 'tpm';
 
 export function qualifyingData({ storeRoot, counter, writerEpoch, prevChain, nonce = null }) {
   const parts = [storeRoot, u64(counter), u64(writerEpoch), prevChain];
@@ -14,13 +15,17 @@ export function qualifyingData({ storeRoot, counter, writerEpoch, prevChain, non
   return digest('head-assertion', new Uint8Array(Buffer.concat(parts.map((p) => Buffer.from(p)))));
 }
 
-/** A fej: a számláló, a fejlánc, a gyökér és az epoch, a függő mutáció azonosítója, és a szoftveres aláírás. */
-export function makeHead({ ids, counter, chain, prevChain, storeRoot, size, writerEpoch, inFlight, nonce = null, signingKey }) {
-  const qd = qualifyingData({ storeRoot, counter, writerEpoch, prevChain, nonce });
-  const sig = new Uint8Array(cryptoSign('sha256', qd, { key: signingKey, dsaEncoding: 'ieee-p1363' }));
+/**
+ * A fej: a számláló, a fejlánc, a gyökér és az epoch, a függő mutáció azonosítója, és az attesztáció: TPM-backendnél a két
+ * TPM2_NV_Certify (`attester`), szoftveres tárnál a végrehajtói szoftverkulcs aláírása.
+ */
+export function makeHead({ ids, counter, chain, prevChain, storeRoot, size, writerEpoch, inFlight, nonce = null, signingKey, attester = null, qualify = qualifyingData }) {
+  const qd = qualify({ storeRoot, counter, writerEpoch, prevChain, nonce });
+  const tpm = attester ? attester(qd) : null;
+  const sig = tpm ? null : new Uint8Array(cryptoSign('sha256', qd, { key: signingKey, dsaEncoding: 'ieee-p1363' }));
   return Object.freeze({
     counterId: ids.counterId, chainId: ids.chainId, counter, chain, prevChain, storeRoot, size, writerEpoch,
-    inFlight, nonce, qualifyingData: qd, signature: sig, attestation: ATTESTATION_SOFT,
+    inFlight, nonce, qualifyingData: qd, signature: sig, attestation: tpm ? ATTESTATION_TPM : ATTESTATION_SOFT, tpm,
   });
 }
 

@@ -1,11 +1,13 @@
 // Az ellenjegyzés (MIP-OBJ-21, MIP-OBJ-22): a kibocsátó a végrehajtó által aláírt receipt-mag hashét köti, a saját idejével;
-// horgonyozatlan receiptre `countersign_time: self_asserted` (a P2a horgonyt nem ad, a horgony a tár írójáé, MIP-PROTO-44).
+// horgonyozatlan receiptre `countersign_time: self_asserted`, RFC 3161 horgonyú receiptre `anchored` a tokennel (P2b).
 import { verify as coseVerify, signWith } from '../cose.js';
 import { decode, encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { checkBody, COUNTERSIGN_REQUEST } from './wire.js';
 import { BadRequest } from './rejection.js';
 import { TYP, ISSUER_NAME } from './constants.js';
+import { verifyTsaToken } from '../anchor-tsa.js';
+import { RFC3161_CTT } from './anchor-tsa.js';
 
 export function countersign(iss, body) {
   const req = checkBody(body, COUNTERSIGN_REQUEST, 'ellenjegyzési kérés');
@@ -15,9 +17,17 @@ export function countersign(iss, body) {
   }
   if (!opened) throw new BadRequest('a receipt nem a végrehajtó regisztrált kulcsával aláírt');
   const kss = decode(coseVerify(iss.latestKeyStatus(), iss.signer.publicKey).payload).get('snapshot_id');
+  // horgonyzott receiptnél (RFC 3161 token a 270-es fejlécben) az ellenjegyzés `anchored`, és a tokent hordozza (MIP-OBJ-21)
+  const token = opened.unprotected.get(RFC3161_CTT) ?? null;
+  if (token) {
+    try { verifyTsaToken(token, decode(req.get('receipt'))[3], iss.policy.payload.get('anchor_sources')); } catch {
+      throw new BadRequest('a receipt horgonya érvénytelen');
+    }
+  }
   const payload = new Map([
-    [1, ISSUER_NAME], [6, iss.now()], ['countersign_time', 'self_asserted'],
+    [1, ISSUER_NAME], [6, iss.now()], ['countersign_time', token ? 'anchored' : 'self_asserted'],
     ['receipt_core_digest', digest('receipt-core', opened.payload)], ['key_status_snapshot_id', kss],
   ]);
-  return signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.countersignature, payload: encode(payload) }, iss.signer.signRaw);
+  const unprotected = token ? new Map([[RFC3161_CTT, token]]) : new Map();
+  return signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.countersignature, payload: encode(payload), unprotected }, iss.signer.signRaw);
 }

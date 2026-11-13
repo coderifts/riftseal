@@ -31,6 +31,7 @@ export function checkMandateStatic({ mandate, mandateBytes, permit, policy }) {
   if (!(mofn instanceof Map) || mofn.size !== 2 || !Number.isSafeInteger(m) || !Number.isSafeInteger(n) || m < 1 || m > n || n !== approvers) {
     add('E_MANDATE_M_OF_N', `m_of_n {m: ${m}, n: ${n}}: 1 ≤ m ≤ n, n = az approver szerepű credentialok száma (${approvers})`);
   }
+  if (mandate.get('scope').get('workloads').length === 0) add('E_MANDATE_WORKLOADS', 'a scope.workloads legalább egy SPIFFE ID (MIP-PROTO-7, MIP-DEF-21)');
   return out;
 }
 

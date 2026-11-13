@@ -9,7 +9,7 @@ export const OIDS = Object.freeze({
   cn: '2.5.4.3', o: '2.5.4.10', ou: '2.5.4.11', c: '2.5.4.6',
   basicConstraints: '2.5.29.19', keyUsage: '2.5.29.15', extKeyUsage: '2.5.29.37', subjectAltName: '2.5.29.17',
   subjectKeyIdentifier: '2.5.29.14', authorityKeyIdentifier: '2.5.29.35',
-  serverAuth: '1.3.6.1.5.5.7.3.1', clientAuth: '1.3.6.1.5.5.7.3.2',
+  serverAuth: '1.3.6.1.5.5.7.3.1', clientAuth: '1.3.6.1.5.5.7.3.2', timeStamping: '1.3.6.1.5.5.7.3.8',
   fidoAaguid: '1.3.6.1.4.1.45724.1.1.4', // id-fido-gen-ce-aaguid (WebAuthn L3 §8.2.1)
 });
 
@@ -23,6 +23,12 @@ export function keyMaterial(d) {
   const spki = seq(seq(oid(OIDS.ecPublicKey), oid(OIDS.prime256v1)), bitString(point));
   const privateKey = createPrivateKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(x), y: b64u(y), d: b64u(scalarTo32(d)) }, format: 'jwk' });
   return { d, x, y, point, spki, privateKey, pem: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+}
+
+/** Csak nyilvános P-256 kulcs (pl. a TPM EK-ja) a tanúsítvány alanyaként: a pont és a SPKI. */
+export function publicKeyMaterial(x, y) {
+  const point = new Uint8Array([0x04, ...x, ...y]);
+  return { point, spki: seq(seq(oid(OIDS.ecPublicKey), oid(OIDS.prime256v1)), bitString(point)) };
 }
 
 /** Név: [[típus-OID, érték]] → RDNSequence, egy attribútum RDN-enként. */
@@ -41,7 +47,7 @@ export function buildCertificate(o) {
   exts.push(ext(OIDS.keyUsage, true, o.ca ? tlv(0x03, Uint8Array.of(0x01, 0x06)) : tlv(0x03, Uint8Array.of(0x07, 0x80))));
   exts.push(ext(OIDS.subjectKeyIdentifier, false, octet(sha1(o.subjectKey.point))));
   exts.push(ext(OIDS.authorityKeyIdentifier, false, seq(ctx(0, sha1(o.issuerKey.point), false))));
-  if (o.eku) exts.push(ext(OIDS.extKeyUsage, false, seq(...o.eku.map(oid))));
+  if (o.eku) exts.push(ext(OIDS.extKeyUsage, Boolean(o.ekuCritical), seq(...o.eku.map(oid))));
   if (o.san && o.san.length) {
     const names = o.san.map((n) => {
       if (n.dns) return tlv(0x82, new Uint8Array(Buffer.from(n.dns, 'latin1')));

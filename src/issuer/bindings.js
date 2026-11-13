@@ -26,7 +26,7 @@ export function bindingBlocker(iss, packageDigest, bindingIndex) {
   if (b.reconciling) return `a kötés RECONCILING, új Permit csak emberi feloldás után (${b.reconcileReason ?? 'MIP-PROTO-13'})`;
   for (const jti of b.permits) {
     const p = iss.permits.get(jti);
-    if (p.activated && !p.anchored) return 'aktivált, de még nem horgonyzott jti kötésére a lejárat sem szabadít (MIP-PROTO-13)';
+    if (p.activated && !p.anchored && !iss.revokedJtis.has(jti)) return 'aktivált, de még nem horgonyzott jti kötésére a lejárat sem szabadít (MIP-PROTO-13)';
     if (isLive(iss, p)) return 'a kötésen élő Permit áll (MIP-PROTO-13)';
   }
   if (b.hold && !b.released && iss.now() <= b.hold.until) return 'bizonyíték nélküli REJECTED: a kötés a tartó Permit lejáratáig foglalt (MIP-OBJ-26)';

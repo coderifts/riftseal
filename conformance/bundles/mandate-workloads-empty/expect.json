@@ -1,0 +1,14 @@
+{
+  "bundle": "mandate-workloads-empty",
+  "conf": [],
+  "note": "MIP-PROTO-7, MIP-DEF-21: üres scope.workloads",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_MANDATE_WORKLOADS"
+    ]
+  }
+}

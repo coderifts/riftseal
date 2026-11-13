@@ -5,8 +5,8 @@
     "issuer": 118,
     "store": 102,
     "p2a": 177,
-    "deferred_p3": 23,
-    "deferred_p2b": 20
+    "p2b": 20,
+    "deferred_p3": 23
   },
   "p2a": {
     "issuer_stub": [
@@ -193,6 +193,30 @@
       "MIP-CONF-802"
     ]
   },
+  "p2b": {
+    "store_tpm": [
+      "MIP-CONF-496",
+      "MIP-CONF-527",
+      "MIP-CONF-658",
+      "MIP-CONF-659",
+      "MIP-CONF-660",
+      "MIP-CONF-677",
+      "MIP-CONF-679",
+      "MIP-CONF-680",
+      "MIP-CONF-681",
+      "MIP-CONF-682",
+      "MIP-CONF-683",
+      "MIP-CONF-684",
+      "MIP-CONF-685",
+      "MIP-CONF-686",
+      "MIP-CONF-692",
+      "MIP-CONF-693",
+      "MIP-CONF-694",
+      "MIP-CONF-707",
+      "MIP-CONF-708",
+      "MIP-CONF-714"
+    ]
+  },
   "deferred": {
     "p3_github": [
       "MIP-CONF-254",
@@ -218,28 +242,6 @@
       "MIP-CONF-610",
       "MIP-CONF-627",
       "MIP-CONF-628"
-    ],
-    "p2b_tpm": [
-      "MIP-CONF-496",
-      "MIP-CONF-527",
-      "MIP-CONF-658",
-      "MIP-CONF-659",
-      "MIP-CONF-660",
-      "MIP-CONF-677",
-      "MIP-CONF-679",
-      "MIP-CONF-680",
-      "MIP-CONF-681",
-      "MIP-CONF-682",
-      "MIP-CONF-683",
-      "MIP-CONF-684",
-      "MIP-CONF-685",
-      "MIP-CONF-686",
-      "MIP-CONF-692",
-      "MIP-CONF-693",
-      "MIP-CONF-694",
-      "MIP-CONF-707",
-      "MIP-CONF-708",
-      "MIP-CONF-714"
     ]
   }
 }

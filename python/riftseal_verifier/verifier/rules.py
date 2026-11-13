@@ -53,6 +53,8 @@ def mandate_static(mandate, mandate_bytes, permit, policy):
     n = mofn.get("n") if isinstance(mofn, dict) else None
     if not isinstance(mofn, dict) or len(mofn) != 2 or not _safe_int(m) or not _safe_int(n) or m < 1 or m > n or n != approvers:
         out.append("E_MANDATE_M_OF_N")
+    if len(mandate["scope"]["workloads"]) == 0:  # MIP-PROTO-7, MIP-DEF-21: legalább egy SPIFFE ID
+        out.append("E_MANDATE_WORKLOADS")
     return out
 
 

@@ -116,9 +116,10 @@ test('P2a: a kibocsátó egyetlen futásidejű függősége a @cedar-policy/ceda
 
 test('P2a: a teszt-CA determinisztikus (a generátor kimenete bájtra a committált PEM-ek), a fájlok fejléce „test material, not a secret”', () => {
   const files = generateCerts();
-  assert.equal(Object.keys(files).length, 10);
+  assert.equal(Object.keys(files).length, 13); // + a P2b teszt-TSA: tsa.cert.pem, tsa.key.pem, tsa.pin.json
   for (const [n, content] of Object.entries(files)) {
     assert.equal(readFileSync(resolve(ROOT, 'conformance/keys/ca', n), 'utf8'), content, n);
-    assert.match(content.split('\n')[0], /test material, not a secret/);
+    const first = n.endsWith('.json') ? JSON.parse(content).warning : content.split('\n')[0];
+    assert.match(first, /test material, not a secret/);
   }
 });

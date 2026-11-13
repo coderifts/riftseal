@@ -198,6 +198,10 @@ export function scenarios() {
   add('mandate-credential-key-class-invalid', ['MIP-CONF-133'], {
     mandate: (m) => set([['credentials', m.get('credentials').map((c, i) => (i === 0 ? set([['key_class', 'C']])(c) : c))]])(m),
   }, permitInvalid('E_MANDATE_CREDENTIAL', 'E_APPROVAL_KEY_CLASS'));
+  // MIP 1.2an: a scope.workloads kötelező, legalább egy SPIFFE ID (MIP-PROTO-7, MIP-DEF-21); a CONF-sor az 1.2ao-ba kerül
+  const scopeWith = (f) => (m) => { const sc = new Map(m.get('scope')); f(sc); return set([['scope', sc]])(m); };
+  add('mandate-workloads-empty', [], { mandate: scopeWith((sc) => sc.set('workloads', [])) }, permitInvalid('E_MANDATE_WORKLOADS'), 'MIP-PROTO-7, MIP-DEF-21: üres scope.workloads');
+  add('mandate-workloads-missing', [], { mandate: scopeWith((sc) => sc.delete('workloads')) }, permitInvalid('E_SCHEMA'), 'MIP 1.2an 2.1: a scope.workloads kötelező mező');
 
   // ---- Permit (OBJ-1/3/4/6, PROTO-20) ----
   add('permit-ttl-above-3600', ['MIP-CONF-119'], { permit: set([[4, T0 + 3700]]), receipt: syncRef }, permitInvalid('E_PERMIT_TTL'));

@@ -109,7 +109,12 @@ export class SoftStore {
     const t = this.tpm.read();
     const h = this.lastHead;
     const reg = this.disk.registered;
-    if (!same(t.counterId, reg.counterId) || !same(t.chainId, reg.chainId)) return this.#reconciling('eltérő counter_id vagy chain_id');
+    if (!same(t.counterId, reg.counterId) || !same(t.chainId, reg.chainId)) {
+      // a WRITTEN előtti Name-ből számolt regisztrált azonosító provisioning-hiba, nem RECONCILING (MIP-PROTO-19, MIP-CONF-527)
+      const pre = this.tpm.idsBeforeWritten?.();
+      if (pre && same(pre.counterId, reg.counterId) && same(pre.chainId, reg.chainId)) throw new StoreError('E_PROVISIONING', 'a regisztrált counter_id / chain_id az első írás előtti NV Name-ből számolt; a fogyasztási pont nem fogyaszt');
+      return this.#reconciling('eltérő counter_id vagy chain_id');
+    }
     if (t.counter < this.disk.lastSeenCounter) return this.#reconciling('a számláló kisebb az utoljára látottnál');
     if (t.counter !== h.counter || !same(t.chain, h.chain)) return this.#reconciling('a számláló vagy a fejlánc nem az utolsó fejé, in_flight nélkül');
     if (!same(this.root, h.storeRoot) || this.disk.records.length !== h.size) return this.#reconciling('a tárból újraszámolt gyökér eltér a fej store_root-jától');
@@ -122,6 +127,7 @@ export class SoftStore {
     const head = makeHead({
       ids: this.disk.registered, counter, chain, prevChain, storeRoot: this.root, size: this.disk.records.length,
       writerEpoch: this.disk.epoch, inFlight, nonce, signingKey: this.signingKey,
+      attester: this.tpm.attest ? (qd) => this.tpm.attest(qd) : null, qualify: this.faults.qualify,
     });
     if (!nonce) this.disk.heads.push(head);
     return head;

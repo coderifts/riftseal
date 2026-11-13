@@ -8,6 +8,8 @@ import { validateRecord, recordBytes } from '../store/soft/record.js';
 import { mth, isConsistent } from '../store/soft/merkle.js';
 import { recomputeChain } from '../store/soft/soft-tpm.js';
 import { verifySoftHead } from '../store/soft/head.js';
+import { checkTpmHead } from './tpm-registration.js';
+import { anchorHead } from './anchor-tsa.js';
 import { digest } from '../digest.js';
 import { TYP } from './constants.js';
 import { verifyEvidence } from './evidence.js';
@@ -19,9 +21,13 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
 function checkHead(iss, st, sub) {
   const h = sub.head;
   if (!same(sub.counterId, st.counterId) || !same(sub.chainId, st.chainId) || !same(h.counterId, st.counterId) || !same(h.chainId, st.chainId)) return 'a fej nem a regisztrált fogyasztási pont tárából való (counter_id, chain_id; MIP-PROTO-13)';
-  if (st.attesting) return 'a fej a végrehajtói szoftverkulccsal aláírt, TPM2_NV_Certify nélkül; attesztáló tárnál nem fogadható (MIP-PROTO-19)';
   const nonce = iss.anchorNonces.get(sub.storeId);
   if (!nonce || !same(h.nonce, nonce)) return 'a fej nem a kibocsátó friss nonce-ára szól (MIP-PROTO-44)';
+  if (st.attesting) {
+    // a mutációs fejek sorrendben (nonce nélkül), majd a horgonyzáskori fej a kibocsátói nonce-szal (MIP-PROTO-44)
+    for (const t of sub.triples) { const e = checkTpmHead(st, t.head); if (e) return e; }
+    return checkTpmHead(st, h, { nonce });
+  }
   if (!verifySoftHead(h, iss.executorKeyFor(st).key)) return 'érvénytelen fej-aláírás';
   return null;
 }
@@ -143,6 +149,37 @@ function applyRecords(iss, st, sub, fresh, flagged) {
   return result;
 }
 
+/**
+ * A PROTO-42 tartaléka: a fogyasztó aktiválással aktivált, de az aktiválást követő második horgonyzásig fej (levél) nélkül
+ * maradt jti-t a kibocsátó visszavonja (a pillanatkép-bejegyzés okot nem hordoz), és a tulajdonosnak riasztás megy.
+ */
+function fallbackRevocation(iss, storeId) {
+  for (const p of iss.permits.values()) {
+    if (!p.activated || p.anchored || p.storeId !== storeId || iss.revokedJtis.has(p.jtiHex)) continue;
+    p.anchorsSinceActivation = (p.anchorsSinceActivation ?? 0) + 1;
+    if (p.anchorsSinceActivation >= 2) {
+      iss.revoke(p.jtiHex);
+      iss.alert('fallback_revocation', { jti: p.jtiHex, store_id: storeId });
+    }
+  }
+}
+
+/**
+ * Attesztáló tárnál a horgonyzott fej RFC 3161 horgonya (MIP-PROTO-44, MIP-OBJ-28); a TSA kiesése a MIP-PROTO-30
+ * dokumentált felfüggesztése: a fej elfogadott, de horgonyozatlan, és nincs RECONCILING.
+ */
+function anchorHeadWithTsa(iss, st, head, now) {
+  if (!iss.tsa || !st.attesting) return {};
+  try {
+    const a = anchorHead(iss, iss.tsa, head, now);
+    st.lastAnchor.time = a.time;
+    st.tsaAnchors = [...(st.tsaAnchors ?? []), a];
+    return { tsa: { time: a.time } };
+  } catch {
+    return { unanchored: true };
+  }
+}
+
 /** A benyújtás ellenőrzése és elfogadása. @returns { accepted, compromised?, reconciling, committed, reason? } */
 export function verifyAnchorSubmission(iss, sub) {
   const st = iss.stores.get(sub.storeId);
@@ -171,7 +208,9 @@ export function verifyAnchorSubmission(iss, sub) {
   st.lastAnchor = { size: data.length, root: mth(data), counter: sub.head.counter, chain: sub.head.chain, time: now };
   iss.registries.anchors.append(new Map([['store_id', sub.storeId], ['size', data.length], ['root', mth(data)], ['time', now]]));
   iss.anchorNonces.delete(sub.storeId);
+  fallbackRevocation(iss, sub.storeId);
+  const tsaAnchor = anchorHeadWithTsa(iss, st, sub.head, now);
   const logMismatch = iss.checkDef17(sub.storeId);
   if (logMismatch) { st.reconciling = true; return { accepted: false, reconciling: true, reason: logMismatch }; }
-  return { accepted: true, ...result };
+  return { accepted: true, ...result, ...tsaAnchor };
 }
