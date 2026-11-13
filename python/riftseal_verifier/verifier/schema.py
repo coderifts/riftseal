@@ -33,7 +33,7 @@ def _check_type(path, t, v, fields, field_path):
         if not isinstance(v, str):
             raise SchemaError(f"{path}: tstr kell")
     elif base == "uint":
-        # MIP 1.2al 2.1: minden uint és int mező abszolút értéke legfeljebb 2^53 − 1; nagyobb érték séma-hiba
+        # MIP 1.2an 2.1: minden uint és int mező abszolút értéke legfeljebb 2^53 − 1; nagyobb érték séma-hiba
         if not (is_int(v) and 0 <= v <= SAFE):
             raise SchemaError(f"{path}: uint kell")
     elif base == "bool":

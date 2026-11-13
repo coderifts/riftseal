@@ -28,6 +28,8 @@ export function openMandate(bytes, { ownerKey, policy }) {
   const mofn = payload.get('m_of_n');
   const m = mofn.get('m');
   if (mofn.get('n') !== n || !Number.isSafeInteger(m) || m < 1 || m > n) throw new MandateError('E_M_OF_N', `az M-of-N érvénytelen (m = ${m}, n = ${mofn.get('n')}, approver = ${n}; MIP-DEF-21)`);
+  const workloads = payload.get('scope').get('workloads');
+  if (!workloads.length) throw new MandateError('E_MANDATE_WORKLOADS', 'a scope.workloads legalább egy SPIFFE ID (MIP-PROTO-7, MIP-DEF-21)');
   const max = policy?.get('mandate_max_validity');
   if (payload.get(4) <= payload.get(5)) throw new MandateError('E_MANDATE_VALIDITY', 'a lejárat a valid_from után');
   if (max !== undefined && payload.get(4) - payload.get(5) > max) throw new MandateError('E_MANDATE_VALIDITY', 'az érvényesség hosszabb a policy mandate_max_validity értékénél');

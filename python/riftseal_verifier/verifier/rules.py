@@ -340,7 +340,7 @@ def receipt_issues(r, permit, ctx):
 
 
 def overclaim(r, ctx):
-    """A sor-plafon fölötti saját proves (MIP-OBJ-38); MIP 1.2al VER-29: csak elfogadó végrehajtói verdikt mellett számít."""
+    """A sor-plafon fölötti saját proves (MIP-OBJ-38); MIP 1.2an VER-29: csak elfogadó végrehajtói verdikt mellett számít."""
     return proves_above(r["proves"], row_ceiling(r, ctx)[0])
 
 

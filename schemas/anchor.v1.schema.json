@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/anchor.v1.schema.json",
   "title": "anchor (JSON-vetítés)",
-  "description": "A MIP 1.2al 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.",
+  "description": "A MIP 1.2an 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.",
   "type": "array",
   "prefixItems": [
     {

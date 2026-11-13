@@ -1,4 +1,4 @@
-// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2al 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
+// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2an 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
 // A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.
 export const SCHEMA21 = Object.freeze({
   'permit': { typ: 'application/vnd.riftseal.permit.v1+cwt', fields: [
@@ -92,6 +92,7 @@ export const SCHEMA21 = Object.freeze({
     {"path":"scope.task_ttl","key":{"text":"task_ttl"},"type":{"base":"uint","nullable":false}},
     {"path":"scope.visible_paths","key":{"text":"visible_paths"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
     {"path":"scope.auto_permit_allowlist","key":{"text":"auto_permit_allowlist"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
+    {"path":"scope.workloads","key":{"text":"workloads"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
     {"path":"ci_execution","key":{"text":"ci_execution"},"type":{"base":"bool","nullable":false}},
     {"path":"credentials","key":{"text":"credentials"},"type":{"base":"array","of":{"base":"map","nullable":false},"nullable":false}},
     {"path":"credentials[].credential_id","key":{"text":"credential_id"},"type":{"base":"bstr","nullable":false}},
@@ -113,6 +114,9 @@ export const SCHEMA21 = Object.freeze({
     {"path":"max_time_error_bound","key":{"text":"max_time_error_bound"},"type":{"base":"uint","nullable":false}},
     {"path":"mandate_max_validity","key":{"text":"mandate_max_validity"},"type":{"base":"uint","nullable":false}},
     {"path":"delivery_bound","key":{"text":"delivery_bound"},"type":{"base":"uint","nullable":false}},
+    {"path":"veto_window","key":{"text":"veto_window"},"type":{"base":"uint","nullable":false}},
+    {"path":"lease_queue_max","key":{"text":"lease_queue_max"},"type":{"base":"uint","nullable":false}},
+    {"path":"margin","key":{"text":"margin"},"type":{"base":"uint","nullable":false}},
     {"path":"read_operations","key":{"text":"read_operations"},"type":{"base":"array","nullable":false}},
     {"path":"inference_egress","key":{"text":"inference_egress"},"type":{"base":"map","nullable":false}},
     {"path":"interactive_patterns","key":{"text":"interactive_patterns"},"type":{"base":"array","nullable":false}},

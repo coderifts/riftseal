@@ -2,7 +2,7 @@
 // Permitet ad, a fogyasztási pont aktivál és a szoftveres tárban fogyaszt (ATTEMPTED, COMMITTED; egy második kötésen
 // wire_mismatch REJECTED a DEF-18 állítás `wire_evidence_hash`-ével), és a kanári-import levele. Minden bemenet rögzített
 // (idő, jti, só, HMAC-kulcs, hoszt-seed), így a rekordok, a levelek, a gyökerek és a fejlánc bájtra azonosak.
-// A 2.1 consume-rekord sorát (MIP 1.2am) az 1.2an veszi a MIP-be; a MIP-fájlt ez nem írja. `node src/fixtures/consume-vector.js`.
+// A vektor a MIP 1.2an 2.1 consume-rekord sorának teljes rekordú arany vektora (MIP-CONF-799). `node src/fixtures/consume-vector.js`.
 // A fájlnév nem `.v1.json` végű, mert a COSE-objektumok vektorait bejáró JS- és Python-tesztek (test/fixtures.test.js,
 // python/tests/test_vectors.py) minden `*.v1.json`-t COSE-vektorként olvasnak; a vektort a test/conformance-p2a.test.js méri.
 import { createHash } from 'node:crypto';

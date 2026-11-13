@@ -1,4 +1,4 @@
-"""A verifier 2.1 payload-sémája (riftseal_verifier/verifier/schema21.py) a MIP 1.2al 2.1 mezőtáblájából.
+"""A verifier 2.1 payload-sémája (riftseal_verifier/verifier/schema21.py) a MIP 1.2an 2.1 mezőtáblájából.
 
 Futtatás: python3 python/tools/gen_schema21.py (a repó gyökeréből vagy bárhonnan). A tests/test_schema21.py méri,
 hogy a generált fájl a MIP mostani tartalmával egyezik.
@@ -8,7 +8,7 @@ import pprint
 import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2al.md")
+MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2an.md")
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")
 OBJECTS = ("permit", "receipt", "countersignature", "mandate", "policy", "revocation-snapshot", "key-register",
            "key-status-snapshot", "server-statement", "mandate-history")
@@ -71,7 +71,7 @@ def read_table21(path=MIP):
 
 def render(t21):
     data = {slug: t21[slug] for slug in OBJECTS}
-    return ("# GENERÁLT FÁJL (python/tools/gen_schema21.py): a MIP 1.2al 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.\n"
+    return ("# GENERÁLT FÁJL (python/tools/gen_schema21.py): a MIP 1.2an 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.\n"
             "# A 2.1 dönt (MIP-SEAL-24); a tests/test_schema21.py a MIP-fájlhoz méri.\n"
             f"SCHEMA21 = {pprint.pformat(data, width=118, sort_dicts=False)}\n")
 

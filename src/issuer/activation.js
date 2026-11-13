@@ -9,7 +9,7 @@ import { digest } from '../digest.js';
 import { checkPayload } from '../verifier/schema.js';
 import { BadRequest } from './rejection.js';
 import { checkBody, ACTIVATE_REQUEST } from './wire.js';
-import { TYP, MIP_VERSION, LEEWAY, MIN_NONCE } from './constants.js';
+import { TYP, MIP_VERSION, LEEWAY, MIN_NONCE, GIT_OID_LENGTH } from './constants.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -62,7 +62,9 @@ function deny(iss, jtiHex, detail, { final, alert = null, retry = final ? 'none'
 function expectedNonce(cp, git) {
   if (git !== null && git !== undefined) {
     const bad = !(git instanceof Map) || !(git.get('parent_oid') instanceof Uint8Array) || !(git.get(cp.kind === 'hosted_check' ? 'tree_oid' : 'new_tip_oid') instanceof Uint8Array);
-    if (bad && (cp.kind === 'git_hook' || cp.kind === 'hosted_check')) throw new BadRequest('a git {parent_oid, new_tip_oid | tree_oid} bstr');
+    const oids = git instanceof Map ? [git.get('parent_oid'), git.get(cp.kind === 'hosted_check' ? 'tree_oid' : 'new_tip_oid')] : [];
+    const raw20 = oids.every((o) => o instanceof Uint8Array && o.length === GIT_OID_LENGTH);
+    if ((bad || !raw20) && (cp.kind === 'git_hook' || cp.kind === 'hosted_check')) throw new BadRequest('a git {parent_oid, new_tip_oid | tree_oid}: nyers 20 bájtos OID-k (MIP-GIT-2, MIP-GIT-27)');
   }
   if (cp.kind === 'git_hook') return git ? new Uint8Array(Buffer.concat([Buffer.from(git.get('parent_oid')), Buffer.from(git.get('new_tip_oid'))])) : null;
   if (cp.kind === 'hosted_check') return git ? new Uint8Array(Buffer.concat([Buffer.from(git.get('parent_oid')), Buffer.from(git.get('tree_oid'))])) : null;

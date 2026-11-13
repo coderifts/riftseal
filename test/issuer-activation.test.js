@@ -37,7 +37,7 @@ test('MIP-CONF-439: aktiválási bizonyíték nonce nélkül, vagy git-úton nem
   const p = issue(w, seal(w));
   const ev = evidence(w, p, { nonce: new Uint8Array(15) });
   assert.throws(() => w.iss.activate(activation(w, p, { evidence: ev })), BadRequest);
-  const parent = new Uint8Array(20).fill(1); const tip = new Uint8Array(20).fill(2); const tree = new Uint8Array(32).fill(3);
+  const parent = new Uint8Array(20).fill(1); const tip = new Uint8Array(20).fill(2); const tree = new Uint8Array(20).fill(3); // nyers 20 bájtos OID-k (MIP 1.2an 2.2)
   const git = M([['parent_oid', parent], ['new_tip_oid', tip]]);
   denied(w.iss.activate(activation(w, p, { cp: 'cp-git-1', git, nonce: new Uint8Array(randomBytes(40)) })), 'none');
   const hosted = M([['parent_oid', parent], ['tree_oid', tree]]);

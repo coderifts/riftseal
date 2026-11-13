@@ -4,6 +4,7 @@
 # MIP 1.2ak: a horgony typ-ja (+cbor), a nem-receipt hiba hatása és a CLI használati hibája az 5.1-ben.
 # MIP 1.2al: egész-határ (2^53 − 1), a log_checkpoints és a log-consistency sora, a verifier_version jelentése, a hiba-elsőbbség.
 # MIP 1.2am: a consume-rekord és a tár-levél sora (2.1), a hálózati alak (2.3, MIP-WIRE-18) és a kibocsátói függőség megjegyzése.
+# MIP 1.2an: scope.workloads, a policy időzítési mezői, a fej-benyújtás sora (2.1), a 2.3 teljes törzs-táblája, a git-nonce bájtsora (2.2).
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
 G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
@@ -121,6 +122,7 @@ OBJ = [
   ("scope.task_ttl", "tstr", "uint", "a feladat TTL-je, egész másodperc", "próza"),
   ("scope.visible_paths", "tstr", "array (tstr)", "látható útvonalak", "próza"),
   ("scope.auto_permit_allowlist", "tstr", "array (tstr)", "az automatikus Permit név szerinti allowlistje", "próza"),
+  ("scope.workloads", "tstr", "array (tstr)", "a workload-identitások: SPIFFE ID-k, legalább egy elem (MIP-PROTO-7)", "szabály"),
   ("ci_execution", "tstr", "bool", "a sablon paramétere", "szabály"),
   ("credentials", "tstr", "array (map)", "a credential-lista (MIP-OBJ-19)", "szabály"),
   ("credentials[].credential_id", "tstr", "bstr", "WebAuthn credential ID", "próza"),
@@ -142,6 +144,9 @@ OBJ = [
   ("max_time_error_bound", "tstr", "uint", "ezredmásodperc; felső határa a MAXDIST = 1 s = 1000 (MIP-PROTO-41)", "szabály"),
   ("mandate_max_validity", "tstr", "uint", "egész másodperc", "próza"),
   ("delivery_bound", "tstr", "uint", "egész másodperc (MIP-WIRE-8)", "próza"),
+  ("veto_window", "tstr", "uint", "a vétóablak, egész másodperc (MIP-PROTO-1, MIP-PROTO-5)", "szabály"),
+  ("lease_queue_max", "tstr", "uint", "a lease-sor felső határa, egész másodperc (MIP-PROTO-1, MIP-PROTO-2, MIP-PROTO-33)", "szabály"),
+  ("margin", "tstr", "uint", "az időzítési tartalék, egész másodperc (MIP-PROTO-1, MIP-PROTO-2)", "szabály"),
   ("read_operations", "tstr", "array", "(host, metódus, útvonal-sablon) sorok (MIP-SEAL-18)", "próza"),
   ("inference_egress", "tstr", "map", "{`mode` tstr ∈ {`off`, `allowlist`}}; az egyetlen lista az `inference_allowlist` (MIP-SEAL-18, MIP-MCP-20)", "szabály"),
   ("interactive_patterns", "tstr", "array", "az interaktív minták táblája (MIP-MCP-4)", "próza"),
@@ -332,7 +337,7 @@ def wire_annex():
     A("")
     A("**Consume-rekord és tár-levél (CBOR)** — MIP-OBJ-26, MIP-PROTO-19, MIP-OBJ-34")
     A("")
-    A("A tár minden mutációja egy rekord (determinisztikus CBOR map szöveg-kulcsokkal), és a rekordból egy változatlan tár-levél: levél = SHA-256(0x00 ‖ CBOR(rekord)) (MIP-PROTO-19, RFC 6962 §2.1); a `store_root` ezekből a levelekből, a mutáció-azonosító sorszáma szerinti hozzáfűzési sorrendben épül. A MIP-CONF-564 és a MIP-CONF-615 arany vektora erre a levél-képletre hivatkozik.")
+    A("A tár minden mutációja egy rekord (determinisztikus CBOR map szöveg-kulcsokkal), és a rekordból egy változatlan tár-levél: levél = SHA-256(0x00 ‖ CBOR(rekord)) (MIP-PROTO-19, RFC 6962 §2.1); a `store_root` ezekből a levelekből, a mutáció-azonosító sorszáma szerinti hozzáfűzési sorrendben épül. A MIP-CONF-564 és a MIP-CONF-615 arany vektora erre a levél-képletre hivatkozik; a teljes rekordú arany levél-vektor a `conformance/vectors/consume-record.v1.leaves.json` (öt rekord, a végső `store_root` `8b8fab2c3897c127fe7cdc17771c6506ff288eab4b1b97f5afae49226909cd46`, MIP-CONF-799).")
     A("")
     A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
     for n, k, t, d in [
@@ -352,6 +357,27 @@ def wire_annex():
         A(f"| `{n}` | {k} | {t} | {d} |")
     A("")
     A("A `CANARY_IMPORT` levél mezői: `id` (az első elem null), `state` és `list_hash`; a jti-s mutáció levelén a `list_hash` nem áll.")
+    A("")
+    A("**Fej-benyújtás (CBOR)** — MIP-PROTO-44, MIP-PROTO-13, MIP-WIRE-18 (a `POST /v1/anchor` `submission`-je)")
+    A("")
+    A("Az utolsó horgony óta minden mutáció hármasa sorrendben, a kibocsátó friss nonce-ára szóló fej, a konzisztencia-bizonyíték az utolsó horgonyzott gyökérhez, a horgony óta felvett levelek, a COMMITTED levelek receiptje és a felszabadító bizonyítékok. Nem-attesztáló (szoftveres) tárnál a fej a két TPMS_ATTEST helyett a `qualifying_data` (2.2 `head-assertion`) és a végrehajtói szoftverkulcs aláírása, `attestation: soft` (MIP-PROTO-19).")
+    A("")
+    A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+    for n, t, d in [
+     ("store_id", "tstr", "a tár azonosítója"),
+     ("counter_id", "bstr, 32", "MIP-PROTO-19"),
+     ("chain_id", "bstr, 32", "MIP-PROTO-19"),
+     ("previous", "map", "az utolsó horgonyzott fej: {`size` uint, `root` bstr 32, `counter` uint, `chain` bstr 32, `time` uint}"),
+     ("triples", "array (map)", "mutációnként sorrendben: {`counter` uint, `store_root` bstr 32, `writer_epoch` uint, `chain` bstr 32 (E_k), `size` uint, `head` map (a fej, lent)}"),
+     ("head", "map", "a horgonyzáskori fej: {`counter_id`, `chain_id`, `counter` uint, `chain` bstr 32, `prev_chain` bstr 32 (E_k−1), `store_root` bstr 32, `size` uint, `writer_epoch` uint, `in_flight` array / null, `nonce` bstr / null, `qualifying_data` bstr 32, `signature` bstr, `attestation` tstr}"),
+     ("size", "uint", "a tár leveleinek száma"),
+     ("root", "bstr, 32", "a tár `store_root`-ja"),
+     ("consistency", "array (bstr, 32)", "RFC 6962 §2.1.2 bizonyíték a `previous.root`-tól a `root`-ig"),
+     ("records", "array (map)", "a horgony óta felvett consume-rekordok (a fenti sor)"),
+     ("receipts", "array", "[jti hex-tstr, receipt bstr] párok a COMMITTED levelekhez (MIP-PROTO-13)"),
+     ("evidence", "array (bstr)", "a `wire_evidence_hash`-ek preimage-ei (MIP-OBJ-26)"),
+    ]:
+        A(f"| `{n}` | `{n}` (tstr) | {t} | {d} |")
     A("")
     A("### 2.2 Domén-prefixek (MIP-WIRE-13)")
     A("")
@@ -379,22 +405,22 @@ def wire_annex():
     for kind, slug, pre, rule in ROWS:
         A(f"| {kind} | `{WID}/{slug}` | {pre} | {rule} |")
     A("")
-    A("**Kivételek (prefix nélkül, a bájtsort a hivatkozott szabály vagy külső szabvány rögzíti):** a provisioning-konstans P = SHA-256(UTF-8 „MIP head-chain provisioning v1”) változatlanul (MIP-PROTO-19); az RFC 6962 levél- és belső csomópont-hash (0x00, illetve 0x01 előtaggal, MIP-PROTO-19); a fejlánc d_k és E_k értéke, a `counter_id` és a `chain_id` (MIP-PROTO-19); a WebAuthn challenge (MIP-DEF-20); a `kid` (RFC 9679 COSE Key Thumbprint, MIP-WIRE-16); a kanári-bejegyzések HMAC-je (MIP-PROTO-16); a git OID; az RFC 3161 és az RFC 9942 horgony saját hashei (MIP-OBJ-28); az interop-vektor `sha256(JCS(...))` digestje (12.5).")
+    A("**Kivételek (prefix nélkül, a bájtsort a hivatkozott szabály vagy külső szabvány rögzíti):** a provisioning-konstans P = SHA-256(UTF-8 „MIP head-chain provisioning v1”) változatlanul (MIP-PROTO-19); az RFC 6962 levél- és belső csomópont-hash (0x00, illetve 0x01 előtaggal, MIP-PROTO-19); a fejlánc d_k és E_k értéke, a `counter_id` és a `chain_id` (MIP-PROTO-19); a WebAuthn challenge (MIP-DEF-20); a `kid` (RFC 9679 COSE Key Thumbprint, MIP-WIRE-16); a kanári-bejegyzések HMAC-je (MIP-PROTO-16); a git OID; a git-úton az aktiválási bizonyíték nonce-a, a két nyers 20 bájtos OID összefűzése (`parent_oid ‖ new_tip_oid`, hosztolt úton `parent_oid ‖ tree_oid`, MIP-GIT-2, MIP-GIT-27); az RFC 3161 és az RFC 9942 horgony saját hashei (MIP-OBJ-28); az interop-vektor `sha256(JCS(...))` digestje (12.5).")
     A("")
     A("### 2.3 Hálózati alak (MIP-WIRE-18)")
     A("")
-    A("A kibocsátói végpontok HTTPS-en, mTLS-sel (MIP-PROTO-7) érhetők el; a kérés- és a válasz-törzs determinisztikus CBOR (MIP-WIRE-1), a `Content-Type` `application/cbor`. A `/v1` a wire-verzió, nem a MIP-revízió.")
+    A("A kibocsátói végpontok HTTPS-en, mTLS-sel (MIP-PROTO-7) érhetők el; a kérés- és a válasz-törzs determinisztikus CBOR (MIP-WIRE-1), a `Content-Type` `application/cbor`. Minden válasz, az elutasítás-map is, hordozza a `mip_version`-t; a COSE-objektumot hordozó válasz map. A strukturált elutasítás HTTP 422, a hibás vagy nem-CBOR törzs, a rossz `Content-Type` és a hiányzó vagy ismeretlen mező HTTP 400 törzs nélkül (jti és lease nélkül). A `/v1` a wire-verzió, nem a MIP-revízió.")
     A("")
     A("| Végpont | Kérés-törzs | Válasz-törzs | Szabály |"); A("|---|---|---|---|")
     for e, q, v, r in [
-     ("`POST /v1/permit`", "Permit-kérés", "Permit (2.1, COSE_Sign1), vagy a MIP-PROTO-8 strukturált elutasítása CBOR-mapként", "MIP-PROTO-6, MIP-PROTO-7, MIP-PROTO-8"),
-     ("`POST /v1/activate`", "aktiválási bizonyíték (2.1, COSE_Sign1)", "{`activated` bool, `retry` tstr}", "MIP-PROTO-42"),
-     ("`POST /v1/countersign`", "ellenjegyzési kérés", "—", "MIP-OBJ-21"),
-     ("`POST /v1/anchor`", "fej-benyújtás", "—", "MIP-PROTO-44"),
-     ("`GET /v1/snapshots/key-status`", "—", "a legfrissebb aláírt kulcsállapot-pillanatkép (2.1)", "MIP-VER-19"),
-     ("`GET /v1/snapshots/revocation`", "—", "a legfrissebb aláírt visszavonási pillanatkép (2.1)", "MIP-OBJ-27"),
-     ("`GET /v1/snapshots/register`", "—", "a legfrissebb aláírt kulcsregiszter (2.1)", "MIP-VER-19, MIP-PROTO-25"),
-     ("`POST /v1/owner`", "tulajdonosi objektumok", "—", "MIP-OBJ-27, MIP-PROTO-43"),
+     ("`POST /v1/permit`", "{`mip_version` tstr, `package` map (2.1 EffectPackage), `binding_index` uint, `aud` tstr, `cnf` map {3: kid}, `target_scope` map (MIP-OBJ-40), `secret_ref` map, `broker_transform` map, `approvals` array (MIP-DEF-20 rekordok), `display_digest` bstr 32, `task_id` tstr (MIP-PROTO-32), `interactive` map / null {`pattern` tstr, `kind` tstr}, `break_glass` map / null {`reason_code` tstr, `duration` uint, `assertions` array}}", "200: {`permit` bstr (a Permit COSE_Sign1), `mip_version`}; 422: a MIP-PROTO-8 map {`code`, `field_path`, `hint`, `retryable`, `next_action`, `mip_version` [, `retry_after` uint]}", "MIP-PROTO-6, MIP-PROTO-7, MIP-PROTO-8, MIP-PROTO-35"),
+     ("`POST /v1/activate`", "{`mip_version`, `permit` bstr, `evidence` bstr (2.1 aktiválási bizonyíték), `package_digest` bstr 32, `store_id` tstr, `writer_epoch` uint, `check` tstr ∈ {`consume`, `read`}, `run_id` tstr / null, `git` map / null {`parent_oid`, `new_tip_oid` \\| `tree_oid`}}", "{`activated` true, `retry` `none`, `mip_version`}, vagy {`activated` false, `reason` `activation_denied`, `retry` ∈ {`allowed`, `none`}, `mip_version`}; nincs válasz (HTTP 400) jti és érvényes bizonyíték nélkül (MIP-PROTO-16); HTTP 503 döntés nélkül", "MIP-PROTO-42, MIP-PROTO-16, MIP-OBJ-42"),
+     ("`POST /v1/countersign`", "{`mip_version`, `receipt` bstr (a végrehajtó COSE_Sign1-e)}", "{`countersignature` bstr (COSE_Sign1), `mip_version`}", "MIP-OBJ-21"),
+     ("`POST /v1/anchor`", "{`mip_version`, `kind` ∈ {`nonce`, `submit`}, `store_id` tstr, `submission` map (csak `submit`: a 2.1 fej-benyújtás sora)}", "`nonce`: {`nonce` bstr 16, `mip_version`}; `submit`: {`accepted` bool, `compromised` bool, `reconciling` bool, [`reason` tstr], `mip_version`}", "MIP-PROTO-44"),
+     ("`GET /v1/snapshots/key-status`", "—", "{`object` bstr (a legfrissebb aláírt kulcsállapot-pillanatkép, 2.1), `mip_version`}", "MIP-VER-19"),
+     ("`GET /v1/snapshots/revocation`", "—", "{`object` bstr (a legfrissebb aláírt visszavonási pillanatkép, 2.1), `mip_version`}", "MIP-OBJ-27"),
+     ("`GET /v1/snapshots/register`", "—", "{`object` bstr (a legfrissebb aláírt kulcsregiszter, 2.1), `mip_version`}", "MIP-VER-19, MIP-PROTO-25"),
+     ("`POST /v1/owner`", "{`mip_version`, `kind` ∈ {`nonce`, `release_binding`, `delete_committed_entry`}, `record` map (MIP-DEF-20 rekord) vagy `object` bstr (a COSE_Sign1 alak, elutasítva)}", "`nonce`: {`nonce` bstr 16, `mip_version`}; különben {`applied` bool, [`reason` tstr], `mip_version`}", "MIP-OBJ-27, MIP-PROTO-43"),
     ]:
         A(f"| {e} | {q} | {v} | {r} |")
     A("")

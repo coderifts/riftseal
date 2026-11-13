@@ -24,8 +24,8 @@ export const DYNAMIC = {
 /** A fixture-ből ebben a fázisban nem futtatható esetek (ok-kategória az 5. pont szerint). */
 export const PENDING = {
   'MIP-CONF-768': ['telepítési', 'a tulajdonosi aláírókulcs telepítési helye (ügynök vagy végrehajtó gépe, HSM, OS-kulcstár) nem aláírt objektum, ezért bundle-ből nem mérhető'],
-  'MIP-CONF-210': ['egyéb', 'az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); egyetlen 1.2al-objektum (a server-statement sem) hordozza, így bundle-ből nem állítható elő'],
-  'MIP-CONF-250': ['egyéb', 'ugyanaz, mint a CONF-210: a vetület-mező issuer_verified jelölése egyetlen 1.2al-objektumban sem mező'],
+  'MIP-CONF-210': ['egyéb', 'az issuer_verified a kibocsátó saját lekérése (MIP-DEF-18); egyetlen 1.2an-objektum (a server-statement sem) hordozza, így bundle-ből nem állítható elő'],
+  'MIP-CONF-250': ['egyéb', 'ugyanaz, mint a CONF-210: a vetület-mező issuer_verified jelölése egyetlen 1.2an-objektumban sem mező'],
   'MIP-CONF-212': ['egyéb', 'a quote profil-hashe és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben, ezért a bundle nem hordozhatja'],
   'MIP-CONF-407': ['egyéb', 'a „jóváhagyott, de ki nem küldött” a végrehajtó megfigyelése (MIP-OBJ-39); a receipt REQUEST_DISPATCHED outcome-ja mellett semmilyen bundle-mező nem mutatja, hogy a küldés elmaradt'],
   'MIP-CONF-539': ['egyéb', 'a merge group PR-száma nem receipt-mező, ezért a required_check_post jogosultsága nem mérhető a bundle-ből'],
@@ -80,7 +80,7 @@ export function coverageMarkdown() {
     `- fedett: ${covered.length} (ebből részleges: ${covered.filter((r) => r.partial).length}; ebből a P2a kibocsátói és tár-tesztjeivel: ${covered.filter((r) => P2A[r.id]).length})`,
     `- pending: ${pending.length} (${Object.entries(byCat).map(([k, v]) => `${k}: ${v}`).join(', ')})`,
     '',
-    'Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2al 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.',
+    'Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.',
     '',
     '| Azonosító | Állapot | Tesztek / ok |',
     '|---|---|---|',

@@ -15,16 +15,16 @@ const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const sha256 = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
 const fromHex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
-test('a conformance/issuer-conf.v1.json a MIP 1.2am 12.9 Komponens-oszlopából és a P2-felmérés bontásából származtatható (113 issuer, 100 store)', () => {
+test('a conformance/issuer-conf.v1.json a MIP 1.2an 12.9 Komponens-oszlopából és a P2-felmérés bontásából származtatható (118 issuer, 102 store)', () => {
   assert.equal(read('conformance/issuer-conf.v1.json'), issuerConfText());
   const d = issuerConf();
-  assert.deepEqual(d.counts, { issuer: 113, store: 100, p2a: 170, deferred_p3: 23, deferred_p2b: 20 });
-  assert.equal(d.p2a.issuer_stub.length, 75);
+  assert.deepEqual(d.counts, { issuer: 118, store: 102, p2a: 177, deferred_p3: 23, deferred_p2b: 20 });
+  assert.equal(d.p2a.issuer_stub.length, 80); // 75 + MIP-CONF-800, 801, 803, 804, 805 (MIP 1.2an)
   assert.equal(d.p2a.issuer_soft_store.length, 15);
-  assert.equal(d.p2a.store_soft.length, 80);
+  assert.equal(d.p2a.store_soft.length, 82); // 80 + MIP-CONF-799, 802
 });
 
-test('a P2a 170 azonosítójának mindegyikéhez tartozik a 12.2 azonosítójával kezdődő nevű teszt, a P3 és a P2b azonosítóihoz nem', () => {
+test('a P2a 177 azonosítójának mindegyikéhez tartozik a 12.2 azonosítójával kezdődő nevű teszt, a P3 és a P2b azonosítóihoz nem', () => {
   const names = new Set();
   for (const f of readdirSync(new URL('test/', ROOT)).filter((x) => x.endsWith('.test.js'))) {
     for (const m of read(`test/${f}`).matchAll(/test\('(MIP-CONF-\d+)/g)) names.add(m[1]);
@@ -35,8 +35,11 @@ test('a P2a 170 azonosítójának mindegyikéhez tartozik a 12.2 azonosítójáv
   assert.deepEqual([...d.deferred.p3_github, ...d.deferred.p2b_tpm].filter((id) => names.has(id)), []);
 });
 
-test('a teljes rekordú arany levél-vektor a generátor mostani kimenete, és független újraszámolással egyezik (levél, gyökér, fejlánc)', async () => {
+test('MIP-CONF-799: a teljes rekordú arany levél-vektor a generátor mostani kimenete, független újraszámolással egyezik (levél, gyökér, fejlánc), és a végső store_root a MIP által nevezett', async () => {
   const text = read('conformance/vectors/consume-record.v1.leaves.json');
+  const named = /öt rekord, a végső `store_root` `([0-9a-f]{64})`, MIP-CONF-799/.exec(read('spec/mip/riftseal-mip-v1.2an.md'));
+  assert.ok(named, 'a MIP 2.1 a vektort nevezi');
+  assert.equal(JSON.parse(text).store_root, named[1]);
   assert.equal(text, await consumeVectorText());
   const v = JSON.parse(text);
   const data = v.records.map((r) => fromHex(r.cbor_hex));

@@ -42,7 +42,7 @@ export function issuerConf() {
   const stub = issuer.filter((t) => !DEFERRED_P3.includes(t) && !ISSUER_SOFT_STORE.includes(t));
   const soft = store.filter((t) => !DEFERRED_P2B.includes(t));
   return {
-    source: `MIP 1.2am 12.9 „Komponens” oszlop (${MIP_FILE}): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása`,
+    source: `MIP 1.2an 12.9 „Komponens” oszlop (${MIP_FILE}): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása`,
     mip_sha256: MIP_SHA256,
     counts: { issuer: issuer.length, store: store.length, p2a: stub.length + ISSUER_SOFT_STORE.length + soft.length, deferred_p3: DEFERRED_P3.length, deferred_p2b: DEFERRED_P2B.length },
     p2a: { issuer_stub: stub, issuer_soft_store: [...ISSUER_SOFT_STORE].sort(byNum), store_soft: soft },

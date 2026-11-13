@@ -1,4 +1,4 @@
-// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2al 2.1, 2.2, DEF-20, DEF-21).
+// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2an 2.1, 2.2, DEF-20, DEF-21).
 // Minden érték rögzített (idők, nonce-ok, sók, azonosítók); véletlen csak a kulcsok egyszeri előállításakor volt.
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
@@ -101,7 +101,7 @@ export function policyPayload(keys) {
   return M([
     [6, T0 - 2 * 86400],
     ['anchor_grace', 300], ['anchor_batch_max', 300], ['max_time_error_bound', 250], ['mandate_max_validity', 90 * 86400],
-    ['delivery_bound', 30], ['read_operations', []], ['inference_egress', M([['mode', 'off']])], ['interactive_patterns', []],
+    ['delivery_bound', 30], ['veto_window', 0], ['lease_queue_max', 60], ['margin', 30], ['read_operations', []], ['inference_egress', M([['mode', 'off']])], ['interactive_patterns', []],
     ['anchor_sources', [M([['kind', 'log'], ['name', 'log-test'], ['public_key', keys.anchorLog.coseKey]]), M([['kind', 'tsa'], ['name', 'tsa-test'], ['public_key', keys.anchorTsa.coseKey]])]], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
     ['dedup_window', 86400], ['tpm_vendor_roots', []], ['retry_limit', 3], ['nts_sources', ['nts1.example', 'nts2.example']],
     ['anchor_mode', 'timestamp'], ['split_threshold_hunks', 50], ['split_threshold_files', 20],
@@ -126,7 +126,7 @@ export function mandatePayload(keys, policyDigest, { validFrom = T0 - 86400, exp
     ['scope', M([
       ['repo', 'o/r'], ['branch', 'main'], ['hosts', ['api.github.com']], ['budget', M([['requests', 10]])],
       ['package_size_limit', 1048576], ['resource_budget', M([['cpu_seconds', 600]])], ['task_ttl', 86400],
-      ['visible_paths', ['src/']], ['auto_permit_allowlist', []],
+      ['visible_paths', ['src/']], ['auto_permit_allowlist', []], ['workloads', ['spiffe://riftseal.test/workload/wl-test-1']],
     ])],
     ['ci_execution', false],
     ['credentials', [credentialEntry(keys.approver1, 'approver'), credentialEntry(keys.approver2, 'approver'), credentialEntry(keys.ownerWebauthn, 'owner')]],

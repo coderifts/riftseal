@@ -33,7 +33,7 @@ const releaseContent = (p, jti = p.payload.get(7)) => ['release_binding', jti, p
 test('MIP-CONF-712: hiteles bizonyíték nélküli REJECTED kötés: a tulajdonosi visszavonási objektum után a kötés szabad, új Permit kiadható', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
-  assert.equal(issue(w, s).rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(issue(w, s).rejection?.code, 'E_BINDING_HELD');
   const r = send(w, 'release_binding', ownerRecord(w, releaseContent(p)));
   assert.equal(r.get('applied'), true);
   assert.ok(issue(w, s).payload);
@@ -44,7 +44,7 @@ test('MIP-CONF-718: a kibocsátói pillanatkép a jti-t visszavontként sorolja,
   const { s, p } = await rejectedBinding(w);
   w.iss.revoke(hex(p.payload.get(7)));
   const r = issue(w, s);
-  assert.equal(r.rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(r.rejection?.code, 'E_BINDING_HELD');
   assert.match(r.rejection.hint, /bizonyíték nélküli REJECTED/);
 });
 
@@ -159,7 +159,7 @@ test('MIP-CONF-511: outcome UNCERTAIN / state RECONCILING után automatikus újr
   w.store.reconcile(p.payload.get(7), w.lease);
   assert.equal(anchor(w, w.store).accepted, true);
   const again = issue(w, s);
-  assert.equal(again.rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(again.rejection?.code, 'E_BINDING_HELD');
   assert.match(again.rejection.hint, /RECONCILING/);
 });
 
@@ -172,7 +172,7 @@ test('MIP-CONF-537: RECONCILING rekord, a Permit lejárata (not_after + anchor_g
   w.store.reconcile(p.payload.get(7), w.lease);
   assert.equal(anchor(w, w.store).accepted, true);
   w.clock.t = p.payload.get(4) + w.iss.policy.payload.get('anchor_grace') + 60;
-  assert.equal(issue(w, s).rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(issue(w, s).rejection?.code, 'E_BINDING_HELD');
 });
 
 test('MIP-CONF-536: kanári package_digest-re a Permit lejárata (not_after + anchor_grace) után új Permit: elutasítva', () => {
@@ -181,7 +181,7 @@ test('MIP-CONF-536: kanári package_digest-re a Permit lejárata (not_after + an
   const p = issue(w, s);
   w.iss.updateCanary([s.digest]);
   w.clock.t = p.payload.get(4) + w.iss.policy.payload.get('anchor_grace') + 1;
-  assert.equal(issue(w, s).rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(issue(w, s).rejection?.code, 'E_POLICY_DENIED');
   assert.ok(w.iss.alerts.some((a) => a.kind === 'canary_permit_request'));
 });
 
@@ -197,7 +197,7 @@ test('MIP-CONF-671: COMMITTED kötésre új Permit-kérés: elutasítva', async 
   assert.equal(a.committed[0].entry, true);
   w.clock.t = p.payload.get(4) + 3600;
   const again = issue(w, s);
-  assert.equal(again.rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(again.rejection?.code, 'E_BINDING_HELD');
   assert.match(again.rejection.hint, /COMMITTED/);
 });
 

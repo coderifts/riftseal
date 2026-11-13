@@ -101,7 +101,7 @@ export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'manda
 
 function schemaModule(t21) {
   const lines = [
-    '// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2al 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.',
+    '// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2an 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.',
     '// A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.',
     'export const SCHEMA21 = Object.freeze({',
   ];
@@ -120,11 +120,11 @@ export function generateSchemas() {
   const files = { 'src/verifier/schema21.js': schemaModule(t21) };
   for (const slug of SCHEMA_OBJECTS) {
     const { fields } = t21[slug];
-    files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2al 2.1');
-    files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, 'MIP 1.2al 2.1'), null, 2) + '\n';
+    files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2an 2.1');
+    files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, 'MIP 1.2an 2.1'), null, 2) + '\n';
   }
-  files['schemas/assertion-record.v1.cddl'] = cddlFor('assertion-record', DEF20, 'MIP 1.2al DEF-20');
-  files['schemas/assertion-record.v1.schema.json'] = JSON.stringify(jsonSchemaFor('assertion-record', DEF20, 'MIP 1.2al DEF-20'), null, 2) + '\n';
+  files['schemas/assertion-record.v1.cddl'] = cddlFor('assertion-record', DEF20, 'MIP 1.2an DEF-20');
+  files['schemas/assertion-record.v1.schema.json'] = JSON.stringify(jsonSchemaFor('assertion-record', DEF20, 'MIP 1.2an DEF-20'), null, 2) + '\n';
   return { ...files, ...specialSchemaFiles() };
 }
 

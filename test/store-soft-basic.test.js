@@ -43,7 +43,7 @@ test('MIP-CONF-173: új Permit kérése RECONCILING alatt álló csomagra: eluta
   w.store.reconcile(p0.payload.get(7), w.lease);
   assert.equal(anchor(w, w.store).accepted, true);
   const r = issue(w, s, { bindingIndex: 1 });
-  assert.equal(r.rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(r.rejection?.code, 'E_BINDING_HELD');
   assert.match(r.rejection.hint, /PROTO-12/);
 });
 

@@ -1,4 +1,4 @@
-"""A Python 2.1 payload-séma (riftseal_verifier/verifier/schema21.py) a MIP 1.2al 2.1 táblájának mostani tartalma."""
+"""A Python 2.1 payload-séma (riftseal_verifier/verifier/schema21.py) a MIP 1.2an 2.1 táblájának mostani tartalma."""
 import importlib.util
 
 from conftest import path
@@ -20,5 +20,5 @@ def test_schema21_is_generated_from_mip():
 def test_schema21_field_counts():
     from riftseal_verifier.verifier.schema21 import SCHEMA21
     counts = {k: len(v["fields"]) for k, v in SCHEMA21.items()}
-    assert counts == {"permit": 26, "receipt": 37, "countersignature": 5, "mandate": 29, "policy": 26, "revocation-snapshot": 6,
+    assert counts == {"permit": 26, "receipt": 37, "countersignature": 5, "mandate": 30, "policy": 29, "revocation-snapshot": 6,
                       "key-register": 8, "key-status-snapshot": 5, "server-statement": 5, "mandate-history": 5}

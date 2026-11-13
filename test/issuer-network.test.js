@@ -1,4 +1,4 @@
-// P2a, kibocsátó: a hálózati alak (MIP-WIRE-18, MIP 1.2am 2.3) és a workload-identitás (MIP-PROTO-7): HTTPS, mTLS, a
+// P2a, kibocsátó: a hálózati alak (MIP-WIRE-18, MIP 1.2an 2.3) és a workload-identitás (MIP-PROTO-7): HTTPS, mTLS, a
 // SPIFFE URI SAN, determinisztikus CBOR application/cbor törzsek, a nyolc végpont, és a P2a döntései (minden válasz
 // hordozza a mip_version-t; hibás vagy nem-CBOR törzs → HTTP 400, PROTO-8 map nélkül, jti és lease nélkül).
 import { test, before, after } from 'node:test';
@@ -42,20 +42,40 @@ test('MIP-WIRE-18: a Permit-válasz {permit: COSE_Sign1 bstr, mip_version}, appl
   assert.equal(rej.body.get('retryable'), true);
 });
 
-test('P2a-döntés: hibás vagy nem-CBOR törzs → HTTP 400, PROTO-8 map nélkül; jti és lease nem keletkezik', async () => {
+test('MIP-CONF-800: hibás vagy nem-CBOR (köztük nem determinisztikus kulcssorrendű) törzs, hiányzó vagy ismeretlen mező: HTTP 400 törzs nélkül, PROTO-8 map nélkül; jti és lease nem keletkezik', async () => {
   const c0 = counts();
   for (const raw of [new Uint8Array([0xff]), new Uint8Array(Buffer.from('{"a":1}')), new Uint8Array([0xa2, 0x61, 0x62, 0x01, 0x61, 0x61, 0x01])]) {
     const r = await client(net.port).call('POST', '/v1/permit', null, { raw });
     assert.equal(r.status, 400);
     assert.equal(r.bytes.length, 0);
   }
-  const wrongType = await client(net.port).call('POST', '/v1/permit', request(w, seal(w)), { contentType: 'application/json' });
-  assert.equal(wrongType.status, 400);
   const noDigest = request(w, seal(w)); noDigest.get('package').delete('policy_digest');
   assert.equal((await client(net.port).call('POST', '/v1/permit', noDigest)).status, 400);
   const unknownField = request(w, seal(w)); unknownField.set('extra', 1);
   assert.equal((await client(net.port).call('POST', '/v1/permit', unknownField)).status, 400);
+  const missing = request(w, seal(w)); missing.delete('task_id');
+  assert.equal((await client(net.port).call('POST', '/v1/permit', missing)).status, 400);
   assert.deepEqual(counts(), c0);
+});
+
+test('MIP-CONF-801: a kibocsátói végpont kérése nem application/cbor Content-Type-pal: HTTP 400 törzs nélkül; jti és lease nem keletkezik', async () => {
+  const c0 = counts();
+  for (const ct of ['application/json', 'text/plain', 'application/cose']) {
+    const r = await client(net.port).call('POST', '/v1/permit', request(w, seal(w)), { contentType: ct });
+    assert.equal(r.status, 400, ct);
+    assert.equal(r.bytes.length, 0);
+  }
+  assert.equal((await client(net.port).call('POST', '/v1/activate', M([['mip_version', 'riftseal-mip/1.0']]), { contentType: 'application/json' })).status, 400);
+  assert.deepEqual(counts(), c0);
+});
+
+test('MIP-CONF-803 (hálózati alak): régebbi vagy ismeretlen mip_version: HTTP 422 E_UNSUPPORTED_VERSION, jti nincs', async () => {
+  const c0 = counts();
+  const r = await client(net.port).call('POST', '/v1/permit', request(w, seal(w), { mipVersion: 'riftseal-mip/0.9' }));
+  assert.equal(r.status, 422);
+  assert.equal(r.body.get('code'), 'E_UNSUPPORTED_VERSION');
+  assert.equal(r.body.get('mip_version'), 'riftseal-mip/1.0');
+  assert.equal(counts().jti, c0.jti);
 });
 
 test('MIP-WIRE-18: GET /v1/snapshots/{key-status, revocation, register} a legfrissebb aláírt objektum; ismeretlen végpont 404', async () => {

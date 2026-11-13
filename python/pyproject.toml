@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "riftseal-verifier"
 version = "0.1.0"
-description = "RiftSeal MIP 1.2al offline reference verifier (Python); byte-identical output with the JS reference (MIP-VER-25)."
+description = "RiftSeal MIP 1.2an offline reference verifier (Python); byte-identical output with the JS reference (MIP-VER-25)."
 requires-python = ">=3.10"
 # Az egyetlen futásidejű függőség a kriptográfia (Ed25519, P-256); minden más (CBOR, COSE, JCS, DER, Merkle) saját.
 # A verzió pinelt: a paritás-teszt bájt-azonosságot mér, ezért a CI ugyanazt a könyvtárat telepíti.

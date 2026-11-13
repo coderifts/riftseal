@@ -1,4 +1,4 @@
-; mandate.v1.cddl — a MIP 1.2al 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; mandate.v1.cddl — a MIP 1.2an 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 mandate = {
   6: uint,  ; iat (2.1: uint)
@@ -25,6 +25,7 @@ mandate-scope = {
   "task_ttl": uint,  ; scope.task_ttl (2.1: uint)
   "visible_paths": [* tstr],  ; scope.visible_paths (2.1: array (tstr))
   "auto_permit_allowlist": [* tstr],  ; scope.auto_permit_allowlist (2.1: array (tstr))
+  "workloads": [* tstr],  ; scope.workloads (2.1: array (tstr))
 }
 
 mandate-credentials-elem = {

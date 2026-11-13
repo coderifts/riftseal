@@ -1,10 +1,12 @@
-// A strukturált elutasítás (MIP-PROTO-8) CBOR-mapként, és a hibás vagy nem-CBOR törzs (HTTP 400, PROTO-8 map nélkül).
-// Minden válasz, az elutasítás-map is, hordozza a `mip_version`-t (a P2a döntése; az 1.2an rögzíti).
+// A strukturált elutasítás (MIP-PROTO-8) CBOR-mapként (HTTP 422), és a hibás vagy nem-CBOR törzs (HTTP 400, PROTO-8 map
+// nélkül, MIP-WIRE-18). Minden válasz, az elutasítás-map is, hordozza a `mip_version`-t (MIP 1.2an 2.3).
 import { MIP_VERSION } from './constants.js';
 
 export const CODES = Object.freeze([
   'E_MANDATE_SCOPE', 'E_BUDGET', 'E_NO_TRANSLATOR', 'E_HUMAN_PENDING', 'E_CAS_CONFLICT', 'E_CANARY', 'E_EXPIRED',
   'E_AUDIENCE_MISMATCH', 'E_DIGEST_MISMATCH', 'E_REPLAY', 'E_PRECONDITION_FAILED', 'E_OVER_CEILING',
+  // MIP 1.2an
+  'E_UNSUPPORTED_VERSION', 'E_BINDING_HELD', 'E_POLICY_DENIED',
 ]);
 export const NEXT_ACTIONS = Object.freeze(['retry', 'retry_after', 'human', 'reseal', 'none']);
 

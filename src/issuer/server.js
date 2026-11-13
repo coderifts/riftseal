@@ -1,4 +1,4 @@
-// A kibocsátói végpontok hálózati alakja (MIP-WIRE-18, MIP 1.2am 2.3): HTTPS, mTLS (`requestCert`, `rejectUnauthorized`),
+// A kibocsátói végpontok hálózati alakja (MIP-WIRE-18, MIP 1.2an 2.3): HTTPS, mTLS (`requestCert`, `rejectUnauthorized`),
 // a workload-identitás a kliens-tanúsítvány SPIFFE URI SAN-ja (MIP-PROTO-7), a kérés- és a válasz-törzs determinisztikus
 // CBOR, `Content-Type: application/cbor`. A COSE-objektumot hordozó válasz {objektum-név: bstr, mip_version} map (a P2a
 // döntése: minden válasz hordozza a `mip_version`-t). Hibás vagy nem-CBOR törzs: HTTP 400, törzs nélkül.

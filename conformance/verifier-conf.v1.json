@@ -1,6 +1,6 @@
 {
-  "source": "MIP 1.2al 12.9 „Komponens” oszlop: a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration (a test/verifier.test.js származtatja és egyezteti)",
-  "mip_sha256": "bc315bda72bfc6b67e14d35be118ae7ef52a71fdcd2b43c20528a1c986ccd5aa",
+  "source": "MIP 1.2an 12.9 „Komponens” oszlop: a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration (a test/verifier.test.js származtatja és egyezteti)",
+  "mip_sha256": "ee5574f96733b7fd7a529256f6ec8611aa3d62c984dfd2847e3384224bf48acc",
   "count": 142,
   "ids": [
     "MIP-CONF-100",

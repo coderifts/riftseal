@@ -1,10 +1,10 @@
 {
-  "source": "MIP 1.2am 12.9 „Komponens” oszlop (spec/mip/riftseal-mip-v1.2am.md): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása",
-  "mip_sha256": "33fa335a028eacc0849e4eec73e8ada25b7c7604be7d23811edc2544c29a2619",
+  "source": "MIP 1.2an 12.9 „Komponens” oszlop (spec/mip/riftseal-mip-v1.2an.md): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása",
+  "mip_sha256": "ee5574f96733b7fd7a529256f6ec8611aa3d62c984dfd2847e3384224bf48acc",
   "counts": {
-    "issuer": 113,
-    "store": 100,
-    "p2a": 170,
+    "issuer": 118,
+    "store": 102,
+    "p2a": 177,
     "deferred_p3": 23,
     "deferred_p2b": 20
   },
@@ -84,7 +84,12 @@
       "MIP-CONF-756",
       "MIP-CONF-766",
       "MIP-CONF-772",
-      "MIP-CONF-780"
+      "MIP-CONF-780",
+      "MIP-CONF-800",
+      "MIP-CONF-801",
+      "MIP-CONF-803",
+      "MIP-CONF-804",
+      "MIP-CONF-805"
     ],
     "issuer_soft_store": [
       "MIP-CONF-622",
@@ -183,7 +188,9 @@
       "MIP-CONF-732",
       "MIP-CONF-775",
       "MIP-CONF-782",
-      "MIP-CONF-791"
+      "MIP-CONF-791",
+      "MIP-CONF-799",
+      "MIP-CONF-802"
     ]
   },
   "deferred": {

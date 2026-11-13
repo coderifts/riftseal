@@ -2,8 +2,8 @@
   "vector": "key-register",
   "version": 1,
   "source": {
-    "mip": "spec/mip/riftseal-mip-v1.2am.md",
-    "sha256": "33fa335a028eacc0849e4eec73e8ada25b7c7604be7d23811edc2544c29a2619"
+    "mip": "spec/mip/riftseal-mip-v1.2an.md",
+    "sha256": "ee5574f96733b7fd7a529256f6ec8611aa3d62c984dfd2847e3384224bf48acc"
   },
   "typ": "application/vnd.riftseal.key-register.v1+cwt",
   "signer": {

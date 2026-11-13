@@ -293,12 +293,12 @@ export function scenarios() {
     },
   }, malformed('E_SCHEMA'), 'MIP-VER-29: hibás aláírás és séma-hibás payload → a receipt nem bírálható (a P1b Python-paritás fogta meg a JS kivételét)');
   add('receipt-seq-above-2-53', [], { receipt: set([['receipt_seq', 2n ** 53n], ['previous_receipt_core_digest', fixed('previous-receipt', 32)]]) },
-    malformed('E_SCHEMA'), 'MIP 1.2al 2.1: a uint felső határa 2^53 − 1; a 2^53 séma-hiba');
+    malformed('E_SCHEMA'), 'MIP 1.2an 2.1: a uint felső határa 2^53 − 1; a 2^53 séma-hiba');
   add('forged-signature-with-complete-effect-claim', [], {
     ...completeEffect,
     post: (files) => { files['receipt.cbor'] = flipLastSignatureByte(files['receipt.cbor']); },
   }, { exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_VALID', proves: 'none', ceiling: 'none_invalid_receipt' },
-  'MIP 1.2al VER-29 elsőbbsége: hamis aláírás (exit 1) a sor-plafon fölötti complete_effect állítás (MALFORMED) előtt');
+  'MIP 1.2an VER-29 elsőbbsége: hamis aláírás (exit 1) a sor-plafon fölötti complete_effect állítás (MALFORMED) előtt');
   add('receipt-tagged-cose', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = new Uint8Array([0xd2, ...files['receipt.cbor']]); } }, malformed('E_CBOR'));
   add('as-of-missing', ['MIP-CONF-796'], { asOf: null }, { exit: 3 });
   return S;

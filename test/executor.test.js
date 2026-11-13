@@ -16,6 +16,7 @@ import { decode } from '../src/cbor.js';
 import { verify as coseVerify } from '../src/cose.js';
 import { generateCerts } from '../src/fixtures/make-certs.js';
 import { PROVES } from '../src/verifier/constants.js';
+import { observeBundle } from './p2a/bundle.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -58,11 +59,21 @@ test('P2a végrehajtó-stub: a végpontok ellen a stub a kliens; a verifier a sz
   assert.ok(!rc.payload.get('claims').includes('ENFORCE_ACTIVE'));
 });
 
-test('MIP-PROTO-19 (szoftveres tár): a kibocsátó nem-attesztálóként regisztrálja, a Permit enforcement-je observe', async () => {
+test('MIP-CONF-802: nem-attesztáló (szoftveres) tárból írt receipt: a kibocsátó nem-attesztálóként regisztrálja, a Permit enforcement: observe, a receipt OBSERVE_ONLY, az ENFORCE_ACTIVE állítás MALFORMED', async () => {
   const w = makeWorld();
   assert.equal(w.iss.stores.get('exec-store-1').attesting, false);
   assert.equal(w.iss.stores.get('exec-store-1').backend, 'soft');
-  assert.equal(w.iss.config.enforcement, 'observe');
+  const { rc, bundleWith } = await observeBundle();
+  assert.equal(rc.payload.get('enforcement'), 'observe');
+  assert.ok(rc.payload.get('claims').includes('OBSERVE_ONLY'));
+  assert.ok(!rc.payload.get('claims').includes('ENFORCE_ACTIVE'));
+  const forged = new Map(rc.payload);
+  forged.set('claims', forged.get('claims').map((c) => (c === 'OBSERVE_ONLY' ? 'ENFORCE_ACTIVE' : c)));
+  const v = verifyBundle(bundleWith(forged));
+  assert.equal(v.exitCode, 2);
+  assert.equal(v.output.receipt_verdict, 'MALFORMED');
+  const enforced = new Map(rc.payload); enforced.set('enforcement', 'broker');
+  assert.notEqual(verifyBundle(bundleWith(enforced)).exitCode, 0); // a Permit enforcement-je observe: több nem állítható
 });
 
 /** A statikus import-gráf a bin/riftseal-verify.js-ből: csak node:-beépített és relatív (a repóban álló) modul. */

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/policy.v1.schema.json",
   "title": "policy (JSON-vetítés)",
-  "description": "A MIP 1.2al 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "description": "A MIP 1.2an 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
   "type": "object",
   "properties": {
     "6": {
@@ -26,6 +26,18 @@
       "minimum": 0
     },
     "delivery_bound": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "veto_window": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lease_queue_max": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "margin": {
       "type": "integer",
       "minimum": 0
     },
@@ -128,6 +140,9 @@
     "max_time_error_bound",
     "mandate_max_validity",
     "delivery_bound",
+    "veto_window",
+    "lease_queue_max",
+    "margin",
     "read_operations",
     "inference_egress",
     "interactive_patterns",

@@ -80,7 +80,7 @@ test('MIP-CONF-733: COMMITTED fogyasztás után a Permit a horgonyzás előtt le
   const p = await committed(w, s);
   w.clock.t = p.payload.get(4) + w.iss.policy.payload.get('anchor_grace') + 1;
   const r = issue(w, s);
-  assert.equal(r.rejection?.code, 'E_PRECONDITION_FAILED');
+  assert.equal(r.rejection?.code, 'E_BINDING_HELD');
   assert.match(r.rejection.hint, /nem horgonyzott/);
 });
 

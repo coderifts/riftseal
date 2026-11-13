@@ -1,4 +1,4 @@
-// Offline verifier (MIP 1.2al 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben (köztük a
+// Offline verifier (MIP 1.2an 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben (köztük a
 // `proves`, a `proves_ceiling` és a `signers.countersigner`) és az exit kód; a `detail` a plafonokat és az indokokat adja.
 // Lépések a MIP sorrendjében: pin; boríték és payload; aláírók és kulcsállapot; mandátum; policy; visszavonás;
 // receipt-mag; ellenjegyzés; proves-plafon; horgony; kimenet.
@@ -228,7 +228,7 @@ function evaluate(st, b, pin) {
   st.reasons.push(...wIssues);
   const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid && wIssues.length === 0);
   const issuer = permit ? verdictRow(stateOf(o.permit), permit.get(6), anchorTime, o.permit.sigValid && permitValid) : V.SIGNATURE_OR_PERMIT_INVALID;
-  // MIP 1.2al VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
+  // MIP 1.2an VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
   const overclaim = accepting(executor) ? overclaimIssue(receipt, rctx) : null;
   if (overclaim) { st.reasons.push(overclaim); return unjudgeable(V.MALFORMED, receipt); }
   const cs = countersignStatus({ cs: o.countersignature, stateOf: ks.stateOf, receipt, receiptPayloadBytes: o.receipt.payloadBytes, anchor, policy, checkTime: st.asOf.value });

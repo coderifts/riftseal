@@ -1,10 +1,10 @@
 // Break-glass (MIP-PROTO-35, MIP-SOLO-5): két tulajdonosi kulcs (két `owner` szerepű credential, WebAuthn-assertion,
 // nem a MIP-DEF-21 aláírókulcs), egy csomag, legfeljebb 15 perc, fizetésre és identitásra tilos, kötelező indok-kóddal,
 // csak SEALED és WAITING állapotban; szóló profilban az időzár lejárta után, és a 15 perc ettől számít.
-// Az indok-kódok zárt listája és a fizetés/identitás besorolás forrása (a policy `classification_table`-je) a P2a
-// döntése; a MIP a listát nem adja (az 1.2an rögzíti).
+// Az indok-kódok zárt listája {incident, outage, security_fix}, a besorolás forrása a policy `classification_table`-je,
+// az assertion content-je [break_glass, package_digest, reason_code], az érvényesség min(TTL, duration, 900 s) (MIP 1.2an).
 import { Rejection } from './rejection.js';
-import { BREAK_GLASS_MAX_SECONDS } from './constants.js';
+import { BREAK_GLASS_MAX_SECONDS, BREAK_GLASS_REASONS } from './constants.js';
 import { verifyAssertionRecord } from './webauthn.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -33,7 +33,7 @@ export function checkBreakGlass(iss, req, d, st) {
   const bg = req.get('break_glass');
   if (!(bg instanceof Map) || !Array.isArray(bg.get('assertions'))) throw reject('a break_glass {reason_code, duration, assertions}');
   if (!Number.isSafeInteger(bg.get('duration')) || bg.get('duration') <= 0 || bg.get('duration') > BREAK_GLASS_MAX_SECONDS) throw reject('a break-glass legfeljebb 15 perc (MIP-PROTO-35)');
-  if (!iss.config.breakGlassReasons.includes(bg.get('reason_code'))) throw reject('érvénytelen indok-kód (MIP-PROTO-35)');
+  if (!BREAK_GLASS_REASONS.includes(bg.get('reason_code'))) throw reject('érvénytelen indok-kód (MIP-PROTO-35)');
   const domain = req.get('package').get('bindings')[req.get('binding_index')].get('atomicity_domain');
   const cls = iss.policy.payload.get('classification_table').get(domain);
   if (FORBIDDEN_CLASSES.includes(cls)) throw reject(`a break-glass ${cls} célra tilos (MIP-PROTO-35)`);

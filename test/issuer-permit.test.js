@@ -2,13 +2,14 @@
 // CONF-azonosítói. Hálózat nélkül, a kibocsátó objektumán (a hálózati alak: test/issuer-network.test.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeWorld, seal, issue, request, approvals, consume, signAs, keys, T0, M, SPIFFE, OTHER_SPIFFE, DISPLAY } from './p2a/world.js';
+import { makeWorld, seal, issue, request, approvals, consume, anchor, signAs, keys, T0, M, SPIFFE, OTHER_SPIFFE, DISPLAY } from './p2a/world.js';
 import { checkTiming, PolicyLoadError } from '../src/issuer/policy-loader.js';
 import { Issuer } from '../src/issuer/issuer.js';
 import { MandateError } from '../src/issuer/mandate.js';
 import { LeaseQueue } from '../src/issuer/lease-queue.js';
-import { mandatePayload, assertionRecord } from '../src/fixtures/build.js';
+import { mandatePayload, assertionRecord, policyPayload } from '../src/fixtures/build.js';
 import { Rejection } from '../src/issuer/rejection.js';
+import { encode } from '../src/cbor.js';
 
 const rejected = (r, code, field) => {
   assert.ok(r.rejection, 'elutasítás várt, Permit jött');
@@ -24,6 +25,12 @@ test('MIP-CONF-150: a két TTL-invariáns valamelyikét sértő konfigurációt 
   assert.throws(() => checkTiming({ ...ok, permitTtl: 90 }), (e) => e instanceof PolicyLoadError && /PROTO-2/.test(e.message));
   const K = keys();
   assert.throws(() => new Issuer({ signer: { alg: -19, kid: K.issuer.kid, signRaw: K.issuer.signRaw, publicKey: K.issuer.publicKey, coseKey: K.issuer.coseKey }, ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now: () => T0, config: { permitTtl: 60, leaseQueueMax: 60 } }), PolicyLoadError);
+  // MIP 1.2an: a három paraméter a tulajdonos által aláírt policy mezője, és a policy-betöltő az ütközőt elutasítja
+  const bad = makeWorld();
+  for (const [f, v] of [['lease_queue_max', 400], ['margin', 400], ['veto_window', 4000]]) {
+    const p = policyPayload(K); p.set(f, v);
+    assert.throws(() => bad.iss.loadPolicy(signAs(K.owner, 'policy', p)), (e) => e instanceof PolicyLoadError && e.code === 'E_TIMING', f);
+  }
   // a pre-seal oldali párja: a csomag határideje az invariánst a döntéskor sérti
   const w = makeWorld({ config: { vetoWindow: 60 } });
   rejected(issue(w, seal(w, { expiresAt: w.now() + 140 })), 'E_PRECONDITION_FAILED', 'package.expires_at');
@@ -63,7 +70,7 @@ test('MIP-CONF-156: kanári-csomagra Permit-kérés (hibás policy mellett is): 
   const canary = seal(w);
   w.iss.updateCanary([canary.digest]);
   const r1 = issue(w, canary);
-  rejected(r1, 'E_PRECONDITION_FAILED', 'package');
+  rejected(r1, 'E_POLICY_DENIED', 'package');
   assert.equal(w.iss.alerts.filter((a) => a.kind === 'canary_permit_request').length, 1);
   const wDeny = makeWorld({ policy: (p) => new Map([...p, ['cedar_policy', 'forbid(principal, action, resource);']]) });
   const r2 = issue(wDeny, seal(wDeny));
@@ -71,12 +78,12 @@ test('MIP-CONF-156: kanári-csomagra Permit-kérés (hibás policy mellett is): 
   // hibás (mindent engedő) policy mellett is
   const wAll = makeWorld({ policy: (p) => new Map([...p, ['cedar_policy', 'permit(principal, action, resource);']]) });
   const c2 = seal(wAll); wAll.iss.updateCanary([c2.digest]);
-  rejected(issue(wAll, c2), 'E_PRECONDITION_FAILED', 'package');
+  rejected(issue(wAll, c2), 'E_POLICY_DENIED', 'package');
 });
 
 test('MIP-CONF-169: Permit-kérés régebbi MIP-verzióval: elutasítva', () => {
   const w = makeWorld();
-  rejected(issue(w, seal(w), { mipVersion: 'riftseal-mip/0.9' }), 'E_PRECONDITION_FAILED', 'mip_version');
+  rejected(issue(w, seal(w), { mipVersion: 'riftseal-mip/0.9' }), 'E_UNSUPPORTED_VERSION', 'mip_version');
   assert.ok(!issue(w, seal(w)).rejection);
 });
 
@@ -189,7 +196,7 @@ test('MIP-CONF-656: második Permit-kérés ugyanarra a kötésre élő Permit m
   const w = makeWorld();
   const s = seal(w);
   assert.ok(issue(w, s).payload);
-  rejected(issue(w, s), 'E_PRECONDITION_FAILED', 'binding_index');
+  rejected(issue(w, s), 'E_BINDING_HELD', 'binding_index');
 });
 
 test('MIP-CONF-670: lejárt Permit, ATTEMPTED / RECONCILING rekord és aktivált, nem horgonyzott jti nélkül: új Permit ugyanarra a kötésre kiadva', () => {
@@ -259,6 +266,46 @@ test('MIP-CONF-153 (kibocsátói szint): érvényes tanúsítvány, de a mandát
   rejected(issue(w, seal(w), { workloadId: null }), 'E_MANDATE_SCOPE');
   assert.equal(w.iss.permits.size, before);
   assert.equal(w.iss.leases.queues.size, 0);
+});
+
+test('MIP-CONF-803: Permit-kérés régebbi vagy ismeretlen mip_version-nel: E_UNSUPPORTED_VERSION, jti nincs', () => {
+  const w = makeWorld();
+  const before = jtisOf(w);
+  for (const v of ['riftseal-mip/0.9', 'riftseal-mip/0.1', 'other-profile/2.0']) {
+    const r = issue(w, seal(w), { mipVersion: v });
+    rejected(r, 'E_UNSUPPORTED_VERSION', 'mip_version');
+    assert.equal(r.rejection.toMap().get('mip_version'), 'riftseal-mip/1.0');
+  }
+  assert.equal(jtisOf(w), before);
+});
+
+test('MIP-CONF-804: Permit-kérés foglalt kötésre (élő Permit, RECONCILING, bizonyíték nélküli REJECTED): E_BINDING_HELD', async () => {
+  const live = makeWorld(); const s1 = seal(live);
+  assert.ok(issue(live, s1).payload);
+  rejected(issue(live, s1), 'E_BINDING_HELD', 'binding_index');
+  const rec = makeWorld(); const s2 = seal(rec, { n: 2 });
+  rec.iss.bindings.set(`${Buffer.from(s2.digest).toString('hex')}:0`, { permits: [], committed: null, reconciling: true, reconcileReason: 'teszt', hold: null, released: false });
+  rejected(issue(rec, s2, { bindingIndex: 1 }), 'E_BINDING_HELD', 'binding_index');
+  const held = makeWorld(); const s3 = seal(held);
+  const p3 = issue(held, s3);
+  await consume(held, p3, { effect: async () => ({ rejected: true, reason: 'cas_conflict' }) });
+  anchor(held, held.store);
+  const r = issue(held, s3);
+  rejected(r, 'E_BINDING_HELD', 'binding_index');
+  assert.equal(r.rejection.toMap().get('code'), 'E_BINDING_HELD');
+  // a nem létező kötés-index marad E_PRECONDITION_FAILED (MIP-PROTO-8)
+  rejected(issue(makeWorld(), seal(makeWorld()), { bindingIndex: 3 }), 'E_PRECONDITION_FAILED', 'binding_index');
+});
+
+test('MIP-CONF-805: a policy által nem engedett és a kanári-csomagra szóló Permit-kérés: mindkettő E_POLICY_DENIED, bájtra azonos elutasítás-map', () => {
+  const deny = makeWorld({ policy: (p) => new Map([...p, ['cedar_policy', 'forbid(principal, action, resource);']]) });
+  const a = issue(deny, seal(deny));
+  const can = makeWorld();
+  const c = seal(can); can.iss.updateCanary([c.digest]);
+  const b = issue(can, c);
+  rejected(a, 'E_POLICY_DENIED', 'package');
+  rejected(b, 'E_POLICY_DENIED', 'package');
+  assert.deepEqual(encode(a.rejection.toMap()), encode(b.rejection.toMap()));
 });
 
 export { DISPLAY, approvals, assertionRecord, Rejection };

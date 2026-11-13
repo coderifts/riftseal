@@ -1,6 +1,6 @@
-"""A verifier rögzített névkészletei és határértékei (MIP 1.2al 0., 5. és 5.1 szakasz, MIP-OBJ-4/14/23/34/41)."""
+"""A verifier rögzített névkészletei és határértékei (MIP 1.2an 0., 5. és 5.1 szakasz, MIP-OBJ-4/14/23/34/41)."""
 
-# MIP 1.2al 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
+# MIP 1.2an 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
 # implementáció ugyanazt írja (MIP-VER-25)
 VERIFIER_VERSION = "riftseal-verify/0.1.0"
 MIP_VERSIONS = ("riftseal-mip/1.0",)

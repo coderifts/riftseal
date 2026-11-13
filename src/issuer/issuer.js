@@ -37,12 +37,11 @@ export class IssuerError extends Error {
 export const DEFAULT_CONFIG = Object.freeze({
   permitTtl: 300, vetoWindow: 0, leaseQueueMax: 60, margin: 30, packageDeadline: 3600,
   aud: 'executor:exec-test-1', attestationProfile: 'none-test', enforcement: 'observe', profile: 'team', soloTimelock: 3600,
-  workloads: { 'mandate-test-1': ['spiffe://riftseal.test/workload/wl-test-1'] },
   consumptionPoints: {
     'cp-broker-1': { kind: 'broker', storeId: 'exec-store-1' }, 'cp-db-1': { kind: 'db', storeId: 'exec-store-1' },
     'cp-git-1': { kind: 'git_hook', storeId: 'exec-store-1' }, 'cp-hosted-1': { kind: 'hosted_check', storeId: 'exec-store-1' },
   },
-  breakGlassReasons: ['incident', 'outage', 'security_fix'], rpId: 'approver.riftseal.test',
+  rpId: 'approver.riftseal.test',
   inventory: () => 'clean',
 });
 
@@ -81,7 +80,11 @@ export class Issuer {
     const opened = coseVerify(bytes, this.ownerKey, { expectedTyp: TYP.policy });
     const payload = decode(opened.payload);
     checkPayload('policy', payload);
+    // MIP-PROTO-1–3 (MIP 1.2an): a három időzítési paraméter a tulajdonos által aláírt policy mezője; a betöltő elutasít
+    const timing = { vetoWindow: payload.get('veto_window'), leaseQueueMax: payload.get('lease_queue_max'), margin: payload.get('margin') };
+    checkTiming({ ...this.config, ...timing });
     const set = loadPolicySet(payload.get('cedar_policy'));
+    this.config = { ...this.config, ...timing };
     this.policy = { payload, bytes, digest: digest('policy-digest', opened.payload), cedarText: set.text };
     return this.policy;
   }

@@ -1,4 +1,4 @@
-// A 2.1 consume-rekord és a tár-levél (MIP 1.2am, MIP-OBJ-26, MIP-PROTO-19): determinisztikus CBOR map szöveg-kulcsokkal,
+// A 2.1 consume-rekord és a tár-levél (MIP 1.2an, MIP-OBJ-26, MIP-PROTO-19): determinisztikus CBOR map szöveg-kulcsokkal,
 // levél = SHA-256(0x00 ‖ CBOR(rekord)). A mutáció-azonosító [jti / null, mutation_type, 8 bájtos big-endian sorszám].
 import { encode } from '../../cbor.js';
 import { leafHash } from '../../verifier/merkle.js';
@@ -9,7 +9,7 @@ export const REASONS = Object.freeze(['wire_mismatch', 'predicate_mismatch', 'di
 export const OUTCOMES = Object.freeze(['APPROVED_REQUEST', 'REQUEST_DISPATCHED', 'UNCERTAIN', 'TRANSITION_OBSERVED']);
 /** A `wire_evidence_hash`-t a felszabadító levél hordozhatja (MIP-OBJ-26). */
 export const EVIDENCE_REASONS = Object.freeze(['wire_mismatch', 'cas_conflict']);
-const MAX_UINT = Number.MAX_SAFE_INTEGER; // 1.2al: 2^53 − 1
+const MAX_UINT = Number.MAX_SAFE_INTEGER; // 1.2an: 2^53 − 1
 
 const JTI_KEYS = ['id', 'jti', 'package_digest', 'binding_index', 'writer_epoch', 'state', 'attempted_at', 'time_error_bound', 'reason', 'wire_evidence_hash', 'outcome'];
 const CANARY_KEYS = ['id', 'state', 'list_hash'];

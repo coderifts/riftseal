@@ -1,4 +1,4 @@
-"""Offline verifier (MIP 1.2al 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
+"""Offline verifier (MIP 1.2an 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
 verziók; horgonyok; aláírók és kulcsállapot; mandátum; policy; visszavonás; receipt-mag; ellenjegyzés;
 proves-plafon; kimenet (JCS)."""
 from ..anchor import AnchorError, verify_anchor
@@ -248,7 +248,7 @@ def _evaluate(st, b, pin):
     executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues)
     issuer = (verdict_row(state_of(o["permit"]), permit[6], anchor_time, o["permit"].sig_valid and permit_valid)
               if permit is not None else SIGNATURE_OR_PERMIT_INVALID)
-    # MIP 1.2al VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
+    # MIP 1.2an VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
     if accepting(executor) and rules.overclaim(receipt, rctx):
         st.reason("receipt", "E_PROVES_CEILING")
         return {"verdict": MALFORMED, "receipt": receipt}

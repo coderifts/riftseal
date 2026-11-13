@@ -1,5 +1,5 @@
 """riftseal-verify (Python referencia): offline receipt-verifier, a JS CLI-vel azonos kapcsolók és exit kódok
-(MIP 1.2al 5.1: 0 VALID, 1 INVALID, 2 nem bírálható vagy használati hiba, 3 hiányzó as_of)."""
+(MIP 1.2an 5.1: 0 VALID, 1 INVALID, 2 nem bírálható vagy használati hiba, 3 hiányzó as_of)."""
 import argparse
 import sys
 
@@ -23,7 +23,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _parser():
-    p = _Parser(prog="riftseal-verify", description="offline RiftSeal receipt-verifier (MIP 1.2al, MIP-VER-29)",
+    p = _Parser(prog="riftseal-verify", description="offline RiftSeal receipt-verifier (MIP 1.2an, MIP-VER-29)",
                 epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("--bundle", help="a bundle könyvtára")
     for name in ("receipt", "permit", "mandate", "policy", "key-register", "revocation-snapshot", "countersignature",

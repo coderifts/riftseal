@@ -49,6 +49,10 @@ export function makeWorld(o = {}) {
   const now = () => clock.t;
   const iss = new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config: o.config ?? {}, canaryCheck: o.canaryCheck, def17Log: o.def17Log ?? null });
   const policy = (o.policy ?? ((p) => p))(policyPayload(K));
+  // MIP 1.2an (MIP-PROTO-1–3): az időzítési paraméterek a tulajdonos által aláírt policy mezői
+  for (const [k, f] of [['vetoWindow', 'veto_window'], ['leaseQueueMax', 'lease_queue_max'], ['margin', 'margin']]) {
+    if (o.config?.[k] !== undefined) policy.set(f, o.config[k]);
+  }
   const policyBytes = signAs(K.owner, 'policy', policy);
   iss.loadPolicy(policyBytes);
   const mandate = (o.mandate ?? ((m) => m))(mandatePayload(K, iss.policy.digest, { validFrom: T0 - 86400, exp: T0 + 30 * 86400 }));

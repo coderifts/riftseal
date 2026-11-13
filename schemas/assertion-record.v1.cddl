@@ -1,4 +1,4 @@
-; assertion-record.v1.cddl — a MIP 1.2al DEF-20 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; assertion-record.v1.cddl — a MIP 1.2an DEF-20 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 assertion-record = {
   "assertion": assertion-record-assertion,  ; assertion (2.1: map)

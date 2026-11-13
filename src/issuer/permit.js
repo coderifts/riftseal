@@ -18,7 +18,7 @@ const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 /** MIP-UI-3: böngészős ügynöknél ezek nem kapnak automatikus Permitet. */
 export const NO_AUTO_KINDS = Object.freeze(['payment', 'state_creating_form', 'upload', 'login']);
 /** A policy-elutasítás egységes alakja: a kanári-elutasítás ettől nem különböztethető meg (MIP-PROTO-13). */
-const policyRejection = () => new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'package', hint: 'a policy a kiadást nem engedi', nextAction: 'none' });
+const policyRejection = () => new Rejection('E_POLICY_DENIED', { fieldPath: 'package', hint: 'a policy a kiadást nem engedi', nextAction: 'none' });
 
 /** A csomag belső mezőinek alakja (a hiányzó vagy rossz típusú mező HTTP 400, nem kivétel). */
 function checkPackageShape(pkg) {
@@ -31,7 +31,7 @@ function checkPackageShape(pkg) {
 
 function checkScope(iss, req, ctx) {
   const pkg = req.get('package');
-  const allowed = iss.config.workloads[iss.mandate.payload.get('mandate_id')] ?? [];
+  const allowed = iss.mandate.payload.get('scope').get('workloads') ?? []; // a mandátum scope.workloads listája (MIP-PROTO-7, MIP-DEF-21)
   if (!ctx.workloadId || !allowed.includes(ctx.workloadId) || pkg.get('workload_id') !== ctx.workloadId) {
     throw new Rejection('E_MANDATE_SCOPE', { fieldPath: 'workload_id', hint: 'a kliens-tanúsítvány SPIFFE ID-ja a mandátum hatókörén kívül (MIP-PROTO-7)' });
   }
@@ -168,7 +168,7 @@ function buildPermit(iss, req, d, st) {
 export function requestPermit(iss, body, ctx) {
   const req = checkBody(body, PERMIT_REQUEST, 'Permit-kérés');
   if (!ACCEPTED_MIP_VERSIONS.includes(req.get('mip_version'))) {
-    throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'mip_version', hint: 'csak az aktuális vagy újabb MIP-verzió (MIP-PROTO-34)', nextAction: 'reseal' });
+    throw new Rejection('E_UNSUPPORTED_VERSION', { fieldPath: 'mip_version', hint: 'csak az aktuális vagy újabb MIP-verzió (MIP-PROTO-34)', nextAction: 'reseal' });
   }
   checkPackageShape(req.get('package'));
   if (!(req.get('cnf').get(3) instanceof Uint8Array)) throw new BadRequest('Permit-kérés: a cnf {3: kid}');
@@ -178,7 +178,7 @@ export function requestPermit(iss, body, ctx) {
   checkBudget(iss, req);
   checkPolicyDecision(iss, req, d, ctx);
   const blocker = bindingBlocker(iss, d, req.get('binding_index'));
-  if (blocker) throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'binding_index', hint: blocker });
+  if (blocker) throw new Rejection('E_BINDING_HELD', { fieldPath: 'binding_index', hint: blocker });
   const st = packageState(iss, req, d);
   if (req.get('break_glass')) {
     checkBreakGlass(iss, req, d, st);

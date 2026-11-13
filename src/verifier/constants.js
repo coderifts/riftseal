@@ -1,6 +1,6 @@
-// A verifier rögzített névkészletei és határértékei (MIP 1.2al).
+// A verifier rögzített névkészletei és határértékei (MIP 1.2an).
 
-// MIP 1.2al 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
+// MIP 1.2an 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
 // implementáció ugyanazt írja (MIP-VER-25)
 export const VERIFIER_VERSION = 'riftseal-verify/0.1.0';
 

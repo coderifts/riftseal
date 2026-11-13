@@ -110,7 +110,7 @@ export function receiptIssues(r, permit, ctx) {
 }
 
 /**
- * A sor-plafon fölötti saját `proves` (MIP-OBJ-38). MIP 1.2al VER-29 elsőbbsége: csak elfogadó végrehajtói verdikt
+ * A sor-plafon fölötti saját `proves` (MIP-OBJ-38). MIP 1.2an VER-29 elsőbbsége: csak elfogadó végrehajtói verdikt
  * mellett MALFORMED; a hívó ezért a verdikt után kérdezi.
  */
 export function overclaimIssue(r, ctx) {

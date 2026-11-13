@@ -8,6 +8,10 @@ export const LEEWAY = 30; // MIP-OBJ-4
 export const PERMIT_MAX_TTL = 3600; // MIP-OBJ-4
 export const BREAK_GLASS_MAX_SECONDS = 15 * 60; // MIP-PROTO-35
 export const MIN_NONCE = 16; // MIP-DEF-20, MIP-PROTO-42: legalább 128 bit
+/** MIP-PROTO-35 (MIP 1.2an): a break-glass indok-kódjainak zárt listája. */
+export const BREAK_GLASS_REASONS = Object.freeze(['incident', 'outage', 'security_fix']);
+/** MIP-GIT-2, MIP-GIT-27 (MIP 1.2an 2.2 kivételei): a git-nonce a két nyers 20 bájtos OID összefűzése. */
+export const GIT_OID_LENGTH = 20;
 
 export const TYP = Object.freeze({
   permit: 'application/vnd.riftseal.permit.v1+cwt',

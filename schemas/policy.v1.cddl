@@ -1,4 +1,4 @@
-; policy.v1.cddl — a MIP 1.2al 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; policy.v1.cddl — a MIP 1.2an 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 policy = {
   6: uint,  ; iat (2.1: uint)
@@ -7,6 +7,9 @@ policy = {
   "max_time_error_bound": uint,  ; max_time_error_bound (2.1: uint)
   "mandate_max_validity": uint,  ; mandate_max_validity (2.1: uint)
   "delivery_bound": uint,  ; delivery_bound (2.1: uint)
+  "veto_window": uint,  ; veto_window (2.1: uint)
+  "lease_queue_max": uint,  ; lease_queue_max (2.1: uint)
+  "margin": uint,  ; margin (2.1: uint)
   "read_operations": [* any],  ; read_operations (2.1: array)
   "inference_egress": { * (tstr / int) => any },  ; inference_egress (2.1: map)
   "interactive_patterns": [* any],  ; interactive_patterns (2.1: array)

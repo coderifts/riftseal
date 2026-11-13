@@ -10,7 +10,7 @@ export function anchorCddl() {
   const { header, typ } = readTable21().anchor;
   const label = (n) => header.find((h) => h.name === n).label;
   return [
-    `; anchor.v1.cddl — a MIP 1.2al 2.1 horgony-sorából (${typ}), RFC 9942 §5.2.1; generálva (src/fixtures/schemas-special.js).`,
+    `; anchor.v1.cddl — a MIP 1.2an 2.1 horgony-sorából (${typ}), RFC 9942 §5.2.1; generálva (src/fixtures/schemas-special.js).`,
     '',
     'anchor = #6.18([',
     '  protected: bstr .cbor anchor-protected,',
@@ -41,7 +41,7 @@ export function anchorJsonSchema() {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'schemas/anchor.v1.schema.json',
     title: 'anchor (JSON-vetítés)',
-    description: 'A MIP 1.2al 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.',
+    description: 'A MIP 1.2an 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.',
     type: 'array',
     prefixItems: [
       { type: 'object', properties: { 1: { enum: [-19, -9] }, 4: b64(32), 15: { type: 'object', properties: { 6: { type: 'integer', minimum: 0 } }, required: ['6'], additionalProperties: false }, 395: { const: 1 } }, required: ['1', '4', '15', '395'], additionalProperties: false },
@@ -79,7 +79,7 @@ export function verifierOutputCddl() {
   const { fields } = readTable51();
   const f = outputFields();
   return [
-    '; verifier-output.v1.cddl — a MIP 1.2al 5.1 táblájából (MIP-VER-29); a kimenet JCS-ben sorosított JSON, a bstr base64url',
+    '; verifier-output.v1.cddl — a MIP 1.2an 5.1 táblájából (MIP-VER-29); a kimenet JCS-ben sorosított JSON, a bstr base64url',
     '; szövegként áll (4.1 JSON-vetítés). Generálva (src/fixtures/schemas-special.js).',
     '',
     'verifier-output = {',
@@ -100,7 +100,7 @@ export function verifierOutputJsonSchema() {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'schemas/verifier-output.v1.schema.json',
     title: 'verifier-output (MIP-VER-29)',
-    description: 'A MIP 1.2al 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.',
+    description: 'A MIP 1.2an 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.',
     type: 'object',
     properties: Object.fromEntries(fields.map((n) => [n, f[n][1]])),
     required: fields,
