@@ -1,4 +1,4 @@
-// A 142 verifier-CONF azonosító lefedettsége (docs/reports/p1-3-coverage.md): fedett (a tesztek neve szerint) vagy
+// A verifier-CONF azonosítók (conformance/verifier-conf.v1.json) lefedettsége (docs/reports/p1-3-coverage.md): fedett (a tesztek neve szerint) vagy
 // pending (ok-kategória és indok). A forrás a bundle-esetek és az arany vektorok `conf` mezője és a dinamikus
 // tesztek listája; `node src/fixtures/coverage.js` kiírja, a test/verifier.test.js a fájlt ezzel egyezteti.
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -9,7 +9,7 @@ const readJson = (p) => JSON.parse(readFileSync(new URL(p, ROOT), 'utf8'));
 
 /** A test/verifier.test.js tábla-vezérelt tesztjei (nem bundle és nem vektor). */
 export const DYNAMIC = {
-  'MIP-CONF-330': ['verifier: MIP-CONF-330 receipt-mag mezőnként (37 mező) egy elrontott példány → MALFORMED'],
+  'MIP-CONF-330': ['verifier: MIP-CONF-330 receipt-mag mezőnként (38 mező) egy elrontott példány → MALFORMED'],
   'MIP-CONF-117': ['verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példány → elutasítva'],
   'MIP-CONF-796': [
     'verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és az exit kód a négy feltételre',
@@ -39,15 +39,6 @@ export const P2A = {
   'MIP-CONF-434': ['p2a test/issuer-p1-pending.test.js: szóló profilban a BE = 1 credential tulajdonosi assertionje elutasítva'],
 };
 
-/**
- * A P1-ben pending, a P3 GitHub-tesztjeivel (a mock GitHub ellen) fedett verifier-azonosítók: a mért oldal a hosztolt check és
- * a kibocsátó, mert a 2.1 objektumai a mért értéket (a merge group PR-száma, az issuer_verified jelölés) nem hordozzák.
- */
-export const P3 = {
-  'MIP-CONF-539': ['p3 test/github-hosted.test.js: MIP-CONF-539 (a receipt-író séma-hibája több PR-es group required_check_post-jára; a check a PR-számot a merge group first-parent láncából méri)'],
-  'MIP-CONF-210': ['p3 test/github-hosted.test.js: MIP-CONF-210 (új projection_version a kibocsátó saját lekérésénél: E_PROJECTION_VERSION, MIP-VER-23)'],
-  'MIP-CONF-250': ['p3 test/github-hosted.test.js: MIP-CONF-250 (vetületen kívüli mező issuer_verified-jelölése: E_NOT_PROJECTION)'],
-};
 
 /** Részleges lefedés: a teszt a CONF egy részét méri, a maradék oka. */
 export const PARTIAL = {
@@ -58,9 +49,6 @@ export const PARTIAL = {
   'MIP-CONF-465': 'a bundle aláíratlan jelzése; a COSE unprotected fejlécben álló változat a MIP-WIRE-16 szerint séma-hiba (MALFORMED)',
   'MIP-CONF-743': 'a hiányzó és a rövid nonce; az elhasznált nonce a kibocsátó állapota',
   'MIP-CONF-770': 'a policy tulajdonosi kulcsot nem nevez (2.1); a hamis kulcs a kibocsátói regiszterben áll',
-  'MIP-CONF-539': 'a hosztolt check és a receipt-író oldalán; a merge group PR-száma nem 2.1-mező, ezért a verifier a bundle-ből nem méri',
-  'MIP-CONF-210': 'a kibocsátó saját lekérésének oldalán; az issuer_verified jelölést egyetlen 2.1-objektum sem hordozza, ezért a verifier nem méri',
-  'MIP-CONF-250': 'ugyanaz, mint a CONF-210: a jelölés a kibocsátó ellenjegyzési lépésében mérve, a verifier bemenetében nem mező',
 };
 
 export function coverage() {
@@ -74,7 +62,6 @@ export function coverage() {
   }
   for (const [id, names] of Object.entries(DYNAMIC)) for (const n of names) push(id, n);
   for (const [id, names] of Object.entries(P2A)) for (const n of names) push(id, n);
-  for (const [id, names] of Object.entries(P3)) for (const n of names) push(id, n);
   return ids.map((id) => ({ id, tests: tests.get(id), pending: PENDING[id] ?? null, partial: PARTIAL[id] ?? null }));
 }
 
@@ -85,13 +72,13 @@ export function coverageMarkdown() {
   const byCat = {};
   for (const r of pending) { const c = r.pending ? r.pending[0] : 'NINCS OK'; byCat[c] = (byCat[c] ?? 0) + 1; }
   const lines = [
-    '# P1-3 lefedettség: a 142 verifier-CONF azonosító',
+    `# P1-3 lefedettség: a ${rows.length} verifier-CONF azonosító`,
     '',
     `- összesen: ${rows.length}`,
-    `- fedett: ${covered.length} (ebből részleges: ${covered.filter((r) => r.partial).length}; ebből a P2a kibocsátói és tár-tesztjeivel: ${covered.filter((r) => P2A[r.id]).length}; ebből a P3 GitHub-tesztjeivel: ${covered.filter((r) => P3[r.id]).length})`,
+    `- fedett: ${covered.length} (ebből részleges: ${covered.filter((r) => r.partial).length}; ebből a P2a kibocsátói és tár-tesztjeivel: ${covered.filter((r) => P2A[r.id]).length})`,
     `- pending: ${pending.length} (${Object.entries(byCat).map(([k, v]) => `${k}: ${v}`).join(', ')})`,
     '',
-    'Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.',
+    'Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ao 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.',
     '',
     '| Azonosító | Állapot | Tesztek / ok |',
     '|---|---|---|',

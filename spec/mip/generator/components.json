@@ -293,5 +293,7 @@
 "MIP-DIV-19": "verifier",
 "MIP-DIV-20": "verifier",
 "MIP-DIV-21": "verifier",
-"MIP-DIV-22": "verifier"
+"MIP-DIV-22": "verifier",
+"MIP-OBJ-43": "verifier",
+"MIP-OBJ-44": "verifier"
 }

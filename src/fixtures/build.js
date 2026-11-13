@@ -1,4 +1,4 @@
-// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2an 2.1, 2.2, DEF-20, DEF-21).
+// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2ao 2.1, 2.2, DEF-20, DEF-21).
 // Minden érték rögzített (idők, nonce-ok, sók, azonosítók); véletlen csak a kulcsok egyszeri előállításakor volt.
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
@@ -103,7 +103,7 @@ export function policyPayload(keys) {
     ['anchor_grace', 300], ['anchor_batch_max', 300], ['max_time_error_bound', 250], ['mandate_max_validity', 90 * 86400],
     ['delivery_bound', 30], ['veto_window', 0], ['lease_queue_max', 60], ['margin', 30], ['read_operations', []], ['inference_egress', M([['mode', 'off']])], ['interactive_patterns', []],
     ['anchor_sources', [M([['kind', 'log'], ['name', 'log-test'], ['public_key', keys.anchorLog.coseKey]]), M([['kind', 'tsa'], ['name', 'tsa-test'], ['public_key', keys.anchorTsa.coseKey]])]], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
-    ['dedup_window', 86400], ['tpm_vendor_roots', []], ['retry_limit', 3], ['nts_sources', ['nts1.example', 'nts2.example']],
+    ['dedup_window', 86400], ['tpm_vendor_roots', []], ['tpm_ek_revoked_serials', []], ['retry_limit', 3], ['nts_sources', ['nts1.example', 'nts2.example']],
     ['anchor_mode', 'timestamp'], ['split_threshold_hunks', 50], ['split_threshold_files', 20],
     ['cedar_policy', 'permit(principal, action, resource);'], ['inference_allowlist', []],
     ['trusted_servers', [M([['name', 'def18-test'], ['endpoint', 'https://def18.riftseal.test'], ['public_key', keys.def18.coseKey]])]],
@@ -178,7 +178,7 @@ export function receiptPayload(keys, d) {
     ['egress_rule_version', '1'],
     ['inference_egress_summary', M([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
     ['revert_package_commitment', null], ['proves', 'request'], ['enforcement', 'broker'],
-    ['inventory_state_at_issuance', 'clean'], ['inventory_state_at_consumption', 'clean'], ['new_tip_oid', null],
+    ['inventory_state_at_issuance', 'clean'], ['inventory_state_at_consumption', 'clean'], ['new_tip_oid', null], ['merge_group_size', null],
     ['mip_version', MIP_VERSION], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', 120],
     ['claims', ['EFFECT_PERMITTED', 'REQUEST_DISPATCHED', 'DELAY_BOUNDED', 'INVENTORY_CLEAN', 'ENFORCE_ACTIVE']],
     ['wire_digest', fixed('wire', 32)], ['receipt_seq', 0], ['previous_receipt_core_digest', null],
@@ -209,7 +209,7 @@ export function buildValid(keys) {
   const receiptBytes = encode(receipt);
   d.receipt_core = digest('receipt-core', receiptBytes);
   d.receipt_chain = digest('receipt-chain', encode([null, d.receipt_core, 0]));
-  const countersignature = M([[1, 'issuer.riftseal.test'], [6, T0 + 120], ['countersign_time', 'self_asserted'], ['receipt_core_digest', d.receipt_core], ['key_status_snapshot_id', 'kss-2']]);
+  const countersignature = M([[1, 'issuer.riftseal.test'], [6, T0 + 120], ['countersign_time', 'self_asserted'], ['receipt_core_digest', d.receipt_core], ['key_status_snapshot_id', 'kss-2'], ['issuer_verified', []]]);
   const kss1 = keyStatusPayload(keys, 'kss-1', null, T0 - 3600);
   const kss2 = keyStatusPayload(keys, 'kss-2', 'kss-1', T0 - 60);
 

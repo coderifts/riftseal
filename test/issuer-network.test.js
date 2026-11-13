@@ -1,4 +1,4 @@
-// P2a, kibocsátó: a hálózati alak (MIP-WIRE-18, MIP 1.2an 2.3) és a workload-identitás (MIP-PROTO-7): HTTPS, mTLS, a
+// P2a, kibocsátó: a hálózati alak (MIP-WIRE-18, MIP 1.2ao 2.3) és a workload-identitás (MIP-PROTO-7): HTTPS, mTLS, a
 // SPIFFE URI SAN, determinisztikus CBOR application/cbor törzsek, a nyolc végpont, és a P2a döntései (minden válasz
 // hordozza a mip_version-t; hibás vagy nem-CBOR törzs → HTTP 400, PROTO-8 map nélkül, jti és lease nélkül).
 import { test, before, after } from 'node:test';

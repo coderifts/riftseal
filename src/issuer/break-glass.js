@@ -2,7 +2,7 @@
 // nem a MIP-DEF-21 aláírókulcs), egy csomag, legfeljebb 15 perc, fizetésre és identitásra tilos, kötelező indok-kóddal,
 // csak SEALED és WAITING állapotban; szóló profilban az időzár lejárta után, és a 15 perc ettől számít.
 // Az indok-kódok zárt listája {incident, outage, security_fix}, a besorolás forrása a policy `classification_table`-je,
-// az assertion content-je [break_glass, package_digest, reason_code], az érvényesség min(TTL, duration, 900 s) (MIP 1.2an).
+// az assertion content-je [break_glass, package_digest, reason_code], az érvényesség min(TTL, duration, 900 s) (MIP 1.2ao).
 import { Rejection } from './rejection.js';
 import { BREAK_GLASS_MAX_SECONDS, BREAK_GLASS_REASONS } from './constants.js';
 import { verifyAssertionRecord } from './webauthn.js';

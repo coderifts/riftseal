@@ -1,4 +1,4 @@
-// Offline verifier (MIP 1.2an 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben (köztük a
+// Offline verifier (MIP 1.2ao 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben (köztük a
 // `proves`, a `proves_ceiling` és a `signers.countersigner`) és az exit kód; a `detail` a plafonokat és az indokokat adja.
 // Lépések a MIP sorrendjében: pin; boríték és payload; aláírók és kulcsállapot; mandátum; policy; visszavonás;
 // receipt-mag; ellenjegyzés; proves-plafon; horgony; kimenet.
@@ -185,6 +185,11 @@ function permitContentIssues(o, ctx) {
     return out;
   }
   const mandate = o.mandate.payload;
+  // MIP 1.2ao OBJ-44: a mandátumot nem írhatja alá a kibocsátó-operátor kulcsa (pinelt kibocsátói vagy regisztrált kulcs), pinben sem
+  if ([...ctx.issuerKeys, ...o.regKeys].some((k) => sameBytes(k.kid, o.mandate.kid))) {
+    out.push({ object: 'mandate', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandátumot a kibocsátó-operátor kulcsa írta alá (MIP-OBJ-44)' });
+    return out;
+  }
   out.push(...checkMandateStatic({ mandate, mandateBytes: o.mandate.payloadBytes, permit, policy: ctx.policy }));
   if (ctx.mode !== 'none') out.push(...checkMandateAt({ mandate, permit, history: o.history, T: ctx.T }));
   out.push(...checkApprovals({ mandate, permit, receipt: ctx.receipt, decision: ctx.receipt.get('decision') }));
@@ -215,7 +220,7 @@ function evaluate(st, b, pin) {
   const rIssues = receiptIssues(receipt, permit, rctx);
   if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
 
-  const pIssues = permitContentIssues(o, { receipt, policy, mode, T });
+  const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers });
   st.reasons.push(...pIssues);
   const permitValid = pIssues.length === 0;
   const polIssues = policy ? policyIssues(policy, o.policy.payloadBytes, permit) : [{ object: 'policy', code: 'E_POLICY_MISSING', message: 'nincs a tulajdonosi pinnel érvényes policy' }];
@@ -231,7 +236,7 @@ function evaluate(st, b, pin) {
   st.reasons.push(...wIssues);
   const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid && wIssues.length === 0);
   const issuer = permit ? verdictRow(stateOf(o.permit), permit.get(6), anchorTime, o.permit.sigValid && permitValid) : V.SIGNATURE_OR_PERMIT_INVALID;
-  // MIP 1.2an VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
+  // MIP 1.2ao VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
   const overclaim = accepting(executor) ? overclaimIssue(receipt, rctx) : null;
   if (overclaim) { st.reasons.push(overclaim); return unjudgeable(V.MALFORMED, receipt); }
   const cs = countersignStatus({ cs: o.countersignature, stateOf: ks.stateOf, receipt, receiptPayloadBytes: o.receipt.payloadBytes, anchor, policy, checkTime: st.asOf.value });

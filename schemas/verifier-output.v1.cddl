@@ -1,4 +1,4 @@
-; verifier-output.v1.cddl — a MIP 1.2an 5.1 táblájából (MIP-VER-29); a kimenet JCS-ben sorosított JSON, a bstr base64url
+; verifier-output.v1.cddl — a MIP 1.2ao 5.1 táblájából (MIP-VER-29); a kimenet JCS-ben sorosított JSON, a bstr base64url
 ; szövegként áll (4.1 JSON-vetítés). Generálva (src/fixtures/schemas-special.js).
 
 verifier-output = {
@@ -14,7 +14,7 @@ verifier-output = {
   "countersign": "valid" / "pending" / "lapsed",
   "proves": proves,
   "proves_ceiling": proves-ceiling,
-  ; P3b, nem MIP 1.2an mező (1.2ao-javaslat): csak failure-report.cbor-t hordozó bundle-nél
+  ; a MIP 1.2ao 5.1 opcionális sora: csak failure-report.cbor-t hordozó bundle-nél
   ? "failure_report": failure-report-summary,
 }
 

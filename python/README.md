@@ -1,6 +1,6 @@
 # riftseal-verifier (Python referencia)
 
-A MIP 1.2an offline verifier Python-referenciája. A JS referenciával (`src/verifier/`) együtt a MIP-VER-25 két
+A MIP 1.2ao offline verifier Python-referenciája. A JS referenciával (`src/verifier/`) együtt a MIP-VER-25 két
 referencia-verifiere: minden arany fájlon és minden `conformance/bundles/<név>/` bundle-en bájtra azonos JCS-kimenetet és
 exit kódot ad (`python/tests/test_parity.py`, az elvárt kimenetek a `conformance/expected-outputs/` alatt, a JS generálja:
 `node src/fixtures/expected-outputs.js`).

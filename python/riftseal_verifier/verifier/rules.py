@@ -287,6 +287,16 @@ def _binding_issues(r, permit):
     bad_tip = not (isinstance(tip, bytes) and len(tip) in (20, 32)) if r["enforcement"] in GIT_ENFORCEMENT else tip is not None
     if bad_tip:
         out.append("E_NEW_TIP_OID")
+    # MIP 1.2ao DIV-8: required_check_post csak egy-PR-es merge groupra
+    mg = r["merge_group_size"]
+    if (mg is not None and not (is_safe_uint(mg) and mg >= 1)) or (r["enforcement"] == "required_check_post" and mg != 1):
+        out.append("E_MERGE_GROUP_SIZE")
+    # MIP 1.2ao OBJ-43: a tár mért (attesztált) szintjénél erősebb assurance_level / enforcement
+    attested = r["attestation_result"]["status"] == "pass"
+    if r["assurance_level"] != "observe" and not attested:
+        out.append("E_ASSURANCE_ABOVE_STORE")
+    if r["enforcement"] != "observe" and not attested:
+        out.append("E_ENFORCEMENT_ABOVE_STORE")
     if (r["receipt_seq"] == 0) != (r["previous_receipt_core_digest"] is None):
         out.append("E_RECEIPT_CHAIN")
     return out
@@ -342,7 +352,7 @@ def receipt_issues(r, permit, ctx):
 
 
 def overclaim(r, ctx):
-    """A sor-plafon fölötti saját proves (MIP-OBJ-38); MIP 1.2an VER-29: csak elfogadó végrehajtói verdikt mellett számít."""
+    """A sor-plafon fölötti saját proves (MIP-OBJ-38); MIP 1.2ao VER-29: csak elfogadó végrehajtói verdikt mellett számít."""
     return proves_above(r["proves"], row_ceiling(r, ctx)[0])
 
 

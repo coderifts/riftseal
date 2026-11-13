@@ -2,7 +2,7 @@
 // kibocsátó a hosztolt célra (aud = „app_id:installation_id”, MIP-PROTO-24; target_scope {repository_id, installation_id, ref},
 // MIP-OBJ-40), az installációs mandátum (a tulajdonos a repó adminja, scope.workloads a hook SPIFFE ID-je), a GitHub-integráció
 // (leltár, egyeztetés), a hosztolt check a soft vagy a TPM-tárral, a webhook-fogadó, és a végrehajtó (az ügynök) lépései:
-// Permit, a PR fej-commitja a trailerekkel, a merge group.
+// Permit (a végrehajtó SPIFFE ID-jén, a lease-domén a PR, MIP 1.2ao), a PR fej-commitja a trailerekkel, a merge group.
 import { randomBytes } from 'node:crypto';
 import { encode } from '../../src/cbor.js';
 import { decode } from '../../src/cbor.js';
@@ -27,7 +27,7 @@ import { signObject } from '../../src/fixtures/bundle-build.js';
 import { verifyBundle } from '../../src/verifier/index.js';
 import { GithubMock, protectedRuleset, pem } from './github-mock.js';
 import { makeTree, MODES } from './git-objects.js';
-import { makeWorld, consumptionPoint, approvals, anchor, signAs, DISPLAY, M } from '../p2a/world.js';
+import { makeWorld, consumptionPoint, approvals, anchor, signAs, DISPLAY, M, SPIFFE } from '../p2a/world.js';
 import { tpmWorld } from '../p2a/tpm-world.js';
 
 export const HOOK_SPIFFE = 'spiffe://riftseal.test/github-hook/riftseal-check';
@@ -90,7 +90,8 @@ export async function githubWorld(o = {}) {
   // az installációs mandátum: a tulajdonos a repó adminja, a hook SPIFFE ID-je a scope.workloads
   const base = new Map(w.iss.mandate.payload);
   base.set('mandate_version', base.get('mandate_version') + 1);
-  const mandate = await installationMandate(gh.issuer, { scope: SCOPE, adminLogin: 'owner-admin', hookSpiffe: HOOK_SPIFFE, base });
+  // MIP 1.2ao (MIP-GIT-27): a Permitet a végrehajtó kéri a saját SPIFFE ID-jén; a scope.workloads a végrehajtóé és a checké
+  const mandate = await installationMandate(gh.issuer, { scope: SCOPE, adminLogin: 'owner-admin', workloads: [SPIFFE, HOOK_SPIFFE], base });
   const mandateBytes = signAs(w.K.owner, 'mandate', mandate);
   w.iss.installMandate(mandateBytes);
   w.mandateBytes = mandateBytes;
@@ -160,7 +161,7 @@ export function treeEntries(files) {
  * A végrehajtó (az ügynök) lépései: Permit a kiinduló OID-ra és a fára, aktiválási bizonyíték (nonce parent_oid ‖ tree_oid), a PR
  * fej-commitja a trailerekkel, a PR. @returns { permit, sealed, prHead, parent, treeOid, number }
  */
-export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = HOOK_SPIFFE, domain = 'github:o/r', publish = true } = {}) {
+export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = SPIFFE, domain = `github:o/r#pr${number}`, publish = true } = {}) {
   const { iss, K } = gw;
   const treeOid = makeTree(files).oid;
   const sealed = sealPackage({

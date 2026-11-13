@@ -9,7 +9,8 @@ import { TYP, ISSUER_NAME } from './constants.js';
 import { verifyTsaToken } from '../anchor-tsa.js';
 import { RFC3161_CTT } from './anchor-tsa.js';
 
-export function countersign(iss, body) {
+/** @param o { issuerVerified: [mezőút] } a kibocsátó saját lekérésével igazolt receipt-mezők (MIP-GIT-25, MIP-VER-23); alapból üres */
+export function countersign(iss, body, { issuerVerified = [] } = {}) {
   const req = checkBody(body, COUNTERSIGN_REQUEST, 'ellenjegyzési kérés');
   let opened = null;
   for (const e of iss.executors) {
@@ -26,7 +27,7 @@ export function countersign(iss, body) {
   }
   const payload = new Map([
     [1, ISSUER_NAME], [6, iss.now()], ['countersign_time', token ? 'anchored' : 'self_asserted'],
-    ['receipt_core_digest', digest('receipt-core', opened.payload)], ['key_status_snapshot_id', kss],
+    ['receipt_core_digest', digest('receipt-core', opened.payload)], ['key_status_snapshot_id', kss], ['issuer_verified', issuerVerified],
   ]);
   const unprotected = token ? new Map([[RFC3161_CTT, token]]) : new Map();
   return signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.countersignature, payload: encode(payload), unprotected }, iss.signer.signRaw);

@@ -22,7 +22,7 @@ async function withGw(o, fn) {
 
 const chainCalls = (gw, appName) => gw.mock.log.filter((e) => e.installationId === gw.apps[appName].installationId && e.path.startsWith('/repos/o/r-permits/'));
 
-test('P3b lánc-ref: a végrehajtó a Permitet és a csomagot a külön repó refs/coderifts/permits láncára fűzi; minden elem egy commit (permit.cose, package.cbor, previous), az elemek egymásra épülnek; a check a Permit-digest szerint a láncról olvas, és a fogyasztás ezzel COMMITTED', async () => {
+test('MIP-CONF-821: lánc-ref: a végrehajtó a Permitet és a csomagot a külön repó refs/coderifts/permits láncára fűzi; minden elem egy commit (permit.cose, package.cbor, previous), az elemek egymásra épülnek; a check a Permit-digest szerint a láncról olvas, és a fogyasztás ezzel COMMITTED', async () => {
   await withGw({}, async (gw) => {
     const pr1 = openPr(gw, { number: 1 });
     const pr2 = openPr(gw, { number: 2, domain: 'github:o/r#pr2' });
@@ -58,7 +58,7 @@ test('P3b lánc-ref: a végrehajtó a Permitet és a csomagot a külön repó re
   });
 });
 
-test('P3b lánc-ref: a végrehajtó publikáló Appja csak a lánc repóját írja (a munkarepóra 404), a check App a láncot csak olvassa (írás 403); két párhuzamos publikálás CAS-újrapróbával, mindkét elem a láncon', async () => {
+test('MIP-CONF-822: lánc-ref: a végrehajtó publikáló Appja csak a lánc repóját írja (a munkarepóra 404), a check App a láncot csak olvassa (írás 403); két párhuzamos publikálás CAS-újrapróbával, mindkét elem a láncon', async () => {
   await withGw({}, async (gw) => {
     const blob = { content: Buffer.from('x').toString('base64'), encoding: 'base64' };
     assert.equal((await gw.gh.executor.call('POST', '/repos/o/r/git/blobs', { body: blob })).status, 404);
@@ -79,7 +79,7 @@ test('P3b lánc-ref: a végrehajtó publikáló Appja csak a lánc repóját ír
   });
 });
 
-test('P3b lánc-ref: a lánc-ref force push- és törlés-tiltása a leltár része (nélküle a cél observe); a lánc-ref két leltár közti nem fast-forward lépése a leltárat tainted-dé teszi; refs/coderifts/* a munkarepóban observe', async () => {
+test('MIP-CONF-823: lánc-ref: a lánc-ref force push- és törlés-tiltása a leltár része (nélküle a cél observe); a lánc-ref két leltár közti nem fast-forward lépése a leltárat tainted-dé teszi; refs/coderifts/* a munkarepóban observe', async () => {
   await withGw({ chainRuleset: false }, async (gw) => {
     assert.equal(gw.integ.inventory.current(), 'clean');
     assert.deepEqual([gw.integ.inventory.protections.chain_non_fast_forward, gw.integ.inventory.mode], [false, 'observe']);
@@ -96,13 +96,25 @@ test('P3b lánc-ref: a lánc-ref force push- és törlés-tiltása a leltár ré
     assert.match(gw.integ.inventory.tainted.reason, /a lánc-ref \(refs\/coderifts\/permits\) története nem fast-forward: [0-9a-f]{40} → [0-9a-f]{40} \(diverged\)/);
   });
   await withGw({}, async (gw) => {
+    openPr(gw, { number: 1 });
+    await settled(gw);
+    await gw.integ.inventory.refresh();
+    const head = gw.mock.ref(CHAIN_REF, gw.chainRepo);
+    // fast-forward, de hamis `previous` mezővel (a commit szülője a fej, a fájl mást nevez): az integritás-bejárás fogja
+    const bad = gw.mock.addCommit({ parents: [head], files: [{ path: 'permit.cose', content: 'x' }, { path: 'package.cbor', content: 'y' }, { path: 'previous', content: '0'.repeat(40) }] }, gw.chainRepo);
+    gw.mock.setRef(CHAIN_REF, bad, gw.chainRepo);
+    await gw.integ.inventory.refresh();
+    assert.equal(gw.integ.inventory.current(), 'tainted');
+    assert.match(gw.integ.inventory.tainted.reason, /integritása hibás: a lánc eleme \([0-9a-f]{40}\) „previous” mezője nem a commit egyetlen szülője/);
+  });
+  await withGw({}, async (gw) => {
     gw.mock.setRef('refs/coderifts/permits', gw.mock.ref('refs/heads/main'));
     await gw.integ.inventory.refresh();
     assert.deepEqual([gw.integ.inventory.protections.work_repo_coderifts_refs, gw.integ.inventory.mode], [1, 'observe']);
   });
 });
 
-test('P3b check_rejected: a három aktiválás előtti elutasítás (hiányzó trailer, idegen aud, a láncon nem található Permit) az OBJ-42 rekordban check_rejected; a kibocsátóhoz kérelem nem megy; a kibocsátó elutasítása activation_denied marad', async () => {
+test('MIP-CONF-824: check_rejected: a három aktiválás előtti elutasítás (hiányzó trailer, idegen aud, a láncon nem található Permit) az OBJ-42 rekordban check_rejected; a kibocsátóhoz kérelem nem megy; a kibocsátó elutasítása activation_denied marad', async () => {
   await withGw({}, async (gw) => {
     const P = gw.mock.ref('refs/heads/main');
     const bare = gw.mock.addCommit({ parents: [P], files: FILES, message: 'no trailers\n' });
@@ -129,7 +141,7 @@ test('P3b check_rejected: a három aktiválás előtti elutasítás (hiányzó t
   });
 });
 
-test('P3b bukás-jelentés: a cél-ellenőrzés bukása után a REJECTED diff_mismatch levél mellett aláírt failure-report (a 2.1 mezői és a P3b bővítése), a check-run outputjában a digestje; a kibocsátó a receipt-nyilvántartás mellé veszi és a jti-t visszavonja (MIP-CONF-690 mintája)', async () => {
+test('MIP-CONF-825: bukás-jelentés: a cél-ellenőrzés bukása után a REJECTED diff_mismatch levél mellett aláírt failure-report (a 2.1 mezői és a P3b bővítése), a check-run outputjában a digestje; a kibocsátó a receipt-nyilvántartás mellé veszi és a jti-t visszavonja (MIP-CONF-690 mintája)', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     const evil = [...FILES, { path: 'extra.js', content: 'evil\n' }];
@@ -161,7 +173,7 @@ test('P3b bukás-jelentés: a cél-ellenőrzés bukása után a REJECTED diff_mi
   });
 });
 
-test('P3b bukás-jelentés: más kulccsal aláírt jelentésnek nincs hatása, a jti nem vonódik vissza (MIP-CONF-699 mintája); a jelentés terminális: ugyanarra a jti-re a második jelentésnek nincs hatása', async () => {
+test('MIP-CONF-826: bukás-jelentés: más kulccsal aláírt jelentésnek nincs hatása, a jti nem vonódik vissza (MIP-CONF-699 mintája); a jelentés terminális: ugyanarra a jti-re a második jelentésnek nincs hatása', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     await settled(gw);
@@ -177,7 +189,7 @@ test('P3b bukás-jelentés: más kulccsal aláírt jelentésnek nincs hatása, a
   });
 });
 
-test('P3b bukás-jelentés: a verifier a bundle opcionális failure-report-ját felismeri és a kimenet failure_report mezőjében nevezi; a verdikt, a proves és a többi 5.1 mező a jelentés nélküli bundle-ével azonos; idegen kulccsal aláírt jelentés unknown_signer', () => {
+test('MIP-CONF-827: bukás-jelentés: a verifier a bundle opcionális failure-report-ját felismeri és a kimenet failure_report mezőjében nevezi; a verdikt, a proves és a többi 5.1 mező a jelentés nélküli bundle-ével azonos; idegen kulccsal aláírt jelentés unknown_signer', () => {
   const dir = new URL('../conformance/bundles/', import.meta.url);
   assert.ok(readdirSync(dir).includes('failure-report-present'));
   const withReport = loadBundleDir(new URL('failure-report-present/', dir).pathname);

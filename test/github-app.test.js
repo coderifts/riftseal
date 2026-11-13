@@ -12,6 +12,7 @@ import { githubConfig, GithubConfigError, LIVE_BASE_URL } from '../src/issuer/gi
 import { installationMandate } from '../src/issuer/github/integration.js';
 import { signatureOf, verifySignature } from '../src/executor/github-hook/webhook.js';
 import { githubWorld, openPr, deliverPr, SCOPE, HOOK_SPIFFE, WEBHOOK_SECRET, hostedScope } from './p3/github-world.js';
+import { SPIFFE } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
 
 async function withGw(o, fn) {
@@ -28,7 +29,7 @@ test('P3 teszt-App kulcsok: a conformance/keys/github-app-*.rs256.json a címké
   }
 });
 
-test('P3 App-JWT: RS256, fejléc {alg, typ}, törzs {iat: most − 60, exp: most + 540, iss: app_id}; azonos bemenetre bájtra azonos; a mock más kulccsal vagy lejárt JWT-re 401', async () => {
+test('MIP-CONF-820: App-JWT: RS256, fejléc {alg, typ}, törzs {iat: most − 60, exp: most + 540, iss: app_id}; azonos bemenetre bájtra azonos; a mock más kulccsal vagy lejárt JWT-re 401', async () => {
   const k = loadGithubApp('check');
   const now = 1794355200;
   const a = appJwt({ appId: k.appId, privateKey: k.privateKey, now });
@@ -49,7 +50,7 @@ test('P3 App-JWT: RS256, fejléc {alg, typ}, törzs {iat: most − 60, exp: most
   });
 });
 
-test('P3 installation token lease: a lejárat előtti 300 s tartalékon kívül újrahasznált, azon belül új token; a mock naplója a tokenkéréseket és a token-hívásokat méri', async () => {
+test('MIP-CONF-820: installation token lease: a lejárat előtti 300 s tartalékon kívül újrahasznált, azon belül új token; a mock naplója a tokenkéréseket és a token-hívásokat méri', async () => {
   await withGw({}, async (gw) => {
     const app = gw.gh.check;
     const before = gw.mock.calls('POST', new RegExp(`/app/installations/${app.installationId}/access_tokens$`)).length;
@@ -69,7 +70,7 @@ test('P3 installation token lease: a lejárat előtti 300 s tartalékon kívül 
   });
 });
 
-test('P3 webhook: X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SHA256(titok, törzs)); rossz titokkal vagy aláírás nélkül HTTP 401, a check nem fut', async () => {
+test('MIP-CONF-819: webhook: X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SHA256(titok, törzs)); rossz titokkal vagy aláírás nélkül HTTP 401, a check nem fut', async () => {
   const body = Buffer.from('{"zen":"Keep it logically awesome."}');
   assert.equal(signatureOf('s', body), `sha256=${createHmac('sha256', 's').update(body).digest('hex')}`);
   assert.equal(verifySignature('s', body, signatureOf('s', body)), true);
@@ -92,18 +93,20 @@ test('P3 webhook: X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SHA256(titok,
   });
 });
 
-test('P3 installációs mandátum: a tulajdonos a repó adminja (nem-admin elutasítva), a scope.workloads a hook SPIFFE ID-je; a Permit aud-ja „app_id:installation_id”, a target_scope {repository_id, installation_id, ref}', async () => {
+test('MIP-CONF-818: installációs mandátum: a tulajdonos a repó adminja (nem-admin elutasítva), a scope.workloads a végrehajtó és a hosztolt check SPIFFE ID-ja; a Permit aud-ja „app_id:installation_id”, a target_scope {repository_id, installation_id, ref}', async () => {
   await withGw({}, async (gw) => {
     gw.mock.repo.collaborators.push({ login: 'dev', role_name: 'write', permissions: { push: true, pull: true } });
-    await assert.rejects(installationMandate(gw.gh.issuer, { scope: SCOPE, adminLogin: 'dev', hookSpiffe: HOOK_SPIFFE, base: gw.iss.mandate.payload }), (e) => e.code === 'E_NOT_ADMIN');
+    await assert.rejects(installationMandate(gw.gh.issuer, { scope: SCOPE, adminLogin: 'dev', workloads: [SPIFFE, HOOK_SPIFFE], base: gw.iss.mandate.payload }), (e) => e.code === 'E_NOT_ADMIN');
     const s = gw.iss.mandate.payload.get('scope');
-    assert.deepEqual(s.get('workloads'), [HOOK_SPIFFE]);
+    assert.deepEqual(s.get('workloads'), [SPIFFE, HOOK_SPIFFE]);
+    await assert.rejects(installationMandate(gw.gh.issuer, { scope: SCOPE, adminLogin: 'owner-admin', workloads: [], base: gw.iss.mandate.payload }), (e) => e.code === 'E_WORKLOADS');
     assert.equal(s.get('repo'), 'o/r');
     const pr = openPr(gw);
     assert.equal(pr.permit.payload.get(3), `${gw.apps.check.appId}:${gw.apps.check.installationId}`);
     assert.deepEqual([...pr.permit.payload.get('target_scope').keys()].sort(), [...hostedScope(gw.apps.check).keys()].sort());
     assert.equal(pr.permit.payload.get('target_scope').get('installation_id'), gw.apps.check.installationId);
-    assert.ok(openPr(gw, { workloadId: 'spiffe://riftseal.test/workload/wl-test-1' }).rejection); // a régi workload már nincs a hatókörben
+    assert.equal(pr.permit.payload.get('mip_version'), 'riftseal-mip/1.0');
+    assert.ok(openPr(gw, { workloadId: 'spiffe://riftseal.test/workload/wl-other' }).rejection); // a hatókörön kívüli workload
   });
 });
 

@@ -6,12 +6,12 @@ import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { sameBytes } from './keys.js';
 import { accepting, verdictRow } from './status.js';
-import { V } from './constants.js';
+import { V, PROJECTION_FIELDS } from './constants.js';
 import { VDP } from './anchor.js';
 
 const RFC3161_CTT = 270;
 
-function contentIssues(cs, receiptPayloadBytes, anchor) {
+function contentIssues(cs, receiptPayloadBytes, anchor, receipt) {
   const out = [];
   const add = (code, message) => out.push({ object: 'countersignature', code, message });
   const p = cs.payload;
@@ -28,6 +28,12 @@ function contentIssues(cs, receiptPayloadBytes, anchor) {
     if (u.size) add('E_COUNTERSIGN_ANCHOR', 'self_asserted ellenjegyzés horgonyt hordoz (MIP-OBJ-21)');
   } else {
     add('E_COUNTERSIGN_TIME', `countersign_time ∉ {anchored, self_asserted} (${mode})`);
+  }
+  // MIP 1.2ao VER-23: az issuer_verified mezőútjai csak a receipt vetület-verziójának nem-null vetület-mezői
+  const allowed = PROJECTION_FIELDS[receipt.get('projection_version')] ?? [];
+  for (const path of p.get('issuer_verified')) {
+    if (!allowed.includes(path)) add('E_ISSUER_VERIFIED_FIELD', `issuer_verified: ${path} nem a ${receipt.get('projection_version')}. vetület-verzió mezője (MIP-VER-23)`);
+    else if (receipt.get(path) === null) add('E_ISSUER_VERIFIED_FIELD', `issuer_verified: ${path} a receiptben null (MIP-GIT-25)`);
   }
   return out;
 }
@@ -47,7 +53,7 @@ export function countersignStatus({ cs, stateOf, receipt, receiptPayloadBytes, a
     return { status: late, verdict, issues: [{ object: 'countersignature', code: 'E_COUNTERSIGN_INVALID', message: 'hibás ellenjegyzés-objektum (MIP-VER-10)' }] };
   }
   const p = cs.payload;
-  const issues = contentIssues(cs, receiptPayloadBytes, anchor);
+  const issues = contentIssues(cs, receiptPayloadBytes, anchor, receipt);
   const csAnchor = p.get('countersign_time') === 'anchored' && anchor ? anchor.time : null;
   const verdict = verdictRow(state, p.get(6), csAnchor, cs.sigValid && issues.length === 0);
   const add = (code, message) => issues.push({ object: 'countersignature', code, message });

@@ -170,6 +170,22 @@ export function scenarios() {
 
   // ---- mandátum (DEF-21) ----
   add('mandate-signed-by-issuer', ['MIP-CONF-764'], { mandateSigner: 'issuer' }, permitInvalid('E_MANDATE_SIGNER'));
+  // MIP 1.2ao OBJ-44: a kibocsátói kulcs a tulajdonosi pinben is áll; a mandátum aláírója így sem lehet a kibocsátó-operátor kulcsa
+  add('mandate-signed-by-issuer-pinned-as-owner', ['MIP-CONF-829'], { mandateSigner: 'issuer', pinOwners: ['owner', 'issuer'] }, permitInvalid('E_MANDATE_ISSUER_SIGNED'));
+  // MIP 1.2ao OBJ-43: nem-observe assurance_level attesztált tár nélkül (az enforcement observe, a claims OBSERVE_ONLY, a proves decision)
+  add('receipt-assurance-above-store', ['MIP-CONF-828'], {
+    receipt: (r) => set([['attestation_result', M([['status', 'not_evaluated'], ['evidence_digest', null]])], ['enforcement', 'observe'], ['proves', 'decision'],
+      ['claims', r.get('claims').map((c) => (c === 'ENFORCE_ACTIVE' ? 'OBSERVE_ONLY' : c))]])(r),
+  }, malformed('E_ASSURANCE_ABOVE_STORE'));
+  // MIP 1.2ao DIV-8 / VER-23: a merge group PR-száma és az issuer_verified mezőútjai a verifier bemenetében
+  add('receipt-merge-group-size-2-required-check', ['MIP-CONF-539'], {
+    permit: set([['enforcement', 'required_check_post']]),
+    receipt: set([['enforcement', 'required_check_post'], ['new_tip_oid', new Uint8Array(20).fill(0xb2)], ['merge_group_size', 2]]),
+  }, malformed('E_MERGE_GROUP_SIZE'));
+  add('countersign-issuer-verified-new-projection-field', ['MIP-CONF-210'], { countersig: { issuerVerified: ['new_tree_sha256'] } },
+    { ...ACCEPT, countersign: 'pending', proves: 'decision', countersigner: 'SIGNATURE_OR_PERMIT_INVALID', reasons: ['E_ISSUER_VERIFIED_FIELD'] });
+  add('countersign-issuer-verified-outside-projection', ['MIP-CONF-250'], { countersig: { issuerVerified: ['outcome'] } },
+    { ...ACCEPT, countersign: 'pending', proves: 'decision', countersigner: 'SIGNATURE_OR_PERMIT_INVALID', reasons: ['E_ISSUER_VERIFIED_FIELD'] });
   add('mandate-signed-by-rogue-owner', ['MIP-CONF-770'], { mandateSigner: 'rogueOwner', register: (r) => set([['keys', [...r.get('keys'), keyEntryOf('rogueOwner')]]])(r) }, permitInvalid('E_MANDATE_SIGNER'));
   add('mandate-digest-mismatch', ['MIP-CONF-765'], { permit: set([['mandate_digest', new Uint8Array(32)]]) }, permitInvalid('E_MANDATE_DIGEST'));
   for (const [conf, label, fn] of [
@@ -210,10 +226,10 @@ export function scenarios() {
   add('mandate-credential-key-class-invalid', ['MIP-CONF-133'], {
     mandate: (m) => set([['credentials', m.get('credentials').map((c, i) => (i === 0 ? set([['key_class', 'C']])(c) : c))]])(m),
   }, permitInvalid('E_MANDATE_CREDENTIAL', 'E_APPROVAL_KEY_CLASS'));
-  // MIP 1.2an: a scope.workloads kötelező, legalább egy SPIFFE ID (MIP-PROTO-7, MIP-DEF-21); a CONF-sor az 1.2ao-ba kerül
+  // MIP 1.2an: a scope.workloads kötelező, legalább egy SPIFFE ID (MIP-PROTO-7, MIP-DEF-21); a CONF-sor (808, 809) az 1.2ao-ban
   const scopeWith = (f) => (m) => { const sc = new Map(m.get('scope')); f(sc); return set([['scope', sc]])(m); };
-  add('mandate-workloads-empty', [], { mandate: scopeWith((sc) => sc.set('workloads', [])) }, permitInvalid('E_MANDATE_WORKLOADS'), 'MIP-PROTO-7, MIP-DEF-21: üres scope.workloads');
-  add('mandate-workloads-missing', [], { mandate: scopeWith((sc) => sc.delete('workloads')) }, permitInvalid('E_SCHEMA'), 'MIP 1.2an 2.1: a scope.workloads kötelező mező');
+  add('mandate-workloads-empty', ['MIP-CONF-808'], { mandate: scopeWith((sc) => sc.set('workloads', [])) }, permitInvalid('E_MANDATE_WORKLOADS'), 'MIP-PROTO-7, MIP-DEF-21: üres scope.workloads');
+  add('mandate-workloads-missing', ['MIP-CONF-809'], { mandate: scopeWith((sc) => sc.delete('workloads')) }, permitInvalid('E_SCHEMA'), 'MIP 1.2ao 2.1: a scope.workloads kötelező mező');
 
   // ---- Permit (OBJ-1/3/4/6, PROTO-20) ----
   add('permit-ttl-above-3600', ['MIP-CONF-119'], { permit: set([[4, T0 + 3700]]), receipt: syncRef }, permitInvalid('E_PERMIT_TTL'));
@@ -232,7 +248,7 @@ export function scenarios() {
     'MIP-PROTO-20 (1.2ak): a receipt (store_id, writer_epoch) párja visszavonva');
   // P3b: az opcionális bukás-jelentés (MIP-GIT-17) a valid-request.v1 mellett: a verifier a kimenet nem-verdikt failure_report
   // mezőjében nevezi; a verdikt, a proves és a többi 5.1 mező a valid-request.v1-ével azonos (test/github-p3b.test.js méri)
-  add('failure-report-present', [], { post: (files, { keys }) => { files['failure-report.cbor'] = failureReportFixture(keys); } }, ok('request', { ceiling: 'request_row' }),
+  add('failure-report-present', ['MIP-CONF-827'], { post: (files, { keys }) => { files['failure-report.cbor'] = failureReportFixture(keys); } }, ok('request', { ceiling: 'request_row' }),
     'P3b: bukás-jelentés a bundle-ben (failure-report.cbor), a fogyasztási pont regisztrált kulcsával aláírva');
   add('receipt-other-writer-epoch-revoked', [], { revocation: set([['revoked_writer_epochs', [M([['store_id', 'exec-store-1'], ['writer_epoch', 0]])]]]) },
     ok('request', { ceiling: 'request_row' }), 'MIP-PROTO-20: csak a receipt saját párja számít');
@@ -313,12 +329,12 @@ export function scenarios() {
     },
   }, malformed('E_SCHEMA'), 'MIP-VER-29: hibás aláírás és séma-hibás payload → a receipt nem bírálható (a P1b Python-paritás fogta meg a JS kivételét)');
   add('receipt-seq-above-2-53', [], { receipt: set([['receipt_seq', 2n ** 53n], ['previous_receipt_core_digest', fixed('previous-receipt', 32)]]) },
-    malformed('E_SCHEMA'), 'MIP 1.2an 2.1: a uint felső határa 2^53 − 1; a 2^53 séma-hiba');
+    malformed('E_SCHEMA'), 'MIP 1.2ao 2.1: a uint felső határa 2^53 − 1; a 2^53 séma-hiba');
   add('forged-signature-with-complete-effect-claim', [], {
     ...completeEffect,
     post: (files) => { files['receipt.cbor'] = flipLastSignatureByte(files['receipt.cbor']); },
   }, { exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_VALID', proves: 'none', ceiling: 'none_invalid_receipt' },
-  'MIP 1.2an VER-29 elsőbbsége: hamis aláírás (exit 1) a sor-plafon fölötti complete_effect állítás (MALFORMED) előtt');
+  'MIP 1.2ao VER-29 elsőbbsége: hamis aláírás (exit 1) a sor-plafon fölötti complete_effect állítás (MALFORMED) előtt');
   add('receipt-tagged-cose', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = new Uint8Array([0xd2, ...files['receipt.cbor']]); } }, malformed('E_CBOR'));
   add('as-of-missing', ['MIP-CONF-796'], { asOf: null }, { exit: 3 });
   return S;

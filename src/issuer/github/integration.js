@@ -14,7 +14,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 
 /** A kibocsátó által ismert vetület-mezők, amelyeket saját lekéréssel `issuer_verified`-nek jelölhet (MIP-GIT-25, MIP-VER-23). */
 export const ISSUER_PROJECTION = Object.freeze({ 1: Object.freeze(['new_tip_oid']) });
-/** A bukás-jelentés MIP 1.2an 2.1 kötelező mezői (MIP-GIT-17); a P3b bővítése (a riport U-26) nem kötelező itt. */
+/** A bukás-jelentés MIP 1.2ao 2.1 kötelező mezői (MIP-GIT-17); a sor további mezői nem kötelezők. */
 const FAILURE_REPORT_FIELDS = Object.freeze([7, 6, 'parent_oid', 'measured_head_oid', 'reason']);
 
 export class GithubError extends Error {
@@ -166,8 +166,9 @@ export class GithubIntegration {
     const tip = r.get('new_tip_oid');
     const verified = Boolean(merged && (tip === null || hex(tip) === merged));
     if (merged) this.receipted.set(merged, jti);
-    const countersignature = this.iss.countersign(new Map([['mip_version', r.get('mip_version')], ['receipt', receiptBytes]]));
-    return { countersignature, issuerVerified: { new_tip_oid: tip !== null && verified }, paired: merged };
+    const marked = tip !== null && verified && fields.includes('new_tip_oid');
+    const countersignature = this.iss.countersign(new Map([['mip_version', r.get('mip_version')], ['receipt', receiptBytes]]), { issuerVerified: marked ? ['new_tip_oid'] : [] });
+    return { countersignature, issuerVerified: { new_tip_oid: marked }, paired: merged };
   }
 
   /** A védett ág azon commitja, amelynek első szülője a Permit aktiválásakor mért parent_oid, fája a tree_oid (saját lekérés). */
@@ -240,14 +241,16 @@ export class GithubIntegration {
 
 /**
  * Installációs mandátum (P3): a tulajdonos a repó adminisztrátora (GET …/collaborators/{user}/permission), a hatókör a repó és az
- * ág, a `scope.workloads` a hosztolt hook SPIFFE ID-je. A payloadot a tulajdonos írja alá. @param base a fixture mandátum-payload
+ * ág, a `scope.workloads` a végrehajtó és a hosztolt check SPIFFE ID-ja (MIP 1.2ao, MIP-GIT-27). A payloadot a tulajdonos írja alá.
+ * @param base a fixture mandátum-payload
  */
-export async function installationMandate(issuerApp, { scope, adminLogin, hookSpiffe, base }) {
+export async function installationMandate(issuerApp, { scope, adminLogin, workloads, base }) {
+  if (!Array.isArray(workloads) || workloads.length === 0) throw new GithubError('E_WORKLOADS', 'a scope.workloads legalább egy SPIFFE ID (MIP-DEF-21)');
   const p = await issuerApp.call('GET', `/repos/${scope.owner}/${scope.repo}/collaborators/${adminLogin}/permission`);
   if (p.status !== 200 || p.body.permission !== 'admin') throw new GithubError('E_NOT_ADMIN', `a mandátum tulajdonosa a repó adminisztrátora (${adminLogin}: ${p.body?.permission ?? p.status})`);
   const repo = await issuerApp.call('GET', `/repos/${scope.owner}/${scope.repo}`);
   if (repo.status !== 200 || repo.body.id !== scope.repositoryId) throw new GithubError('E_REPO', 'a repository_id nem a lekért repóé');
   const s = new Map(base.get('scope'));
-  s.set('repo', `${scope.owner}/${scope.repo}`); s.set('branch', scope.ref); s.set('workloads', [hookSpiffe]);
+  s.set('repo', `${scope.owner}/${scope.repo}`); s.set('branch', scope.ref); s.set('workloads', [...workloads]);
   return new Map([...base, ['scope', s]]);
 }

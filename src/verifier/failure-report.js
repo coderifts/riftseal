@@ -1,6 +1,6 @@
 // A bundle opcionális bukás-jelentése (MIP-GIT-17, P3b): a verifier felismeri és a kimenet nem-verdikt `failure_report` mezőjében
 // nevezi; a verdiktet, a `proves`-t és a többi 5.1 mezőt nem érinti. Az aláíró a fogyasztási pont regisztrált (a kulcsregiszterben
-// álló) kulcsa; a mezők a MIP 1.2an 2.1 sora (jti, iat, parent_oid, measured_head_oid, reason). A mező az 1.2ao-ba javasolt (U-27).
+// álló) kulcsa; a kötelező mezők a MIP 1.2ao 2.1 sorának öt mezője (jti, iat, parent_oid, measured_head_oid, reason). A mező az 1.2ao 5.1 opcionális sora (MIP-VER-29).
 import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { findByKid, sameBytes } from './keys.js';

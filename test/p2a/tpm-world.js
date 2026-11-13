@@ -42,6 +42,7 @@ export async function tpmWorld(o = {}) {
     config: { enforcement: 'broker', ...(o.world?.config ?? {}) },
     policy: (p) => {
       p.set('tpm_vendor_roots', [vendor.rootDer]);
+      if (o.revokedEkSerials) p.set('tpm_ek_revoked_serials', o.revokedEkSerials); // MIP 1.2ao: a policy a forrás
       p.set('anchor_sources', [...p.get('anchor_sources'), M([['kind', 'tsa'], ['name', 'tsa-p2b'], ['public_key', tsa.coseKey]])]);
       return o.world?.policy ? o.world.policy(p) : p;
     },
@@ -73,7 +74,6 @@ function finishWorld(w, t, vendor, tsa, o) {
 export function registerTpm(tw, o = {}) {
   const id = tw.backend.identity();
   const ekCert = o.ekCert === 'none' ? null : tw.vendor.issueEkCert(id.ekPoint);
-  if (o.ekCert === 'revoked') tw.iss.config.revokedEkSerials = [ekCert.serial];
   const ch = tw.iss.tpmChallenge({ storeId: 'tpm-store-1', ekPublic: id.ekPublic, ekCert: ekCert?.der ?? null, akPublic: id.akPublic, akQualifiedName: id.akQualifiedName });
   const credential = o.skipActivation ? new Uint8Array(32) : tw.backend.activate(ch);
   const certify = tw.backend.attest(ch.nonce);

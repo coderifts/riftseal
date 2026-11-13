@@ -1,6 +1,8 @@
 {
   "bundle": "mandate-workloads-empty",
-  "conf": [],
+  "conf": [
+    "MIP-CONF-808"
+  ],
   "note": "MIP-PROTO-7, MIP-DEF-21: üres scope.workloads",
   "expect": {
     "exit": 1,

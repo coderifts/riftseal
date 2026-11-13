@@ -66,7 +66,7 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
     exits.add(r.exitCode);
     if (r.exitCode === 3) { assert.equal(r.json, null); continue; }
     const o = r.output;
-    // P3b: a `failure_report` nem 5.1 mező (1.2ao-javaslat); csak failure-report.cbor-t hordozó bundle-nél áll, máshol soha
+    // MIP 1.2ao 5.1: a `failure_report` opcionális sor; csak failure-report.cbor-t hordozó bundle-nél áll, máshol soha
     const hasReport = existsSync(new URL(`conformance/bundles/${name}/failure-report.cbor`, ROOT));
     assert.equal('failure_report' in o, hasReport, `${name}: failure_report`);
     assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report').sort(), FIELDS_51, name);
@@ -93,9 +93,9 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
 
 const keys = loadKeys();
 
-test('verifier: MIP-CONF-330 receipt-mag mezőnként (37 mező) egy elrontott példány → MALFORMED', () => {
+test('verifier: MIP-CONF-330 receipt-mag mezőnként (38 mező) egy elrontott példány → MALFORMED', () => {
   const fields = SCHEMA21.receipt.fields.filter((f) => !f.path.includes('.'));
-  assert.equal(fields.length, 37);
+  assert.equal(fields.length, 38);
   for (const f of fields) {
     const k = f.key.int ?? f.key.text;
     const { files } = buildBundle(keys, { receipt: (m) => { const c = new Map(m); c.delete(k); return c; } });
@@ -127,7 +127,7 @@ test('verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példá
 });
 
 test('verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz)', () => {
-  const mip = read('spec/mip/riftseal-mip-v1.2an.md');
+  const mip = read('spec/mip/riftseal-mip-v1.2ao.md');
   const row = mip.split('\n').find((l) => l.startsWith('| MIP-OBJ-41 |'));
   // a kódok a „kód ↔ alap” párok bal oldalán állnak (a pontosvesszővel tagolt felsorolásban)
   const fromMip = [...new Set(row.split(';').filter((part) => part.includes('↔'))
@@ -136,8 +136,8 @@ test('verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum til
   assert.deepEqual([...CLAIMS].sort(), [...fromMip].sort());
 });
 
-test('a conformance/verifier-conf.v1.json a MIP 1.2an 12.9 Komponens-oszlopából származtatható (142 verifier-teszt)', () => {
-  const mip = read('spec/mip/riftseal-mip-v1.2an.md');
+test('a conformance/verifier-conf.v1.json a MIP 1.2ao 12.9 Komponens-oszlopából származtatható (147 verifier-teszt)', () => {
+  const mip = read('spec/mip/riftseal-mip-v1.2ao.md');
   const sec = mip.slice(mip.indexOf('### 12.9'), mip.indexOf('## 13.'));
   const comp = new Map(); const byTest = new Map();
   for (const m of sec.matchAll(/^\| (MIP-[A-Z]+-\d+) \| MUST(?: NOT)? \| (.*?) \| .*? \| .*? \| .*? \| (.*?) \|$/gm)) {
@@ -154,12 +154,12 @@ test('a conformance/verifier-conf.v1.json a MIP 1.2an 12.9 Komponens-oszlopábó
   }
   verifier.sort((a, b) => Number(a.slice(9)) - Number(b.slice(9)));
   const doc = JSON.parse(read('conformance/verifier-conf.v1.json'));
-  assert.equal(verifier.length, 142);
+  assert.equal(verifier.length, 147);
   assert.deepEqual(verifier, doc.ids);
 });
 
 test('verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti', () => {
-  const sec = read('spec/mip/riftseal-mip-v1.2an.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
+  const sec = read('spec/mip/riftseal-mip-v1.2ao.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
   assert.deepEqual([...sec.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]), [...PROVES_CEILINGS]);
 });
 
@@ -192,9 +192,9 @@ test('két bundle-generátor-futás bájt-azonos, és egyezik a commitolt fájlo
   }
 });
 
-test('docs/reports/p1-3-coverage.md a generátor mostani kimenete, és mind a 142 azonosító besorolt', () => {
+test('docs/reports/p1-3-coverage.md a generátor mostani kimenete, és mind a 147 azonosító besorolt', () => {
   const md = coverageMarkdown();
   assert.equal(read('docs/reports/p1-3-coverage.md'), md);
-  assert.equal(md.split('\n').filter((l) => /^\| MIP-CONF-\d+ \| (fedett|pending)/.test(l)).length, 142);
+  assert.equal(md.split('\n').filter((l) => /^\| MIP-CONF-\d+ \| (fedett|pending)/.test(l)).length, 147);
   assert.ok(!md.includes('NINCS OK'));
 });

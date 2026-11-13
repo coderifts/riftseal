@@ -7,6 +7,7 @@
 // törlés-tiltása nélkül a cél observe), a munkarepóban `refs/coderifts/*` nem állhat (különben observe), és ha a lánc-ref két
 // leltár között nem fast-forward lépett (vagy eltűnt), a leltár tainted.
 import { isDeepStrictEqual } from 'node:util';
+import { walkChain } from '../../executor/github-hook/permit-chain.js';
 
 export const CHAIN_REF = 'refs/coderifts/permits';
 
@@ -188,10 +189,15 @@ export class Inventory {
     if (!chain) return;
     const prev = this.chainHead ?? null;
     this.chainHead = chain.head;
-    if (!prev || prev === chain.head) return;
+    if (prev === chain.head) return;
     if (!chain.head) { this.#taint(`a lánc-ref (${CHAIN_REF}) eltűnt; előző fej ${prev}`); return; }
-    const c = await this.issuerApp.call('GET', `/repos/${this.scope.chain.owner}/${this.scope.chain.repo}/compare/${prev}...${chain.head}`, { query: { per_page: 1 } });
-    if (c.status !== 200 || c.body.status !== 'ahead') this.#taint(`a lánc-ref (${CHAIN_REF}) története nem fast-forward: ${prev} → ${chain.head} (${c.status === 200 ? c.body.status : `HTTP ${c.status}`})`);
+    if (prev) {
+      const c = await this.issuerApp.call('GET', `/repos/${this.scope.chain.owner}/${this.scope.chain.repo}/compare/${prev}...${chain.head}`, { query: { per_page: 1 } });
+      if (c.status !== 200 || c.body.status !== 'ahead') { this.#taint(`a lánc-ref (${CHAIN_REF}) története nem fast-forward: ${prev} → ${chain.head} (${c.status === 200 ? c.body.status : `HTTP ${c.status}`})`); return; }
+    }
+    // MIP 1.2ao (MIP-GIT-7): minden olvasáskor a lánc új elemeinek integritás-bejárása a `previous` mezőn
+    const w = await walkChain(this.issuerApp, this.scope.chain, { from: chain.head, to: prev });
+    if (!w.ok) this.#taint(`a lánc-ref (${CHAIN_REF}) integritása hibás: ${w.reason}`);
   }
 
   #set(state, reason) { this.state = state; this.reason = reason; }

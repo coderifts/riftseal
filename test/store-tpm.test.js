@@ -43,7 +43,7 @@ function tpmReset(tw, { orderly = false } = {}) {
   tw.backend.loadKeys();
 }
 
-test('MIP-CONF-662 (valódi NV-index): a fejlánc-vektor P, E_0 és E_1–E_3 bájtra a swtpm TPM_NT_EXTEND indexéből', T, async () => {
+test('MIP-CONF-812: a fejlánc-vektor P, E_0 és E_1–E_3 bájtra a swtpm TPM_NT_EXTEND indexéből', T, async () => {
   const t = await tpmBackend();
   try {
     t.backend.tpm.nvIncrement(INDEX.counter);
@@ -60,7 +60,7 @@ test('MIP-CONF-662 (valódi NV-index): a fejlánc-vektor P, E_0 és E_1–E_3 b�
   } finally { await t.close(); }
 });
 
-test('P2b paritás: a soft és a TPM tár ugyanarra a rekordsorra ugyanazt a store_root-ot és fejláncot adja', T, async () => {
+test('MIP-CONF-811: a soft és a TPM tár ugyanarra a rekordsorra ugyanazt a store_root-ot és fejláncot adja', T, async () => {
   await withWorld({}, async (tw) => {
     const soft = makeWorld();
     for (const [w, store, lease] of [[soft, soft.store, soft.lease], [tw, tw.tpmStore, tw.tpmLease]]) {
@@ -202,7 +202,8 @@ test('MIP-CONF-694: a tanúsítvány extraData-ja üres vagy nem a képlet szeri
 
 test('MIP-CONF-679: szoftveres (EK-tanúsítvány nélküli) vagy visszavont EK-tanúsítványú TPM-mel regisztrált tár: nem fogadható', T, async () => {
   for (const [ekCert, code] of [['none', 'E_EK_CERT'], ['revoked', 'E_EK_REVOKED']]) {
-    const tw = await tpmWorld({ register: false });
+    // a gyártó első EK-tanúsítványának sorozatszáma 100 (0x64): a policy tpm_ek_revoked_serials-e (MIP 1.2ao, PROTO-19)
+    const tw = await tpmWorld({ register: false, revokedEkSerials: ekCert === 'revoked' ? [new Uint8Array([0x64])] : undefined });
     try { rejectsRegistration(() => registerTpm(tw, { ekCert }), code); } finally { await tw.close(); }
   }
 });
@@ -327,7 +328,7 @@ test('MIP-CONF-714: a fejlánc provisioning-extend nélkül (a TPMA_NV_WRITTEN C
   } finally { await tw.close(); }
 });
 
-test('P2b: az első horgonyzott receipt TPM-tárból (RFC 3161 a receipt signature-mezőjén, anchored ellenjegyzés): a verifier exit 0, a proves és a proves_ceiling az 5.1 szerint', T, async () => {
+test('MIP-CONF-810: az első horgonyzott receipt TPM-tárból (RFC 3161 a receipt signature-mezőjén, anchored ellenjegyzés): a verifier exit 0, a proves és a proves_ceiling az 5.1 szerint', T, async () => {
   await withWorld({}, async (tw) => {
     const p = issue(tw, seal(tw));
     assert.equal(p.payload.get('enforcement'), 'broker');

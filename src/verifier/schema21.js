@@ -1,4 +1,4 @@
-// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2an 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
+// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ao 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
 // A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.
 export const SCHEMA21 = Object.freeze({
   'permit': { typ: 'application/vnd.riftseal.permit.v1+cwt', fields: [
@@ -65,6 +65,7 @@ export const SCHEMA21 = Object.freeze({
     {"path":"precondition","key":{"text":"precondition"},"type":{"base":"tstr","nullable":false}},
     {"path":"propagation_modeled","key":{"text":"propagation_modeled"},"type":{"base":"bool","nullable":false}},
     {"path":"egress_closed","key":{"text":"egress_closed"},"type":{"base":"bool","nullable":false}},
+    {"path":"merge_group_size","key":{"text":"merge_group_size"},"type":{"base":"uint","nullable":true}},
     {"path":"store_id","key":{"text":"store_id"},"type":{"base":"tstr","nullable":false}},
     {"path":"writer_epoch","key":{"text":"writer_epoch"},"type":{"base":"uint","nullable":false}},
   ] },
@@ -74,6 +75,7 @@ export const SCHEMA21 = Object.freeze({
     {"path":"countersign_time","key":{"text":"countersign_time"},"type":{"base":"tstr","nullable":false}},
     {"path":"receipt_core_digest","key":{"text":"receipt_core_digest"},"type":{"base":"bstr","size":32,"nullable":false}},
     {"path":"key_status_snapshot_id","key":{"text":"key_status_snapshot_id"},"type":{"base":"tstr","nullable":false}},
+    {"path":"issuer_verified","key":{"text":"issuer_verified"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
   ] },
   'mandate': { typ: 'application/vnd.riftseal.mandate.v1+cwt', fields: [
     {"path":"iat","key":{"int":6},"type":{"base":"uint","nullable":false}},
@@ -126,6 +128,7 @@ export const SCHEMA21 = Object.freeze({
     {"path":"classification_labels","key":{"text":"classification_labels"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
     {"path":"dedup_window","key":{"text":"dedup_window"},"type":{"base":"uint","nullable":false}},
     {"path":"tpm_vendor_roots","key":{"text":"tpm_vendor_roots"},"type":{"base":"array","of":{"base":"bstr","nullable":false},"nullable":false}},
+    {"path":"tpm_ek_revoked_serials","key":{"text":"tpm_ek_revoked_serials"},"type":{"base":"array","of":{"base":"bstr","nullable":false},"nullable":false}},
     {"path":"retry_limit","key":{"text":"retry_limit"},"type":{"base":"uint","nullable":false}},
     {"path":"nts_sources","key":{"text":"nts_sources"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
     {"path":"anchor_mode","key":{"text":"anchor_mode"},"type":{"base":"tstr","nullable":false}},

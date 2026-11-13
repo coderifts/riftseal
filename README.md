@@ -1,8 +1,8 @@
 # RiftSeal — MIP referencia-implementáció (P1)
 
 A RiftSeal a hatásengedélyező referencia-implementációja: a verifierrel kezd (P1), és a MIP-et követi. A normatív
-forrás a **MIP** (Minimális Integrációs Profil), jelenleg a **MIP 1.2an**:
-[`spec/mip/riftseal-mip-v1.2an.md`](spec/mip/riftseal-mip-v1.2an.md)
+forrás a **MIP** (Minimális Integrációs Profil), jelenleg a **MIP 1.2ao**:
+[`spec/mip/riftseal-mip-v1.2ao.md`](spec/mip/riftseal-mip-v1.2ao.md)
 (sha256 `ee5574f96733b7fd7a529256f6ec8611aa3d62c984dfd2847e3384224bf48acc`). Ahol a kód és a MIP eltér, a MIP áll, és az
 eltérés hiba. A MIP-fájlt a [`spec/mip/generator`](spec/mip/generator) állítja elő (a korábbi kiadások a `spec/mip/` alatt
 maradnak); a terv a `spec/plan/`-ban van. A JS futásidejű függőség nélküli (Node 20-tól).

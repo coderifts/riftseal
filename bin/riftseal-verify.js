@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// RiftSeal offline verifier CLI (MIP 1.2an 5. szakasz, 5.1 kimenet). Hálózatot nem használ (MIP-VER-19).
+// RiftSeal offline verifier CLI (MIP 1.2ao 5. szakasz, 5.1 kimenet). Hálózatot nem használ (MIP-VER-19).
 import { parseArgs } from 'node:util';
 import { writeFileSync } from 'node:fs';
 import { verifyBundle } from '../src/verifier/index.js';
 import { loadBundleDir, loadBundlePaths } from '../src/verifier/bundle.js';
 import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
 
-const HELP = `riftseal-verify — offline RiftSeal receipt-verifier (MIP 1.2an, MIP-VER-29)
+const HELP = `riftseal-verify — offline RiftSeal receipt-verifier (MIP 1.2ao, MIP-VER-29)
 
 Használat:
   riftseal-verify --bundle <könyvtár> [--as-of <unix>:<forrás>] [--out <fájl>]

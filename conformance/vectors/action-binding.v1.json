@@ -2,8 +2,8 @@
   "vector": "action-binding",
   "version": 1,
   "source": {
-    "mip": "spec/mip/riftseal-mip-v1.2an.md",
-    "sha256": "ee5574f96733b7fd7a529256f6ec8611aa3d62c984dfd2847e3384224bf48acc"
+    "mip": "spec/mip/riftseal-mip-v1.2ao.md",
+    "sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5"
   },
   "signed": false,
   "valid": {

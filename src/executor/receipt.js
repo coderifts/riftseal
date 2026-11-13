@@ -36,7 +36,7 @@ export function observeReceiptPayload(o) {
     ['translator_digests', [digest('input', new TextEncoder().encode('translator-f1'))]], ['display_digest', o.displayDigest], ['workload_id', o.workloadId],
     ['egress_rule_version', '1'], ['inference_egress_summary', new Map([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
     ['revert_package_commitment', null], ['proves', 'decision'], ['enforcement', 'observe'],
-    ['inventory_state_at_issuance', p.get('inventory_state')], ['inventory_state_at_consumption', o.inventoryAtConsumption], ['new_tip_oid', null],
+    ['inventory_state_at_issuance', p.get('inventory_state')], ['inventory_state_at_consumption', o.inventoryAtConsumption], ['new_tip_oid', null], ['merge_group_size', o.mergeGroupSize ?? null],
     ['mip_version', p.get('mip_version')], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', o.timeErrorBound],
     ['claims', claims], ['wire_digest', null], ['receipt_seq', o.receiptSeq], ['previous_receipt_core_digest', o.previousCoreDigest],
     ['precondition', 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', o.storeId], ['writer_epoch', o.writerEpoch],

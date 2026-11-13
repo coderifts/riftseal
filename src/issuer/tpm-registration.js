@@ -32,7 +32,10 @@ function checkEkCertificate(iss, ekCert, ekPoint) {
   try { cert = new X509Certificate(Buffer.from(ekCert)); } catch { fail('E_EK_CERT', 'az EK-tanúsítvány nem X.509'); }
   const roots = iss.policy.payload.get('tpm_vendor_roots').map((d) => new X509Certificate(Buffer.from(d)));
   if (!roots.some((r) => cert.checkIssued(r) && cert.verify(r.publicKey))) fail('E_EK_CHAIN', 'az EK-tanúsítvány lánca nem a policy tpm_vendor_roots gyökeréig ér');
-  if ((iss.config.revokedEkSerials ?? []).includes(cert.serialNumber.toLowerCase())) fail('E_EK_REVOKED', 'visszavont EK-tanúsítvány');
+  // MIP 1.2ao PROTO-19: a forrás a tulajdonos által aláírt policy `tpm_ek_revoked_serials` mezője (a DER INTEGER tartalom-bájtjai)
+  const norm = (h) => h.toLowerCase().replace(/^0+(?=.)/, '');
+  const revoked = (iss.policy.payload.get('tpm_ek_revoked_serials') ?? []).map((b) => norm(Buffer.from(b).toString('hex')));
+  if (revoked.includes(norm(cert.serialNumber))) fail('E_EK_REVOKED', 'visszavont EK-tanúsítvány (a policy tpm_ek_revoked_serials-e)');
   const jwk = cert.publicKey.export({ format: 'jwk' });
   if (!same(new Uint8Array(Buffer.from(jwk.x, 'base64url')), ekPoint.x) || !same(new Uint8Array(Buffer.from(jwk.y, 'base64url')), ekPoint.y)) {
     fail('E_EK_KEY', 'az EK-tanúsítvány kulcsa nem a bemutatott EK');

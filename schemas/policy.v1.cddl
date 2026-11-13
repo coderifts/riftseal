@@ -1,4 +1,4 @@
-; policy.v1.cddl — a MIP 1.2an 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; policy.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 policy = {
   6: uint,  ; iat (2.1: uint)
@@ -19,6 +19,7 @@ policy = {
   "classification_labels": [* tstr],  ; classification_labels (2.1: array (tstr))
   "dedup_window": uint,  ; dedup_window (2.1: uint)
   "tpm_vendor_roots": [* bstr],  ; tpm_vendor_roots (2.1: array (bstr))
+  "tpm_ek_revoked_serials": [* bstr],  ; tpm_ek_revoked_serials (2.1: array (bstr))
   "retry_limit": uint,  ; retry_limit (2.1: uint)
   "nts_sources": [* tstr],  ; nts_sources (2.1: array (tstr))
   "anchor_mode": tstr,  ; anchor_mode (2.1: tstr)

@@ -1,4 +1,4 @@
-// A MIP 1.2an 2.1 mezőtáblájának gépi kiolvasása (objektumonként: mezőút, kulcs, CBOR-típus) a séma-generátornak
+// A MIP 1.2ao 2.1 mezőtáblájának gépi kiolvasása (objektumonként: mezőút, kulcs, CBOR-típus) a séma-generátornak
 // és a fixture-ök táblához mérésének. A 2.1 a normatív (MIP-SEAL-24): a séma ezt tükrözi.
 import { readFileSync } from 'node:fs';
 import { MIP_FILE } from './mip-pin.js';
@@ -74,8 +74,11 @@ export function readTable21() {
 export function readTable51() {
   const text = readFileSync(MIP, 'utf8');
   const sec = text.slice(text.indexOf('### 5.1'), text.indexOf('## 6.'));
-  const fields = [...sec.matchAll(/^\| `([a-z_]+)` \| /gm)].map((m) => m[1]);
+  const rows = [...sec.matchAll(/^\| `([a-z_]+)` \| (.*?) \|/gm)];
+  // MIP 1.2ao: az „opcionális” sor (failure_report) nem kötelező kimeneti mező
+  const fields = rows.filter((m) => !m[2].startsWith('opcionális')).map((m) => m[1]);
+  const optional = rows.filter((m) => m[2].startsWith('opcionális')).map((m) => m[1]);
   const para = sec.split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
   const ceilings = [...para.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]);
-  return { fields, ceilings };
+  return { fields, optional, ceilings };
 }

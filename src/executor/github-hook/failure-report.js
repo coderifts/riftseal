@@ -1,12 +1,12 @@
 // A hosztolt check bukás-jelentése (MIP-GIT-17, P3b): a cél-ellenőrzés bukása után, a REJECTED `diff_mismatch` levél mellett,
 // COSE_Sign1 a fogyasztási pont regisztrált kulcsával, `typ` `application/vnd.riftseal.failure-report.v1+cwt`. A mezők: a MIP 2.1
-// sora (jti 7, iat 6, `parent_oid`, `measured_head_oid`, `reason`) és a P3b bővítése (`package_digest`, `parents`,
-// `expected_tree_sha256`, `observed_tree_sha256`, `check_run_id`); a bővítés az 1.2ao-ba javasolt (a riport U-26).
+// sora: öt kötelező mező (jti 7, iat 6, `parent_oid`, `measured_head_oid`, `reason`) és a nem kötelezők (`package_digest`, `parents`,
+// `expected_tree_sha256`, `observed_tree_sha256`, `check_run_id`), a MIP 1.2ao 2.1 szerint.
 import { sign as coseSign, ALG } from '../../cose.js';
 import { encode } from '../../cbor.js';
 
 export const FAILURE_REPORT_TYP = 'application/vnd.riftseal.failure-report.v1+cwt';
-/** A MIP 1.2an 2.1 kötelező mezői; a verifier és a kibocsátó ezeket követeli meg. */
+/** A MIP 1.2ao 2.1 kötelező mezői; a verifier és a kibocsátó ezeket követeli meg. */
 export const FAILURE_REPORT_MIP_FIELDS = Object.freeze([7, 6, 'parent_oid', 'measured_head_oid', 'reason']);
 
 /**

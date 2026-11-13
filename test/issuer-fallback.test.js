@@ -1,5 +1,5 @@
-// P2b, kibocsátó: a MIP-PROTO-42 tartalék-visszavonása (a MIP 1.2an MIP-DEF-24 halasztásának megszűnése; a CONF-sor az
-// 1.2ao-ba kerül, itt a tesztnév „PROTO-42 tartalék”).
+// P2b, kibocsátó: a MIP-PROTO-42 tartalék-visszavonása (a MIP 1.2an MIP-DEF-24 halasztása az 1.2ao-ban megszűnt; a CONF-sorok
+// MIP-CONF-806 és -807).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -17,7 +17,7 @@ function activateOnly(w, p) {
   assert.equal(r.get('activated'), true);
 }
 
-test('PROTO-42 tartalék: a fogyasztó aktiválással aktivált, de az aktiválást követő második horgonyzásig fej nélkül maradt jti visszavonva, riasztás; a levéllel horgonyzott jti nem', async () => {
+test('MIP-CONF-806: a fogyasztó aktiválással aktivált, de az aktiválást követő második horgonyzásig fej nélkül maradt jti visszavonva, riasztás; a levéllel horgonyzott jti nem', async () => {
   const w = makeWorld();
   const headless = issue(w, seal(w));
   activateOnly(w, headless); // aktivált, a tárba nem kerül levél (a fogyasztási pont nem írt)
@@ -37,7 +37,7 @@ test('PROTO-42 tartalék: a fogyasztó aktiválással aktivált, de az aktivál�
   assert.ok(issue(w, seal(w, { expiresAt: w.now() + 3600 })).payload);
 });
 
-test('PROTO-42 tartalék: az olvasó (pull_request) check aktiválása nem fogyaszt, és nem tárgya a tartaléknak', () => {
+test('MIP-CONF-807: az olvasó (pull_request) check aktiválása nem fogyaszt, és nem tárgya a tartaléknak', () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   const ev = activationEvidence({ jti: p.payload.get(7), aud: p.payload.get(3), iat: w.now(), packageDigest: p.payload.get('package_digest'), consumptionPointId: 'cp-broker-1', targetScopeHash: targetScopeHash(p.payload.get('target_scope')), nonce: new Uint8Array(randomBytes(16)) }, w.K.executor.privateKey);

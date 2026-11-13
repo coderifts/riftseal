@@ -1,0 +1,18 @@
+{
+  "bundle": "countersign-issuer-verified-outside-projection",
+  "conf": [
+    "MIP-CONF-250"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "proves": "decision",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "reasons": [
+      "E_ISSUER_VERIFIED_FIELD"
+    ]
+  }
+}

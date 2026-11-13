@@ -1,12 +1,14 @@
-// A verifier rögzített névkészletei és határértékei (MIP 1.2an).
+// A verifier rögzített névkészletei és határértékei (MIP 1.2ao).
 
-// MIP 1.2an 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
+// MIP 1.2ao 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
 // implementáció ugyanazt írja (MIP-VER-25)
 export const VERIFIER_VERSION = 'riftseal-verify/0.1.0';
 
 /** A regisztrált MIP- és vetület-verziók (MIP-VER-21/22): a receipt `mip_version`-je a 0. szakasz azonosító-karakterlánca. */
 export const MIP_VERSIONS = Object.freeze(['riftseal-mip/1.0']);
 export const PROJECTION_VERSIONS = Object.freeze(['1']);
+/** MIP 1.2ao VER-23: vetület-verziónként a kibocsátó által `issuer_verified`-ként jelölhető receipt-mezők (az ellenjegyzés mezőútjai). */
+export const PROJECTION_FIELDS = Object.freeze({ 1: Object.freeze(['new_tip_oid']) });
 
 /** Verdikt-nevek (0. szakasz; v5.6a §7 státusz-tábla, UNKNOWN_PROFILE_VERSION, és az 5.1 két aktív-kulcs neve). */
 export const V = Object.freeze({

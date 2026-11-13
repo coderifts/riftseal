@@ -5,7 +5,7 @@ from ..digest import digest
 from ..merkle import verify_consistency
 from .constants import (
     UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_VALID_AT_ISSUE, RETIRED_KEY_UNANCHORED,
-    SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID, ACCEPTING, RFC3161_CTT, is_int, SAFE,
+    SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID, ACCEPTING, RFC3161_CTT, is_int, SAFE, PROJECTION_FIELDS,
 )
 
 VDP = 396
@@ -81,7 +81,7 @@ def verdict_row(state, sign_time, anchor_time, sound):
 
 # ---- ellenjegyzés ----
 
-def _countersign_content(cs, receipt_payload_bytes, anchor):
+def _countersign_content(cs, receipt_payload_bytes, anchor, receipt):
     issues = []
     p = cs.payload
     if p["receipt_core_digest"] != digest("receipt-core", receipt_payload_bytes):
@@ -103,6 +103,11 @@ def _countersign_content(cs, receipt_payload_bytes, anchor):
             issues.append("E_COUNTERSIGN_ANCHOR")
     else:
         issues.append("E_COUNTERSIGN_TIME")
+    # MIP 1.2ao VER-23: az issuer_verified mezőútjai csak a receipt vetület-verziójának nem-null vetület-mezői
+    allowed = PROJECTION_FIELDS.get(receipt.get("projection_version"), ())
+    for path in p["issuer_verified"]:
+        if path not in allowed or receipt.get(path) is None:
+            issues.append("E_ISSUER_VERIFIED_FIELD")
     return issues
 
 
@@ -117,7 +122,7 @@ def countersign_status(cs, state_of, receipt, receipt_payload_bytes, anchor, pol
         verdict = UNKNOWN_KEY_STATUS if state is None else verdict_row(state, 0, None, False)
         return late, verdict, ["E_COUNTERSIGN_INVALID"]
     p = cs.payload
-    issues = _countersign_content(cs, receipt_payload_bytes, anchor)
+    issues = _countersign_content(cs, receipt_payload_bytes, anchor, receipt)
     cs_anchor = anchor["time"] if p["countersign_time"] == "anchored" and anchor is not None else None
     verdict = verdict_row(state, p[6], cs_anchor, cs.sig_valid and not issues)
     at = (anchor["time"] if anchor is not None else None) if p["countersign_time"] == "anchored" else p[6]

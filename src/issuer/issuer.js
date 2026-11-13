@@ -268,7 +268,7 @@ export class Issuer {
   requestPermit(body, ctx) { return requestPermit(this, body, ctx); }
   activate(body) { return activate(this, body); }
   ownerObject(body) { return ownerObject(this, body); }
-  countersign(body) { return countersign(this, body); }
+  countersign(body, o) { return countersign(this, body, o); }
 
   anchorNonce(storeId) {
     const n = this.nonces.issue(`anchor:${storeId}`);

@@ -1,10 +1,12 @@
-"""A verifier rögzített névkészletei és határértékei (MIP 1.2an 0., 5. és 5.1 szakasz, MIP-OBJ-4/14/23/34/41)."""
+"""A verifier rögzített névkészletei és határértékei (MIP 1.2ao 0., 5. és 5.1 szakasz, MIP-OBJ-4/14/23/34/41)."""
 
-# MIP 1.2an 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
+# MIP 1.2ao 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
 # implementáció ugyanazt írja (MIP-VER-25)
 VERIFIER_VERSION = "riftseal-verify/0.1.0"
 MIP_VERSIONS = ("riftseal-mip/1.0",)
 PROJECTION_VERSIONS = ("1",)
+# MIP 1.2ao VER-23: vetület-verziónként a kibocsátó által issuer_verified-ként jelölhető receipt-mezők
+PROJECTION_FIELDS = {"1": ("new_tip_oid",)}
 
 UNKNOWN_KEY_STATUS = "UNKNOWN_KEY_STATUS"
 REVOKED_KEY = "REVOKED_KEY"

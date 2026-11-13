@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DIGEST_KINDS, prefix, digest, WIRE_ID } from '../src/digest.js';
 
 const toHex = (b) => Buffer.from(b).toString('hex');
-const MIP = readFileSync(new URL('../spec/mip/riftseal-mip-v1.2an.md', import.meta.url), 'utf8');
+const MIP = readFileSync(new URL('../spec/mip/riftseal-mip-v1.2ao.md', import.meta.url), 'utf8');
 const VECTOR = JSON.parse(readFileSync(new URL('../conformance/vectors/digest-prefix.v1.json', import.meta.url), 'utf8'));
 
 test('a digestfajták listája azonos a MIP 2.2 táblájával (sorrend is), a kivétel-sorok nincsenek benne', () => {

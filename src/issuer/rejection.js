@@ -1,5 +1,5 @@
 // A strukturált elutasítás (MIP-PROTO-8) CBOR-mapként (HTTP 422), és a hibás vagy nem-CBOR törzs (HTTP 400, PROTO-8 map
-// nélkül, MIP-WIRE-18). Minden válasz, az elutasítás-map is, hordozza a `mip_version`-t (MIP 1.2an 2.3).
+// nélkül, MIP-WIRE-18). Minden válasz, az elutasítás-map is, hordozza a `mip_version`-t (MIP 1.2ao 2.3).
 import { MIP_VERSION } from './constants.js';
 
 export const CODES = Object.freeze([

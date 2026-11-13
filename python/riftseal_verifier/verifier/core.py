@@ -1,4 +1,4 @@
-"""Offline verifier (MIP 1.2an 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
+"""Offline verifier (MIP 1.2ao 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
 verziók; horgonyok; aláírók és kulcsállapot; mandátum; policy; visszavonás; receipt-mag; ellenjegyzés;
 proves-plafon; kimenet (JCS)."""
 from ..anchor import AnchorError, verify_anchor
@@ -179,7 +179,7 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
     return "evaluated", merge
 
 
-def _permit_content(o, receipt, policy, mode, T):
+def _permit_content(o, receipt, policy, mode, T, issuer_keys=()):
     if not _usable(o["permit"]):
         return ["E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING"]
     permit = o["permit"].payload
@@ -188,6 +188,9 @@ def _permit_content(o, receipt, policy, mode, T):
     if o["mandate"] is None or not o["mandate"].ok:
         return out + ["E_MANDATE_SIGNER" if o["mandate"] is not None else "E_MANDATE_MISSING"]
     mandate = o["mandate"].payload
+    # MIP 1.2ao OBJ-44: a mandátumot nem írhatja alá a kibocsátó-operátor kulcsa (pinelt kibocsátói vagy regisztrált kulcs)
+    if any(k.kid == o["mandate"].kid for k in list(issuer_keys) + list(o["reg_keys"])):
+        return out + ["E_MANDATE_ISSUER_SIGNED"]
     out += rules.mandate_static(mandate, o["mandate"].payload_bytes, permit, policy)
     if mode != "none":
         out += rules.mandate_at(mandate, permit, o["history"], T)
@@ -233,7 +236,7 @@ def _evaluate(st, b, pin):
         st.reasons.extend({"object": "receipt", "code": c, "message": ""} for c in r_issues)
         return {"verdict": MALFORMED, "receipt": receipt}
 
-    p_issues = _permit_content(o, receipt, policy, mode, T)
+    p_issues = _permit_content(o, receipt, policy, mode, T, pin["issuers"])
     permit_valid = not p_issues
     pol_issues = rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None else ["E_POLICY_MISSING"]
     for c in p_issues + pol_issues:
@@ -252,7 +255,7 @@ def _evaluate(st, b, pin):
     executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues)
     issuer = (verdict_row(state_of(o["permit"]), permit[6], anchor_time, o["permit"].sig_valid and permit_valid)
               if permit is not None else SIGNATURE_OR_PERMIT_INVALID)
-    # MIP 1.2an VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
+    # MIP 1.2ao VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
     if accepting(executor) and rules.overclaim(receipt, rctx):
         st.reason("receipt", "E_PROVES_CEILING")
         return {"verdict": MALFORMED, "receipt": receipt}

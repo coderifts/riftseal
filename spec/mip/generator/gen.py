@@ -5,7 +5,7 @@ from tests import T as TESTS
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2an.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ao.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -92,14 +92,14 @@ L = []
 A = L.append
 A("# RiftSeal Minimális Integrációs Profil (MIP)")
 A("")
-A("**MIP-verzió: 1.2an** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-13 · belső fájl")
+A("**MIP-verzió: 1.2ao** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-13 · belső fájl")
 A("")
-A("Az 1.2an build-javító kiadás az 1.2am-ból: a mechanizmus változatlan; a kiadás a kibocsátói fázis építésének 19 ütközését rögzíti: a mandátum `scope.workloads` mezője és a SAN nélküli tanúsítvány (MIP-PROTO-7), a policy időzítési mezői (MIP-PROTO-1–3), a MIP-PROTO-8 három új kódja és a HTTP-státuszok, a 2.3 teljes törzs-táblája, a break-glass zárt listái és érvényessége (MIP-PROTO-35), a SEAL-30 (b) entity-listája, a delete_committed_entry alapjai, a fej-benyújtás 2.1 sora, a szoftveres tár COMMITTED-bejegyzése, a git-nonce bájtsora, a csomagszintű RECONCILING-zár, két elhalasztott tétel (MIP-DEF-24, MIP-DEF-25), a teljes rekordú arany levél-vektor és hét új conformance-teszt.")
+A("Az 1.2ao build-javító kiadás az 1.2an-ból: a mechanizmus változatlan; a kiadás a TPM-tár, a GitHub App-út és a hosztolt út építésének 34 ütközését rögzíti: a TPM-tanúsítás (TPM_ST_ATTEST_NV) és az EK-visszavonás forrása (a policy `tpm_ek_revoked_serials` mezője), a kibocsátói NV- és ECDAA-elutasítás, a TSA-imprint és a TSA-pin, az üres `scope.workloads`, a Permit-lánc (MIP-GIT-7, MIP-GIT-8) a `CodeRifts-Permit-Digest` trailerrel, a bukás-jelentés a REJECTED levél mellett, az ellenjegyzés `issuer_verified` és a receipt `merge_group_size` mezője, a `check_rejected` audit-ok, a hosztolt lease-domén, a GIT-29 párosítása és feloldása, a webhook-aláírás és az App-JWT bájtsora (2.2), az 5.1 opcionális `failure_report` mezője, két új szabály (MIP-OBJ-43, MIP-OBJ-44), a MIP-DEF-24 és a MIP-DEF-25 törlése és 24 új conformance-teszt.")
 A("")
 A("## 0. Hatókör, verzió, kulcsszavak, azonosítók, hivatkozások")
 A("")
 A("- **Hatókör.** A MIP a RiftSeal normatív része: objektumok, bájtok, protokoll, pre-seal szabályok, verifier, adapterek (git, MCP/HTTP, adatbázis, interaktív), szóló profil, fordítók, conformance, mérési terv. Az indoklás a v5.6a tervben él; a MIP csak szabályt és tesztet tartalmaz.")
-A("- **Verzió.** Ez a fájl a MIP 1.2an; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
+A("- **Verzió.** Ez a fájl a MIP 1.2ao; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
 A("- **Kulcsszavak.** MUST, MUST NOT, SHOULD, MAY az RFC 2119 szerint. Minden MUST és MUST NOT sorhoz legalább egy conformance-teszt tartozik (12.9).")
 A("- **Azonosítók.** `MIP-<TERÜLET>-<szám>`, területek: OBJ, WIRE, PROTO, SEAL, VER, GIT, MCP, DB, UI, SOLO, XLT, CONF, MEAS, DIV, DEF. Az azonosítók stabilak: törölt szabály száma nem kerül újra kiosztásra, új szabály a terület végére kerül. A conformance-tesztek a CONF területen a 100-as sávtól számozódnak (MIP-CONF-100 …), a CONF-szabályok 1-től.")
 A("- **Verdikt-nevek** kizárólag a v5.6a 7. státusz-táblájából és a 7. pont UNKNOWN_PROFILE_VERSION státuszából, és a MIP 5.1 táblájának két aktív-kulcs nevéből (SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID); az aláírónkénti státusz szerkezet, nem új verdikt.")
@@ -152,6 +152,7 @@ A("")
 for area, title in LATE:
     A(f"## {title}"); A(""); L.extend(rule_rows(area)); A("")
 NORM_DEF = [n for n, (txt, ref) in enumerate(DEF, 1) if ref.startswith("TL; definíció")]
+DEL_DEF = [n for n, (txt, ref) in enumerate(DEF, 1) if txt == "TÖRÖLT"]  # törölt tétel: a száma nem kerül újra kiosztásra
 A("## 15. Definíciók (normatív)"); A("")
 A("| Azonosító | Definíció | Hivatkozás |"); A("|---|---|---|")
 for n, (txt, ref) in enumerate(DEF, 1):
@@ -160,8 +161,10 @@ A("")
 A("## 16. Elhalasztott (a MIP 1.0 nem tartalmazza)"); A("")
 A("| Azonosító | Tétel | Hivatkozás |"); A("|---|---|---|")
 for n, (txt, ref) in enumerate(DEF, 1):
-    if n not in NORM_DEF: A(f"| MIP-DEF-{n} | {esc(txt)} | {esc(ref)} |")
+    if n not in NORM_DEF and n not in DEL_DEF: A(f"| MIP-DEF-{n} | {esc(txt)} | {esc(ref)} |")
 A("")
+if DEL_DEF:
+    A("Törölt DEF-azonosítók (a számuk nem kerül újra kiosztásra): " + "; ".join(f"MIP-DEF-{n} ({DEF[n - 1][1].removeprefix('TÖRÖLT 1.2ao: ')})" for n in DEL_DEF) + "."); A("")
 
 text = "\n".join(L)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
@@ -172,7 +175,7 @@ per_area = {}
 for r in rules: per_area[r["area"]] = per_area.get(r["area"], 0) + 1
 tc = {}
 for k, t in tinfo.items(): tc[t[0]] = tc.get(t[0], 0) + 1
-stats = dict(positive_only=positive_only, positive_ok=positive_ok, rules=len(rules), per_area=per_area, keywords=kwc, must_total=len(must), def_items=len(DEF),
+stats = dict(positive_only=positive_only, positive_ok=positive_ok, rules=len(rules), per_area=per_area, keywords=kwc, must_total=len(must), def_items=len(DEF) - len(DEL_DEF), deleted_defs=[f'MIP-DEF-{n}' for n in DEL_DEF],
              tests=len(tinfo), tests_by_type=tc, negative_like=sum(v for k, v in tc.items() if k in ("N",)),
              uncovered_T=uncovered, deleted_tests=DELETED, unused_tests=[tid[k] + " " + k for k in tinfo if k not in used],
              lines=text.count("\n") + 1, bytes=len(text.encode("utf-8")))

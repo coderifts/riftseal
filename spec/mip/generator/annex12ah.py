@@ -5,6 +5,7 @@
 # MIP 1.2al: egész-határ (2^53 − 1), a log_checkpoints és a log-consistency sora, a verifier_version jelentése, a hiba-elsőbbség.
 # MIP 1.2am: a consume-rekord és a tár-levél sora (2.1), a hálózati alak (2.3, MIP-WIRE-18) és a kibocsátói függőség megjegyzése.
 # MIP 1.2an: scope.workloads, a policy időzítési mezői, a fej-benyújtás sora (2.1), a 2.3 teljes törzs-táblája, a git-nonce bájtsora (2.2).
+# MIP 1.2ao: a policy `tpm_ek_revoked_serials`, az ellenjegyzés `issuer_verified`, a receipt `merge_group_size`, a bukás-jelentés bővítése, a TSA-pin (2.1), a webhook-aláírás és az App-JWT (2.2), a `failure_report` (5.1).
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
 G = json.load(open(os.path.join(BASE, "golden12ad.json"), encoding="utf-8"))
@@ -79,6 +80,7 @@ OBJ = [
   ("precondition", "tstr", "tstr", "a kötés előfeltétele ∈ {`atomic_on_write`, `read_only`, `none`} (MIP-OBJ-14; MIP-VER-17)", "szabály"),
   ("propagation_modeled", "tstr", "bool", "a tovagyűrűzés az útlevél szerint modellezett (MIP-VER-17)", "szabály"),
   ("egress_closed", "tstr", "bool", "egress-zárás (MIP-VER-17)", "szabály"),
+  ("merge_group_size", "tstr", "uint / null", "a hosztolt merge group PR-száma; `required_check_post` mellett 1; nem hosztolt úton null (MIP-OBJ-23, MIP-DIV-8)", "szabály"),
   ("store_id", "tstr", "tstr", "a fogyasztási rekordot író tár azonosítója (MIP-OBJ-26, MIP-PROTO-9; MIP-PROTO-20)", "szabály"),
   ("writer_epoch", "tstr", "uint", "a tár írói epochja (MIP-PROTO-9; a pillanatkép `revoked_writer_epochs`-ával egyeztetve, MIP-PROTO-20)", "szabály"),
  ]),
@@ -88,6 +90,7 @@ OBJ = [
   ("countersign_time", "tstr", "tstr", "∈ {`anchored`, `self_asserted`} (MIP-OBJ-21)", "szabály"),
   ("receipt_core_digest", "tstr", "bstr, 32", "a végrehajtó által aláírt törzs hashe (2.2 `receipt-core`)", "szabály"),
   ("key_status_snapshot_id", "tstr", "tstr", "a horgonyzáskor érvényes kulcsállapot-pillanatkép azonosítója", "próza"),
+  ("issuer_verified", "tstr", "array (tstr)", "a kibocsátó saját lekérésével igazolt receipt-mezők útjai; csak a receipt `projection_version`-jének vetület-mezői; üres lista: nincs jelölés (MIP-GIT-25, MIP-VER-23)", "szabály"),
  ]),
  ("Aktiválási bizonyíték", "activation-evidence", "MIP-PROTO-42", [
   ("jti", "7 (`cti`)", "bstr, 16", "", "szabály"),
@@ -104,6 +107,11 @@ OBJ = [
   ("parent_oid", "tstr", "bstr", "git OID", "próza"),
   ("measured_head_oid", "tstr", "bstr", "a mért fej-OID", "próza"),
   ("reason", "tstr", "tstr", "ok", "próza"),
+  ("package_digest", "tstr", "bstr, 32", "a Permit csomag-hashe; nem kötelező (a fenti öt mező kötelező, MIP-GIT-17)", "szabály"),
+  ("parents", "tstr", "array (bstr)", "a mért merge-eredmény commit szülőlistája; nem kötelező", "szabály"),
+  ("expected_tree_sha256", "tstr", "bstr, 32 / null", "a Permitben kötött fa `tree_sha256`-ja (MIP-GIT-9); nem kötelező", "szabály"),
+  ("observed_tree_sha256", "tstr", "bstr, 32 / null", "a mért merge-eredmény fa `tree_sha256`-ja; nem kötelező", "szabály"),
+  ("check_run_id", "tstr", "uint", "a bukott check-run azonosítója; nem kötelező", "szabály"),
  ]),
  ("Mandátum", "mandate", "MIP-DEF-21, MIP-OBJ-19", [
   IAT,
@@ -156,6 +164,7 @@ OBJ = [
   ("classification_labels", "tstr", "array (tstr)", "a címkék zárt listája (MIP-OBJ-35)", "próza"),
   ("dedup_window", "tstr", "uint", "egész másodperc (MIP-WIRE-8, MIP-MCP-3)", "próza"),
   ("tpm_vendor_roots", "tstr", "array (bstr)", "TPM-gyártói gyökértanúsítványok (MIP-PROTO-19)", "próza"),
+  ("tpm_ek_revoked_serials", "tstr", "array (bstr)", "a visszavont TPM EK-tanúsítványok sorozatszámai (a DER INTEGER tartalom-bájtjai), a tulajdonos aláírásával; a kibocsátó EK-visszavonási forrása (MIP-PROTO-19)", "szabály"),
   ("retry_limit", "tstr", "uint", "az újrapróbák felső száma (MIP-PROTO-32)", "próza"),
   ("nts_sources", "tstr", "array (tstr)", "NTS-források (MIP-PROTO-41)", "próza"),
   ("anchor_mode", "tstr", "tstr", "időbélyeg vagy napló (MIP-PROTO-44)", "próza"),
@@ -327,6 +336,13 @@ def wire_annex():
     A("| `tree_size` | `tree_size` (JSON-szöveg) | egész, ≤ 2^53 − 1 | a korábban horgonyzott fa mérete |")
     A("| `root` | `root` (JSON-szöveg) | szöveg, 64 hex-jegy | a fa RFC 9162 §2.1.1 gyökere |")
     A("")
+    A("**TSA-pin (JSON)** — MIP-OBJ-28, MIP-DEF-23 (a verifier-conf pin-mintájára; a referencia-tesztanyagban `conformance/keys/ca/tsa.pin.json`)")
+    A("")
+    A("| Mező | Kulcs | Típus | Leírás |"); A("|---|---|---|---|")
+    A("| `warning` | `warning` (JSON-szöveg) | szöveg | tájékoztató felirat (tesztanyagnál „test material, not a secret”); nem kötelező |")
+    A("| `kid` | `kid` (JSON-szöveg) | szöveg, 64 hex-jegy | a TSA-kulcs RFC 9679 thumbprintje (MIP-WIRE-16) |")
+    A("| `cose_key` | `cose_key` (JSON-szöveg) | szöveg, hex | a TSA nyilvános kulcsának COSE_Key-e, determinisztikus CBOR-ban, hexben; a policy `anchor_sources` `kind: tsa` bejegyzésének `public_key`-ével egyezik |")
+    A("")
     A("**Bundle `log-consistency` eleme (CBOR)** — MIP-VER-20, RFC 6962 §2.1.2, RFC 9162 §2.1.4.2")
     A("")
     A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
@@ -337,7 +353,7 @@ def wire_annex():
     A("")
     A("**Consume-rekord és tár-levél (CBOR)** — MIP-OBJ-26, MIP-PROTO-19, MIP-OBJ-34")
     A("")
-    A("A tár minden mutációja egy rekord (determinisztikus CBOR map szöveg-kulcsokkal), és a rekordból egy változatlan tár-levél: levél = SHA-256(0x00 ‖ CBOR(rekord)) (MIP-PROTO-19, RFC 6962 §2.1); a `store_root` ezekből a levelekből, a mutáció-azonosító sorszáma szerinti hozzáfűzési sorrendben épül. A MIP-CONF-564 és a MIP-CONF-615 arany vektora erre a levél-képletre hivatkozik; a teljes rekordú arany levél-vektor a `conformance/vectors/consume-record.v1.leaves.json` (öt rekord, a végső `store_root` `8b8fab2c3897c127fe7cdc17771c6506ff288eab4b1b97f5afae49226909cd46`, MIP-CONF-799).")
+    A("A tár minden mutációja egy rekord (determinisztikus CBOR map szöveg-kulcsokkal), és a rekordból egy változatlan tár-levél: levél = SHA-256(0x00 ‖ CBOR(rekord)) (MIP-PROTO-19, RFC 6962 §2.1); a `store_root` ezekből a levelekből, a mutáció-azonosító sorszáma szerinti hozzáfűzési sorrendben épül. A MIP-CONF-564 és a MIP-CONF-615 arany vektora erre a levél-képletre hivatkozik; a teljes rekordú arany levél-vektor a `conformance/vectors/consume-record.v1.leaves.json` (öt rekord, a végső `store_root` `a1b66f943bf1947e4ebb6b13d49954ac76de3d7c910b627b89888f7e70a45171`, MIP-CONF-799).")
     A("")
     A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
     for n, k, t, d in [
@@ -405,7 +421,7 @@ def wire_annex():
     for kind, slug, pre, rule in ROWS:
         A(f"| {kind} | `{WID}/{slug}` | {pre} | {rule} |")
     A("")
-    A("**Kivételek (prefix nélkül, a bájtsort a hivatkozott szabály vagy külső szabvány rögzíti):** a provisioning-konstans P = SHA-256(UTF-8 „MIP head-chain provisioning v1”) változatlanul (MIP-PROTO-19); az RFC 6962 levél- és belső csomópont-hash (0x00, illetve 0x01 előtaggal, MIP-PROTO-19); a fejlánc d_k és E_k értéke, a `counter_id` és a `chain_id` (MIP-PROTO-19); a WebAuthn challenge (MIP-DEF-20); a `kid` (RFC 9679 COSE Key Thumbprint, MIP-WIRE-16); a kanári-bejegyzések HMAC-je (MIP-PROTO-16); a git OID; a git-úton az aktiválási bizonyíték nonce-a, a két nyers 20 bájtos OID összefűzése (`parent_oid ‖ new_tip_oid`, hosztolt úton `parent_oid ‖ tree_oid`, MIP-GIT-2, MIP-GIT-27); az RFC 3161 és az RFC 9942 horgony saját hashei (MIP-OBJ-28); az interop-vektor `sha256(JCS(...))` digestje (12.5).")
+    A("**Kivételek (prefix nélkül, a bájtsort a hivatkozott szabály vagy külső szabvány rögzíti):** a provisioning-konstans P = SHA-256(UTF-8 „MIP head-chain provisioning v1”) változatlanul (MIP-PROTO-19); az RFC 6962 levél- és belső csomópont-hash (0x00, illetve 0x01 előtaggal, MIP-PROTO-19); a fejlánc d_k és E_k értéke, a `counter_id` és a `chain_id` (MIP-PROTO-19); a WebAuthn challenge (MIP-DEF-20); a `kid` (RFC 9679 COSE Key Thumbprint, MIP-WIRE-16); a kanári-bejegyzések HMAC-je (MIP-PROTO-16); a git OID; a git-úton az aktiválási bizonyíték nonce-a, a két nyers 20 bájtos OID összefűzése (`parent_oid ‖ new_tip_oid`, hosztolt úton `parent_oid ‖ tree_oid`, MIP-GIT-2, MIP-GIT-27); a webhook-aláírás: `X-Hub-Signature-256` = ASCII `sha256=` ‖ kisbetűs hex(HMAC-SHA256(kulcs: a webhook-titok UTF-8 bájtjai, üzenet: a kérés törzsének nyers bájtjai)), állandó idejű összevetéssel, és rossz vagy hiányzó aláírásra HTTP 401 a törzs feldolgozása nélkül (MIP-GIT-28); az App-JWT: a fejléc bájtja `{\"alg\":\"RS256\",\"typ\":\"JWT\"}`, a törzsé `{\"iat\":<most−60>,\"exp\":<most+540>,\"iss\":\"<app_id>\"}` (szóköz nélküli JSON ebben a kulcssorrendben, az `iss` decimális szöveg), az aláírt bemenet ASCII `base64url(fejléc).base64url(törzs)` padding nélkül, az aláírás RSASSA-PKCS1-v1_5 SHA-256 (RFC 7518 §3.3), és `exp − iat` ≤ 600; az installation token a válasz `expires_at`-ja előtt 300 s tartalékkal cserélendő (MIP-GIT-19); az RFC 3161 és az RFC 9942 horgony saját hashei (MIP-OBJ-28); az interop-vektor `sha256(JCS(...))` digestje (12.5).")
     A("")
     A("### 2.3 Hálózati alak (MIP-WIRE-18)")
     A("")
@@ -465,6 +481,7 @@ def ver_annex():
      ("`countersign`", "`valid`, `pending` vagy `lapsed`", "MIP-OBJ-22, MIP-VER-10"),
      ("`proves`", "a hatályos `proves` (a MIP-OBJ-34 enumjából): a MIP-OBJ-38 minimum-összeállítás eredménye", "MIP-OBJ-38, MIP-VER-16"),
      ("`proves_ceiling`", "a hatályos `proves`-t adó plafon okkódja, az alábbi zárt listából", "MIP-OBJ-38"),
+     ("`failure_report`", "opcionális, nem-verdikt mező, kizárólag bukás-jelentést (2.1) hordozó bundle-nél: {`digest` (a jelentés 2.2 `input`-digestje), `signature` ∈ {`valid`, `invalid`, `unknown_signer`, `malformed`}, `reason` tstr / null, `jti_matches_receipt` bool}; a verdiktet és a `proves`-t nem érinti", "MIP-VER-29, MIP-GIT-17"),
     ]:
         A(f"| {f} | {c} | {s} |")
     A("")

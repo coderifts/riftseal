@@ -86,6 +86,26 @@ async function element(app, repo, oid) {
 }
 
 /**
+ * A lánc integritás-bejárása (MIP 1.2ao, MIP-GIT-7): a `from` fejtől a `previous`-on visszafelé a `to` elemig (kizárólagosan; null:
+ * a lánc elejéig), legfeljebb `max` elemig; minden elemen a három fájl és a `previous` = a commit egyetlen szülője.
+ * @returns { ok, count, reason? }
+ */
+export async function walkChain(app, repo, { from, to = null, max = CHAIN_WALK_MAX }) {
+  let oid = from; let count = 0;
+  try {
+    while (oid && oid !== to) {
+      if (count >= max) return { ok: false, count, reason: `a lánc bejárása a ${max} elemes határt elérte` };
+      oid = (await element(app, repo, oid)).previous; count += 1;
+    }
+  } catch (e) {
+    if (e instanceof ChainError) return { ok: false, count, reason: e.message };
+    throw e;
+  }
+  if (to && oid !== to) return { ok: false, count, reason: 'a lánc a korábbi fejig nem ér vissza' };
+  return { ok: true, count };
+}
+
+/**
  * Keresés a láncon a Permit-digest szerint (a check olvasó jogával). A csomag digestje a Permit `package_digest`-je kell legyen.
  * @returns { permitBytes, permitPayload, packagePayload, oid, depth } vagy null (nincs a láncon, vagy a lánc a határon túl)
  */

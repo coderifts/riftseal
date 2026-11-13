@@ -1,10 +1,10 @@
-# P1-3 lefedettség: a 142 verifier-CONF azonosító
+# P1-3 lefedettség: a 147 verifier-CONF azonosító
 
-- összesen: 142
-- fedett: 139 (ebből részleges: 10; ebből a P2a kibocsátói és tár-tesztjeivel: 4; ebből a P3 GitHub-tesztjeivel: 3)
+- összesen: 147
+- fedett: 144 (ebből részleges: 7; ebből a P2a kibocsátói és tár-tesztjeivel: 4)
 - pending: 3 (egyéb: 2, telepítési: 1)
 
-Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.
+Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ao 12.9 „Komponens” oszlopából származtatva: a teszt komponense a rá hivatkozó szabályok többsége). Generálva: `node src/fixtures/coverage.js`; a `test/verifier.test.js` a fájlt a generátorhoz méri. A bundle-tesztek neve `bundle <név>` (`conformance/bundles/<név>/`), a vektoroké `vektor <eset> (<réteg>)`.
 
 | Azonosító | Állapot | Tesztek / ok |
 |---|---|---|
@@ -33,12 +33,12 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” o
 | MIP-CONF-207 | fedett | bundle observe-overclaim<br>bundle observe-with-invalid-issuer-signature |
 | MIP-CONF-208 | fedett | bundle complete-effect-anchored |
 | MIP-CONF-209 | fedett | bundle unknown-mip-version<br>bundle unknown-projection-version |
-| MIP-CONF-210 | fedett | p3 test/github-hosted.test.js: MIP-CONF-210 (új projection_version a kibocsátó saját lekérésénél: E_PROJECTION_VERSION, MIP-VER-23)<br>részleges: a kibocsátó saját lekérésének oldalán; az issuer_verified jelölést egyetlen 2.1-objektum sem hordozza, ezért a verifier nem méri |
+| MIP-CONF-210 | fedett | bundle countersign-issuer-verified-new-projection-field |
 | MIP-CONF-211 | fedett | bundle anchor-invalid-inclusion-proof<br>bundle anchor-forged-log-signature<br>tsa: elutasítva: más imprint, más receipt, nem listázott TSA, rossz aláírás, a napló kulcsa TSA-ként, szemét<br>részleges: a horgony elutasítva, a receipt horgonyozatlanként bírálva (a proves legfeljebb decision); RFC 9942 és RFC 3161 horgonyra is |
 | MIP-CONF-212 | pending (egyéb) | a quote profil-hashe és a bináris-regiszter (MIP-VER-24) objektuma nincs a 2.1-ben, ezért a bundle nem hordozhatja |
 | MIP-CONF-213 | fedett | bundle nts-snapshot-older-than-ttl |
 | MIP-CONF-249 | fedett | bundle complete-effect-anchored |
-| MIP-CONF-250 | fedett | p3 test/github-hosted.test.js: MIP-CONF-250 (vetületen kívüli mező issuer_verified-jelölése: E_NOT_PROJECTION)<br>részleges: ugyanaz, mint a CONF-210: a jelölés a kibocsátó ellenjegyzési lépésében mérve, a verifier bemenetében nem mező |
+| MIP-CONF-250 | fedett | bundle countersign-issuer-verified-outside-projection |
 | MIP-CONF-309 | fedett | bundle outcome-outside-enum<br>részleges: az enumon kívüli outcome; a „nem a megfigyelt érték” nem verifier-bemenet |
 | MIP-CONF-310 | fedett | bundle issuer-key-revoked<br>bundle countersign-missing-lapsed |
 | MIP-CONF-312 | fedett | bundle issuer-key-retired-after-signing |
@@ -46,7 +46,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” o
 | MIP-CONF-326 | fedett | bundle mandate-digest-sha3-256 |
 | MIP-CONF-327 | fedett | bundle mandate-digest-no-prefix |
 | MIP-CONF-328 | fedett | vektor countersignature-invalid-01 (cose)<br>vektor countersignature-invalid-02 (cose)<br>vektor key-register-invalid-01 (cose)<br>vektor key-register-invalid-02 (cose)<br>vektor key-status-snapshot-invalid-01 (cose)<br>vektor key-status-snapshot-invalid-02 (cose)<br>vektor mandate-invalid-01 (cose)<br>vektor mandate-invalid-02 (cose)<br>vektor permit-invalid-01 (cose)<br>vektor permit-invalid-02 (cose)<br>vektor policy-invalid-01 (cose)<br>vektor policy-invalid-02 (cose)<br>vektor receipt-invalid-01 (cose)<br>vektor receipt-invalid-02 (cose)<br>vektor revocation-snapshot-invalid-01 (cose)<br>vektor revocation-snapshot-invalid-02 (cose) |
-| MIP-CONF-330 | fedett | verifier: MIP-CONF-330 receipt-mag mezőnként (37 mező) egy elrontott példány → MALFORMED |
+| MIP-CONF-330 | fedett | verifier: MIP-CONF-330 receipt-mag mezőnként (38 mező) egy elrontott példány → MALFORMED |
 | MIP-CONF-331 | fedett | bundle composite-revoked-and-retired<br>bundle composite-unknown-and-retired<br>bundle composite-active-and-retired |
 | MIP-CONF-332 | fedett | bundle issuer-key-revoked |
 | MIP-CONF-333 | fedett | bundle valid.v1<br>bundle valid-log-consistent.v1 |
@@ -84,7 +84,7 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” o
 | MIP-CONF-532 | fedett | bundle policy-anchor-grace-above-ttl<br>vektor policy-invalid-14 (verifier) |
 | MIP-CONF-533 | fedett | bundle policy-batch-max-above-ttl |
 | MIP-CONF-534 | fedett | bundle unanchored-self-asserted-as-of |
-| MIP-CONF-539 | fedett | p3 test/github-hosted.test.js: MIP-CONF-539 (a receipt-író séma-hibája több PR-es group required_check_post-jára; a check a PR-számot a merge group first-parent láncából méri)<br>részleges: a hosztolt check és a receipt-író oldalán; a merge group PR-száma nem 2.1-mező, ezért a verifier a bundle-ből nem méri |
+| MIP-CONF-539 | fedett | bundle receipt-merge-group-size-2-required-check |
 | MIP-CONF-548 | fedett | bundle claim-forbidden-548 |
 | MIP-CONF-554 | fedett | bundle claim-forbidden-554 |
 | MIP-CONF-555 | fedett | bundle claims-neither-enforce-nor-observe<br>bundle claims-both-enforce-and-observe |
@@ -150,3 +150,8 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2an 12.9 „Komponens” o
 | MIP-CONF-796 | fedett | bundle as-of-missing<br>verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és az exit kód a négy feltételre<br>cli: --bundle valid.v1 → exit 0, a kimenet a verifier-output.v1.json |
 | MIP-CONF-797 | fedett | bundle policy-signed-by-issuer<br>vektor policy-invalid-13 (cose) |
 | MIP-CONF-798 | fedett | bundle receipt-signature-invalid<br>bundle receipt-tagged-cose<br>vektor countersignature-invalid-07 (cose)<br>vektor countersignature-invalid-08 (cose)<br>vektor countersignature-invalid-09 (cose)<br>vektor countersignature-invalid-10 (cose)<br>vektor key-register-invalid-07 (cose)<br>vektor key-register-invalid-08 (cose)<br>vektor key-register-invalid-09 (cose)<br>vektor key-register-invalid-10 (cose)<br>vektor key-status-snapshot-invalid-07 (cose)<br>vektor key-status-snapshot-invalid-08 (cose)<br>vektor key-status-snapshot-invalid-09 (cose)<br>vektor key-status-snapshot-invalid-10 (cose)<br>vektor mandate-invalid-07 (cose)<br>vektor mandate-invalid-08 (cose)<br>vektor mandate-invalid-09 (cose)<br>vektor mandate-invalid-10 (cose)<br>vektor permit-invalid-07 (cose)<br>vektor permit-invalid-08 (cose)<br>vektor permit-invalid-09 (cose)<br>vektor permit-invalid-10 (cose)<br>vektor policy-invalid-07 (cose)<br>vektor policy-invalid-08 (cose)<br>vektor policy-invalid-09 (cose)<br>vektor policy-invalid-10 (cose)<br>vektor receipt-invalid-07 (cose)<br>vektor receipt-invalid-08 (cose)<br>vektor receipt-invalid-09 (cose)<br>vektor receipt-invalid-10 (cose)<br>vektor revocation-snapshot-invalid-07 (cose)<br>vektor revocation-snapshot-invalid-08 (cose)<br>vektor revocation-snapshot-invalid-09 (cose)<br>vektor revocation-snapshot-invalid-10 (cose) |
+| MIP-CONF-808 | fedett | bundle mandate-workloads-empty |
+| MIP-CONF-809 | fedett | bundle mandate-workloads-missing |
+| MIP-CONF-827 | fedett | bundle failure-report-present |
+| MIP-CONF-828 | fedett | bundle receipt-assurance-above-store |
+| MIP-CONF-829 | fedett | bundle mandate-signed-by-issuer-pinned-as-owner |

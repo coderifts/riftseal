@@ -100,7 +100,7 @@ export function buildBundle(keys, o = {}) {
   if (anchor) files['anchor.cbor'] = anchor.bytes;
   const csOpt = o.countersig === null ? null : { mode: anchor || tsaToken ? 'anchored' : 'self_asserted', iat: T0 + 250, ...(o.countersig ?? {}) };
   if (csOpt) {
-    const cs = M([[1, 'issuer.riftseal.test'], [6, csOpt.iat], ['countersign_time', csOpt.mode], ['receipt_core_digest', csOpt.digest ?? d.receipt_core], ['key_status_snapshot_id', csOpt.snapshotId ?? 'kss-2']]);
+    const cs = M([[1, 'issuer.riftseal.test'], [6, csOpt.iat], ['countersign_time', csOpt.mode], ['receipt_core_digest', csOpt.digest ?? d.receipt_core], ['key_status_snapshot_id', csOpt.snapshotId ?? 'kss-2'], ['issuer_verified', csOpt.issuerVerified ?? []]]);
     const withVdp = csOpt.unprotected ?? (csOpt.mode === 'anchored' ? (anchor ? 'vdp' : 'tsa') : 'none');
     const u = withVdp === 'vdp' && anchor ? M([[VDP, anchor.vdp]]) : withVdp === 'tsa' && tsaToken ? M([[RFC3161_CTT, tsaToken]]) : new Map();
     files['countersignature.cbor'] = signObject(keys[csOpt.signer ?? 'issuer'], 'countersignature', cs, u);

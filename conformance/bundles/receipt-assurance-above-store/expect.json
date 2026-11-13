@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-assurance-above-store",
+  "conf": [
+    "MIP-CONF-828"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_ASSURANCE_ABOVE_STORE"
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-; permit.v1.cddl — a MIP 1.2an 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; permit.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 permit = {
   1: tstr,  ; iss (2.1: tstr)

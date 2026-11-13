@@ -11,10 +11,10 @@ const ids = (s) => s.split(' ').map((n) => `MIP-CONF-${n}`);
 
 /** A hosztolt git / GitHub API-függő kibocsátói tesztek (MIP-GIT-19/25/28/29): a P3 GitHub-integrációja méri őket a mock GitHub
  * ellen (test/github-inventory.test.js, test/github-reconcile.test.js, test/github-hosted.test.js). */
-export const GITHUB_P3 = ids('254 478 479 520 521 543 544 546 558 572 574 589 592 593 596 597 598 607 608 609 610 627 628');
+export const GITHUB_P3 = ids('254 478 479 520 521 543 544 546 558 572 574 589 592 593 596 597 598 607 608 609 610 627 628 819 820');
 /** A valódi TPM-szemantikát kérő tár-tesztek (NV-attribútum és Name, TPMS_ATTEST, EK / AK, ECDAA, clockInfo, TPM2_Clear): a P2b
  * TPM-tárja (swtpm) méri őket (test/store-tpm.test.js). */
-export const STORE_TPM = ids('496 527 658 659 660 677 679 680 681 682 683 684 685 686 692 693 694 707 708 714');
+export const STORE_TPM = ids('496 527 658 659 660 677 679 680 681 682 683 684 685 686 692 693 694 707 708 714 810 811 812');
 /** A horgonyzáskor benyújtott fej-levelet vagy tár-állapotot kérő kibocsátói tesztek (soft tárral futnak). */
 export const ISSUER_SOFT_STORE = ids('622 623 651 733 734 737 738 739 750 751 752 759 760 773 774');
 
@@ -45,7 +45,7 @@ export function issuerConf() {
   const stub = issuer.filter((t) => !GITHUB_P3.includes(t) && !ISSUER_SOFT_STORE.includes(t));
   const soft = store.filter((t) => !STORE_TPM.includes(t));
   return {
-    source: `MIP 1.2an 12.9 „Komponens” oszlop (${MIP_FILE}): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása`,
+    source: `MIP 1.2ao 12.9 „Komponens” oszlop (${MIP_FILE}): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása`,
     mip_sha256: MIP_SHA256,
     counts: { issuer: issuer.length, store: store.length, p2a: stub.length + ISSUER_SOFT_STORE.length + soft.length, p2b: STORE_TPM.length, p3: GITHUB_P3.length },
     p2a: { issuer_stub: stub, issuer_soft_store: [...ISSUER_SOFT_STORE].sort(byNum), store_soft: soft },

@@ -1,6 +1,8 @@
 {
   "bundle": "failure-report-present",
-  "conf": [],
+  "conf": [
+    "MIP-CONF-827"
+  ],
   "note": "P3b: bukás-jelentés a bundle-ben (failure-report.cbor), a fogyasztási pont regisztrált kulcsával aláírva",
   "expect": {
     "exit": 0,

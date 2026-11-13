@@ -76,7 +76,7 @@ test('P3 végponttól végpontig (TPM-tár, swtpm): a hosztolt út enforce-képe
   });
 });
 
-test('P3 olvasó check (pull_request): az aktiválás check: read, a tárba nem ír, a jti nem fogy; a fogyasztó (merge_group) check ezután fogyaszt', async () => {
+test('MIP-CONF-814: olvasó check (pull_request): az aktiválás check: read, a tárba nem ír, a jti nem fogy; a fogyasztó (merge_group) check ezután fogyaszt', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     await deliverPr(gw, pr);
@@ -88,7 +88,7 @@ test('P3 olvasó check (pull_request): az aktiválás check: read, a tárba nem 
   });
 });
 
-test('P3 Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check bukik, aktiválás és tár-írás nincs; az ok a fogyasztási pont MIP-OBJ-42 audit-rekordjában (P3b óta check_rejected)', async () => {
+test('MIP-CONF-816: Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check bukik, aktiválás és tár-írás nincs; az ok a fogyasztási pont MIP-OBJ-42 audit-rekordjában (P3b óta check_rejected)', async () => {
   await withGw({}, async (gw) => {
     const parent = gw.mock.ref('refs/heads/main');
     const bare = gw.mock.addCommit({ parents: [parent], files: FILES, message: 'no trailers\n' });
@@ -165,7 +165,7 @@ test('MIP-CONF-250: a hosztolt kibocsátó vetületen kívüli mezőt issuer_ver
   });
 });
 
-test('P3 MIP-DEF-25 megszűnése: a cas_conflict REJECTED kötését a kibocsátó saját lekérése szabadítja fel (a célérték a refről nem érhető el, a ref ≠ parent_oid, a tiltás megszakítás nélkül állt); megszakított tiltásnál a kötés foglalt marad', async () => {
+test('MIP-CONF-813: a cas_conflict REJECTED kötését a kibocsátó saját lekérése szabadítja fel (a célérték a refről nem érhető el, a ref ≠ parent_oid, a tiltás megszakítás nélkül állt); megszakított tiltásnál a kötés foglalt marad', async () => {
   for (const interrupted of [false, true]) {
     await withGw({}, async (gw) => {
       const { pr, r } = await flow(gw, {
@@ -198,7 +198,7 @@ test('P3 MIP-DEF-25 megszűnése: a cas_conflict REJECTED kötését a kibocsát
   }
 });
 
-test('P3 hosztolt cél-ellenőrzés: a merge-eredmény fája nem a Permitben kötött tree_sha256 (más fájl a groupban): REJECTED diff_mismatch, a check bukik, merge nincs', async () => {
+test('MIP-CONF-815: hosztolt cél-ellenőrzés: a merge-eredmény fája nem a Permitben kötött tree_sha256 (más fájl a groupban): REJECTED diff_mismatch, a check bukik, merge nincs', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     const evil = [...FILES, { path: 'extra.js', content: 'evil\n' }];
@@ -212,7 +212,7 @@ test('P3 hosztolt cél-ellenőrzés: a merge-eredmény fája nem a Permitben kö
   });
 });
 
-test('P3 (TPM-tár, swtpm): két PR-es merge groupra az attesztáló tár mellett is observe (MIP-GIT-17, MIP-DIV-8): a required_check_post csak egy-PR-es groupra', { skip: SKIP }, async () => {
+test('MIP-CONF-817: (TPM-tár, swtpm) két PR-es merge groupra az attesztáló tár mellett is observe (MIP-GIT-17, MIP-DIV-8): a required_check_post csak egy-PR-es groupra', { skip: SKIP }, async () => {
   await withGw({ store: 'tpm' }, async (gw) => {
     const P = gw.mock.ref('refs/heads/main');
     const pr1 = openPr(gw, { number: 1 });

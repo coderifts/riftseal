@@ -47,6 +47,15 @@ function bindingIssues(r, permit) {
   if (GIT_ENFORCEMENT.includes(r.get('enforcement')) ? !(tip instanceof Uint8Array && [20, 32].includes(tip.length)) : tip !== null) {
     out.push(issue('E_NEW_TIP_OID', 'git-receiptben a new_tip_oid kötelező, máshol null (MIP-OBJ-23)'));
   }
+  // MIP 1.2ao DIV-8: a hosztolt merge group PR-száma; required_check_post mellett pontosan 1
+  const mg = r.get('merge_group_size');
+  if ((mg !== null && !(Number.isSafeInteger(mg) && mg >= 1)) || (r.get('enforcement') === 'required_check_post' && mg !== 1)) {
+    out.push(issue('E_MERGE_GROUP_SIZE', 'required_check_post csak egy-PR-es merge groupra (merge_group_size 1; MIP-DIV-8, MIP-GIT-17)'));
+  }
+  // MIP 1.2ao OBJ-43: nem állíthat erősebb assurance_level-t vagy enforcement-et, mint a tár mért (attesztált) szintje
+  const attested = r.get('attestation_result').get('status') === 'pass';
+  if (r.get('assurance_level') !== 'observe' && !attested) out.push(issue('E_ASSURANCE_ABOVE_STORE', 'nem-observe assurance_level attesztált tár (attestation_result: pass) nélkül (MIP-OBJ-43)'));
+  if (r.get('enforcement') !== 'observe' && !attested) out.push(issue('E_ENFORCEMENT_ABOVE_STORE', 'nem-observe enforcement attesztált tár (attestation_result: pass) nélkül (MIP-OBJ-43)'));
   const seq = r.get('receipt_seq'); const prev = r.get('previous_receipt_core_digest');
   if ((seq === 0) !== (prev === null)) out.push(issue('E_RECEIPT_CHAIN', 'receipt_seq 0 ↔ previous_receipt_core_digest null (MIP-OBJ-23)'));
   return out;
@@ -110,7 +119,7 @@ export function receiptIssues(r, permit, ctx) {
 }
 
 /**
- * A sor-plafon fölötti saját `proves` (MIP-OBJ-38). MIP 1.2an VER-29 elsőbbsége: csak elfogadó végrehajtói verdikt
+ * A sor-plafon fölötti saját `proves` (MIP-OBJ-38). MIP 1.2ao VER-29 elsőbbsége: csak elfogadó végrehajtói verdikt
  * mellett MALFORMED; a hívó ezért a verdikt után kérdezi.
  */
 export function overclaimIssue(r, ctx) {

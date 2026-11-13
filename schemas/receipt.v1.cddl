@@ -1,4 +1,4 @@
-; receipt.v1.cddl — a MIP 1.2an 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; receipt.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 receipt = {
   6: uint,  ; iat (2.1: uint)
@@ -36,6 +36,7 @@ receipt = {
   "precondition": tstr,  ; precondition (2.1: tstr)
   "propagation_modeled": bool,  ; propagation_modeled (2.1: bool)
   "egress_closed": bool,  ; egress_closed (2.1: bool)
+  "merge_group_size": (uint / null),  ; merge_group_size (2.1: uint / null)
   "store_id": tstr,  ; store_id (2.1: tstr)
   "writer_epoch": uint,  ; writer_epoch (2.1: uint)
 }
