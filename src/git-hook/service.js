@@ -16,6 +16,7 @@ import { parseRefLines, pushOptions, proofFromOptions, ReceiveError, CERT_STATUS
 import { findPermitByJti } from './chain.js';
 import { ChainError } from '../executor/github-hook/permit-chain.js';
 import { applyModeChange } from './mode.js';
+import { openMandate, MandateError } from '../issuer/mandate.js';
 
 export const RESERVED_PREFIX = 'refs/coderifts/';
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -52,7 +53,30 @@ export class HookService {
     this.mode ??= { mode: 'enforce', configVersion: 0 };
     this.audit = [];
     this.pending = new Map();
+    // P8 (MIP-GIT-3, MIP-CONF-783): a hook-kimenetek naplója a megfelelőség-ellenőrzéshez (conformance.js)
+    this.writes = [];
+    // P8 (MIP-DEF-21, MIP-PROTO-11 (0)): a tulajdonos által telepített teljes mandátum; nélküle minden Permit elutasítva
+    this.installedMandate = null;
   }
+
+  /**
+   * A tulajdonos által aláírt teljes mandátum telepítése a hook fogyasztási pontjára (a kibocsátó openMandate-jével: pinelt
+   * tulajdonosi kulcs, 2.1 séma, M-of-N, érvényesség); a verzió csak nőhet. A fogyasztási pont helyi egyeztetése ehhez mér.
+   */
+  installMandate(bytes) {
+    let m = null; let last = null;
+    for (const ownerKey of this.ownerKeys) {
+      try { m = openMandate(bytes, { ownerKey, policy: this.policy ?? null }); break; } catch (e) { if (!(e instanceof MandateError)) throw e; last = e; }
+    }
+    if (!m) throw last;
+    if (this.installedMandate && m.payload.get('mandate_version') <= this.installedMandate.payload.get('mandate_version')) throw new MandateError('E_MANDATE_VERSION', 'a mandate_version csak nőhet (MIP-PROTO-36, MIP-DEF-21)');
+    this.installedMandate = m;
+    this.cp.mandate = m.payload;
+    this.cp.mandateDigest = m.digest;
+    return m;
+  }
+
+  #write(jti, hook, state, reason = null) { this.writes.push({ jti, hook, state, reason }); }
 
   #deny(kind, detail, { jti = null, packageDigest = null } = {}) {
     this.audit.push({ jti, package_digest: packageDigest, at: this.cp.now(), reason: kind, retry: 'none', detail });
@@ -71,6 +95,7 @@ export class HookService {
       if (e instanceof ReceiveError || e instanceof GitError) return this.#deny('check_rejected', e.message);
       throw e;
     }
+    if (lines.length === 0) return this.#deny('check_rejected', 'a push 0 ref-sort tartalmaz (MIP-GIT-2: pontosan egy)');
     if (lines.some((l) => l.ref.startsWith(RESERVED_PREFIX))) return this.#deny('check_rejected', `a munkarepóban ${RESERVED_PREFIX}* nem létezhet (MIP-GIT-8)`);
     if (!lines.some((l) => l.ref === this.ref)) return { exit: 0, stderr: '', passthrough: true };
     if (lines.length !== 1) return this.#deny('check_rejected', `egy push pontosan egy ref-sort tartalmaz a védett refen (${lines.length} érkezett, MIP-GIT-2)`);
@@ -97,6 +122,7 @@ export class HookService {
     if (hex(permit.payload.get('package_digest')) !== t.packageDigest) return this.#deny('check_rejected', 'a CodeRifts-Package nem a Permit package_digest-je (MIP-GIT-12)', ids);
     if (permit.payload.get('target_scope')?.get('ref') !== line.ref) return this.#deny('check_rejected', 'a ref-sort nem a Permit target_scope.ref-je fedi (MIP-GIT-2)', ids);
     if (permit.payload.get(3) !== this.aud) return this.#deny('activation_denied', `a Permit aud-ja nem e fogyasztó azonosítója (${this.aud}, MIP-PROTO-24)`, ids);
+    if (!this.installedMandate || !(this.cp.mandate instanceof Map)) return this.#deny('activation_denied', 'a hookon nincs telepített teljes mandátum (csak digest vagy semmi; MIP-DEF-21, MIP-PROTO-11 (0))', ids);
     const ev = evidenceFields(proof.proof);
     if (!ev) return this.#deny('activation_denied', 'a push option nem activation-evidence (nonce: parent_oid ‖ new_tip_oid, 40 bájt)', ids);
     return this.#consume({ reader, line, head, permit, pkg: found.packagePayload, proof: proof.proof, ev, ids });
@@ -117,9 +143,12 @@ export class HookService {
     });
     if (!r.activated) return this.#deny('activation_denied', `aktiválás elutasítva (${r.reason}, retry: ${r.retry}${r.detail ? `, ${r.detail}` : ''})`, ids);
     if (r.state === 'REJECTED') {
+      this.#write(jtiOf(permit), 'pre-receive', 'REJECTED', r.reason);
       const cas = r.reason === 'cas_conflict' ? `; E_CAS_CONFLICT, friss kiinduló OID: ${line.old}, retry: human (MIP-PROTO-14)` : '';
       return { exit: 1, stderr: `riftseal: push elutasítva (state: REJECTED, reason: ${r.reason}): ${r.detail?.detail ?? r.reason}${cas}\n`, state: 'REJECTED', reason: r.reason, detail: r.detail?.detail ?? null };
     }
+    this.#write(jtiOf(permit), 'pre-receive', 'ATTEMPTED');
+    this.faults?.afterAttempt?.(line);
     if (this.faults?.crashAfterAttempt) return { exit: 1, stderr: 'riftseal: a hook összeomlott az ATTEMPTED után\n', state: 'ATTEMPTED', crashed: true };
     return { exit: 0, stderr: '', state: 'ATTEMPTED' };
   }
@@ -146,13 +175,17 @@ export class HookService {
       if (!entry) continue;
       const [jti, p] = entry;
       this.pending.delete(jti);
+      // MIP-GIT-3: a post-receive csak a pre-receive ATTEMPTED-jére ír kimenetet, REJECTED-et soha
+      if (this.cp.store.lastStateOf(raw(jti)) !== 'ATTEMPTED') { out.push({ jti, state: null, skipped: true }); continue; }
       const lease = this.cp.lease();
       if (reader.ref(line.ref) !== line.new) {
         this.cp.store.reconcile(raw(jti), lease);
+        this.#write(jti, 'post-receive', 'RECONCILING');
         out.push({ jti, state: 'RECONCILING' });
         continue;
       }
       this.cp.store.commit(raw(jti), { outcome: 'TRANSITION_OBSERVED' }, lease);
+      this.#write(jti, 'post-receive', 'COMMITTED');
       const enforcement = this.attesting && this.mode.mode === 'enforce' ? 'server_hook' : 'observe';
       const receipt = this.writeReceipt ? await this.writeReceipt({ permit: p.permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(line.new), enforcement }) : null;
       out.push({ jti, state: 'COMMITTED', enforcement, receipt });
@@ -168,6 +201,7 @@ export class HookService {
       if (this.cp.now() <= p.permit.payload.get(4)) continue;
       if (this.cp.store.lastStateOf(raw(jti)) !== 'ATTEMPTED') continue;
       this.cp.store.reconcile(raw(jti), this.cp.lease());
+      this.#write(jti, 'reconcile', 'RECONCILING');
       closed.push(jti);
     }
     return closed;
@@ -183,6 +217,7 @@ export class HookService {
     const current = gitReader(this.repo).ref(p.ref);
     const committed = current === p.newTip;
     this.cp.store.resolveReconciling(raw(jti), { humanResolution, committed }, this.cp.lease());
+    this.#write(jti, 'resolve', committed ? 'COMMITTED' : 'REJECTED', committed ? null : 'cas_conflict');
     this.pending.delete(jti);
     return committed ? { state: 'COMMITTED' } : { state: 'REJECTED', reason: 'cas_conflict', code: 'E_CAS_CONFLICT', freshBase: current, retry: 'human' };
   }

@@ -80,6 +80,8 @@ export async function hookWorld(o = {}) {
     repo: work, permitRepo: permits, cp, aud: w.iss.config.aud, repositoryId: hw.repositoryId, attesting: o.store === 'tpm',
     ownerKeys: [w.K.owner.publicKey], mode: o.mode, signedPush: o.signedPush ?? false, faults: o.faults ?? null, writeReceipt: (x) => writeHookReceipt(hw, x),
   });
+  // P8: a tulajdonos által telepített teljes mandátum (MIP-DEF-21); `o.mandate: false` mellett nincs telepítve
+  if (o.mandate !== false) hw.service.installMandate(w.mandateBytes);
   hw.socket = join(home, 'h.sock');
   hw.server = await serveHooks(hw.service, hw.socket);
   installHooks(work, { socketPath: hw.socket, hooks: o.hooks, advertisePushOptions: o.advertisePushOptions ?? true, certNonceSeed: o.certNonceSeed ?? null });
