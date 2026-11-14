@@ -34,7 +34,7 @@ async function flow(gw, o = {}) {
 
 const summaryOf = (gw, id) => JSON.parse(gw.mock.repo.checkRuns.get(id).output.summary);
 
-test('P3 végponttól végpontig (soft tár, TPM nélküli hosztolt út): webhook → Permit → olvasó check → merge queue a mockon → receipt → verifier exit 0; enforcement observe, proves ≤ decision, a check-run outputjában a receipt-digest és a verifier-kimenet', async () => {
+test('MIP-CONF-107, MIP-CONF-517: P3 végponttól végpontig (soft tár, TPM nélküli hosztolt út): webhook → Permit → olvasó check → merge queue a mockon → receipt → verifier exit 0; enforcement observe, proves ≤ decision, a check-run outputjában a receipt-digest és a verifier-kimenet', async () => {
   await withGw({ store: 'soft' }, async (gw) => {
     const { pr, head, r } = await flow(gw);
     assert.equal(lastResult(gw, 'pull_request').read, true);
@@ -88,7 +88,7 @@ test('MIP-CONF-814: olvasó check (pull_request): az aktiválás check: read, a 
   });
 });
 
-test('MIP-CONF-816: Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check bukik, aktiválás és tár-írás nincs; az ok a fogyasztási pont MIP-OBJ-42 audit-rekordjában (P3b óta check_rejected)', async () => {
+test('MIP-CONF-816, MIP-CONF-442, MIP-CONF-453: Permit-Proof trailer nélkül vagy más fogyasztó aud-jával: a check bukik, aktiválás és tár-írás nincs; az ok a fogyasztási pont MIP-OBJ-42 audit-rekordjában (P3b óta check_rejected)', async () => {
   await withGw({}, async (gw) => {
     const parent = gw.mock.ref('refs/heads/main');
     const bare = gw.mock.addCommit({ parents: [parent], files: FILES, message: 'no trailers\n' });
@@ -165,7 +165,7 @@ test('MIP-CONF-250: a hosztolt kibocsátó vetületen kívüli mezőt issuer_ver
   });
 });
 
-test('MIP-CONF-813: a cas_conflict REJECTED kötését a kibocsátó saját lekérése szabadítja fel (a célérték a refről nem érhető el, a ref ≠ parent_oid, a tiltás megszakítás nélkül állt); megszakított tiltásnál a kötés foglalt marad', async () => {
+test('MIP-CONF-813, MIP-CONF-711, MIP-CONF-721: a cas_conflict REJECTED kötését a kibocsátó saját lekérése szabadítja fel (a célérték a refről nem érhető el, a ref ≠ parent_oid, a tiltás megszakítás nélkül állt); megszakított tiltásnál a kötés foglalt marad', async () => {
   for (const interrupted of [false, true]) {
     await withGw({}, async (gw) => {
       const { pr, r } = await flow(gw, {

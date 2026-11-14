@@ -90,6 +90,6 @@ for (const slug of SCHEMA_OBJECTS) {
   });
 }
 
-test('a schemas/ fájljai a generátor mostani kimenetével azonosak', () => {
+test('MIP-CONF-795: a schemas/ fájljai a generátor mostani kimenetével azonosak', () => {
   for (const [p, content] of Object.entries(generateSchemas())) assert.equal(read(p), content, p);
 });

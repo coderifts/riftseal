@@ -176,7 +176,7 @@ test('verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózo
   assert.equal(r.output.proves, 'request');
 });
 
-test('conformance/expected-outputs: a JS mostani kimenete minden bundle-re (a Python paritás-teszt alapja, MIP-VER-25)', () => {
+test('MIP-CONF-116: conformance/expected-outputs: a JS mostani kimenete minden bundle-re (a Python paritás-teszt alapja, MIP-VER-25)', () => {
   const files = generateExpectedOutputs();
   assert.equal(Object.keys(files).length, BUNDLES.length);
   for (const [p, c] of Object.entries(files)) assert.equal(read(p), c, p);

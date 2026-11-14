@@ -114,7 +114,7 @@ test('MIP-CONF-823: lánc-ref: a lánc-ref force push- és törlés-tiltása a l
   });
 });
 
-test('MIP-CONF-824: check_rejected: a három aktiválás előtti elutasítás (hiányzó trailer, idegen aud, a láncon nem található Permit) az OBJ-42 rekordban check_rejected; a kibocsátóhoz kérelem nem megy; a kibocsátó elutasítása activation_denied marad', async () => {
+test('MIP-CONF-824, MIP-CONF-220: check_rejected: a három aktiválás előtti elutasítás (hiányzó trailer, idegen aud, a láncon nem található Permit) az OBJ-42 rekordban check_rejected; a kibocsátóhoz kérelem nem megy; a kibocsátó elutasítása activation_denied marad', async () => {
   await withGw({}, async (gw) => {
     const P = gw.mock.ref('refs/heads/main');
     const bare = gw.mock.addCommit({ parents: [P], files: FILES, message: 'no trailers\n' });
@@ -173,7 +173,7 @@ test('MIP-CONF-825: bukás-jelentés: a cél-ellenőrzés bukása után a REJECT
   });
 });
 
-test('MIP-CONF-826: bukás-jelentés: más kulccsal aláírt jelentésnek nincs hatása, a jti nem vonódik vissza (MIP-CONF-699 mintája); a jelentés terminális: ugyanarra a jti-re a második jelentésnek nincs hatása', async () => {
+test('MIP-CONF-826, MIP-CONF-699: bukás-jelentés: más kulccsal aláírt jelentésnek nincs hatása, a jti nem vonódik vissza (MIP-CONF-699 mintája); a jelentés terminális: ugyanarra a jti-re a második jelentésnek nincs hatása', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     await settled(gw);

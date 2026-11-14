@@ -125,7 +125,7 @@ test('MIP-CONF-239: a broker érvénytelen Permittel helyettesítene be; nincs b
   });
 });
 
-test('MIP-CONF-443: a broker idegen cnf-kulccsal aláírt bizonyítékot kap; nem helyettesít be', async () => {
+test('MIP-CONF-443, MIP-CONF-247: a broker idegen cnf-kulccsal aláírt bizonyítékot kap; nem helyettesít be', async () => {
   await withBroker({}, async (bw) => {
     const s = seal(bw.w);
     const p = issue(bw.w, s);

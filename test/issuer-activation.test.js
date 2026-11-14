@@ -182,7 +182,7 @@ function canaryWorld() {
   return { w, real, canary, pr, pc };
 }
 
-test('MIP-CONF-637: a lista frissítése előtt kiadott, kanárira szóló Permit aktiválása: visszavonás, riasztó receipt, activation_denied, tárrekord nincs, a riasztás nem a fogyasztási ponté', async () => {
+test('MIP-CONF-637, MIP-CONF-649: a lista frissítése előtt kiadott, kanárira szóló Permit aktiválása: visszavonás, riasztó receipt, activation_denied, tárrekord nincs, a riasztás nem a fogyasztási ponté', async () => {
   const { w, pc } = canaryWorld();
   const before = w.store.backup();
   const r = await consume(w, pc);

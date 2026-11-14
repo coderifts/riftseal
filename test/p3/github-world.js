@@ -142,12 +142,19 @@ async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement,
   });
   let bytes = signReceipt(payload, K.executor.privateKey);
   if (tpm) { gw.clock.t += 60; bytes = anchorReceipt(gw.tw.tsa, bytes, gw.now()).bytes; gw.clock.t += 10; }
+  const { bundle, cs } = await hostedBundle(gw, permit, bytes, { kss, anchored: tpm });
+  const v = verifyBundle(bundle);
+  return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output } };
+}
+
+/** A hosztolt receipt verifier-bundle-je: az ellenjegyzés a kibocsátó saját lekérésével, a mandátum-történet, a pillanatképek. */
+export async function hostedBundle(gw, permit, bytes, { kss = gw.iss.latestKeyStatus(), anchored = false } = {}) {
+  const { iss, K } = gw;
   const cs = await gw.integ.countersignVerified(bytes);
   const m = iss.mandate.payload;
   const hist = signObject(K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', m.get('mandate_version')], ['mandate_digest', iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
-  const bundle = assembleBundle({ receipt: bytes, permit: permit.bytes, mandateBytes: gw.mandateBytes, policyBytes: gw.policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss], countersignature: cs.countersignature, owner: K.owner, issuer: K.issuer, mandateHistory: [hist], asOf: tpm ? { value: gw.now() - 10, source: 'anchored' } : { value: gw.now(), source: 'nts' } });
-  const v = verifyBundle(bundle);
-  return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output } };
+  const bundle = assembleBundle({ receipt: bytes, permit: permit.bytes, mandateBytes: gw.mandateBytes, policyBytes: gw.policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss], countersignature: cs.countersignature, owner: K.owner, issuer: K.issuer, mandateHistory: [hist], asOf: anchored ? { value: gw.now() - 10, source: 'anchored' } : { value: gw.now(), source: 'nts' } });
+  return { bundle, cs };
 }
 
 export const FILES = Object.freeze([{ path: 'README.md', content: 'riftseal\n' }, { path: 'app.js', content: 'export const x = 1;\n' }]);

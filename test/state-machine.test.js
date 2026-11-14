@@ -1,0 +1,193 @@
+// Covers: MIP-CONF-137, MIP-CONF-152, MIP-CONF-399, MIP-CONF-400, MIP-CONF-422, MIP-CONF-470, MIP-CONF-691, MIP-CONF-725.
+// P5c 2.1: every row of src/issuer/state-table.js (package MIP-OBJ-33, binding MIP-PROTO-13, consume record MIP-OBJ-26/34) is
+// driven through the issuer and the soft store; a forbidden row must fail with the code the table names.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { TRANSITIONS, BACKWARD } from '../src/issuer/state-table.js';
+import { makeWorld, makeStore, seal, issue, consume, anchor, approvals, signAs, M } from './p2a/world.js';
+import { jti, pkg, attempt } from './p2a/store-helpers.js';
+import { writeReceipt } from '../src/executor/stub.js';
+import { bindingKey, bindingState } from '../src/issuer/bindings.js';
+
+const hex = (b) => Buffer.from(b).toString('hex');
+const receipt = (w, p) => writeReceipt({ permit: p, outcome: 'REQUEST_DISPATCHED', now: w.now, displayDigest: new Uint8Array(32), workloadId: 'x', keyStatusSnapshotId: 'kss-1', store: w.store, lease: w.lease, timeErrorBound: 120, executorKey: w.K.executor.privateKey, decision: 'approve' }).bytes;
+const grace = (w) => w.iss.policy.payload.get('anchor_grace');
+const statement = (w, d, iat) => signAs(w.K.def18, 'server-statement', M([[1, 'def18-test'], [6, iat], ['package_digest', d], ['binding_index', 0], ['transition_observed', false]]));
+const packageState = (w, s) => w.iss.packages.get(hex(s.digest))?.state ?? [...w.iss.packages.values()].at(-1)?.state;
+const codeOf = (fn) => { try { fn(); return null; } catch (e) { return e.code; } };
+
+/** The binding of `s` rejected for `reason` and anchored; returns the Permit. */
+async function rejected(w, s, reason, evidence = null) {
+  const p = issue(w, s);
+  assert.ok(p.payload, p.rejection?.message);
+  const r = await consume(w, p, { effect: async () => ({ rejected: true, reason, evidence }) });
+  assert.equal(r.result.state, 'REJECTED');
+  assert.equal(anchor(w, w.store, { evidence: evidence ? [evidence] : [] }).accepted, true);
+  return p;
+}
+
+/** One driver per table row: { code, to } as observed. */
+const DRIVERS = {
+  P1: async () => { const w = makeWorld(); const s = seal(w); const p = issue(w, s); return { code: p.rejection?.code ?? null, to: packageState(w, s) }; },
+  P2: async () => {
+    const w = makeWorld(); const p = issue(w, seal(w)); const r = await consume(w, p);
+    return { code: r.result.activated ? null : r.result.reason, to: w.iss.permits.get(hex(p.payload.get(7))).activated ? 'PREPARED' : null };
+  },
+  P3: async () => {
+    const w = makeWorld(); const s = seal(w); const p = issue(w, s); await consume(w, p);
+    anchor(w, w.store, { receipts: new Map([[hex(p.payload.get(7)), receipt(w, p)]]) });
+    return { code: null, to: bindingState(w.iss, bindingKey(s.digest, 0)).committed ? 'COMMITTED' : null };
+  },
+  P4: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 }); const p = issue(w, s); await consume(w, p);
+    anchor(w, w.store, { receipts: new Map([[hex(p.payload.get(7)), receipt(w, p)]]) });
+    w.clock.t = p.payload.get(4) + grace(w) + 1;
+    return { code: issue(w, s).rejection?.code ?? null, to: null };
+  },
+  P5: async () => {
+    const w = makeWorld(); const s = seal(w);
+    const r = issue(w, s, { approvals: approvals(w, s.digest, { creds: ['approver1'], decision: 'veto' }) });
+    return { code: null, to: packageState(w, s), rejection: r.rejection?.code };
+  },
+  P6: async () => {
+    const w = makeWorld(); const s = seal(w);
+    issue(w, s, { approvals: approvals(w, s.digest, { creds: ['approver1'], decision: 'veto' }) });
+    return { code: issue(w, s).rejection?.code ?? null, to: null };
+  },
+  P7: async () => { const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 60 }); return { code: issue(w, s).rejection?.code ?? null, to: null }; },
+  P10: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 3600 });
+    assert.equal(issue(w, s, { approvals: [] }).rejection?.code, 'E_HUMAN_PENDING'); // the package is registered as SEALED
+    w.clock.t = s.pkg.get('expires_at') - 10;
+    const r = issue(w, s);
+    return { code: r.rejection?.code ?? null, to: packageState(w, s) };
+  },
+  P8: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 });
+    const st = statement(w, s.digest, w.now() + 60);
+    await rejected(w, s, 'wire_mismatch', st);
+    const again = issue(w, s);
+    return { code: again.rejection?.code ?? null, to: again.payload ? 'SEALED' : null };
+  },
+  P9: async () => {
+    const codes = [];
+    for (const reason of ['cas_conflict', 'other']) {
+      const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 });
+      await rejected(w, s, reason);
+      codes.push(issue(w, s).rejection?.code ?? null);
+    }
+    return { code: codes.every((c) => c === codes[0]) ? codes[0] : codes.join(','), to: null };
+  },
+  B1: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 }); await rejected(w, s, 'diff_mismatch');
+    const storeLevel = attempt(w, { jti: jti(9), pkg: s.digest });
+    return { code: issue(w, s).rejection?.code ?? null, to: null, storeLevel: storeLevel.reason };
+  },
+  B2: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 }); const p = await rejected(w, s, 'diff_mismatch');
+    w.clock.t = p.payload.get(4) + grace(w) + 1;
+    const again = issue(w, s);
+    return { code: again.rejection?.code ?? null, to: again.payload ? 'ISSUED' : null };
+  },
+  B3: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 }); const p = issue(w, s);
+    await consume(w, p, { effect: async () => ({ reconciling: true, reason: 'response_lost' }) });
+    anchor(w, w.store);
+    w.clock.t = p.payload.get(4) + grace(w) + 1;
+    return { code: issue(w, s).rejection?.code ?? null, to: null };
+  },
+  B4: async () => {
+    const w = makeWorld();
+    attempt(w, { jti: jti(1), pkg: pkg(4), heldUntil: w.now() + 600 });
+    const r = attempt(w, { jti: jti(2), pkg: pkg(4) });
+    return { code: r.reason ?? null, to: `${r.state} ${r.reason}` };
+  },
+  B5: async () => {
+    const w = makeWorld(); const s = seal(w); const p1 = issue(w, s);
+    await consume(w, p1, { effect: async () => ({ reconciling: true }) });
+    const p2 = issue(w, seal(w, { domain: 'github:o/r2' }));
+    // jti2 on jti1's binding, at the store: REJECTED store_conflict, then anchoring revokes jti2
+    attempt(w, { jti: p2.payload.get(7), pkg: s.digest });
+    anchor(w, w.store);
+    return { code: null, to: w.iss.revokedJtis.has(hex(p2.payload.get(7))) ? 'jti2 revoked' : null };
+  },
+  B6: async () => {
+    const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 }); const p = issue(w, s); await consume(w, p);
+    anchor(w, w.store, { receipts: new Map([[hex(p.payload.get(7)), receipt(w, p)]]) });
+    const fresh = makeStore(w, 'exec-store-2', 2);
+    assert.equal(fresh.store.records.length, 0);
+    w.clock.t = p.payload.get(4) + grace(w) + 3600;
+    return { code: issue(w, s).rejection?.code ?? null, to: null };
+  },
+  R1: async () => { const w = makeWorld(); attempt(w); w.store.commit(jti(1), {}, w.lease); return { code: null, to: w.store.lastStateOf(jti(1)) }; },
+  R2: async () => { const w = makeWorld(); attempt(w); w.store.reject(jti(1), { reason: 'diff_mismatch' }, w.lease); return { code: null, to: w.store.lastStateOf(jti(1)) }; },
+  R3: async () => { const w = makeWorld(); attempt(w); w.store.reconcile(jti(1), w.lease); return { code: null, to: w.store.lastStateOf(jti(1)) }; },
+  R4: async () => { const w = makeWorld(); attempt(w); w.store.commit(jti(1), {}, w.lease); return { code: codeOf(() => w.store.reject(jti(1), { reason: 'diff_mismatch' }, w.lease)), to: null }; },
+  R5: async () => { const w = makeWorld(); attempt(w); w.store.reject(jti(1), { reason: 'diff_mismatch' }, w.lease); return { code: codeOf(() => w.store.commit(jti(1), {}, w.lease)), to: null }; },
+  R6: async () => { const w = makeWorld(); attempt(w); w.store.reconcile(jti(1), w.lease); return { code: codeOf(() => w.store.resolveReconciling(jti(1), { humanResolution: false, committed: true }, w.lease)), to: null }; },
+  R7: async () => {
+    const w = makeWorld(); attempt(w); w.store.reconcile(jti(1), w.lease);
+    w.store.resolveReconciling(jti(1), { humanResolution: true, committed: true }, w.lease);
+    return { code: null, to: w.store.lastStateOf(jti(1)) };
+  },
+  R8: async () => { const w = makeWorld(); attempt(w); return { code: codeOf(() => attempt(w)), to: null }; },
+};
+
+async function run(id) {
+  const t = TRANSITIONS.find((x) => x.id === id);
+  const got = await DRIVERS[id]();
+  if (t.allowed) {
+    assert.equal(got.code, null, `${id} allowed, got ${got.code}`);
+    assert.equal(got.to, t.to, `${id} reaches ${t.to}`);
+  } else {
+    assert.equal(got.code, t.code, `${id} forbidden with ${t.code}`);
+    if (t.to) assert.equal(got.to, t.to, `${id} ends in ${t.to}`);
+  }
+  return got;
+}
+
+test('MIP-CONF-137: az állapot-tábla minden tiltott átmenete a MIP-kódjával elutasítva; az egyetlen visszafelé átmenet a PREPARED → SEALED a MIP-WIRE-8 esetén; COMMITTED csomag nem aktiválható újra', async () => {
+  assert.deepEqual(Object.keys(DRIVERS).sort(), TRANSITIONS.map((t) => t.id).sort(), 'every row has a driver');
+  for (const t of TRANSITIONS) await run(t.id);
+  assert.deepEqual(BACKWARD.map((t) => t.id), ['P8']);
+  assert.ok(TRANSITIONS.filter((t) => !t.allowed).every((t) => ['E_BINDING_HELD', 'E_PRECONDITION_FAILED', 'E_EXPIRED', 'E_STATE', 'E_HUMAN_REQUIRED', 'E_REPLAY', 'store_conflict'].includes(t.code)));
+});
+
+test('MIP-CONF-152: vétó után a csomag VETOED, és a Permit-kérésre Permit nem jön létre (E_PRECONDITION_FAILED)', async () => {
+  const v = await run('P5');
+  assert.equal(v.rejection, 'E_PRECONDITION_FAILED');
+  await run('P6');
+});
+
+test('MIP-CONF-399: a MIP-WIRE-8 bizonyított visszalépése után (wire_mismatch) új Permit ugyanarra a csomagra a not_after + anchor_grace előtt is kiadható', async () => {
+  await run('P8');
+});
+
+test('MIP-CONF-400: más okú REJECTED rekord után, a not_after + anchor_grace előtt ugyanarra a package_digest-re nincs aktiválás (új Permit nincs; a tár-szintű kísérlet store_conflict)', async () => {
+  const r = await run('B1');
+  assert.equal(r.storeLevel, 'store_conflict');
+});
+
+test('MIP-CONF-422: PREPARED → SEALED visszalépés más okkal (cas_conflict, kézi): elutasítva', async () => {
+  await run('P9');
+});
+
+test('MIP-CONF-470: más okú, bizonyíték nélküli REJECTED rekord, a not_after + anchor_grace után új Permittel (új jti) ugyanarra a package_digest-re: elfogadva', async () => {
+  await run('B2');
+});
+
+test('MIP-CONF-691: a jti2 store_conflict-tal bukik, a kibocsátó a horgonyzáskor visszavonja, és új Permit a kötésre csak a tartó jti lezárása után adható', async () => {
+  await run('B4');
+  await run('B5');
+  const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 });
+  const p1 = issue(w, s);
+  assert.equal(issue(w, s).rejection?.code, 'E_BINDING_HELD', 'a live holder blocks a second Permit');
+  await consume(w, p1, { effect: async () => ({ rejected: true, reason: 'diff_mismatch' }) });
+  anchor(w, w.store);
+  w.clock.t = p1.payload.get(4) + grace(w) + 1;
+  assert.ok(issue(w, s).payload, 'after the holder is closed and expired');
+});
+
+test('MIP-CONF-725: elveszett tár, lejárt Permit, horgonyzott COMMITTED kötés: az új Permit-kérésről a kibocsátó COMMITTED-nyilvántartása dönt, elutasítva', async () => {
+  await run('B6');
+});
