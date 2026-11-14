@@ -48,7 +48,7 @@ export function mcpBinding({ call, domain, precondition = 'atomic_on_write', eff
 
 /**
  * @param o { bindings, policyDigest, mandateDigest, workloadId, executorId, expiresAt, commitments: [{ path, value }], salt?: (i) => bytes,
- *   toolSchemaDigest?: a tools/list felület-pinje (P5a, src/adapter/mcp/surface.js) }
+ *   toolSchemaDigest?: a tools/list felület-pinje (P5a, src/adapter/mcp/surface.js), translators?: [{type, version, digest}] (P5b, src/xlt/) }
  */
 export function sealPackage(o) {
   const salts = o.commitments.map((_, i) => (o.salt ? o.salt(i) : new Uint8Array(randomBytes(16))));
@@ -58,7 +58,7 @@ export function sealPackage(o) {
     ['bindings', o.bindings], ['reads', M([['pinned', []], ['observed', []]])],
     ['base_versions', M([['refs/heads/main', 'b'.repeat(40)]])], ['base_generations', M([['refs/heads/main', 7]])],
     ['runtime_descriptor_digest', digest('input', new TextEncoder().encode('runtime'))], ['ceiling_profile_digest', digest('input', new TextEncoder().encode('ceiling'))],
-    ['translators', [M([['type', 'F1'], ['version', '1'], ['digest', digest('input', new TextEncoder().encode('translator-f1'))]])]],
+    ['translators', o.translators ?? [M([['type', 'F1'], ['version', '1'], ['digest', digest('input', new TextEncoder().encode('translator-f1'))]])]],
     ['policy_digest', o.policyDigest], ['mandate_digest', o.mandateDigest], ['tool_schema_digest', o.toolSchemaDigest ?? digest('input', new TextEncoder().encode('tool-schema'))],
     ['workload_id', o.workloadId], ['executor_id', o.executorId], ['size', o.bindings.length],
     ['blast_radius', M([['files', 1], ['hunks', 1], ['tables', 0], ['hosts', 1]])], ['test_result', null], ['expires_at', o.expiresAt],

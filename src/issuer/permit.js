@@ -12,6 +12,7 @@ import { evaluate } from './policy-loader.js';
 import { verifyAssertionRecord, AssertionError } from './webauthn.js';
 import { checkBreakGlass } from './break-glass.js';
 import { bindingBlocker } from './bindings.js';
+import { checkDisplay } from './display.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -29,6 +30,8 @@ function checkPackageShape(pkg) {
   if (!ok) throw new BadRequest('Permit-kérés: a package nem a 2.1 EffectPackage alakja');
   // P5a (MIP-OBJ-13, MIP-WIRE-10, MIP-CONF-405): a kérés-kötés a wire_digest-et küldéskor hordozza, a Permit tárgyában nem kötött
   if (pkg.get('bindings').some((x) => x.has('wire_digest') && x.get('wire_digest') !== null)) throw new BadRequest('Permit-kérés: a kötés wire_digest-je lezáráskor null (MIP-WIRE-10)');
+  // P5b (MIP-OBJ-12, MIP-CONF-129): a reversibility zárt enum
+  if (pkg.get('bindings').some((x) => !REVERSIBILITY.includes(x.get('reversibility')))) throw new BadRequest('Permit-kérés: a reversibility ∈ {exact, compensating, none} (MIP-OBJ-12)');
 }
 
 function checkScope(iss, req, ctx) {
@@ -78,6 +81,28 @@ function checkPolicyDecision(iss, req, d, ctx) {
   if (decision !== 'allow') throw policyRejection();
 }
 
+export const REVERSIBILITY = Object.freeze(['exact', 'compensating', 'none']);
+
+/**
+ * P5b (MIP-UI-2): az interaktív minta darab- és időkerete feladatonként. A policy `interactive_patterns` elemének `count_limit`
+ * (Permit-darab mintánként és feladatonként) és `task_seconds` (a feladat első interaktív Permitjétől) mezője (U-37); a túllépésnél
+ * Permit nincs (E_BUDGET).
+ */
+function checkInteractiveBudget(iss, req) {
+  const it = req.get('interactive');
+  if (!it) return;
+  const p = iss.policy.payload.get('interactive_patterns').find((x) => x instanceof Map && x.get('name') === it.get('pattern'));
+  if (!p) return;
+  iss.interactiveUsage ??= new Map();
+  const key = `${req.get('task_id')}\u0000${it.get('pattern')}`;
+  const task = iss.interactiveUsage.get(req.get('task_id')) ?? { first: iss.now() };
+  const n = iss.interactiveUsage.get(key) ?? 0;
+  if (p.has('count_limit') && n >= p.get('count_limit')) throw new Rejection('E_BUDGET', { fieldPath: 'interactive', hint: 'a minta darabkerete kimerült (MIP-UI-2)', nextAction: 'human' });
+  if (p.has('task_seconds') && iss.now() > task.first + p.get('task_seconds')) throw new Rejection('E_BUDGET', { fieldPath: 'interactive', hint: 'a feladat időkerete lejárt (MIP-UI-2)', nextAction: 'human' });
+  iss.interactiveUsage.set(req.get('task_id'), task);
+  iss.interactiveUsage.set(key, n + 1);
+}
+
 /** MIP-UI-1 / MIP-UI-3: automatikus Permit csak a mandátumban név szerint rögzített, idempotens, exact, F2-es mintának. */
 export function autoAllowed(iss, interactive) {
   if (!interactive) return false;
@@ -117,7 +142,8 @@ function decide(iss, req, d, st) {
   }
   if (st.state === 'VETOED') throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'approvals', hint: 'vétó: Permit nem jön létre (MIP-PROTO-5)' });
   if (st.decisionAt === null) {
-    const auto = autoAllowed(iss, req.get('interactive'));
+    // P5b (MIP-UI-1, MIP-XLT-2): automatikus Permit csak F2-vel, nem renderelt elem nélkül renderelhető mintára
+    const auto = autoAllowed(iss, req.get('interactive')) && (st.render?.autoEligible ?? true);
     const r = auto ? { veto: false, satisfied: true, approvals: [] } : verifyApprovals(iss, req, d);
     if (r.veto) { st.state = 'VETOED'; throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'approvals', hint: 'vétó: Permit nem jön létre (MIP-PROTO-5)' }); }
     if (!r.satisfied) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: auto ? '' : 'emberi jóváhagyás kell (MIP-UI-1)', retryable: true, nextAction: 'human' });
@@ -177,13 +203,16 @@ export function requestPermit(iss, body, ctx) {
   checkScope(iss, req, ctx);
   if (isExpired(iss.mandate.payload, iss.now())) throw new Rejection('E_EXPIRED', { fieldPath: 'mandate', hint: 'lejárt mandátumra Permit nem adható ki (MIP-DEF-21)' });
   const d = checkPackage(iss, req);
+  const display = checkDisplay(iss, req, d); // P5b (MIP-XLT-10)
   const target = iss.config.targetBlocker(req.get('target_scope'));
   if (target) throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'target_scope', hint: target, nextAction: 'human' });
   checkBudget(iss, req);
+  checkInteractiveBudget(iss, req);
   checkPolicyDecision(iss, req, d, ctx);
   const blocker = bindingBlocker(iss, d, req.get('binding_index'));
   if (blocker) throw new Rejection('E_BINDING_HELD', { fieldPath: 'binding_index', hint: blocker });
   const st = packageState(iss, req, d);
+  if (display) st.render = display;
   if (req.get('break_glass')) {
     checkBreakGlass(iss, req, d, st);
     Object.assign(st, { decisionAt: iss.now(), state: 'WAITING', approvals: req.get('break_glass').get('assertions'), auto: false, breakGlassDuration: req.get('break_glass').get('duration') });

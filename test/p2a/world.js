@@ -111,7 +111,7 @@ export function approvals(w, d, { creds = ['approver1', 'approver2'], decision =
 export function request(w, sealed, o = {}) {
   return permitRequest({
     pkg: sealed.pkg, bindingIndex: o.bindingIndex ?? 0, aud: 'executor:exec-test-1', executorKid: w.K.executor.kid,
-    targetScope: o.targetScope ?? TARGET_SCOPE, approvals: o.approvals ?? approvals(w, sealed.digest), displayDigest: DISPLAY,
+    targetScope: o.targetScope ?? TARGET_SCOPE, approvals: o.approvals ?? approvals(w, sealed.digest), displayDigest: o.displayDigest ?? DISPLAY,
     taskId: o.taskId ?? `task-${Buffer.from(randomBytes(4)).toString('hex')}`, interactive: o.interactive ?? null, breakGlass: o.breakGlass ?? null,
     mipVersion: o.mipVersion,
   });

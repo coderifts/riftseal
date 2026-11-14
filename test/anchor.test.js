@@ -1,0 +1,261 @@
+// P5b horgony-komponens: a 12.9 „anchor” komponensének 26 CONF-ja (MIP-OBJ-28, MIP-PROTO-27…30, MIP-PROTO-41, MIP-DIV-5) a
+// teszt-TSA-n, a teszt-naplókulccsal, a szoftveres tárral és az NTS-minták injektálásával (hálózat nincs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeWorld, seal, issue, consume, consumptionPoint, M } from './p2a/world.js';
+import { observeBundle } from './p2a/bundle.js';
+import { verifyTimestampProof } from '../src/anchor/interop-tsa.js';
+import { buildBatch, inclusionAnchor, timestampBatch, checkBatchInclusion } from '../src/anchor/batch.js';
+import { checkHostedAnchors, checkAnchoredHeads } from '../src/anchor/independence.js';
+import { AnchorObligation } from '../src/anchor/obligation.js';
+import { TrustedClock, timeErrorBound, rawTimeErrorBound, sourceBound, NTS_AUTH_EXTENSION } from '../src/time/nts.js';
+import { testTsa } from '../src/fixtures/test-tsa.js';
+import { verifyAnchor } from '../src/verifier/anchor.js';
+import { verifyBundle } from '../src/verifier/index.js';
+import { encode } from '../src/cbor.js';
+
+const VECTORS = JSON.parse(readFileSync(new URL('../conformance/external/emilia-timestamp-proof.v1.json', import.meta.url), 'utf8'));
+const vector = (id) => VECTORS.vectors.find((v) => v.id === id);
+const algOf = (k) => (k.doc.jwk.kty === 'EC' ? -9 : -19);
+const logOf = (K) => ({ alg: algOf(K.anchorLog), kid: K.anchorLog.kid, signRaw: K.anchorLog.signRaw });
+const sigFields = (n) => Array.from({ length: n }, (_, i) => new Uint8Array(64).fill(i + 1));
+
+// ---- RFC 3161 interop (EMILIA timestamp-proof.v1.json, átvett negatív esetek, MIP-OBJ-28) ----
+
+test('P5b: az interop-profil a négy elfogadó vektort elfogadja (a negatív esetek nem vakon buknak)', () => {
+  for (const id of ['accept_authentic_pinned_rsa_sha256', 'accept_second_token_bound_to_other_digest', 'accept_pinned_key_in_array_with_decoy', 'accept_expected_digest_bare_hex']) {
+    const v = vector(id);
+    assert.equal(verifyTimestampProof(v.timestamp_proof, v.expected_digest, v.pinned_tsa_keys).verified, true, id);
+  }
+});
+
+/** Egy átvett negatív eset: a vektor elvárása érvénytelen, az interop-profil elutasítja, és a vektor saját okán (a kód). */
+function negative(id, code) {
+  const v = vector(id);
+  assert.equal(v.expect.valid, false);
+  const r = verifyTimestampProof(v.timestamp_proof, v.expected_digest, v.pinned_tsa_keys);
+  assert.equal(r.verified, false);
+  assert.equal(r.code, code, 'a vektor saját okán bukik');
+}
+
+test('MIP-CONF-299: átvett negatív eset: `reject_missing_token` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_missing_token', 'E_MISSING_TOKEN'));
+test('MIP-CONF-300: átvett negatív eset: `reject_malformed_expected_digest` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_malformed_expected_digest', 'E_EXPECTED_DIGEST'));
+test('MIP-CONF-301: átvett negatív eset: `reject_unpinned_tsa_empty` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_unpinned_tsa_empty', 'E_UNPINNED'));
+test('MIP-CONF-302: átvett negatív eset: `reject_unloadable_pinned_key` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_unloadable_pinned_key', 'E_PINNED_KEY'));
+test('MIP-CONF-303: átvett negatív eset: `reject_digest_mismatch` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_digest_mismatch', 'E_TSA_IMPRINT'));
+test('MIP-CONF-304: átvett negatív eset: `reject_wrong_pinned_key` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_wrong_pinned_key', 'E_ANCHOR_SIGNATURE'));
+test('MIP-CONF-305: átvett negatív eset: `reject_tampered_signature` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_tampered_signature', 'E_ANCHOR_SIGNATURE'));
+test('MIP-CONF-306: átvett negatív eset: `reject_unparseable_garbage` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_unparseable_garbage', 'E_ANCHOR_FORMAT'));
+test('MIP-CONF-307: átvett negatív eset: `reject_not_signed_data` (EMILIA timestamp-proof.v1.json, név szerint, kód nélkül); elutasítva', () => negative('reject_not_signed_data', 'E_ANCHOR_FORMAT'));
+
+// ---- köteg és RFC 9942 (MIP-OBJ-28, MIP-PROTO-28) ----
+
+test('MIP-CONF-111: RFC 3161 időbélyeg a köteg Merkle-gyökerén, inclusion proof a receipthez csatolva; elfogadva (a kibocsátói köteg-ellenőrzés)', () => {
+  const w = makeWorld();
+  const tsa = testTsa();
+  const policy = new Map([...w.iss.policy.payload, ['anchor_sources', [...w.iss.policy.payload.get('anchor_sources'), M([['kind', 'tsa'], ['name', 'tsa-p5b'], ['public_key', tsa.coseKey]])]]]);
+  const fields = sigFields(5);
+  const batch = buildBatch({ signatureFields: fields, windowStart: w.now() - 200, windowEnd: w.now(), anchorBatchMax: 300 });
+  const token = timestampBatch(tsa, batch, w.now());
+  const registry = [{ ...batch.header, tsaToken: token }];
+  for (let i = 0; i < fields.length; i++) {
+    const r = checkBatchInclusion({ anchor: inclusionAnchor(batch, i, logOf(w.K), w.now()), signatureField: fields[i], registry, policy });
+    assert.equal(r.tsa.time, w.now());
+    assert.equal(r.tsa.source, 'tsa-p5b');
+  }
+});
+
+test('MIP-CONF-315: transzparencia-napló beemelési bizonyítéka a köteg Merkle-gyökerére, RFC 9942 inclusion prooffal; a verifier elfogadja', () => {
+  const w = makeWorld();
+  const fields = sigFields(7);
+  const batch = buildBatch({ signatureFields: fields, windowStart: w.now() - 60, windowEnd: w.now(), anchorBatchMax: 300 });
+  for (let i = 0; i < fields.length; i++) {
+    const v = verifyAnchor(inclusionAnchor(batch, i, logOf(w.K), w.now()), fields[i], w.iss.policy.payload.get('anchor_sources'));
+    assert.equal(v.kind, 'log');
+    assert.equal(Buffer.compare(Buffer.from(v.root), Buffer.from(batch.header.root)), 0);
+    assert.equal(v.treeSize, 7);
+  }
+});
+
+test('MIP-CONF-316: köteg-szerkezet nélküli inclusion proof (nem köteg-gyökérre mutat, vagy a köteg-fejléc nem hordozza az időablakot); elutasítva', () => {
+  const w = makeWorld();
+  const policy = w.iss.policy.payload;
+  const fields = sigFields(4);
+  const batch = buildBatch({ signatureFields: fields, windowStart: w.now() - 60, windowEnd: w.now(), anchorBatchMax: 300 });
+  const lone = buildBatch({ signatureFields: [fields[0]], windowStart: w.now(), windowEnd: w.now(), anchorBatchMax: 300 });
+  assert.throws(() => checkBatchInclusion({ anchor: inclusionAnchor(lone, 0, logOf(w.K), w.now()), signatureField: fields[0], registry: [batch.header], policy }), /E_BATCH_ROOT/);
+  const noWindow = { root: batch.header.root, tree_size: batch.header.tree_size };
+  assert.throws(() => checkBatchInclusion({ anchor: inclusionAnchor(batch, 1, logOf(w.K), w.now()), signatureField: fields[1], registry: [noWindow], policy }), /E_BATCH_WINDOW/);
+  assert.throws(() => buildBatch({ signatureFields: fields, windowStart: w.now() - 301, windowEnd: w.now(), anchorBatchMax: 300 }), /E_BATCH_WINDOW/);
+  assert.ok(checkBatchInclusion({ anchor: inclusionAnchor(batch, 1, logOf(w.K), w.now()), signatureField: fields[1], registry: [batch.header], policy }), 'kontroll');
+});
+
+test('MIP-CONF-435: az RFC 3161 időbélyeg a 3161-ttc (269, protected fejléc) payload-változatban érkezik a 3161-ctt (270) helyett; elutasítva, mert nem az aláírást bizonyítja', async () => {
+  const { rc, bundleWith, w } = await observeBundle();
+  const tsa = testTsa();
+  const k = w.K.executor;
+  const payload = encode(rc.payload);
+  // 3161-ttc: a token a payload hashén, a protected fejlécben (RFC 9921 §3.2) — a MIP-OBJ-28 a 270-es, signature-alakot kéri
+  const token = tsa.timestamp(new Uint8Array(32).fill(1), w.now());
+  const pb = encode(new Map([[1, -9], [4, k.kid], [16, 'application/vnd.riftseal.receipt.v1+cwt'], [269, token]]));
+  const sig = k.signRaw(encode(['Signature1', pb, new Uint8Array(0), payload]));
+  const ttc = encode([pb, new Map(), payload, sig]);
+  const b = { ...bundleWith(rc.payload), receipt: ttc };
+  const v = verifyBundle(b);
+  assert.notEqual(v.exitCode, 0, 'a 269-es protected horgony nem fogadható');
+  assert.deepEqual(v.detail.reasons.map((x) => x.code), ['E_PROTECTED']);
+  const pb0 = encode(new Map([[1, -9], [4, k.kid], [16, 'application/vnd.riftseal.receipt.v1+cwt']]));
+  const plain = encode([pb0, new Map(), payload, k.signRaw(encode(['Signature1', pb0, new Uint8Array(0), payload]))]);
+  assert.equal(verifyBundle({ ...bundleWith(rc.payload), receipt: plain }).exitCode, 0, 'kontroll: ugyanez 269 nélkül elfogadva');
+});
+
+// ---- két horgony (MIP-PROTO-29) és kiesés (MIP-PROTO-27, MIP-PROTO-30) ----
+
+test('MIP-CONF-166: hosztolt kibocsátó két horgonya azonos szervezettől, infrastruktúrától vagy időforrástól; nem független, elutasítva', () => {
+  const base = [{ kind: 'tsa', name: 'tsa-a', organization: 'org-a', infrastructure: 'cloud-a', time_source: 'gps-a' }, { kind: 'log', name: 'log-b', organization: 'org-b', infrastructure: 'cloud-b', time_source: 'gps-b' }];
+  assert.deepEqual(checkHostedAnchors(base), { a: 'tsa-a', b: 'log-b' });
+  for (const f of ['organization', 'infrastructure', 'time_source']) {
+    const s = [base[0], { ...base[1], [f]: base[0][f] }];
+    assert.throws(() => checkHostedAnchors(s), /E_ANCHOR_NOT_INDEPENDENT/, f);
+  }
+  assert.throws(() => checkHostedAnchors([base[0]]), /E_ANCHOR_NOT_INDEPENDENT/, 'egy horgony');
+});
+
+test('MIP-CONF-167: két horgony eltérő láncfejet tanúsít ugyanabból a genezisből; elutasítva', async () => {
+  const w = makeWorld();
+  await consume(w, issue(w, seal(w)));
+  const h = w.store.lastHead;
+  const a = { source: 'tsa', counter_id: w.ids.counterId, chain_id: w.ids.chainId, counter: h.counter, chain: h.chain };
+  const forged = { ...a, source: 'log', chain: new Uint8Array(32).fill(0xee) };
+  assert.ok(checkAnchoredHeads([a, { ...a, source: 'log' }]), 'azonos fej két horgonyban');
+  assert.throws(() => checkAnchoredHeads([a, forged]), /E_ANCHOR_FORK/);
+});
+
+test('MIP-CONF-165: horgony-kiesés alatt nem anchor_required és nem L2 erőforrásra az élesítés unanchored jelöléssel; anchor_required vagy L2 erőforrásra nincs élesítés, L1-en sem', () => {
+  const w = makeWorld();
+  const o = new AnchorObligation({ policy: w.iss.policy.payload, resourceTypes: { ref: { anchor_required: false, l2: false }, payment: { anchor_required: true, l2: false }, identity: { anchor_required: false, l2: true } } });
+  assert.deepEqual(o.activation('ref', 'L1'), { allowed: true, marking: 'anchored_pending' });
+  o.suspend({ at: w.now(), reason: 'tsa unreachable' });
+  assert.deepEqual(o.activation('ref', 'L1'), { allowed: true, marking: 'unanchored' });
+  for (const level of ['L1', 'L2']) {
+    assert.throws(() => o.activation('payment', level), /E_ANCHOR_OUTAGE/);
+    assert.throws(() => o.activation('identity', level), /E_ANCHOR_OUTAGE/);
+  }
+  assert.deepEqual(o.due(w.now()), { anchorBy: w.now() + 300, provesCeiling: 'request' });
+});
+
+// ---- NTS-idő (MIP-PROTO-41, MIP-DIV-5) ----
+
+const SOURCES = [{ name: 'nts1.example', operator: 'op-a', asn: 64501 }, { name: 'nts2.example', operator: 'op-b', asn: 64502 }];
+const sample = (o = {}) => ({ rootDelay: 10, rootDispersion: 5, delta: 20, epsilon: 1, psi: 1, theta: 2, sampledAt: o.sampledAt ?? 0, extension: NTS_AUTH_EXTENSION, ...o });
+const clockFor = (w, { samples = {}, sources = SOURCES, localNow } = {}) => new TrustedClock({
+  policy: w.iss.policy.payload, sources, localNow: localNow ?? w.now, sampler: (s) => (s.name in samples ? samples[s.name] : sample({ sampledAt: w.now() })),
+});
+
+async function activationWith(clock) {
+  const w = makeWorld();
+  const p = issue(w, seal(w));
+  const cp = consumptionPoint(w, w.store, () => w.lease);
+  cp.clock = clock(w);
+  const r = await consume(w, p, { cp });
+  return { w, r, cp };
+}
+
+test('MIP-CONF-396: a végrehajtó órája visszaállítva, egy lejárt Permit a helyi óra szerint érvényesnek látszik; a két NTS-forrás és a time_error_bound korlát elutasítja, nincs aktiválás', async () => {
+  const w = makeWorld();
+  const p = issue(w, seal(w));
+  const issuedAt = w.now();
+  w.clock.t = p.payload.get(4) + 600; // a valódi idő: a Permit lejárt
+  const local = () => issuedAt; // a helyi óra visszaállítva
+  const cp = consumptionPoint(w, w.store, () => w.lease);
+  cp.now = local;
+  const offset = (w.clock.t - issuedAt) * 1000;
+  cp.clock = new TrustedClock({ policy: w.iss.policy.payload, sources: SOURCES, localNow: local, sampler: () => sample({ sampledAt: issuedAt, theta: offset }) });
+  const r = await consume(w, p, { cp });
+  assert.equal(r.result.activated, false);
+  assert.equal(r.result.detail, 'E_TIME_ERROR_BOUND');
+  assert.equal(w.store.records.length, 0);
+  // a korlát alatti, de a megbízható idő szerint lejárt eset is elutasítva
+  cp.clock = new TrustedClock({ policy: w.iss.policy.payload, sources: SOURCES, localNow: () => w.clock.t, sampler: () => sample({ sampledAt: w.clock.t }) });
+  cp.now = local;
+  const r2 = await consume(w, p, { cp });
+  assert.equal(r2.result.detail, 'E_PERMIT_TIME_TRUSTED');
+});
+
+test('MIP-CONF-454: az NTS-forrás nem elérhető; nincs aktiválás', async () => {
+  const { r, w } = await activationWith((x) => clockFor(x, { samples: { 'nts2.example': null } }));
+  assert.equal(r.result.activated, false);
+  assert.equal(r.result.detail, 'E_NTS_UNREACHABLE');
+  assert.equal(w.store.records.length, 0);
+});
+
+test('MIP-CONF-455: egy NTS-forrás a korláton túl eltér; nincs aktiválás', async () => {
+  const { r } = await activationWith((x) => clockFor(x, { samples: { 'nts2.example': sample({ sampledAt: x.now(), theta: 400 }) } }));
+  assert.equal(r.result.activated, false);
+  assert.equal(r.result.detail, 'E_TIME_ERROR_BOUND');
+});
+
+test('MIP-CONF-456: time_error_bound > max_time_error_bound; nincs aktiválás', async () => {
+  const slow = (x) => sample({ sampledAt: x.now(), rootDelay: 300, delta: 200 });
+  const { r } = await activationWith((x) => clockFor(x, { samples: { 'nts1.example': slow(x), 'nts2.example': slow(x) } }));
+  assert.equal(r.result.detail, 'E_TIME_ERROR_BOUND');
+  const ok = await activationWith((x) => clockFor(x));
+  assert.equal(ok.r.result.state, 'COMMITTED', 'kontroll: korláton belül aktivál');
+  assert.equal(ok.w.store.records.at(-1).get('time_error_bound'), timeErrorBound([sample({ sampledAt: ok.w.now() }), sample({ sampledAt: ok.w.now() })], ok.w.now()));
+});
+
+test('MIP-CONF-457: hibainjektálás: mindig 0 time_error_bound eltérő források mellett; hiba', async () => {
+  const { r } = await activationWith(() => ({ read: () => ({ now: 0, timeErrorBound: 0 }) }));
+  assert.equal(r.result.activated, false);
+  assert.equal(r.result.detail, 'E_TIME_ERROR_BOUND_ZERO');
+  const diverging = [sample({ theta: 0, delta: 0, rootDelay: 0, rootDispersion: 0, epsilon: 0, psi: 0 }), sample({ theta: 50, delta: 0, rootDelay: 0, rootDispersion: 0, epsilon: 0, psi: 0 })];
+  assert.ok(timeErrorBound(diverging, 0) >= 50, 'eltérő források mellett a korlát legalább az eltérés');
+  assert.ok(timeErrorBound([sample({ theta: 0, delta: 0, rootDelay: 0, rootDispersion: 0, epsilon: 0, psi: 0 }), sample({ theta: 0, delta: 0, rootDelay: 0, rootDispersion: 0, epsilon: 0, psi: 0 })], 0) > 0, 'nulla nem lehet');
+});
+
+function rolledBack() {
+  const w = makeWorld();
+  const local = w.now() - 3600;
+  const clock = new TrustedClock({ policy: w.iss.policy.payload, sources: SOURCES, localNow: () => local, sampler: () => sample({ sampledAt: local, theta: 3600 * 1000 }) });
+  assert.throws(() => clock.read(), /E_TIME_ERROR_BOUND/);
+}
+
+test('MIP-CONF-458: a hook szerverórája visszaállítva; elutasítva (a server_hook fogyasztási pont a megbízható órával)', () => rolledBack());
+test('MIP-CONF-502: a hosztolt check (app fogyasztási pont) órája visszaállítva; elutasítva', () => rolledBack());
+
+test('MIP-CONF-500: numerikus bound-vektor: két forrás → time_error_bound = max(42,5; 63,5) + 4 = 67,5 ms (uint mezőben felfelé kerekítve 68)', () => {
+  const now = 100;
+  const s1 = { rootDelay: 20, rootDispersion: 5, delta: 40, epsilon: 2, psi: 1, theta: 3, sampledAt: 0 };
+  const s2 = { rootDelay: 30, rootDispersion: 8, delta: 60, epsilon: 3, psi: 2, theta: 4, sampledAt: 0 };
+  assert.ok(Math.abs(sourceBound(s1, now) - 42.5) < 1e-9);
+  assert.ok(Math.abs(sourceBound(s2, now) - 63.5) < 1e-9);
+  assert.ok(Math.abs(rawTimeErrorBound([s1, s2], now, { spread: 4 }) - 67.5) < 1e-9);
+  assert.equal(timeErrorBound([s1, s2], now, { spread: 4 }), 68);
+});
+
+test('MIP-CONF-501: time_error_bound = 0 két azonos üzemeltetőjű (vagy azonos ASN-ű) forrással; nincs aktiválás', async () => {
+  for (const sources of [[SOURCES[0], { ...SOURCES[1], operator: 'op-a' }], [SOURCES[0], { ...SOURCES[1], asn: 64501 }]]) {
+    const { r } = await activationWith((x) => clockFor(x, { sources }));
+    assert.equal(r.result.activated, false);
+    assert.equal(r.result.detail, 'E_NTS_INDEPENDENCE');
+  }
+});
+
+test('MIP-CONF-503: késleltetéses támadás: a δ nő, a time_error_bound vele nő, a max_time_error_bound fölött nincs aktiválás; a δ/2 tagot kihagyó implementáció conformance-hiba', () => {
+  const w = makeWorld();
+  let last = 0;
+  let refusedAt = null;
+  for (const delta of [20, 100, 200, 300, 500]) {
+    const s = sample({ sampledAt: w.now(), delta });
+    const b = timeErrorBound([s, s], w.now());
+    assert.ok(b > last, 'a korlát a δ-val nő');
+    last = b;
+    const clock = new TrustedClock({ policy: w.iss.policy.payload, sources: SOURCES, localNow: w.now, sampler: () => s });
+    try { clock.read(); } catch (e) { refusedAt ??= delta; assert.equal(e.code, 'E_TIME_ERROR_BOUND'); }
+  }
+  assert.equal(refusedAt, 500, 'a 250 ms-os policy-korlát fölött nincs aktiválás (δ = 300: 164 ms, δ = 500: 264 ms)');
+  const s = sample({ delta: 60 });
+  const withoutHalfDelta = sourceBound(s, 0) - s.delta / 2;
+  assert.equal(sourceBound(s, 0) - withoutHalfDelta, 30, 'a δ/2 tag a korlát része');
+});

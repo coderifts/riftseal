@@ -32,7 +32,7 @@ function algId(n) {
 }
 
 /** RFC 3161 §2.4.2 TSTInfo: version 1, policy, messageImprint, serialNumber, genTime (a többi mező opcionális). */
-function tstInfo(bytes) {
+export function tstInfo(bytes) {
   const c = sequence(parse(bytes));
   if (c.length < 5) fail('E_ANCHOR_FORMAT', 'TSTInfo: hiányzó kötelező mező');
   if (integer(c[0]) !== 1n) fail('E_ANCHOR_FORMAT', 'TSTInfo version ≠ 1');
@@ -47,7 +47,7 @@ function tstInfo(bytes) {
   return { policy, hashAlg: hashAlg.oid, hashed, genTime };
 }
 
-function attributes(signedAttrsNode) {
+export function attributes(signedAttrsNode) {
   const out = new Map();
   for (const a of signedAttrsNode.children) {
     const [t, vals] = sequence(a);
@@ -59,7 +59,8 @@ function attributes(signedAttrsNode) {
   return out;
 }
 
-function parseToken(token) {
+/** A token szerkezete; `sidAny`: az interop-profil (src/anchor/interop-tsa.js) az issuerAndSerialNumber sid-et is átengedi. */
+export function parseToken(token, { sidAny = false } = {}) {
   const ci = sequence(parse(token));
   if (ci.length !== 2 || oid(ci[0]) !== OID.signedData) fail('E_ANCHOR_FORMAT', 'ContentInfo: id-signedData kell');
   const sd = sequence(explicit(ci[1], 0));
@@ -73,7 +74,7 @@ function parseToken(token) {
   // SignerInfo: version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature, [1] unsignedAttrs?
   if (si.length < 6) fail('E_ANCHOR_FORMAT', 'SignerInfo: signedAttrs kötelező');
   const sid = si[1];
-  if (!(sid.cls === 'context' && sid.tag === 0 && !sid.constructed)) fail('E_ANCHOR_FORMAT', 'a sid subjectKeyIdentifier ([0]) kell (kulcs-pin)');
+  if (!sidAny && !(sid.cls === 'context' && sid.tag === 0 && !sid.constructed)) fail('E_ANCHOR_FORMAT', 'a sid subjectKeyIdentifier ([0]) kell (kulcs-pin)');
   const digestAlg = algId(si[2]).oid;
   const signedAttrs = expect(si[3], 0, { cls: 'context', constructed: true });
   const sigAlg = algId(si[4]);

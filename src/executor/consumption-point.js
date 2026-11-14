@@ -9,16 +9,31 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
 export class ConsumptionPoint {
   /**
    * @param o { id, store, lease: () => lease, activate: async (Map) => { status, body }, mandateDigest, mandate (payload), targetScope,
-   *   now, timeErrorBound, anchorGrace }
+   *   now, timeErrorBound, anchorGrace, clock (P5b, src/time/nts.js TrustedClock; nélküle a rögzített timeErrorBound) }
    */
   constructor(o) {
     Object.assign(this, o);
     this.audit = [];
   }
 
-  #auditDenied(permit, reason, retry) {
-    this.audit.push({ jti: permit.get(7), package_digest: permit.get('package_digest'), at: this.now(), reason, retry });
-    return { activated: false, reason, retry };
+  #auditDenied(permit, reason, retry, detail = null) {
+    // a `detail` csak az idő-ellenőrzés (P5b) elutasításán áll; a többi audit-rekord alakja változatlan (MIP-OBJ-42)
+    this.audit.push({ jti: permit.get(7), package_digest: permit.get('package_digest'), at: this.now(), reason, retry, ...(detail ? { detail } : {}) });
+    return { activated: false, reason, retry, ...(detail ? { detail } : {}) };
+  }
+
+  /**
+   * P5b (MIP-PROTO-41): megbízható óra mellett az idő és a `time_error_bound` a független NTS-forrásokból jön; elérhetetlen vagy
+   * nem független forrás, a korlát túllépése, vagy a megbízható idő szerint lejárt Permit mellett nincs aktiválás.
+   */
+  #trustedTime(permit) {
+    if (!this.clock) return { ok: true, timeErrorBound: this.timeErrorBound, now: this.now() };
+    let t;
+    try { t = this.clock.read(); } catch (e) { return { ok: false, detail: e.code ?? 'E_TIME' }; }
+    // nulla vagy nem egész korlát hibás óra (MIP-PROTO-41: legalább δ/2; MIP-CONF-457)
+    if (!Number.isSafeInteger(t.timeErrorBound) || t.timeErrorBound <= 0) return { ok: false, detail: 'E_TIME_ERROR_BOUND_ZERO' };
+    if (t.now > permit.get(4) || t.now < permit.get(5)) return { ok: false, detail: 'E_PERMIT_TIME_TRUSTED' };
+    return { ok: true, timeErrorBound: t.timeErrorBound, now: t.now };
   }
 
   /** (0) helyi egyeztetés: eltérésnél fogyasztás és kibocsátói kérelem nélkül (MIP-PROTO-11 (0)). */
@@ -35,6 +50,9 @@ export class ConsumptionPoint {
    */
   async consume(o) {
     const { permit } = o;
+    const tt = this.#trustedTime(permit);
+    if (!tt.ok) return this.#auditDenied(permit, 'activation_denied', 'allowed', tt.detail);
+    o = { ...o, trusted: tt };
     if (!this.localCheck(permit, o.targetScopeHash)) return this.#auditDenied(permit, 'activation_denied', 'none');
     const existing = this.store.recordOf(permit.get(7));
     if (existing) return { activated: false, idempotent: true, record: existing };
@@ -58,7 +76,7 @@ export class ConsumptionPoint {
     const lease = this.lease();
     const att = this.store.attempt({
       jti: permit.get(7), packageDigest: permit.get('package_digest'), bindingIndex: permit.get('binding_index'),
-      attemptedAt: this.now(), timeErrorBound: this.timeErrorBound, heldUntil: permit.get(4) + this.anchorGrace, targetKind: o.targetKind ?? 'provider',
+      attemptedAt: o.trusted?.now ?? this.now(), timeErrorBound: o.trusted?.timeErrorBound ?? this.timeErrorBound, heldUntil: permit.get(4) + this.anchorGrace, targetKind: o.targetKind ?? 'provider',
     }, lease, { crashAt: o.crashAt });
     if (att.state === 'REJECTED') return { activated: true, state: 'REJECTED', reason: att.reason, effect: false };
     const outcome = await o.effect();

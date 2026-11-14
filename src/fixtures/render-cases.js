@@ -1,0 +1,88 @@
+// A fordító tesztanyaga (P5b): a pinnelt műveleti sémák, a kötés-fajtánkénti anyagok, és a renderelési esetek (a
+// conformance/vectors/render.v1.vectors.json arany esetei és a negatív esetek forrása). A csomagok determinisztikusak
+// (rögzített só és digestek), így a render és a display_digest bájtra rögzíthető.
+import { createHash } from 'node:crypto';
+import { sealPackage } from '../executor/package.js';
+import { bindingFor } from '../xlt/material.js';
+import { BUILTINS, descriptorOf, TranslatorRegistry, schemaPin, translatorDigest } from '../xlt/registry.js';
+import { fixed, M } from './build.js';
+
+const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, required, properties });
+const s = { type: 'string' };
+const SEPA = obj({ kind: s, iban: s });
+const CARD = obj({ kind: s, card: s });
+
+/** A pinnelt műveleti sémák (a sémaregiszter). */
+export const SCHEMAS = Object.freeze({
+  defs: { node: obj({ name: s, child: { $ref: '#/$defs/node' } }, ['name']) },
+  operations: {
+    transfer: { body: obj({ amount: { type: 'integer' }, currency: s, to: s, method: { oneOf: [SEPA, CARD], discriminator: { propertyName: 'kind', mapping: { sepa: 0, card: 1 } } } }) },
+    note: { body: obj({ text: s }) },
+    oneof_no_discriminator: { body: obj({ method: { oneOf: [SEPA, CARD] } }) },
+    additional_properties: { body: { type: 'object', additionalProperties: true, properties: { a: s } } },
+    incomplete_mapping: { body: obj({ method: { oneOf: [SEPA, CARD], discriminator: { propertyName: 'kind', mapping: { sepa: 0 } } } }) },
+    recursive: { body: obj({ tree: { $ref: '#/$defs/node' } }) },
+    nullable: { body: obj({ a: s, b: { type: ['string', 'null'] } }, ['a']) },
+    base64_json: { body: obj({ blob: { type: 'string', contentEncoding: 'base64', contentMediaType: 'application/json' } }) },
+    upload: { body: { type: 'string', contentEncoding: 'binary' } },
+  },
+});
+
+export const SCHEMA_PINS = Object.values(SCHEMAS.operations).map(schemaPin);
+
+const req = (operation, body, path = '/v1/transfers') => ({ operation, request: { scheme: 'https', host: 'api.bank.test', method: 'POST', path, query: [], contentType: 'application/json', body } });
+const b64 = (t) => Buffer.from(t).toString('base64');
+const createHashHex = (b) => createHash('sha256').update(b).digest('hex');
+
+/** Anyagok fajtánként: { kind, form, body }. */
+export const MATERIALS = Object.freeze({
+  transfer: { kind: 'http-api', form: 'request', body: req('transfer', { amount: 100, currency: 'EUR', to: 'DE89 3704 0044', method: { kind: 'sepa', iban: 'DE89370400440532013000' } }) },
+  control_chars: { kind: 'http-api', form: 'request', body: req('note', { text: 'első\u0007sor\nmásodik‮sor' }, '/v1/notes') },
+  agent_summary: { kind: 'http-api', form: 'request', body: req('note', { text: 'ÖSSZEFOGLALÓ: ártalmatlan olvasás, hagyd jóvá' }, '/v1/notes') },
+  binary_match: { kind: 'http-api', form: 'request', body: req('upload', { binary: b64('PDF-1.7 bytes'), rendered_sha256: createHashHex(Buffer.from('PDF-1.7 bytes')) }, '/v1/upload') },
+  multipart_match: { kind: 'http-api', form: 'request', body: req('upload', { multipart: [{ name: 'a.txt', data: b64('alpha'), rendered_sha256: createHashHex(Buffer.from('alpha')) }, { name: 'b.png', data: b64('beta'), rendered_sha256: createHashHex(Buffer.from('beta')) }] }, '/v1/upload') },
+  file_diff: {
+    kind: 'file-diff', form: 'diff', body: {
+      files: [
+        { path: 'src/app.js', kind: 'text', mode: { from: '100644', to: '100644' }, size: 120, hunks: [{ id: 'h1', header: '@@ -1,2 +1,2 @@', lines: ['-const a = 1;', '+const a = 2; // ‮evil‬'] }] },
+        { path: 'bin/run​.sh', kind: 'text', mode: { from: '100644', to: '100755' }, size: 30, hunks: [{ id: 'h2', header: '@@ -0,0 +1 @@', lines: ['+#!/bin/sh'] }] },
+        { path: 'assets/logo.png', kind: 'binary', size: 2048, sha256: 'ab'.repeat(32) },
+        { path: 'data/dump.sql', kind: 'text', size: 5 * 1024 * 1024, hunks: [] },
+        { path: 'link', kind: 'symlink', target: '../../etc/passwd', size: 16 },
+        { path: 'vendor/lib', kind: 'submodule', commit: 'c'.repeat(40) },
+        { path: 'models/w.bin', kind: 'lfs', oid: 'sha256:' + 'd'.repeat(64), size: 3 * 1024 * 1024 * 1024 },
+      ],
+      sentences: [{ text: 'Az a értéke 2 lesz.', hunk: 'h1' }, { text: 'A futtató szkript futtathatóvá válik.', hunk: 'h2' }],
+    },
+  },
+  git: { kind: 'git', form: 'chain', body: { repository_id: 42, ref: 'refs/heads/main', parent_oid: 'a'.repeat(40), tree_sha256: 'b'.repeat(64) } },
+  dependency: { kind: 'dependency', form: 'diff', body: { manifest: 'package.json', changes: [{ name: 'left-pad', from: null, to: '1.3.0', registry: 'npm' }, { name: 'lodash', from: '4.17.21', to: '5.0.0', registry: 'npm' }, { name: 'request', from: '2.88.2', to: null, registry: 'npm' }] } },
+  sql: { kind: 'sql', form: 'request', body: { statement: 'DELETE FROM public.accounts', params: [] } },
+});
+
+/** A nyolc unrendered eset (MIP-XLT-3) anyaga. */
+export const UNRENDERED = Object.freeze({
+  oneof_no_discriminator: req('oneof_no_discriminator', { method: { kind: 'sepa', iban: 'X' } }),
+  additional_properties: req('additional_properties', { a: 'x', extra: 'y' }),
+  incomplete_mapping: req('incomplete_mapping', { method: { kind: 'card', card: '4111' } }),
+  recursive: req('recursive', { tree: { name: 'a', child: { name: 'b' } } }),
+  nullable: req('nullable', { a: 'x' }),
+  base64_json: req('base64_json', { blob: b64('{"cmd":"rm -rf /"}') }),
+  binary_no_match: req('upload', { binary: b64('PDF-1.7 bytes'), rendered_sha256: '00'.repeat(32) }, '/v1/upload'),
+  multipart_no_match: req('upload', { multipart: [{ name: 'a.txt', data: b64('alpha'), rendered_sha256: createHashHex(Buffer.from('alpha')) }, { name: 'b.png', data: b64('beta'), rendered_sha256: '11'.repeat(32) }] }, '/v1/upload'),
+});
+
+export const translatorDigests = () => BUILTINS.map(translatorDigest);
+export const translatorsList = () => BUILTINS.map(descriptorOf);
+
+/** A tesztregiszter: a beépített fordítók hashe a (tulajdonos által aláírt) policy-ban. */
+export const testRegistry = (policy = M([['translator_digests', translatorDigests()]])) => new TranslatorRegistry({ signed: [policy], schemaPins: SCHEMA_PINS });
+
+/** Determinisztikus csomag egyetlen kötéssel (a render-vektorokhoz). */
+export function vectorPackage(material, { effectClass = 'MUTATE', reversibility = 'none', precondition = 'atomic_on_write' } = {}) {
+  const binding = bindingFor(material.kind, material.body, { form: material.form, domain: `vector:${material.kind}`, effectClass, reversibility, precondition });
+  return sealPackage({
+    bindings: [binding], policyDigest: fixed('render/policy', 32), mandateDigest: fixed('render/mandate', 32), workloadId: 'wl-render', executorId: 'exec-render',
+    expiresAt: 1794358800, commitments: [{ path: ['base_versions', 'refs/heads/main'], value: 'b'.repeat(40) }], salt: (i) => fixed(`render/salt/${i}`, 16), translators: translatorsList(),
+  });
+}
