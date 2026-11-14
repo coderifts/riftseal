@@ -172,6 +172,10 @@ export function scenarios() {
   add('mandate-signed-by-issuer', ['MIP-CONF-764'], { mandateSigner: 'issuer' }, permitInvalid('E_MANDATE_SIGNER'));
   // MIP 1.2ao OBJ-44: a kibocsátói kulcs a tulajdonosi pinben is áll; a mandátum aláírója így sem lehet a kibocsátó-operátor kulcsa
   add('mandate-signed-by-issuer-pinned-as-owner', ['MIP-CONF-829'], { mandateSigner: 'issuer', pinOwners: ['owner', 'issuer'] }, permitInvalid('E_MANDATE_ISSUER_SIGNED'));
+  // P5a K-9 (OBJ-44): a mandátumot a tulajdonos írja alá, a pinelt mandátum-történet láncelemét a (tulajdonosként is pinelt) kibocsátói kulcs
+  add('mandate-history-signed-by-issuer-pinned-as-owner', ['MIP-CONF-829'], {
+    pinOwners: ['owner', 'issuer'], history: { own: [{ version: 1, validFrom: T0 - 86400, digest: 'self', signer: 'issuer' }] },
+  }, permitInvalid('E_MANDATE_ISSUER_SIGNED'));
   // MIP 1.2ao OBJ-43: nem-observe assurance_level attesztált tár nélkül (az enforcement observe, a claims OBSERVE_ONLY, a proves decision)
   add('receipt-assurance-above-store', ['MIP-CONF-828'], {
     receipt: (r) => set([['attestation_result', M([['status', 'not_evaluated'], ['evidence_digest', null]])], ['enforcement', 'observe'], ['proves', 'decision'],

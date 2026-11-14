@@ -58,7 +58,7 @@ function chainElements(st, list, slug, keys, own, toElement) {
   const out = [];
   for (const bytes of list) {
     const o = openSigned(st, slug, bytes, keys);
-    if (o.ok) out.push({ ...toElement(o.payload), own });
+    if (o.ok) out.push({ ...toElement(o.payload), own, kid: o.kid });
   }
   return out;
 }
@@ -188,6 +188,11 @@ function permitContentIssues(o, ctx) {
   // MIP 1.2ao OBJ-44: a mandátumot nem írhatja alá a kibocsátó-operátor kulcsa (pinelt kibocsátói vagy regisztrált kulcs), pinben sem
   if ([...ctx.issuerKeys, ...o.regKeys].some((k) => sameBytes(k.kid, o.mandate.kid))) {
     out.push({ object: 'mandate', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandátumot a kibocsátó-operátor kulcsa írta alá (MIP-OBJ-44)' });
+    return out;
+  }
+  // P5a K-9 (MIP-OBJ-44): a mandátum-történet láncelemét (pinelt vagy bemutatott) sem írhatja alá a kibocsátó-operátor kulcsa
+  if (o.history.some((h) => [...ctx.issuerKeys, ...o.regKeys].some((k) => sameBytes(k.kid, h.kid)))) {
+    out.push({ object: 'mandate-history', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandátum-történet láncelemét a kibocsátó-operátor kulcsa írta alá (MIP-OBJ-44)' });
     return out;
   }
   out.push(...checkMandateStatic({ mandate, mandateBytes: o.mandate.payloadBytes, permit, policy: ctx.policy }));

@@ -154,4 +154,4 @@ Forrás: `conformance/verifier-conf.v1.json` (a MIP 1.2ao 12.9 „Komponens” o
 | MIP-CONF-809 | fedett | bundle mandate-workloads-missing |
 | MIP-CONF-827 | fedett | bundle failure-report-present |
 | MIP-CONF-828 | fedett | bundle receipt-assurance-above-store |
-| MIP-CONF-829 | fedett | bundle mandate-signed-by-issuer-pinned-as-owner |
+| MIP-CONF-829 | fedett | bundle mandate-signed-by-issuer-pinned-as-owner<br>bundle mandate-history-signed-by-issuer-pinned-as-owner |

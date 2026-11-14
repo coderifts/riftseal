@@ -179,6 +179,10 @@ export class SoftStore {
   #recordsOf(jti) { return this.disk.records.filter((r) => r.get('jti') && same(r.get('jti'), jti)); }
   lastStateOf(jti) { return this.#recordsOf(jti).at(-1)?.get('state') ?? null; }
   recordOf(jti) { return this.#recordsOf(jti).at(-1) ?? null; }
+  /** A kötés idempotencia-kulcsának első használata (a kötés ELSŐ `attempted_at`-ja, MIP-WIRE-8 (c), MIP-OBJ-26); null, ha nincs. */
+  firstAttemptedAt(packageDigest, bindingIndex) { return this.disk.idemFirst[bindingKey(packageDigest, bindingIndex)] ?? null; }
+  /** A csomag valamely kötése COMMITTED-e e tárban (MIP-WIRE-8 (a)). */
+  packageCommitted(packageDigest) { return this.disk.records.some((r) => r.get('state') === 'COMMITTED' && same(r.get('package_digest'), packageDigest)); }
 
   #base(o, type, extra = {}) {
     return jtiRecord({

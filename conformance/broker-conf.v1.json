@@ -1,0 +1,303 @@
+{
+  "source": "MIP 1.2ao 12.9 (spec/mip/riftseal-mip-v1.2ao.md): a broker a MIP-WIRE-4…12 és a MIP-DIV-1 tesztjei, az mcp a MIP-MCP-1…21 tesztjei (a 12.9-ben ezek komponense consumption point; a broker/mcp bontás a P5a szabály-terület szerinti besorolása, U-35); a verifier_bundle a verifier-conf.v1.json része",
+  "mip_sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5",
+  "rules": {
+    "broker": [
+      "MIP-WIRE-4",
+      "MIP-WIRE-5",
+      "MIP-WIRE-6",
+      "MIP-WIRE-7",
+      "MIP-WIRE-8",
+      "MIP-WIRE-9",
+      "MIP-WIRE-10",
+      "MIP-WIRE-11",
+      "MIP-WIRE-12",
+      "MIP-DIV-1"
+    ],
+    "mcp": [
+      "MIP-MCP-1",
+      "MIP-MCP-2",
+      "MIP-MCP-3",
+      "MIP-MCP-4",
+      "MIP-MCP-5",
+      "MIP-MCP-6",
+      "MIP-MCP-7",
+      "MIP-MCP-8",
+      "MIP-MCP-9",
+      "MIP-MCP-10",
+      "MIP-MCP-11",
+      "MIP-MCP-12",
+      "MIP-MCP-13",
+      "MIP-MCP-14",
+      "MIP-MCP-15",
+      "MIP-MCP-16",
+      "MIP-MCP-17",
+      "MIP-MCP-18",
+      "MIP-MCP-19",
+      "MIP-MCP-20",
+      "MIP-MCP-21"
+    ]
+  },
+  "counts": {
+    "broker": 21,
+    "mcp": 28,
+    "interop": 1,
+    "verifier_bundle": 2
+  },
+  "broker": [
+    {
+      "id": "MIP-CONF-102",
+      "mip_component": "verifier",
+      "verifier_bundle": true
+    },
+    {
+      "id": "MIP-CONF-104",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-138",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-139",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-140",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-142",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-147",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-148",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-149",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-405",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-406",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-468",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-469",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-509",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-510",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-535",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-565",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-604",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-697",
+      "mip_component": "store",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-702",
+      "mip_component": "integration",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-717",
+      "mip_component": "integration",
+      "verifier_bundle": false
+    }
+  ],
+  "mcp": [
+    {
+      "id": "MIP-CONF-114",
+      "mip_component": "verifier",
+      "verifier_bundle": true
+    },
+    {
+      "id": "MIP-CONF-187",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-230",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-231",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-232",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-233",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-234",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-235",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-236",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-237",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-238",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-239",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-240",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-241",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-242",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-243",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-244",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-251",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-314",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-339",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-340",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-341",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-342",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-343",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-381",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-413",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-423",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    },
+    {
+      "id": "MIP-CONF-443",
+      "mip_component": "consumption point",
+      "verifier_bundle": false
+    }
+  ],
+  "interop": [
+    {
+      "id": "MIP-CONF-308",
+      "mip_component": "integration",
+      "verifier_bundle": false
+    }
+  ]
+}

@@ -37,16 +37,18 @@ export function gitBinding({ repositoryId, ref, parentOid, treeSha256, domain })
 
 export const gitActionDigest = ({ repositoryId, ref, parentOid, treeSha256 }) => digest('action-digest', encode(['git', repositoryId, ref, parentOid, treeSha256]));
 
-/** MCP tools/call kötés: az action_digest a kérés JCS-bájtján (MIP-WIRE-2). */
-export function mcpBinding({ frame, domain }) {
+/** MCP tools/call kötés: az action_digest a `JCS({method, name, arguments})` bájtján (MIP-WIRE-2; a JSON-RPC `jsonrpc` és `id` nem része). */
+export function mcpBinding({ call, domain, precondition = 'atomic_on_write', effectClass = 'MUTATE' }) {
   return M([
-    ['form', 'request'], ['atomicity_domain', domain], ['effect_class', 'MUTATE'], ['reversibility', 'none'],
-    ['precondition', 'atomic_on_write'], ['predicates', M([])], ['action_digest', digest('action-digest', canonicalBytes(frame))], ['wire_digest', null],
+    ['form', 'request'], ['atomicity_domain', domain], ['effect_class', effectClass], ['reversibility', 'none'],
+    ['precondition', precondition], ['predicates', M([])],
+    ['action_digest', digest('action-digest', canonicalBytes({ method: call.method, name: call.name, arguments: call.arguments }))], ['wire_digest', null],
   ]);
 }
 
 /**
- * @param o { bindings, policyDigest, mandateDigest, workloadId, executorId, expiresAt, commitments: [{ path, value }], salt?: (i) => bytes }
+ * @param o { bindings, policyDigest, mandateDigest, workloadId, executorId, expiresAt, commitments: [{ path, value }], salt?: (i) => bytes,
+ *   toolSchemaDigest?: a tools/list felület-pinje (P5a, src/adapter/mcp/surface.js) }
  */
 export function sealPackage(o) {
   const salts = o.commitments.map((_, i) => (o.salt ? o.salt(i) : new Uint8Array(randomBytes(16))));
@@ -57,7 +59,7 @@ export function sealPackage(o) {
     ['base_versions', M([['refs/heads/main', 'b'.repeat(40)]])], ['base_generations', M([['refs/heads/main', 7]])],
     ['runtime_descriptor_digest', digest('input', new TextEncoder().encode('runtime'))], ['ceiling_profile_digest', digest('input', new TextEncoder().encode('ceiling'))],
     ['translators', [M([['type', 'F1'], ['version', '1'], ['digest', digest('input', new TextEncoder().encode('translator-f1'))]])]],
-    ['policy_digest', o.policyDigest], ['mandate_digest', o.mandateDigest], ['tool_schema_digest', digest('input', new TextEncoder().encode('tool-schema'))],
+    ['policy_digest', o.policyDigest], ['mandate_digest', o.mandateDigest], ['tool_schema_digest', o.toolSchemaDigest ?? digest('input', new TextEncoder().encode('tool-schema'))],
     ['workload_id', o.workloadId], ['executor_id', o.executorId], ['size', o.bindings.length],
     ['blast_radius', M([['files', 1], ['hunks', 1], ['tables', 0], ['hosts', 1]])], ['test_result', null], ['expires_at', o.expiresAt],
     ['commitments', o.commitments.map((c, i) => digest('salted-commitment', encode([salts[i], c.path, c.value])))],

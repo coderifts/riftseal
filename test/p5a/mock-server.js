@@ -1,0 +1,62 @@
+// A P5a mock szerverei a teszt-CA alatt (conformance/keys/ca/, a kulcsot csak a teszt olvassa programból): nyers TLS fölötti
+// HTTP/1.1, amely minden beérkező kérés bájtját változatlanul naplózza (a broker kimenő kereteinek mérése, MIP-CONF-230), és
+// útvonalanként válaszol. A hibainjektálás: a válasz elhagyása a végrehajtás után (MIP-MCP-5), átirányítás (MIP-MCP-9),
+// `Set-Cookie` (MIP-MCP-10), a beérkezett bájt szolgáltatói normalizálása (MIP-WIRE-9), DEF-18 állítás a válaszban vagy a
+// nem-kiküldés lekérdezésére.
+import { createServer } from 'node:tls';
+import { pem } from '../p2a/net.js';
+import { parseRequest } from '../../src/broker/wire.js';
+
+const STATUS = { 200: 'OK', 202: 'Accepted', 302: 'Found', 404: 'Not Found', 500: 'Internal Server Error' };
+
+/**
+ * @param handler (req, ctx) => { status, headers: [[n, v]], body: bájt | string, drop?: bool } | null
+ * @returns { port, log: [{ raw, req }], close }
+ */
+export async function startMock(handler) {
+  const log = [];
+  const srv = createServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: pem('ca.cert.pem') }, (sock) => {
+    let buf = Buffer.alloc(0);
+    sock.on('data', (c) => {
+      buf = Buffer.concat([buf, c]);
+      const req = parseRequest(new Uint8Array(buf));
+      if (!req) return;
+      const raw = new Uint8Array(buf.subarray(0, req.length));
+      log.push({ raw, req });
+      const res = handler(req, { raw, log });
+      if (!res || res.drop) { sock.destroy(); return; }
+      const body = Buffer.from(res.body ?? '');
+      const hs = [...(res.headers ?? []), ['content-length', String(body.length)], ['connection', 'close']];
+      sock.end(Buffer.concat([Buffer.from(`HTTP/1.1 ${res.status} ${STATUS[res.status] ?? 'X'}\r\n${hs.map(([n, v]) => `${n}: ${v}\r\n`).join('')}\r\n`), body]));
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { port: srv.address().port, log, close: () => new Promise((r) => srv.close(r)) };
+}
+
+export const json = (status, value, headers = []) => ({ status, headers: [['content-type', 'application/json'], ...headers], body: JSON.stringify(value) });
+
+/**
+ * Streamable HTTP MCP-szerver (MCP-specifikáció 2026-07-28): POST a végponton, JSON-RPC; `initialize`, `tools/list`, `tools/call`.
+ * @param o { path, tools, call: (params, req) => result, sse: bool, drop: (req) => bool, statement: (req) => base64url | null }
+ */
+export function mcpHandler(o) {
+  return (req) => {
+    if (req.method !== 'POST' || req.target !== o.path) return json(404, { error: 'not found' });
+    const msg = JSON.parse(Buffer.from(req.body).toString('utf8'));
+    let result;
+    if (msg.method === 'initialize') result = { protocolVersion: '2026-07-28', capabilities: { tools: {} }, serverInfo: { name: 'mock-mcp', version: '1' } };
+    else if (msg.method === 'tools/list') result = { tools: o.tools };
+    else if (msg.method === 'tools/call') {
+      o.executed?.push(msg.params);
+      if (o.drop?.(req)) return { drop: true };
+      result = o.call(msg.params, req);
+      const st = o.statement?.(req);
+      if (st) result = { ...result, _meta: { 'riftseal/server-statement': st } };
+    } else return json(200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } });
+    const out = { jsonrpc: '2.0', id: msg.id, result };
+    if (o.sse) return { status: 200, headers: [['content-type', 'text/event-stream']], body: `event: message\ndata: ${JSON.stringify(out)}\n\n` };
+    return json(200, out);
+  };
+}

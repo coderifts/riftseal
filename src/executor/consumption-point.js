@@ -62,11 +62,16 @@ export class ConsumptionPoint {
     }, lease, { crashAt: o.crashAt });
     if (att.state === 'REJECTED') return { activated: true, state: 'REJECTED', reason: att.reason, effect: false };
     const outcome = await o.effect();
+    if (outcome.reconciling) {
+      // MIP-WIRE-8 különben-ága, MIP-MCP-5: nem bizonyítható nem-küldés vagy elveszett válasz → RECONCILING, `outcome: UNCERTAIN`
+      this.store.reconcile(permit.get(7), lease, { crashAt: o.commitCrashAt });
+      return { activated: true, state: 'RECONCILING', outcome: 'UNCERTAIN', reason: outcome.reason ?? null, effect: outcome.dispatched ?? false, detail: outcome };
+    }
     if (outcome.rejected) {
       this.store.reject(permit.get(7), { reason: outcome.reason, outcome: outcome.outcome ?? 'APPROVED_REQUEST', evidence: outcome.evidence ?? null }, lease);
-      return { activated: true, state: 'REJECTED', reason: outcome.reason, effect: true };
+      return { activated: true, state: 'REJECTED', reason: outcome.reason, effect: true, detail: outcome };
     }
     this.store.commit(permit.get(7), { outcome: outcome.outcome }, lease, { crashAt: o.commitCrashAt });
-    return { activated: true, state: 'COMMITTED', outcome: outcome.outcome, effect: true };
+    return { activated: true, state: 'COMMITTED', outcome: outcome.outcome, effect: true, detail: outcome };
   }
 }

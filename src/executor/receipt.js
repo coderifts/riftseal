@@ -18,7 +18,8 @@ export function activationEvidence({ jti, aud, iat, packageDigest, consumptionPo
 
 /**
  * @param o { permit (payload), outcome, iat, displayDigest, workloadId, keyStatusSnapshotId, storeId, writerEpoch,
- *   timeErrorBound, inventoryAtConsumption, receiptSeq, previousCoreDigest, decision }
+ *   timeErrorBound, inventoryAtConsumption, receiptSeq, previousCoreDigest, decision, wireDigest (P5a, MIP-WIRE-10: a végrehajtó
+ *   aláírt állítása a kérés-kötésen), inferenceEgressSummary (MIP-MCP-12), precondition }
  */
 export function observeReceiptPayload(o) {
   const p = o.permit;
@@ -34,12 +35,12 @@ export function observeReceiptPayload(o) {
     ['isolation_profile', 'resource-profile'], ['ceiling_profile_digest', digest('input', new TextEncoder().encode('ceiling'))],
     ['attestation_result', new Map([['status', 'not_evaluated'], ['evidence_digest', null]])], ['attestation_profile', p.get('attestation_profile')],
     ['translator_digests', [digest('input', new TextEncoder().encode('translator-f1'))]], ['display_digest', o.displayDigest], ['workload_id', o.workloadId],
-    ['egress_rule_version', '1'], ['inference_egress_summary', new Map([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
+    ['egress_rule_version', '1'], ['inference_egress_summary', o.inferenceEgressSummary ?? new Map([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
     ['revert_package_commitment', null], ['proves', 'decision'], ['enforcement', 'observe'],
     ['inventory_state_at_issuance', p.get('inventory_state')], ['inventory_state_at_consumption', o.inventoryAtConsumption], ['new_tip_oid', null], ['merge_group_size', o.mergeGroupSize ?? null],
     ['mip_version', p.get('mip_version')], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', o.timeErrorBound],
-    ['claims', claims], ['wire_digest', null], ['receipt_seq', o.receiptSeq], ['previous_receipt_core_digest', o.previousCoreDigest],
-    ['precondition', 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', o.storeId], ['writer_epoch', o.writerEpoch],
+    ['claims', claims], ['wire_digest', o.wireDigest ?? null], ['receipt_seq', o.receiptSeq], ['previous_receipt_core_digest', o.previousCoreDigest],
+    ['precondition', o.precondition ?? 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', o.storeId], ['writer_epoch', o.writerEpoch],
   ]);
 }
 

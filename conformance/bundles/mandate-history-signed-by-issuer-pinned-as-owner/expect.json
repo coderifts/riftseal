@@ -1,0 +1,16 @@
+{
+  "bundle": "mandate-history-signed-by-issuer-pinned-as-owner",
+  "conf": [
+    "MIP-CONF-829"
+  ],
+  "note": "",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_MANDATE_ISSUER_SIGNED"
+    ]
+  }
+}

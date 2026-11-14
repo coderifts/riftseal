@@ -27,6 +27,8 @@ function checkPackageShape(pkg) {
     && typeof pkg.get('workload_id') === 'string' && Array.isArray(pkg.get('bindings')) && pkg.get('bindings').length > 0
     && pkg.get('bindings').every((x) => x instanceof Map && typeof x.get('atomicity_domain') === 'string' && typeof x.get('effect_class') === 'string');
   if (!ok) throw new BadRequest('Permit-kérés: a package nem a 2.1 EffectPackage alakja');
+  // P5a (MIP-OBJ-13, MIP-WIRE-10, MIP-CONF-405): a kérés-kötés a wire_digest-et küldéskor hordozza, a Permit tárgyában nem kötött
+  if (pkg.get('bindings').some((x) => x.has('wire_digest') && x.get('wire_digest') !== null)) throw new BadRequest('Permit-kérés: a kötés wire_digest-je lezáráskor null (MIP-WIRE-10)');
 }
 
 function checkScope(iss, req, ctx) {

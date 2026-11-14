@@ -59,7 +59,7 @@ def _chain(st, items, slug, keys, own, to_element):
     for data in items:
         o = open_signed(st, slug, data, keys)
         if o.ok:
-            out.append({**to_element(o.payload), "own": own})
+            out.append({**to_element(o.payload), "own": own, "kid": o.kid})
     return out
 
 
@@ -190,6 +190,9 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=()):
     mandate = o["mandate"].payload
     # MIP 1.2ao OBJ-44: a mandátumot nem írhatja alá a kibocsátó-operátor kulcsa (pinelt kibocsátói vagy regisztrált kulcs)
     if any(k.kid == o["mandate"].kid for k in list(issuer_keys) + list(o["reg_keys"])):
+        return out + ["E_MANDATE_ISSUER_SIGNED"]
+    # P5a K-9 (MIP-OBJ-44): a mandátum-történet láncelemét sem írhatja alá a kibocsátó-operátor kulcsa
+    if any(h["kid"] == k.kid for h in o["history"] for k in list(issuer_keys) + list(o["reg_keys"])):
         return out + ["E_MANDATE_ISSUER_SIGNED"]
     out += rules.mandate_static(mandate, o["mandate"].payload_bytes, permit, policy)
     if mode != "none":
