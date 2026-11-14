@@ -103,12 +103,22 @@ export class ConsumptionPoint {
   async #execute(o) {
     const { permit } = o;
     const lease = this.lease();
-    const att = this.store.attempt({
+    const rec = {
       jti: permit.get(7), packageDigest: permit.get('package_digest'), bindingIndex: permit.get('binding_index'),
       attemptedAt: o.trusted?.now ?? this.now(), timeErrorBound: o.trusted?.timeErrorBound ?? this.timeErrorBound, heldUntil: permit.get(4) + this.anchorGrace, targetKind: o.targetKind ?? 'provider',
-    }, lease, { crashAt: o.crashAt });
+    };
+    // P7 (MIP-GIT-2): a git-hook célspecifikus ellenőrzése az aktiválás után, a hatás előtt; bukásnál egyetlen REJECTED levél
+    const pre = o.precheck ? await o.precheck() : null;
+    if (pre) {
+      const r = this.store.rejectDirect(rec, { reason: pre.reason }, lease, { crashAt: o.crashAt });
+      return { activated: true, state: 'REJECTED', reason: r.reason, effect: false, detail: pre };
+    }
+    const att = this.store.attempt(rec, lease, { crashAt: o.crashAt });
     if (att.state === 'REJECTED') return { activated: true, state: 'REJECTED', reason: att.reason, effect: false };
     const outcome = await o.effect();
+    // P7 (MIP-GIT-3): az önüzemeltetett hookon a sikeres kimenetet (COMMITTED) a post-receive írja a ref-frissítés után; a
+    // pre-receive csak az ATTEMPTED-et és a cél-ellenőrzés bukásának REJECTED-jét
+    if (outcome.deferred) return { activated: true, state: 'ATTEMPTED', deferred: true, effect: false };
     if (outcome.reconciling) {
       // MIP-WIRE-8 különben-ága, MIP-MCP-5: nem bizonyítható nem-küldés vagy elveszett válasz → RECONCILING, `outcome: UNCERTAIN`
       this.store.reconcile(permit.get(7), lease, { crashAt: o.commitCrashAt });

@@ -110,6 +110,15 @@ export async function walkChain(app, repo, { from, to = null, max = CHAIN_WALK_M
  * @returns { permitBytes, permitPayload, packagePayload, oid, depth } vagy null (nincs a láncon, vagy a lánc a határon túl)
  */
 export async function findPermit(app, repo, permitDigestHex, { max = CHAIN_WALK_MAX } = {}) {
+  return findPermitBy(app, repo, (permitBytes) => hex(permitDigest(permitBytes)) === permitDigestHex, { max });
+}
+
+/**
+ * Keresés a láncon tetszőleges egyezés szerint (P7: az önüzemeltetett hook a CodeRifts-Permit trailer jti-je szerint keres,
+ * mert ott a Permit-Digest trailer nem kötelező, MIP-GIT-12); a bejárás és az elem-ellenőrzés a findPermit-é.
+ * @param match (permitBytes) => bool
+ */
+export async function findPermitBy(app, repo, match, { max = CHAIN_WALK_MAX } = {}) {
   const head = await app.call('GET', refPath(repo));
   if (head.status === 404) return null;
   if (head.status !== 200) throw new ChainError(`a lánc-ref nem olvasható (HTTP ${head.status})`);
@@ -117,7 +126,7 @@ export async function findPermit(app, repo, permitDigestHex, { max = CHAIN_WALK_
   for (let depth = 0; oid && depth < max; depth += 1) {
     const e = await element(app, repo, oid);
     const permitBytes = new Uint8Array(await e.permit());
-    if (hex(permitDigest(permitBytes)) === permitDigestHex) {
+    if (match(permitBytes)) {
       const packageBytes = new Uint8Array(await e.package());
       const permitPayload = decode(decode(permitBytes)[2]);
       if (hex(digest('package-hash', packageBytes)) !== hex(permitPayload.get('package_digest'))) throw new ChainError(`a lánc eleme (${oid}) csomagja nem a Permit package_digest-je`);

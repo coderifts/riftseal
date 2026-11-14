@@ -224,6 +224,28 @@ export class SoftStore {
     return { state: 'ATTEMPTED' };
   }
 
+  /**
+   * P7 (MIP-GIT-2): a git-hook célspecifikus bukása (fa, digest, szülő-OID: `diff_mismatch`; a ref értéke ≠ parent_oid:
+   * `cas_conflict`) a sikeres aktiválás után egyetlen, közvetlenül írt REJECTED levél `attempted_at`-tal, ATTEMPTED nélkül; a
+   * kötés-egyszeriség foglalása ugyanabban a mutációban (a REJECTED levél szabálya szerint a Permit lejáratáig, MIP-OBJ-26).
+   * @param o { jti, packageDigest, bindingIndex, attemptedAt, timeErrorBound, heldUntil, targetKind }
+   */
+  rejectDirect(o, { reason, outcome = 'APPROVED_REQUEST' }, lease, { crashAt } = {}) {
+    this.#gate(lease);
+    if (this.#recordsOf(o.jti).length) throw new StoreError('E_REPLAY', 'a jti-nek már van rekordja; második fogyasztás nincs');
+    if (!REASONS.includes(reason)) throw new RecordError(`ismeretlen reason: ${reason} (MIP-OBJ-26)`);
+    const k = bindingKey(o.packageDigest, o.bindingIndex);
+    const b = this.disk.bindings[k];
+    if (b && b.holder !== jtiHex(o.jti) && !this.bindingFree(b)) {
+      this.#mutate(this.#base(o, 'REJECTED', { reason: 'store_conflict', outcome: 'APPROVED_REQUEST' }), lease, crashAt);
+      return { state: 'REJECTED', reason: 'store_conflict' };
+    }
+    this.disk.bindings[k] = { holder: jtiHex(o.jti), heldUntil: o.heldUntil, targetKind: o.targetKind ?? 'atomic', evidenceVerified: false, released: false };
+    this.disk.idemFirst[k] ??= o.attemptedAt;
+    this.#mutate(this.#base(o, 'REJECTED', { reason, outcome }), lease, crashAt);
+    return { state: 'REJECTED', reason };
+  }
+
   #requireState(jti, allowed) {
     const s = this.lastStateOf(jti);
     if (!allowed.includes(s) && !this.faults.anyTransition) throw new StoreError('E_STATE', `a jti állapota ${s}, a mutáció ebből nem írható`);
