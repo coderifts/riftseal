@@ -180,6 +180,33 @@ function anchorHeadWithTsa(iss, st, head, now) {
   }
 }
 
+/**
+ * P9 (MIP-GIT-17): a bukás-jelentéses kötések horgonyzáskori végkimenete e tár leveleiből. ATTEMPTED (vagy utána COMMITTED /
+ * RECONCILING) levél REJECTED nélkül → kompromittálás (MIP-PROTO-44), a writer_epoch visszavonva; REJECTED levél → a REJECTED
+ * levél szabálya (a kötés a Permit lejáratáig foglalt); levél nélkül → a kötés szabad. Mellékhatás nélkül dönt:
+ * @returns { violation: a kompromittálás oka vagy null, resolved: a feloldandó kötések (csak elfogadott benyújtás után alkalmazva) }
+ */
+function failureReportAtAnchor(iss, st, all) {
+  const resolved = [];
+  for (const b of iss.bindings.values()) {
+    const fr = b.failureReport;
+    if (!fr) continue;
+    const p = iss.permits.get(fr.jti);
+    if (p?.storeId && p.storeId !== st.storeId) continue;
+    const states = all.filter((r) => r.get('jti') && hex(r.get('jti')) === fr.jti).map((r) => r.get('state'));
+    if (states.length && !states.includes('REJECTED')) return { violation: `bukás-jelentés és ATTEMPTED levél ugyanarra a jti-re (${fr.jti}, MIP-GIT-17)`, resolved: [] };
+    resolved.push(b);
+  }
+  return { violation: null, resolved };
+}
+
+function resolveFailureReports(bindings) {
+  for (const b of bindings) {
+    b.failureReport = null;
+    if (b.reconcileReason?.startsWith('bukás-jelentés')) Object.assign(b, { reconciling: false, reconcileReason: null });
+  }
+}
+
 /** A benyújtás ellenőrzése és elfogadása. @returns { accepted, compromised?, reconciling, committed, reason? } */
 export function verifyAnchorSubmission(iss, sub) {
   const st = iss.stores.get(sub.storeId);
@@ -200,6 +227,8 @@ export function verifyAnchorSubmission(iss, sub) {
   if (tri) return iss.compromise(st, tri);
   const sem = checkSemantics([...st.leafRecords, ...fresh], fresh);
   if (sem) return iss.compromise(st, sem);
+  const reported = failureReportAtAnchor(iss, st, [...st.leafRecords, ...fresh]);
+  if (reported.violation) return iss.compromise(st, reported.violation);
   const now = iss.now();
   const flagged = attemptedBounds(iss, st, fresh, now);
   const result = applyRecords(iss, st, sub, fresh, flagged);
@@ -212,5 +241,6 @@ export function verifyAnchorSubmission(iss, sub) {
   const tsaAnchor = anchorHeadWithTsa(iss, st, sub.head, now);
   const logMismatch = iss.checkDef17(sub.storeId);
   if (logMismatch) { st.reconciling = true; return { accepted: false, reconciling: true, reason: logMismatch }; }
+  resolveFailureReports(reported.resolved);
   return { accepted: true, ...result, ...tsaAnchor };
 }

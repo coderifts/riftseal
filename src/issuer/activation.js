@@ -20,6 +20,20 @@ export class ServiceUnavailable extends Error {
   constructor(message) { super(message); this.name = 'ServiceUnavailable'; this.status = 503; }
 }
 
+/**
+ * P9 (MIP-OBJ-40): a DB-cél `tables` listája a jóváhagyott `schema.table` lista, a hash előtt bájtlexikografikusan rendezve;
+ * rendezetlen (vagy ismétlődő) lista séma-hiba. @returns a hiba szövege vagy null
+ */
+export function targetScopeIssue(targetScope) {
+  if (!(targetScope instanceof Map) || !targetScope.has('tables')) return null;
+  const t = targetScope.get('tables');
+  if (!Array.isArray(t) || t.some((x) => typeof x !== 'string')) return 'a target_scope.tables tstr-tömb (MIP-OBJ-40)';
+  for (let i = 1; i < t.length; i += 1) {
+    if (Buffer.compare(Buffer.from(t[i - 1]), Buffer.from(t[i])) >= 0) return 'a target_scope.tables nem bájtlexikografikusan rendezett, vagy ismétlődő (MIP-OBJ-40)';
+  }
+  return null;
+}
+
 /** A Permit `target_scope_hash`-e: SHA-256 a 2.2 `target-scope` prefixén, a tájékoztató mezők nélkül (MIP-OBJ-40). */
 export function targetScopeHash(targetScope) {
   const m = new Map([...targetScope].filter(([k]) => k !== 'repository_full_name'));

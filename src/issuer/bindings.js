@@ -15,6 +15,20 @@ export function isLive(iss, p) {
   return !iss.revokedJtis.has(p.jtiHex) && iss.now() <= p.notAfter + iss.policy.payload.get('anchor_grace') && !p.closed;
 }
 
+/**
+ * P9 (MIP-GIT-17): a bukás-jelentés kötés-állapota. Aktivált jti-re (az ATTEMPTED levél fogyasztás) a horgonyzásig a jti
+ * RECONCILING és a kötés foglalt; nem aktivált jti-re a kötés a jelentést követő horgonyzásig foglalt. A horgonyzáskori végkimenet
+ * a `failureReportAtAnchor` (anchor-check.js).
+ */
+export function noteFailureReport(iss, jtiHex) {
+  const p = iss.permits.get(jtiHex);
+  if (!p) return null;
+  const b = bindingState(iss, bindingKey(p.packageDigest, p.bindingIndex));
+  b.failureReport = { jti: jtiHex, at: iss.now(), activated: Boolean(p.activated) };
+  if (p.activated) Object.assign(b, { reconciling: true, reconcileReason: 'bukás-jelentés aktivált jti-re: RECONCILING a horgonyzásig (MIP-GIT-17)' });
+  return b;
+}
+
 /** Miért nem adható új Permit a kötésre; null, ha adható. */
 export function bindingBlocker(iss, packageDigest, bindingIndex) {
   const pkgHex = Buffer.from(packageDigest).toString('hex');
@@ -29,6 +43,7 @@ export function bindingBlocker(iss, packageDigest, bindingIndex) {
     if (p.activated && !p.anchored && !iss.revokedJtis.has(jti)) return 'aktivált, de még nem horgonyzott jti kötésére a lejárat sem szabadít (MIP-PROTO-13)';
     if (isLive(iss, p)) return 'a kötésen élő Permit áll (MIP-PROTO-13)';
   }
+  if (b.failureReport) return 'bukás-jelentés: a kötés a jelentést követő horgonyzásig foglalt (MIP-GIT-17)';
   if (b.hold && !b.released && iss.now() <= b.hold.until) return 'bizonyíték nélküli REJECTED: a kötés a tartó Permit lejáratáig foglalt (MIP-OBJ-26)';
   return null;
 }

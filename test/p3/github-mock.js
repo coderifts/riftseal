@@ -490,6 +490,7 @@ export class GithubMock {
     if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
     this.repo.refs.set('refs/heads/main', g.headSha);
     g.merged = true;
+    this.afterMerge?.(g); // P9 (MIP-CONF-716): a teszt a ref továbblépését szimulálhatja a merge után
   }
 
   // ---- webhook ----

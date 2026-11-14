@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { decode } from '../../cbor.js';
 import { verify as coseVerify } from '../../cose.js';
 import { TYP } from '../constants.js';
-import { bindingKey, bindingState } from '../bindings.js';
+import { bindingKey, bindingState, noteFailureReport } from '../bindings.js';
 import { Inventory } from './inventory.js';
 import { reconcile, completenessError } from './reconcile.js';
 
@@ -134,6 +134,7 @@ export class GithubIntegration {
     const entry = { jti, bytes, sha256: createHash('sha256').update(bytes).digest('hex'), reason: p.get('reason'), checkRunId: p.get('check_run_id') ?? null, at: this.iss.now() };
     this.failureReports.set(jti, entry);
     this.iss.revoke(jti);
+    noteFailureReport(this.iss, jti);
     this.iss.alert('failure_report', { jti, reason: entry.reason });
     return { accepted: true, entry };
   }

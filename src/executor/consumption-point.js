@@ -2,10 +2,11 @@
 // mandátum digestje, a saját `target_scope`-ból számolt hash), (1) aktiválás a kibocsátónál (tárírás nélkül), (2) ATTEMPTED
 // levél a tárban, csak utána a hatás, majd COMMITTED vagy REJECTED. Az aktiválási szakasz elutasításait a saját
 // aktiválási audit-rekordja (MIP-OBJ-42) rögzíti, nem a tár; a már fogyasztott jti-re az ismétlés a rekord idempotens olvasása.
-import { targetScopeHash } from '../issuer/activation.js';
+import { targetScopeHash, targetScopeIssue } from '../issuer/activation.js';
 import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { TYP } from '../issuer/constants.js';
+import { Rejection } from '../issuer/rejection.js';
 
 const has = (list, b) => list.some((x) => same(x, b));
 
@@ -15,11 +16,31 @@ export class ConsumptionPoint {
   /**
    * @param o { id, store, lease: () => lease, activate: async (Map) => { status, body }, mandateDigest, mandate (payload), targetScope,
    *   now, timeErrorBound, anchorGrace, clock (P5b, src/time/nts.js TrustedClock; nélküle a rögzített timeErrorBound),
-   *   revocation (P5c, { fetch, issuerKey }: a helyi visszavonási pillanatkép forrása, MIP-PROTO-21) }
+   *   revocation (P5c, { fetch, issuerKey }: a helyi visszavonási pillanatkép forrása, MIP-PROTO-21),
+   *   aud (P9, MIP-PROTO-24: a fogyasztó saját azonosítója; megadva a Permit `aud`-ja ehhez bájtra egyeztetve),
+   *   keyStatus (P9, { fetch, issuerKey }: a kibocsátói kulcsállapot-pillanatkép forrása, MIP-PROTO-23),
+   *   trace (P9: true mellett a lépések sorrendje a `steps` listában, MIP-PROTO-11), faults (P9: csak tesztek hibainjektálásához) }
    */
   constructor(o) {
     Object.assign(this, o);
     this.audit = [];
+    this.steps = [];
+  }
+
+  #step(name, jti) { if (this.trace) this.steps.push({ step: name, jti: Buffer.from(jti).toString('hex') }); }
+
+  /** P9 (MIP-PROTO-23): a Permit-aláíró kibocsátói kulcs a fogyasztás pillanatában aktív; null: rendben, különben a részlet. */
+  #keyStatusCheck(permitBytes) {
+    if (!this.keyStatus) return null;
+    let kss;
+    try { kss = decode(coseVerify(this.keyStatus.fetch(), this.keyStatus.issuerKey, { expectedTyp: TYP['key-status-snapshot'] }).payload); } catch {
+      return 'E_SIGNER_UNKNOWN';
+    }
+    let kid;
+    try { kid = decode(decode(permitBytes)[0]).get(4); } catch { return 'E_PERMIT_FORMAT'; }
+    const st = kss.get('key_states').find((k) => same(k.get('kid'), kid));
+    if (!st) return 'E_KEY_UNKNOWN';
+    return st.get('status') === 'active' ? null : `E_KEY_${String(st.get('status')).toUpperCase()}`;
   }
 
   #auditDenied(permit, reason, retry, detail = null) {
@@ -82,7 +103,14 @@ export class ConsumptionPoint {
     o = { ...o, trusted: tt };
     const snap = this.#snapshotCheck(permit, tt.now);
     if (snap) return this.#auditDenied(permit, 'activation_denied', snap.retry, snap.detail);
+    // P9 (MIP-PROTO-24): az `aud` a fogyasztó saját azonosítójával bájtra egyeztetve, kibocsátói kérelem nélkül
+    if (this.aud !== undefined && permit.get(3) !== this.aud) return this.#auditDenied(permit, 'activation_denied', 'none', 'E_AUDIENCE_MISMATCH');
+    const key = this.#keyStatusCheck(o.permitBytes);
+    if (key) return this.#auditDenied(permit, 'activation_denied', 'none', key);
+    // P9 (MIP-OBJ-40): a target_scope séma-hibája (rendezetlen tables) a helyi egyeztetésen, kibocsátói kérelem nélkül
+    if (targetScopeIssue(permit.get('target_scope'))) return this.#auditDenied(permit, 'activation_denied', 'none', 'E_TARGET_SCOPE_SCHEMA');
     if (!this.localCheck(permit, o.targetScopeHash)) return this.#auditDenied(permit, 'activation_denied', 'none');
+    if (this.faults?.attemptBeforeActivation) { this.#step('attempted', permit.get(7)); this.store.attempt(this.#record(o), this.lease(), { crashAt: o.crashAt }); }
     const existing = this.store.recordOf(permit.get(7));
     if (existing) return { activated: false, idempotent: true, record: existing };
     let resp;
@@ -96,26 +124,45 @@ export class ConsumptionPoint {
     }
     if (resp.status !== 200 || !resp.body) return this.#auditDenied(permit, 'issuer_unreachable', 'allowed');
     if (resp.body.get('activated') !== true) return this.#auditDenied(permit, 'activation_denied', resp.body.get('retry'));
+    this.#step('activated', permit.get(7));
     if ((o.check ?? 'consume') === 'read') return { activated: true, read: true };
     return this.#execute(o);
+  }
+
+  #record(o) {
+    const { permit } = o;
+    return {
+      jti: permit.get(7), packageDigest: permit.get('package_digest'), bindingIndex: permit.get('binding_index'),
+      attemptedAt: o.trusted?.now ?? this.now(), timeErrorBound: o.trusted?.timeErrorBound ?? this.timeErrorBound, heldUntil: permit.get(4) + this.anchorGrace, targetKind: o.targetKind ?? 'provider',
+    };
+  }
+
+  /** P9 (MIP-PROTO-8, MIP-PROTO-14): a cas_conflict strukturált válasza a végrehajtónak, a friss kiinduló OID-dal. */
+  static casRejection(outcome) {
+    const retry = outcome.retry ?? 'human';
+    return new Rejection('E_CAS_CONFLICT', {
+      fieldPath: 'target', hint: 'a cél előfeltétele (a várt kiinduló érték) nem teljesül (MIP-PROTO-14)', retryable: retry === 'allowed',
+      nextAction: retry === 'allowed' ? 'retry' : 'human', extra: { fresh_base: outcome.freshBase ?? null, retry },
+    }).toMap();
   }
 
   async #execute(o) {
     const { permit } = o;
     const lease = this.lease();
-    const rec = {
-      jti: permit.get(7), packageDigest: permit.get('package_digest'), bindingIndex: permit.get('binding_index'),
-      attemptedAt: o.trusted?.now ?? this.now(), timeErrorBound: o.trusted?.timeErrorBound ?? this.timeErrorBound, heldUntil: permit.get(4) + this.anchorGrace, targetKind: o.targetKind ?? 'provider',
-    };
+    const rec = this.#record(o);
     // P7 (MIP-GIT-2): a git-hook célspecifikus ellenőrzése az aktiválás után, a hatás előtt; bukásnál egyetlen REJECTED levél
     const pre = o.precheck ? await o.precheck() : null;
     if (pre) {
       const r = this.store.rejectDirect(rec, { reason: pre.reason }, lease, { crashAt: o.crashAt });
-      return { activated: true, state: 'REJECTED', reason: r.reason, effect: false, detail: pre };
+      return { activated: true, state: 'REJECTED', reason: r.reason, effect: false, detail: pre, ...(r.reason === 'cas_conflict' ? { rejection: ConsumptionPoint.casRejection(pre) } : {}) };
     }
-    const att = this.store.attempt(rec, lease, { crashAt: o.crashAt });
+    let early = null;
+    if (this.faults?.effectBeforeAttempt) { this.#step('effect', permit.get(7)); early = await o.effect(); }
+    const att = this.faults?.attemptBeforeActivation ? { state: 'ATTEMPTED' } : this.store.attempt(rec, lease, { crashAt: o.crashAt });
+    if (!this.faults?.attemptBeforeActivation) this.#step('attempted', permit.get(7));
     if (att.state === 'REJECTED') return { activated: true, state: 'REJECTED', reason: att.reason, effect: false };
-    const outcome = await o.effect();
+    if (!early) this.#step('effect', permit.get(7));
+    const outcome = early ?? await o.effect();
     // P7 (MIP-GIT-3): az önüzemeltetett hookon a sikeres kimenetet (COMMITTED) a post-receive írja a ref-frissítés után; a
     // pre-receive csak az ATTEMPTED-et és a cél-ellenőrzés bukásának REJECTED-jét
     if (outcome.deferred) return { activated: true, state: 'ATTEMPTED', deferred: true, effect: false };
@@ -126,9 +173,26 @@ export class ConsumptionPoint {
     }
     if (outcome.rejected) {
       this.store.reject(permit.get(7), { reason: outcome.reason, outcome: outcome.outcome ?? 'APPROVED_REQUEST', evidence: outcome.evidence ?? null }, lease);
-      return { activated: true, state: 'REJECTED', reason: outcome.reason, effect: true, detail: outcome };
+      return { activated: true, state: 'REJECTED', reason: outcome.reason, effect: true, detail: outcome, ...(outcome.reason === 'cas_conflict' ? { rejection: ConsumptionPoint.casRejection(outcome) } : {}) };
     }
     this.store.commit(permit.get(7), { outcome: outcome.outcome }, lease, { crashAt: o.commitCrashAt });
     return { activated: true, state: 'COMMITTED', outcome: outcome.outcome, effect: true, detail: outcome };
   }
+}
+
+/**
+ * P9 (MIP-PROTO-11, MIP-PROTO-42): a fogyasztás lépés-sorrendjének megfelelősége a `steps` naplón: az ATTEMPTED csak a sikeres
+ * aktiválás (a bizonyíték kibocsátói ellenőrzése) után, a hatás csak az ATTEMPTED mutáció (a fejlánc-extendtel) után.
+ * @returns [{ jti, rule, detail }] (üres: rendben)
+ */
+export function consumptionConformance(steps) {
+  const out = [];
+  const seen = new Map();
+  for (const s of steps) {
+    const before = seen.get(s.jti) ?? [];
+    if (s.step === 'attempted' && !before.includes('activated')) out.push({ jti: s.jti, rule: 'MIP-PROTO-11', detail: 'ATTEMPTED a bizonyíték kibocsátói ellenőrzése (aktiválás) előtt' });
+    if (s.step === 'effect' && !before.includes('attempted')) out.push({ jti: s.jti, rule: 'MIP-PROTO-11', detail: 'a hatás kiküldése az ATTEMPTED mutáció előtt' });
+    seen.set(s.jti, [...before, s.step]);
+  }
+  return out;
 }

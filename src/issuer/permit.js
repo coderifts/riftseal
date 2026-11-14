@@ -12,6 +12,7 @@ import { evaluate } from './policy-loader.js';
 import { verifyAssertionRecord, AssertionError } from './webauthn.js';
 import { checkBreakGlass } from './break-glass.js';
 import { bindingBlocker } from './bindings.js';
+import { targetScopeIssue } from './activation.js';
 import { checkDisplay } from './display.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -200,6 +201,8 @@ export function requestPermit(iss, body, ctx) {
   }
   checkPackageShape(req.get('package'));
   if (!(req.get('cnf').get(3) instanceof Uint8Array)) throw new BadRequest('Permit-kérés: a cnf {3: kid}');
+  const tsIssue = targetScopeIssue(req.get('target_scope')); // P9 (MIP-OBJ-40): rendezetlen tables séma-hiba
+  if (tsIssue) throw new BadRequest(`Permit-kérés: ${tsIssue}`);
   checkScope(iss, req, ctx);
   if (isExpired(iss.mandate.payload, iss.now())) throw new Rejection('E_EXPIRED', { fieldPath: 'mandate', hint: 'lejárt mandátumra Permit nem adható ki (MIP-DEF-21)' });
   const d = checkPackage(iss, req);
