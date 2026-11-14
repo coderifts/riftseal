@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { brokerWorld, dispatch, bindingRequest, statement, transformMap, SECRET, HOST, PATH0 } from './p5a/broker-world.js';
 import { json } from './p5a/mock-server.js';
-import { seal, issue, anchor, M, makeWorld, SPIFFE, DISPLAY, signAs } from './p2a/world.js';
+import { seal, issue, anchor, M, makeWorld, SPIFFE, DISPLAY, signAs, __buildUncheckedPackageForTests } from './p2a/world.js';
 import { observeBundle } from './p2a/bundle.js';
 import { httpBinding } from '../src/executor/package.js';
 import { wireDigest } from '../src/broker/wire.js';
@@ -149,7 +149,9 @@ test('MIP-CONF-405: Permit kötött wire_digest mezővel; séma-elutasítás', (
   const w = makeWorld();
   const b = httpBinding({ host: HOST, method: 'PATCH', path: PATH0, body: '{"sha":"0"}', domain: 'github:o/r' });
   const bound = new Map([...b, ['wire_digest', new Uint8Array(32).fill(1)]]);
-  assert.throws(() => issue(w, seal(w, { bindings: [bound] })), (e) => e instanceof BadRequest && /wire_digest/.test(e.message));
+  // a lezáró már lezáráskor elutasítja (MIP-OBJ-13); a kibocsátó saját séma-elutasítása a lezáró ellenőrzése nélkül mérve
+  assert.throws(() => seal(w, { bindings: [bound] }), (e) => e.rule === 'MIP-OBJ-13' && e.fieldPath === '$.bindings[0].wire_digest');
+  assert.throws(() => issue(w, __buildUncheckedPackageForTests(w, { bindings: [bound] })), (e) => e instanceof BadRequest && /wire_digest/.test(e.message));
   assert.ok(issue(w, seal(w, { bindings: [b] })).payload, 'null wire_digest-tel kiadható');
 });
 

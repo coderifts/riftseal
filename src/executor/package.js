@@ -1,17 +1,14 @@
 // Az EffectPackage lezárása a végrehajtó-stubban (MIP-OBJ-7, MIP-OBJ-8): a 2.1 mezőkészlet, mezőnként friss 128 bites só
-// a sózott elkötelezésekben (só-ismétlésnél a csomag nem SEALED), és a 2.2 `package-hash`.
+// a sózott elkötelezésekben (só-ismétlésnél és 16 bájtnál rövidebb sónál a csomag nem SEALED), a pre-seal checker szerkezeti része
+// (src/sealer/structure.js), és a 2.2 `package-hash`.
 import { randomBytes } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { canonicalBytes } from '../jcs.js';
+import { SealError } from '../sealer/errors.js';
+import { checkPackage, checkSalts } from '../sealer/structure.js';
 
-export class SealError extends Error {
-  constructor(code, message) {
-    super(`${code}: ${message}`);
-    this.name = 'SealError';
-    this.code = code;
-  }
-}
+export { SealError };
 
 const M = (e) => new Map(e);
 
@@ -46,14 +43,16 @@ export function mcpBinding({ call, domain, precondition = 'atomic_on_write', eff
   ]);
 }
 
+/** A mezőnkénti só: 16 bájt a platform CSPRNG-jéből (MIP-OBJ-37, Node `crypto.randomBytes`). */
+export const freshSalt = () => new Uint8Array(randomBytes(16));
+
 /**
  * @param o { bindings, policyDigest, mandateDigest, workloadId, executorId, expiresAt, commitments: [{ path, value }], salt?: (i) => bytes,
  *   toolSchemaDigest?: a tools/list felület-pinje (P5a, src/adapter/mcp/surface.js), translators?: [{type, version, digest}] (P5b, src/xlt/) }
  */
 export function sealPackage(o) {
-  const salts = o.commitments.map((_, i) => (o.salt ? o.salt(i) : new Uint8Array(randomBytes(16))));
-  const seen = new Set(salts.map((s) => Buffer.from(s).toString('hex')));
-  if (seen.size !== salts.length) throw new SealError('E_SALT_REPEAT', 'só-ismétlés két vetület-mezőn: a csomag nem SEALED (MIP-OBJ-8)');
+  const salts = o.commitments.map((_, i) => (o.salt ? o.salt(i) : freshSalt()));
+  checkSalts(salts);
   const pkg = M([
     ['bindings', o.bindings], ['reads', M([['pinned', []], ['observed', []]])],
     ['base_versions', M([['refs/heads/main', 'b'.repeat(40)]])], ['base_generations', M([['refs/heads/main', 7]])],
@@ -64,5 +63,7 @@ export function sealPackage(o) {
     ['blast_radius', M([['files', 1], ['hunks', 1], ['tables', 0], ['hosts', 1]])], ['test_result', null], ['expires_at', o.expiresAt],
     ['commitments', o.commitments.map((c, i) => digest('salted-commitment', encode([salts[i], c.path, c.value])))],
   ]);
+  // a pre-seal checker szerkezeti része (MIP-SEAL-17, src/sealer/structure.js): minden lezárásnál fut
+  checkPackage(pkg);
   return { pkg, digest: digest('package-hash', encode(pkg)) };
 }

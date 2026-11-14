@@ -15,7 +15,7 @@ import { verifyBundle } from '../src/verifier/index.js';
 import { assertionRecord } from '../src/fixtures/build.js';
 import { BadRequest } from '../src/issuer/rejection.js';
 import { httpBinding } from '../src/executor/package.js';
-import { seal, makeWorld } from './p2a/world.js';
+import { seal, makeWorld, __buildUncheckedPackageForTests } from './p2a/world.js';
 import { SCHEMAS } from '../src/fixtures/render-cases.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -136,7 +136,8 @@ test('MIP-CONF-129: reversibility az enumon kívül, köztük a full sztring; el
   const w = xltWorld();
   for (const rev of ['full', 'partial', '']) {
     const b = new Map([...httpBinding({ host: 'api.github.com', method: 'PATCH', path: '/x', body: '{}', domain: 'github:o/r' }), ['reversibility', rev]]);
-    assert.throws(() => issue(w, seal(w, { bindings: [b] })), (e) => e instanceof BadRequest && /reversibility/.test(e.message), rev);
+    assert.throws(() => seal(w, { bindings: [b] }), (e) => e.rule === 'MIP-OBJ-12' && e.code === 'E_PRECONDITION_FAILED', `lezáró: ${rev}`);
+    assert.throws(() => issue(w, __buildUncheckedPackageForTests(w, { bindings: [b] })), (e) => e instanceof BadRequest && /reversibility/.test(e.message), rev);
   }
 });
 

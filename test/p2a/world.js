@@ -16,6 +16,7 @@ import { ConsumptionPoint } from '../../src/executor/consumption-point.js';
 import { sealPackage, httpBinding } from '../../src/executor/package.js';
 import { permitRequest, consumeWithEvidence, displayDigestOf } from '../../src/executor/stub.js';
 import { decode } from '../../src/cbor.js';
+import { digest } from '../../src/digest.js';
 import { verify as coseVerify } from '../../src/cose.js';
 
 export const SPIFFE = 'spiffe://riftseal.test/workload/wl-test-1';
@@ -102,6 +103,17 @@ export function seal(w, { bindings, domain = 'github:o/r', expiresAt, n = 1, wor
     bindings: b, policyDigest: w.iss.policy.digest, mandateDigest: w.iss.mandate.digest, workloadId, executorId: 'exec-test-1',
     expiresAt: expiresAt ?? w.now() + 3600, commitments: [{ path: ['base_versions', 'refs/heads/main'], value: 'b'.repeat(40) }],
   });
+}
+
+/**
+ * Csak teszt: a lezáró ellenőrzését megkerülő csomag a kibocsátó saját elutasításainak méréséhez (MIP-CONF-405, MIP-CONF-129).
+ * Egy érvényes, lezárt csomag kötéseit kézzel cseréli a megadottakra, és a 2.2 `package-hash`-t újraszámolja; a production
+ * sealPackage-nek nincs ellenőrzés nélküli útja.
+ */
+export function __buildUncheckedPackageForTests(w, { bindings, ...o }) {
+  const valid = seal(w, { ...o, n: bindings.length });
+  const pkg = new Map([...valid.pkg, ['bindings', bindings]]);
+  return { pkg, digest: digest('package-hash', encode(pkg)) };
 }
 
 export function approvals(w, d, { creds = ['approver1', 'approver2'], decision = 'approve', display = DISPLAY } = {}) {
