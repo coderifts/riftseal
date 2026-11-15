@@ -104,6 +104,10 @@ function checkPolicyDecision(iss, req, d, ctx) {
     throw policyRejection();
   }
   const binding = req.get('package').get('bindings')[req.get('binding_index')];
+  // MIP-OBJ-11: UNKNOWN kötésre Permit nem adható, a Cedar-szabálytól függetlenül (a döntés előtt)
+  if (binding.get('effect_class') === 'UNKNOWN') {
+    throw new Rejection('E_POLICY_DENIED', { fieldPath: `package.bindings[${req.get('binding_index')}].effect_class`, hint: 'UNKNOWN kötésre Permit nem adható (MIP-OBJ-11)', nextAction: 'human' });
+  }
   const decision = evaluate(iss.policy.cedarText, {
     principal: { type: 'Workload', id: ctx.workloadId }, action: { type: 'Action', id: binding.get('effect_class') },
     resource: { type: 'Target', id: binding.get('atomicity_domain') }, context: {},

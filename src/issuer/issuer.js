@@ -7,7 +7,8 @@ import { signWith, verify as coseVerify } from '../cose.js';
 import { checkPayload } from '../verifier/schema.js';
 import { keyEntry, sameBytes } from '../verifier/keys.js';
 import { TYP, ISSUER_NAME, MIP_VERSION } from './constants.js';
-import { loadPolicySet, checkTiming } from './policy-loader.js';
+import { loadPolicySet, checkTiming, PolicyLoadError } from './policy-loader.js';
+import { seal18Issues } from './policy-tables.js';
 import { openMandate, widens, MandateError } from './mandate.js';
 import { NonceBook } from './webauthn.js';
 import { CanaryList } from './canary.js';
@@ -83,6 +84,9 @@ export class Issuer {
     const opened = coseVerify(bytes, this.ownerKey, { expectedTyp: TYP.policy });
     const payload = decode(opened.payload);
     checkPayload('policy', payload);
+    // MIP-SEAL-18: a három besorolási tábla diszjunkt, a modell-szolgáltató hosztja csak az inference_allowlist-ben
+    const tables = seal18Issues(payload);
+    if (tables.length) throw new PolicyLoadError('E_POLICY_TABLES', `${tables.map((x) => x.detail).join('; ')} (MIP-SEAL-18)`);
     // MIP-PROTO-1–3 (MIP 1.2an): a három időzítési paraméter a tulajdonos által aláírt policy mezője; a betöltő elutasít
     const timing = { vetoWindow: payload.get('veto_window'), leaseQueueMax: payload.get('lease_queue_max'), margin: payload.get('margin') };
     checkTiming({ ...this.config, ...timing });

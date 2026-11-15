@@ -15,6 +15,7 @@ import { idempotencyKey } from './idempotency.js';
 import { sendOnce } from './transport.js';
 import { nonDispatchDecision, openStatement } from './non-dispatch.js';
 import { classify, checkReadParams, inferenceDecision, EgressLog } from './egress.js';
+import { seal18Issues } from '../issuer/policy-tables.js';
 import { checkProbeToken } from './probe.js';
 import { HandleVault } from './handles.js';
 
@@ -51,6 +52,9 @@ export class Broker {
    */
   constructor(o) {
     Object.assign(this, { mode: 'live', ciRun: false, frameHook: null, inject: {}, outbox: null, ...o });
+    // MIP-SEAL-18: a besorolás csak diszjunkt táblákból (a betöltő ugyanígy elutasít, src/issuer/issuer.js)
+    const tables = this.policy ? seal18Issues(this.policy) : [];
+    if (tables.length) throw new BrokerError('E_POLICY_TABLES', `${tables.map((x) => x.detail).join('; ')} (MIP-SEAL-18)`);
     this.handles = o.handles ?? new HandleVault();
     this.egress = new EgressLog();
     this.substituted = new Set();
