@@ -34,9 +34,11 @@ let SEQ = 0;
  * A szerver, a két adatbázis és a két végrehajtói szerepkör (a második: MIP-CONF-255, eltérő szerepkör a próbán és élesben); a fájl
  * `before`-jében egyszer. A nevek a `tag`-gel fájlonként egyediek: a CI-ben a tesztfájlok párhuzamosan ugyanazt a szervert használják.
  */
-export async function setupServer(tag) {
-  const pg = await startPg();
-  const admin = await PgClient.connect({ ...pg.admin, transport: plainTransportForTests });
+export async function setupServer(tag, { pg: started = null } = {}) {
+  // P10b: a TLS-es szerver (test/p10/pg-tls.js) előre indítva, a saját pinelt transportjával; különben a plaintext szerver
+  const pg = started ?? await startPg();
+  const transport = pg.transport ?? plainTransportForTests;
+  const admin = await PgClient.connect({ ...pg.admin, transport });
   const role = `rs_exec_${tag}`;
   const role2 = `rs_exec2_${tag}`;
   const liveDb = `rs_${tag}_live`;
@@ -51,7 +53,7 @@ export async function setupServer(tag) {
     await admin.simple(`create database ${db}`);
   }
   await admin.close();
-  const conn = (database, user = 'postgres', password = pg.admin.password) => ({ ...pg.admin, database, user, password, transport: plainTransportForTests });
+  const conn = (database, user = 'postgres', password = pg.admin.password) => ({ ...pg.admin, database, user, password, transport });
   return {
     pg, conn, role, role2, liveDb, probeDb,
     exec: (database = liveDb) => conn(database, role, EXEC_PASSWORD), exec2: (database = liveDb) => conn(database, role2, EXEC_PASSWORD),
@@ -142,6 +144,9 @@ export async function verifyDbReceipt(f, outcome = 'REQUEST_DISPATCHED') {
   const rc = writeReceipt({ permit, outcome, now: w.now, displayDigest: DISPLAY, workloadId: SPIFFE, keyStatusSnapshotId: 'kss-1', store: w.store, lease: w.lease, timeErrorBound: 120, maxTimeErrorBound: 250, executorKey: w.K.executor.privateKey, decision: 'approve' });
   const m = w.iss.mandate.payload;
   const hist = signObject(w.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', 1], ['mandate_digest', w.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
-  const bundle = assembleBundle({ receipt: rc.bytes, permit: permit.bytes, mandateBytes: w.mandateBytes, policyBytes: w.policyBytes, register: w.iss.keyRegisterObject(), revocation: w.iss.revocationSnapshot(), keyStatus: [kss], countersignature: undefined, owner: w.K.owner, issuer: w.K.issuer, mandateHistory: [hist], asOf: { value: w.now(), source: 'nts' } });
-  return { rc, v: verifyBundle(bundle) };
+  const { signReceipt } = await import('../../src/executor/receipt.js');
+  const bundleOf = (receiptBytes) => assembleBundle({ receipt: receiptBytes, permit: permit.bytes, mandateBytes: w.mandateBytes, policyBytes: w.policyBytes, register: w.iss.keyRegisterObject(), revocation: w.iss.revocationSnapshot(), keyStatus: [kss], countersignature: undefined, owner: w.K.owner, issuer: w.K.issuer, mandateHistory: [hist], asOf: { value: w.now(), source: 'nts' } });
+  // P10b: a receipt-mag módosított (újraaláírt) változatának bírálata, pl. egy resource_transition-t állító receipt
+  const verifyPayload = (payload) => verifyBundle(bundleOf(signReceipt(payload, w.K.executor.privateKey)));
+  return { rc, v: verifyBundle(bundleOf(rc.bytes)), verifyPayload };
 }

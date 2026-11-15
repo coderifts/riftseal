@@ -11,7 +11,7 @@ import { plainTransportForTests } from './db-world.js';
 export const IMAGE = 'postgres:16-alpine';
 const URL_ENV = process.env.RIFTSEAL_PG_URL;
 
-function dockerAvailable() {
+export function dockerAvailable() {
   if (process.env.RIFTSEAL_NO_DOCKER === '1') return false;
   try { execFileSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore', timeout: 15000 }); return true; } catch { return false; }
 }

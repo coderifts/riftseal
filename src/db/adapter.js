@@ -145,10 +145,24 @@ export class DbAdapter {
     } catch { return false; }
   }
 
-  /** MIP-DB-12, MIP-DB-15: megadott transport nélkül a pinelt TLS az út; pin nélküli szerverre ekkor nincs írás. */
+  /**
+   * MIP-DB-12, MIP-DB-15: megadott transport nélkül a pinelt TLS az út; pin nélküli szerverre ekkor nincs írás, és a pin csak a saját
+   * DSN-jére szól (a `dsn_hash` egyezése a kapcsolódás előtt).
+   */
   #transportIssue() {
     if (this.transport) return null;
-    return this.pin ? null : 'E_DB_UNPINNED';
+    if (!this.pin) return 'E_DB_UNPINNED';
+    return same(this.pin.dsn_hash, dsnHash(this.target)) ? null : 'E_DB_TRANSPORT';
+  }
+
+  /**
+   * MIP-DB-12: a `proves: resource_transition` plafonja csak ellenőrzött szállítási identitás (a pinelt TLS, MIP-DB-15) ÉS a
+   * MIP-DEF-18 aláírt szerver-állítás mellett; a PostgreSQL ilyet nem ad, ezért a DB-célon a plafon `request` (1.2aq: honnan jöhet).
+   */
+  #ceiling() {
+    const transportVerified = !this.transport && Boolean(this.pin);
+    const trustedStatement = false;
+    return { transportVerified, trustedStatement, provesCeiling: transportVerified && trustedStatement ? 'resource_transition' : 'request' };
   }
 
   /** A (c)-re váltás okai (MIP-DB-1, -2, -3, -5): session-eltérés, pooler, tranzakción kívüli környezet, nem zárolt alap, izoláció. */
@@ -202,7 +216,7 @@ export class DbAdapter {
           return r;
         },
       });
-      return { consumed: result.activated === true, written: result.state === 'COMMITTED' || result.state === 'RECONCILING', path, cReasons, result, diff };
+      return { consumed: result.activated === true, written: result.state === 'COMMITTED' || result.state === 'RECONCILING', path, cReasons, result, diff, ...this.#ceiling() };
     } finally {
       await client.close();
     }
