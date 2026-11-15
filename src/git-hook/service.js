@@ -17,6 +17,9 @@ import { findPermitByJti } from './chain.js';
 import { ChainError } from '../executor/github-hook/permit-chain.js';
 import { applyModeChange } from './mode.js';
 import { openMandate, MandateError } from '../issuer/mandate.js';
+import { workRepoViolations } from './install.js';
+import { verify as coseVerify } from '../cose.js';
+import { TYP } from '../issuer/constants.js';
 
 export const RESERVED_PREFIX = 'refs/coderifts/';
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -66,7 +69,7 @@ export class HookService {
   installMandate(bytes) {
     let m = null; let last = null;
     for (const ownerKey of this.ownerKeys) {
-      try { m = openMandate(bytes, { ownerKey, policy: this.policy ?? null }); break; } catch (e) { if (!(e instanceof MandateError)) throw e; last = e; }
+      try { m = openMandate(bytes, { ownerKey, policy: this.policy?.payload ?? null }); break; } catch (e) { if (!(e instanceof MandateError)) throw e; last = e; }
     }
     if (!m) throw last;
     if (this.installedMandate && m.payload.get('mandate_version') <= this.installedMandate.payload.get('mandate_version')) throw new MandateError('E_MANDATE_VERSION', 'a mandate_version csak nőhet (MIP-PROTO-36, MIP-DEF-21)');
@@ -74,6 +77,17 @@ export class HookService {
     this.cp.mandate = m.payload;
     this.cp.mandateDigest = m.digest;
     return m;
+  }
+
+  /**
+   * MIP 1.2ap U-110 (MIP-PROTO-11 (0)): a tulajdonos aláírt policyja a hookon; a mandátum a policy `mandate_max_validity`-jéhez is mérve.
+   * A policyt a pinelt tulajdonosi kulcs írta alá (`typ` policy).
+   */
+  installPolicy(bytes) {
+    for (const key of this.ownerKeys) {
+      try { this.policy = { bytes, payload: decode(coseVerify(bytes, key, { expectedTyp: TYP.policy }).payload) }; return this.policy; } catch { /* a következő tulajdonosi kulcs */ }
+    }
+    throw new MandateError('E_POLICY_SIGNATURE', 'a policyt nem a pinelt tulajdonosi kulcs írta alá (MIP-PROTO-11 (0))');
   }
 
   #write(jti, hook, state, reason = null) { this.writes.push({ jti, hook, state, reason }); }
@@ -96,6 +110,9 @@ export class HookService {
       throw e;
     }
     if (lines.length === 0) return this.#deny('check_rejected', 'a push 0 ref-sort tartalmaz (MIP-GIT-2: pontosan egy)');
+    // MIP 1.2ap U-114 (MIP-GIT-13): hiányzó git-szintű tiltás mellett a hook telepítése hiányos, a hook nem fogad el pusht
+    const missing = this.faults?.skipInstallCheck ? [] : workRepoViolations(this.repo);
+    if (missing.length) return this.#deny('check_rejected', `a hook telepítése elutasítva: a munkarepón hiányzik ${missing.join(', ')} (MIP-GIT-13)`);
     if (lines.some((l) => l.ref.startsWith(RESERVED_PREFIX))) return this.#deny('check_rejected', `a munkarepóban ${RESERVED_PREFIX}* nem létezhet (MIP-GIT-8)`);
     if (!lines.some((l) => l.ref === this.ref)) return { exit: 0, stderr: '', passthrough: true };
     if (lines.length !== 1) return this.#deny('check_rejected', `egy push pontosan egy ref-sort tartalmaz a védett refen (${lines.length} érkezett, MIP-GIT-2)`);

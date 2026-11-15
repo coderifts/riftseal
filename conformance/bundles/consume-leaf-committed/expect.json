@@ -1,0 +1,17 @@
+{
+  "bundle": "consume-leaf-committed",
+  "conf": [
+    "MIP-CONF-840"
+  ],
+  "note": "MIP 1.2ap U-116: COMMITTED consume-levél; a verdikt és a proves a valid-request.v1-ével azonos",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row"
+  }
+}

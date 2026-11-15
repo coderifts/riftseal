@@ -339,6 +339,9 @@ def row_ceiling(r, ctx):
     atomic = r["outcome"] == "TRANSITION_OBSERVED" and r["precondition"] == "atomic_on_write" and ctx["trusted_transition"]
     if atomic and r["propagation_modeled"] is True and r["egress_closed"] is True and ctx["anchored"]:
         return "complete_effect", "complete_effect"
+    # MIP 1.2ap U-117 (MIP-VER-16 (6), MIP-OBJ-26): horgony nélkül a (6) sor plafonja `request`
+    if atomic and not ctx["anchored"]:
+        return "request", "request_row"
     if atomic:
         return "resource_transition", "resource_transition_row"
     return "request", "request_row"

@@ -24,7 +24,8 @@ import { serveHooks } from '../../src/git-hook/ipc.js';
 import { installHooks, configurePermitRepo } from '../../src/git-hook/install.js';
 import { gitReader } from '../../src/git-hook/git.js';
 import { PROOF_OPTION } from '../../src/git-hook/receive.js';
-import { makeWorld, consumptionPoint, approvals, anchor, DISPLAY, M, SPIFFE } from '../p2a/world.js';
+import { makeWorld, consumptionPoint, approvals, anchor, DISPLAY, M, SPIFFE, scopeMandate } from '../p2a/world.js';
+import { repoUrlHash } from '../../src/git-hook/scope.js';
 import { tpmWorld } from '../p2a/tpm-world.js';
 
 export const REF = 'refs/heads/main';
@@ -72,8 +73,10 @@ export async function hookWorld(o = {}) {
   const storeId = o.store === 'tpm' ? 'tpm-store-1' : 'exec-store-1';
   const config = { enforcement: o.store === 'tpm' ? 'server_hook' : 'observe', consumptionPoints: { [CP_ID]: { kind: 'git_hook', storeId } } };
   let w; let store; let lease; let tw = null;
-  if (o.store === 'tpm') { tw = await tpmWorld({ world: { config } }); w = tw; store = tw.tpmStore; lease = () => tw.tpmLease; } else { w = makeWorld({ config }); store = w.store; lease = () => w.lease; }
-  const targetScope = M([['repo_url_hash', sha256(`file://${work}`)], ['server_identity_hash', sha256('riftseal-test-ssh-host-key')], ['ref', REF], ['repository_full_name', 'o/work']]);
+  // MIP 1.2ap U-115: a mandátum scope.repo-ja a munkarepó URL-je (a kibocsátó a repo_url_hash-t ennek kanonikus alakjához méri)
+  const mandate = scopeMandate({ repo: `file://${work}` });
+  if (o.store === 'tpm') { tw = await tpmWorld({ world: { config, mandate } }); w = tw; store = tw.tpmStore; lease = () => tw.tpmLease; } else { w = makeWorld({ config, mandate }); store = w.store; lease = () => w.lease; }
+  const targetScope = M([['repo_url_hash', repoUrlHash(`file://${work}`)], ['server_identity_hash', sha256('riftseal-test-ssh-host-key')], ['ref', REF], ['repository_full_name', 'o/work']]);
   const cp = consumptionPoint(w, store, lease, { id: CP_ID, targetScope });
   const hw = { ...hw0, ...w, w, tw, store, lease, cp, targetScope, kind: o.store ?? 'soft', repositoryId: hex(targetScope.get('repo_url_hash')), permitsByJti: new Map() };
   hw.service = new HookService({
@@ -81,10 +84,12 @@ export async function hookWorld(o = {}) {
     ownerKeys: [w.K.owner.publicKey], mode: o.mode, signedPush: o.signedPush ?? false, faults: o.faults ?? null, writeReceipt: (x) => writeHookReceipt(hw, x),
   });
   // P8: a tulajdonos által telepített teljes mandátum (MIP-DEF-21); `o.mandate: false` mellett nincs telepítve
+  // MIP 1.2ap U-110: a hook a tulajdonos aláírt policyját is tartja
+  hw.service.installPolicy(w.policyBytes);
   if (o.mandate !== false) hw.service.installMandate(w.mandateBytes);
   hw.socket = join(home, 'h.sock');
   hw.server = await serveHooks(hw.service, hw.socket);
-  installHooks(work, { socketPath: hw.socket, hooks: o.hooks, advertisePushOptions: o.advertisePushOptions ?? true, certNonceSeed: o.certNonceSeed ?? null });
+  installHooks(work, { socketPath: hw.socket, hooks: o.hooks, advertisePushOptions: o.advertisePushOptions ?? true, certNonceSeed: o.certNonceSeed ?? null, receiveDenies: o.receiveDenies ?? true });
   hw.close = async () => { await new Promise((r) => hw.server.close(r)); if (tw) await tw.close(); rmSync(home, { recursive: true, force: true }); };
   return hw;
 }

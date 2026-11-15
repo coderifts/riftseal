@@ -4,8 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
-import { canonicalBytes } from '../jcs.js';
-import { SealError } from '../sealer/errors.js';
+import { canonicalBytes, JcsError } from '../jcs.js';
+import { SealError, PreSealError } from '../sealer/errors.js';
 import { checkPackage, checkSalts } from '../sealer/structure.js';
 
 export { SealError };
@@ -34,12 +34,21 @@ export function gitBinding({ repositoryId, ref, parentOid, treeSha256, domain })
 
 export const gitActionDigest = ({ repositoryId, ref, parentOid, treeSha256 }) => digest('action-digest', encode(['git', repositoryId, ref, parentOid, treeSha256]));
 
-/** MCP tools/call kötés: az action_digest a `JCS({method, name, arguments})` bájtján (MIP-WIRE-2; a JSON-RPC `jsonrpc` és `id` nem része). */
+/**
+ * MCP tools/call kötés: az action_digest a `JCS({method, name, arguments})` bájtján (MIP-WIRE-2; a JSON-RPC `jsonrpc` és `id` nem része).
+ * A preimage csak egész számot hordoz: nem egész szám a lezárási bemenetben MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap javítás); a JCS
+ * könyvtár saját E_NUMBER kódja (src/jcs.js) a lezárás határán nem jut ki.
+ */
 export function mcpBinding({ call, domain, precondition = 'atomic_on_write', effectClass = 'MUTATE' }) {
+  let preimage;
+  try { preimage = canonicalBytes({ method: call.method, name: call.name, arguments: call.arguments }); } catch (e) {
+    if (e instanceof JcsError && e.code === 'E_NUMBER') throw new PreSealError('MIP-SEAL-7', '$.arguments', `nem egész szám az action_digest preimage-ében: ${e.message}`);
+    throw e;
+  }
   return M([
     ['form', 'request'], ['atomicity_domain', domain], ['effect_class', effectClass], ['reversibility', 'none'],
     ['precondition', precondition], ['predicates', M([])],
-    ['action_digest', digest('action-digest', canonicalBytes({ method: call.method, name: call.name, arguments: call.arguments }))], ['wire_digest', null],
+    ['action_digest', digest('action-digest', preimage)], ['wire_digest', null],
   ]);
 }
 

@@ -14,6 +14,7 @@ export const BUNDLE_FILES = Object.freeze({
   anchor: 'anchor.cbor',
   logConsistency: 'log-consistency.cbor',
   failureReport: 'failure-report.cbor', // P3b: opcionális bukás-jelentés (MIP-GIT-17); nem-verdikt kimeneti mező
+  consumeLeaf: 'consume-leaf.cbor', // MIP 1.2ap U-116 (MIP-VER-30): opcionális horgonyzott consume-levél
   pin: 'pin.json',
   asOf: 'as-of.json',
 });

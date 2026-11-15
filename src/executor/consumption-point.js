@@ -122,6 +122,8 @@ export class ConsumptionPoint {
     } catch {
       return this.#auditDenied(permit, 'issuer_unreachable', 'allowed');
     }
+    // MIP 1.2ap U-75 (MIP-OBJ-42): a kibocsátó törzs nélküli HTTP 400 válasza `request_rejected` (MIP-WIRE-18), nem elérhetetlenség
+    if (resp.status === 400) return this.#auditDenied(permit, 'request_rejected', 'none');
     if (resp.status !== 200 || !resp.body) return this.#auditDenied(permit, 'issuer_unreachable', 'allowed');
     if (resp.body.get('activated') !== true) return this.#auditDenied(permit, 'activation_denied', resp.body.get('retry'));
     this.#step('activated', permit.get(7));

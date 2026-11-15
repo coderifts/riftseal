@@ -2,7 +2,9 @@
 // importálják); a PreSealError a pre-seal checker strukturált hibája (MIP-SEAL-17): a MIP a lezáró szabályaihoz kódot nem ad,
 // ezért a kód a MIP-PROTO-8 legközelebbi kódja (E_PRECONDITION_FAILED), a `rule` a mért MIP-szabály, a `fieldPath` a hibás
 // mező útja a csomagban vagy a lezárási kérésben. A só-ismétlés a meglévő E_SALT_REPEAT kódot tartja (MIP-OBJ-8).
-export const PRE_SEAL_CODE = 'E_PRECONDITION_FAILED';
+// MIP 1.2ap U-82 (MIP-PROTO-8): a lezáró pre-seal elutasításának kódja E_SEAL_REJECTED, a `rule` mezővel (korábban a
+// legközelebbi E_PRECONDITION_FAILED)
+export const PRE_SEAL_CODE = 'E_SEAL_REJECTED';
 
 export class SealError extends Error {
   constructor(code, message) {

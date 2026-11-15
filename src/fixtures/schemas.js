@@ -3,10 +3,12 @@
 // bstr → base64url szöveg kitöltés nélkül, minden más azonos). `node src/fixtures/schemas.js` kiírja őket.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
+import { MIP_NEXT_FILE } from './mip-pin.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
 const ROOT = new URL('../../', import.meta.url);
 export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'effect-package', 'action-binding', 'broker-transform'];
+export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config'];
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
 
@@ -122,6 +124,13 @@ export function generateSchemas() {
     const { fields } = t21[slug];
     files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2ao 2.1');
     files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, 'MIP 1.2ao 2.1'), null, 2) + '\n';
+  }
+  // MIP 1.2ap: az új objektumok (U-85 SealRequest, U-105 hook-config) a MIP 1.2ap 2.1 sorából; a többi séma az 1.2ao-ból, bájtra változatlan
+  const t21next = readTable21(MIP_NEXT_FILE);
+  for (const slug of NEXT_SCHEMA_OBJECTS) {
+    const { fields } = t21next[slug];
+    files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, 'MIP 1.2ap 2.1');
+    files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, 'MIP 1.2ap 2.1'), null, 2) + '\n';
   }
   files['schemas/assertion-record.v1.cddl'] = cddlFor('assertion-record', DEF20, 'MIP 1.2ao DEF-20');
   files['schemas/assertion-record.v1.schema.json'] = JSON.stringify(jsonSchemaFor('assertion-record', DEF20, 'MIP 1.2ao DEF-20'), null, 2) + '\n';

@@ -1,4 +1,4 @@
-// Covers: MIP-CONF-438.
+// Covers: MIP-CONF-438, MIP-CONF-832, MIP-CONF-833, MIP-CONF-834.
 // P5c 2.4: jti reuse at the consumption point and the issuer: the same jti twice, the same jti under another issuer key, and a
 // jti after expiry; each is rejected with the existing MIP outcome (MIP-OBJ-42 activation_denied, the store E_REPLAY), and none
 // reaches the target. MIP-CONF-438 is the hosted variant: activation evidence made for another jti.
@@ -14,7 +14,7 @@ import { githubWorld, openPr, mergeGroup, deliverMergeGroup, lastResult } from '
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-test('P5c 2.4: ugyanaz a jti kétszer: a cél egyszer érintett; a fogyasztási pont a tárolt rekordot adja, a kibocsátó a második aktiválást elutasítja, a tár a második ATTEMPTED-et (E_REPLAY)', async () => {
+test('MIP-CONF-834: ugyanaz a jti kétszer: a cél egyszer érintett; a fogyasztási pont a tárolt rekordot adja, a kibocsátó a második aktiválást elutasítja, a tár a második ATTEMPTED-et (E_REPLAY)', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   let effects = 0;
@@ -30,7 +30,7 @@ test('P5c 2.4: ugyanaz a jti kétszer: a cél egyszer érintett; a fogyasztási 
   assert.throws(() => w.store.attempt({ jti: p.payload.get(7), packageDigest: p.payload.get('package_digest'), bindingIndex: 0, attemptedAt: w.now(), timeErrorBound: 120, heldUntil: w.now() + 60 }, w.lease), (e) => e.code === 'E_REPLAY');
 });
 
-test('P5c 2.4: ugyanaz a jti más kibocsátói kulccsal (a második pinelt kibocsátói kulcs, nem e kibocsátó aláírója): nincs aktiválás, nincs tárrekord', async () => {
+test('MIP-CONF-832: ugyanaz a jti más kibocsátói kulccsal (a második pinelt kibocsátói kulcs, nem e kibocsátó aláírója): nincs aktiválás, nincs tárrekord', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   const other = signer(w.K.issuer2);
@@ -44,7 +44,7 @@ test('P5c 2.4: ugyanaz a jti más kibocsátói kulccsal (a második pinelt kiboc
   assert.equal((await consume(w, p)).result.state, 'COMMITTED');
 });
 
-test('P5c 2.4: jti a lejárat után (not_after + leeway): nincs aktiválás, nincs tárrekord', async () => {
+test('MIP-CONF-833: jti a lejárat után a végrehajtói fogyasztási ponton (not_after + leeway): nincs aktiválás, nincs tárrekord', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   w.clock.t = p.payload.get(4) + LEEWAY + 1;

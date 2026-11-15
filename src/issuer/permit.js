@@ -13,6 +13,7 @@ import { verifyAssertionRecord, AssertionError } from './webauthn.js';
 import { checkBreakGlass } from './break-glass.js';
 import { bindingBlocker } from './bindings.js';
 import { targetScopeIssue } from './activation.js';
+import { repoUrlHash } from '../git-hook/scope.js';
 import { checkDisplay } from './display.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -40,6 +41,34 @@ function checkScope(iss, req, ctx) {
   const allowed = iss.mandate.payload.get('scope').get('workloads') ?? []; // a mandátum scope.workloads listája (MIP-PROTO-7, MIP-DEF-21)
   if (!ctx.workloadId || !allowed.includes(ctx.workloadId) || pkg.get('workload_id') !== ctx.workloadId) {
     throw new Rejection('E_MANDATE_SCOPE', { fieldPath: 'workload_id', hint: 'a kliens-tanúsítvány SPIFFE ID-ja a mandátum hatókörén kívül (MIP-PROTO-7)' });
+  }
+}
+
+/**
+ * MIP 1.2ap U-115 (MIP-PROTO-46, a MIP-PROTO-7 kiegészítése): a `target_scope` a mandátum hatóköréhez mérve. Git-célnál a `ref` =
+ * `refs/heads/<scope.branch>`, a repó hosztolt úton a `repository_full_name` = `scope.repo`, önüzemeltetett úton a `repo_url_hash` a
+ * `scope.repo` kanonikus alakjáé (MIP-OBJ-40); MCP/HTTP-célnál a `host` ∈ `scope.hosts` (kisbetűs, pontos egyezés). Más cél (DB, CI)
+ * ezen a szabályon kívül esik. Eltérésnél E_MANDATE_SCOPE (`field_path: target_scope`), Permit és lease nélkül.
+ */
+function checkTargetScope(iss, req) {
+  const ts = req.get('target_scope');
+  const scope = iss.mandate.payload.get('scope');
+  const deny = (hint) => { throw new Rejection('E_MANDATE_SCOPE', { fieldPath: 'target_scope', hint: `${hint} (MIP-PROTO-46)` }); };
+  if (!(ts instanceof Map)) return;
+  const git = ts.has('repository_id') || ts.has('repo_url_hash');
+  if (git) {
+    if (ts.get('ref') !== `refs/heads/${scope.get('branch')}`) deny('a ref a mandátum scope.branch-én kívül');
+    if (ts.has('repository_id') && ts.get('repository_full_name') !== scope.get('repo')) deny('a repó a mandátum scope.repo-ján kívül');
+    if (ts.has('repo_url_hash')) {
+      let want = null;
+      try { want = repoUrlHash(scope.get('repo')); } catch { want = null; }
+      if (!want || Buffer.compare(Buffer.from(want), Buffer.from(ts.get('repo_url_hash'))) !== 0) deny('a repo_url_hash nem a mandátum scope.repo kanonikus alakjáé');
+    }
+    return;
+  }
+  if (ts.has('host')) {
+    const host = String(ts.get('host'));
+    if (!(scope.get('hosts') ?? []).map((h) => String(h).toLowerCase()).includes(host.toLowerCase())) deny('a host a mandátum scope.hosts-án kívül');
   }
 }
 
@@ -204,6 +233,7 @@ export function requestPermit(iss, body, ctx) {
   const tsIssue = targetScopeIssue(req.get('target_scope')); // P9 (MIP-OBJ-40): rendezetlen tables séma-hiba
   if (tsIssue) throw new BadRequest(`Permit-kérés: ${tsIssue}`);
   checkScope(iss, req, ctx);
+  checkTargetScope(iss, req);
   if (isExpired(iss.mandate.payload, iss.now())) throw new Rejection('E_EXPIRED', { fieldPath: 'mandate', hint: 'lejárt mandátumra Permit nem adható ki (MIP-DEF-21)' });
   const d = checkPackage(iss, req);
   const display = checkDisplay(iss, req, d); // P5b (MIP-XLT-10)

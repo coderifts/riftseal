@@ -1,7 +1,10 @@
 // Covers: MIP-CONF-137, MIP-CONF-152, MIP-CONF-399, MIP-CONF-400, MIP-CONF-422, MIP-CONF-470, MIP-CONF-691, MIP-CONF-725.
 // P5c 2.1: every row of src/issuer/state-table.js (package MIP-OBJ-33, binding MIP-PROTO-13, consume record MIP-OBJ-26/34) is
-// driven through the issuer and the soft store; a forbidden row must fail with the code the table names.
+// driven through the issuer and the soft store; a forbidden row must fail with the code the table names. MIP 1.2ap fix: the MIP-OBJ-45
+// transition–code table in the MIP is generated from this file, and the code is measured against the MIP table (identity).
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { MIP_NEXT_FILE } from '../src/fixtures/mip-pin.js';
 import assert from 'node:assert/strict';
 import { TRANSITIONS, BACKWARD } from '../src/issuer/state-table.js';
 import { makeWorld, makeStore, seal, issue, consume, anchor, approvals, signAs, M } from './p2a/world.js';
@@ -190,4 +193,17 @@ test('MIP-CONF-691: a jti2 store_conflict-tal bukik, a kibocsátó a horgonyzás
 
 test('MIP-CONF-725: elveszett tár, lejárt Permit, horgonyzott COMMITTED kötés: az új Permit-kérésről a kibocsátó COMMITTED-nyilvántartása dönt, elutasítva', async () => {
   await run('B6');
+});
+
+test('MIP 1.2ap javítás (MIP-OBJ-45): a MIP átmenet–kód táblája (24 sor) soronként azonos a kód TRANSITIONS táblájával (állapot, feltétel, új állapot, megengedett, kód, szabályok)', () => {
+  const mip = readFileSync(new URL(`../${MIP_NEXT_FILE}`, import.meta.url), 'utf8').split('\n');
+  const start = mip.findIndex((l) => l.startsWith('**MIP-OBJ-45 átmenet–kód tábla**'));
+  assert.ok(start > 0, 'a MIP-ben van MIP-OBJ-45 tábla');
+  const rows = mip.slice(start + 4).filter((l, i, a) => a.slice(0, i + 1).every((x) => x.startsWith('| '))).map((l) => l.slice(2, -2).split(' | '));
+  const machine = { 'csomag (MIP-OBJ-33)': 'package', 'kötés (MIP-PROTO-13)': 'binding', 'fogyasztási rekord (MIP-OBJ-26, MIP-OBJ-34)': 'record' };
+  const fromMip = rows.map(([id, m, from, event, to, allowed, code, rules]) => ({
+    id, machine: machine[m], from, event, to: to === '—' ? null : to, allowed: allowed === 'igen', code: code === '—' ? null : code.replace(/^`|`$/g, ''), rules: rules.split(', '),
+  }));
+  assert.equal(fromMip.length, 24);
+  assert.deepEqual(fromMip, TRANSITIONS.map((t) => ({ ...t, rules: [...t.rules] })));
 });

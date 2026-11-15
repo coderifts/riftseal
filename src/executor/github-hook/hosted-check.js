@@ -184,6 +184,8 @@ export class HostedCheck {
       return { rejected: true, reason: 'cas_conflict' };
     };
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect });
+    // MIP 1.2ap U-74 (MIP-CONF-437): az újrafutás egy már fogyasztott jti-re a tárolt rekord idempotens olvasása, új aktiválás nélkül
+    if (r.idempotent) return { ok: r.record.get('state') === 'COMMITTED', idempotent: true, state: r.record.get('state'), reason: r.record.get('reason') ?? null };
     if (!r.activated) return this.#deny(mg.head_sha, `aktiválás elutasítva (${r.reason}, retry: ${r.retry})`, { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest'), kind: 'activation_denied' });
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
     const enforce = this.attesting && prCount === 1 && this.enforceAllowed();

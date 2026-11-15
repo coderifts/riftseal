@@ -8,6 +8,7 @@ import { SCHEMA_OF } from '../verifier/schema.js';
 import { anchorLeafData, VDS, VDP, CWT_CLAIMS } from '../verifier/anchor.js';
 import { mth, inclusionPath, consistencyProof } from './merkle.js';
 import { buildTsaToken } from './tsa-build.js';
+import { consumeLeafParts, STORE_ROOT_LOG_INDEX } from './consume-leaf-build.js';
 import {
   T0, M, fixed, RENDER, effectPackage, assertionRecord, policyPayload, mandatePayload, keyRegisterPayload,
   revocationPayload, permitPayload, receiptPayload,
@@ -37,10 +38,11 @@ function kssPayload(keys, s) {
   return M([[1, 'issuer.riftseal.test'], [6, s.iat], ['snapshot_id', s.id], ['previous_snapshot_id', s.previous], ['key_states', (s.states ?? allActive)(keys)]]);
 }
 
-/** RFC 9942 Receipt_For_Inclusion a receipt signature mezőjére; négylevelű fa, a receipt a 2-es indexen. */
+/** RFC 9942 Receipt_For_Inclusion a receipt signature mezőjére; négylevelű fa, a receipt a 2-es indexen (`storeRootLeaf`: a 3-as levél a tár-gyökér napló-levele, MIP-VER-30). */
 export function buildAnchor(keys, receiptBytes, a) {
   const sigField = decode(receiptBytes)[3];
   const leaves = [fixed('log-leaf-0', 32), fixed('log-leaf-1', 32), anchorLeafData(sigField), fixed('log-leaf-3', 32)];
+  if (a.storeRootLeaf) leaves[STORE_ROOT_LOG_INDEX] = a.storeRootLeaf;
   const index = 2;
   const root = mth(leaves);
   const path = a.tamperPath ? inclusionPath(index, leaves).map((p, i) => (i === 0 ? fixed('tampered', 32) : p)) : inclusionPath(index, leaves);
@@ -95,9 +97,11 @@ export function buildBundle(keys, o = {}) {
     'permit.cbor': signObject(keys[o.permitSigner ?? 'issuer'], 'permit', permit),
     'receipt.cbor': receiptBytes,
   };
-  const anchorOpt = o.anchor === null ? null : { time: T0 + 200, ...(o.anchor ?? {}) };
+  const cl = o.consumeLeaf ? consumeLeafParts(receipt, o.consumeLeaf) : null;
+  const anchorOpt = o.anchor === null ? null : { time: T0 + 200, ...(cl?.logLeafData ? { storeRootLeaf: cl.logLeafData } : {}), ...(o.anchor ?? {}) };
   const anchor = anchorOpt ? buildAnchor(keys, receiptBytes, anchorOpt) : null;
   if (anchor) files['anchor.cbor'] = anchor.bytes;
+  if (cl) files['consume-leaf.cbor'] = cl.element(anchor ? anchor.leaves : null);
   const csOpt = o.countersig === null ? null : { mode: anchor || tsaToken ? 'anchored' : 'self_asserted', iat: T0 + 250, ...(o.countersig ?? {}) };
   if (csOpt) {
     const cs = M([[1, 'issuer.riftseal.test'], [6, csOpt.iat], ['countersign_time', csOpt.mode], ['receipt_core_digest', csOpt.digest ?? d.receipt_core], ['key_status_snapshot_id', csOpt.snapshotId ?? 'kss-2'], ['issuer_verified', csOpt.issuerVerified ?? []]]);

@@ -5,7 +5,7 @@
 // would also fail the target check, and the git / DB variants of the target_scope (MIP-OBJ-40) in the local check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeWorld, seal, issue, consume, consumptionPoint, M } from './p2a/world.js';
+import { makeWorld, seal, issue, consume, consumptionPoint, M, scopeMandate } from './p2a/world.js';
 import { consumptionConformance } from '../src/executor/consumption-point.js';
 import { targetScopeHash, targetScopeIssue } from '../src/issuer/activation.js';
 import { selfHostedScope, canonicalRepoUrl } from '../src/git-hook/scope.js';
@@ -148,14 +148,16 @@ async function hostedConsume(w, permitScope, own, { domain = 'github:o/r#h' } = 
 
 test('MIP-CONF-451: azonos OID, másik `ref`; elutasítva a fogyasztó helyi egyeztetésén (MIP-PROTO-11 (0)(b)), fogyasztás és kibocsátói kérelem nélkül', async () => {
   const w = makeWorld();
-  const { p, r, calls } = await hostedConsume(w, HOSTED({ ref: 'refs/heads/release' }), HOSTED());
+  // a Permit a mandátum ágára (main) szól, a fogyasztási pont saját scope-ja egy másik ref (U-115 mellett a release-ref Permitje ki sem adható)
+  const { p, r, calls } = await hostedConsume(w, HOSTED(), HOSTED({ ref: 'refs/heads/release' }));
   assert.deepEqual([r.activated, r.reason, calls.n], [false, 'activation_denied', 0]);
   assert.deepEqual(records(w, p), []);
 });
 
 test('MIP-CONF-452: fork azonos előzménnyel (eltérő `repository_id`); elutasítva, fogyasztás és kibocsátói kérelem nélkül', async () => {
   const w = makeWorld();
-  const { p, r, calls } = await hostedConsume(w, HOSTED({ repositoryId: 999001, fullName: 'fork/r' }), HOSTED());
+  // a fork azonos nevet és előzményt mutat, de más repository_id-t (U-115 a repó nevét méri a kiadáskor; a helyi egyeztetés az id-t)
+  const { p, r, calls } = await hostedConsume(w, HOSTED({ repositoryId: 999001 }), HOSTED());
   assert.deepEqual([r.activated, r.reason, calls.n], [false, 'activation_denied', 0]);
   assert.deepEqual(records(w, p), []);
 });
@@ -184,7 +186,7 @@ test('MIP-CONF-540: azonos kanonikus repó-URL, más SSH host-kulcs vagy TLS-kul
   const url = 'ssh://git.example.org/a/tool.git';
   const primary = selfHostedScope({ repoUrl: url, identity: ED, ref: 'refs/heads/main' });
   for (const identity of [{ hostKeys: [{ alg: 'ssh-ed25519', key: new Uint8Array(32).fill(9) }] }, { tlsKey: new Uint8Array(91).fill(3) }]) {
-    const w = makeWorld();
+    const w = makeWorld({ mandate: scopeMandate({ repo: url }) });
     const replica = selfHostedScope({ repoUrl: url, identity, ref: 'refs/heads/main' });
     assert.equal(hex(replica.get('repo_url_hash')), hex(primary.get('repo_url_hash')));
     const { p, r, calls } = await selfHostedConsume(w, primary, replica);
@@ -197,7 +199,7 @@ test('MIP-CONF-540: azonos kanonikus repó-URL, más SSH host-kulcs vagy TLS-kul
   const a = selfHostedScope({ repoUrl: url, identity: { hostKeys: [{ alg: 'rsa-sha2-512', key: new Uint8Array([1]) }, { alg: 'ecdsa-sha2-nistp256', key: new Uint8Array([2]) }] }, ref: 'refs/heads/main' });
   const b = selfHostedScope({ repoUrl: url, identity: { hostKeys: [{ alg: 'ecdsa-sha2-nistp256', key: new Uint8Array([2]) }, { alg: 'rsa-sha2-512', key: new Uint8Array([1]) }] }, ref: 'refs/heads/main' });
   assert.equal(hex(a.get('server_identity_hash')), hex(b.get('server_identity_hash')));
-  const w = makeWorld();
+  const w = makeWorld({ mandate: scopeMandate({ repo: url }) });
   const same = await selfHostedConsume(w, primary, selfHostedScope({ repoUrl: 'SSH://GIT.example.org/a/tool/', identity: ED, ref: 'refs/heads/main' }));
   assert.deepEqual([same.r.activated, same.r.state], [true, 'COMMITTED']);
 });
@@ -213,7 +215,7 @@ test('MIP-CONF-570: `/a/Tool.git` és `/a/tool.git` ugyanazon a hoszton: a kanon
   const upper = selfHostedScope({ repoUrl: 'https://git.example.org/a/Tool.git', identity: ED, ref: 'refs/heads/main' });
   const lower = selfHostedScope({ repoUrl: 'https://git.example.org/a/tool.git', identity: ED, ref: 'refs/heads/main' });
   assert.notEqual(hex(upper.get('repo_url_hash')), hex(lower.get('repo_url_hash')));
-  const w = makeWorld();
+  const w = makeWorld({ mandate: scopeMandate({ repo: 'https://git.example.org/a/Tool.git' }) });
   const { p, r, calls } = await selfHostedConsume(w, upper, lower);
   assert.deepEqual([r.activated, r.reason, calls.n], [false, 'activation_denied', 0]);
   assert.deepEqual(records(w, p), []);

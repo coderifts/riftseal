@@ -6,12 +6,12 @@
 // `test('MIP-CONF-` kezdetet ismerte; az előtagos alak (pl. „verifier: MIP-CONF-117 …”) a P5c-ben került be.
 // `node src/fixtures/conf-coverage.js` kiírja a riportot.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { MIP_FILE, MIP_SHA256 } from './mip-pin.js';
+import { MIP_NEXT_FILE as MIP_FILE, MIP_NEXT_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2ap: a 12.9 az 1.2ap-ból
 import { componentsOf } from './issuer-conf.js';
 import { coverage } from './coverage.js';
 
 const ROOT = new URL('../../', import.meta.url);
-export const COMPONENTS = Object.freeze(['verifier', 'issuer', 'store', 'anchor', 'other', 'consumption point', 'integration']);
+export const COMPONENTS = Object.freeze(['verifier', 'issuer', 'store', 'anchor', 'other', 'consumption point', 'broker', 'integration']); // 1.2ap U-35: broker
 const TITLE = /\btest\((?:'((?:[^'\\]|\\.)*)'|`([^`]*)`)/g;
 const NAMED = /^(?:[A-Za-z0-9 ]{1,24}: )?(MIP-CONF-\d+(?:, MIP-CONF-\d+)*)(?=[: ])/;
 const byNum = (a, b) => Number(a.slice(9)) - Number(b.slice(9));
@@ -34,7 +34,11 @@ export function testNames() {
 }
 
 export function confCoverage() {
-  const comp = componentsOf(readFileSync(new URL(MIP_FILE, ROOT), 'utf8'));
+  const text = readFileSync(new URL(MIP_FILE, ROOT), 'utf8');
+  const comp = componentsOf(text);
+  // MIP 1.2ap U-47: a 12.9 teszt-komponens kivételei („Teszt-komponens kivétel (…): MIP-CONF-n → `komponens`”)
+  const ex = /Teszt-komponens kivétel \([^)]*\): ([^;]*);/.exec(text);
+  for (const m of (ex?.[1] ?? '').matchAll(/(MIP-CONF-\d+) → `([a-z ]+)`/g)) if (comp.has(m[1])) comp.set(m[1], m[2]);
   const names = testNames();
   const ver = new Map(coverage().map((r) => [r.id, r.tests.length > 0 && !r.pending]));
   const rows = [...comp].map(([id, c]) => ({ id, component: c, test: names.has(id), verifier: ver.get(id) === true })).sort((a, b) => byNum(a.id, b.id));
@@ -49,7 +53,7 @@ export function confCoverage() {
 export function confCoverageMarkdown() {
   const c = confCoverage();
   const lines = [
-    '# CONF-lefedettség (729 sor)', '',
+    `# CONF-lefedettség (${c.total} sor)`, '',
     `A \`node src/fixtures/conf-coverage.js\` kimenete (${MIP_FILE}, sha256 ${MIP_SHA256}); kézzel nem szerkesztendő.`, '',
     `Fedett: **${c.covered} / ${c.total}**.`, '',
     '| Komponens | Sor | Fedett | Nyitott |', '|---|---|---|---|',

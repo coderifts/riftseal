@@ -2,7 +2,7 @@
 // MCP-szerver fut (ugyanaz a naplózó mock a teszt-CA alatt), az MCP-célra szóló target_scope-pal kiadott Permit, és az adapter.
 import { brokerWorld, transformMap, HOST } from './broker-world.js';
 import { mcpHandler } from './mock-server.js';
-import { consumptionPoint, approvals, issue, M } from '../p2a/world.js';
+import { consumptionPoint, approvals, issue, M, scopeMandate } from '../p2a/world.js';
 import { sealPackage, mcpBinding } from '../../src/executor/package.js';
 import { surfaceDigest } from '../../src/adapter/mcp/surface.js';
 import { McpAdapter } from '../../src/adapter/mcp/adapter.js';
@@ -27,7 +27,7 @@ export async function mcpWorld(o = {}) {
   const handler = mcpHandler({ path: MCP_PATH, tools: TOOLS, executed, call: (params) => ({ content: [{ type: 'text', text: `ok:${params.name}` }], isError: false }), ...(o.mcp ?? {}) });
   const bw = await brokerWorld({
     ...o,
-    world: { ...(o.world ?? {}), policy: o.policy },
+    world: { ...(o.world ?? {}), policy: o.policy, mandate: scopeMandate({ hosts: ['api.github.com', MCP_HOST] }, o.world?.mandate) },
     transform: transformMap({ hosts: [HOST, MCP_HOST] }),
     routes: (req, x) => (req.target === MCP_PATH ? handler(req, x) : o.routes?.(req, x)),
     targets: (x) => ({

@@ -341,6 +341,16 @@ export function scenarios() {
   'MIP 1.2ao VER-29 elsőbbsége: hamis aláírás (exit 1) a sor-plafon fölötti complete_effect állítás (MALFORMED) előtt');
   add('receipt-tagged-cose', ['MIP-CONF-798'], { post: (files) => { files['receipt.cbor'] = new Uint8Array([0xd2, ...files['receipt.cbor']]); } }, malformed('E_CBOR'));
   add('as-of-missing', ['MIP-CONF-796'], { asOf: null }, { exit: 3 });
+  // MIP 1.2ap U-116 (MIP-VER-30): az opcionális consume-levél (consume-leaf.cbor), a tár-gyökér a bundle naplójában; új bundle-ök
+  const leaf = (state, reason, more = {}) => ({ consumeLeaf: { state, reason, ...more } });
+  add('consume-leaf-rejected-transition', ['MIP-CONF-838'], { receipt: pipe(set([['outcome', 'TRANSITION_OBSERVED']]), swapClaim('REQUEST_DISPATCHED', 'TRANSITION_OBSERVED')), serverStatements: [{}], ...leaf('REJECTED', 'cas_conflict') },
+    malformed('E_CONSUME_LEAF_REJECTED'), 'MIP 1.2ap U-116: REJECTED consume-levél mellett TRANSITION_OBSERVED');
+  add('consume-leaf-rejected-rt', ['MIP-CONF-839'], { ...transitionTrusted, ...leaf('REJECTED', 'diff_mismatch') }, malformed('E_CONSUME_LEAF_REJECTED'),
+    'MIP 1.2ap U-116: REJECTED consume-levél mellett proves: resource_transition');
+  add('consume-leaf-committed', ['MIP-CONF-840'], { ...leaf('COMMITTED', null) }, ok('request', { ceiling: 'request_row' }),
+    'MIP 1.2ap U-116: COMMITTED consume-levél; a verdikt és a proves a valid-request.v1-ével azonos');
+  add('consume-leaf-unanchored-root', ['MIP-CONF-849'], { ...leaf('REJECTED', 'cas_conflict', { logged: false }) }, malformed('E_CONSUME_LEAF_ANCHOR'),
+    'MIP 1.2ap javítás: a consume-levél store_root-ja nem a bundle horgonyzott gyökere (a napló nem tartalmazza); a levél nem bizonyíték');
   return S;
 }
 

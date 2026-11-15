@@ -95,7 +95,7 @@ export async function githubWorld(o = {}) {
   const mandateBytes = signAs(w.K.owner, 'mandate', mandate);
   w.iss.installMandate(mandateBytes);
   w.mandateBytes = mandateBytes;
-  const integ = new GithubIntegration({ iss: w.iss, issuerApp: gh.issuer, inventoryApp: gh.inventory, checkApp: apps.check, scope: SCOPE, limit: o.limit ?? 1000, ghec: o.ghec ?? false, faults: o.faults ?? {} });
+  const integ = new GithubIntegration({ iss: w.iss, issuerApp: gh.issuer, inventoryApp: gh.inventory, checkApp: apps.check, scope: SCOPE, limit: o.limit ?? 1000, ghec: o.ghec ?? false, faults: o.faults ?? {}, ownerLogin: 'owner-admin', executorAppIds: [apps.executor.appId] });
   await integ.baseline();
   await integ.inventory.refresh();
   const targetScope = hostedScope(apps.check);

@@ -1,0 +1,81 @@
+// A MIP 1.2ap két új objektumának arany fájlja (MIP-SEAL-24, 4.1): conformance/vectors/seal-request.v1.json (U-85, nem aláírt
+// SealRequest) és conformance/vectors/hook-config.v1.json (U-105, a tulajdonos aláírt hook-config objektuma). A bemenetek
+// rögzítettek (determinisztikus CBOR, Ed25519 / ESP256 tesztkulcsok); a forrás a MIP 1.2ap pin (MIP_NEXT_FILE). A meglévő vektorok
+// és a 152 + 3 bundle ettől függetlenek. `node src/fixtures/vectors-12ap.js` kiírja őket.
+import { writeFileSync } from 'node:fs';
+import { encode } from '../cbor.js';
+import { signWith } from '../cose.js';
+import { diag } from './diag.js';
+import { digest } from '../digest.js';
+import { loadKeys } from './keys.js';
+import { T0, M } from './build.js';
+import { MIP_NEXT_FILE, MIP_NEXT_SHA256 } from './mip-pin.js';
+import { HOOK_CONFIG_TYP } from '../git-hook/mode.js';
+import { httpBinding } from '../executor/package.js';
+
+const ROOT = new URL('../../', import.meta.url);
+const hex = (b) => Buffer.from(b).toString('hex');
+const D32 = (n) => new Uint8Array(32).fill(n);
+const source = () => ({ mip: MIP_NEXT_FILE, sha256: MIP_NEXT_SHA256 });
+
+/** Az érvényes SealRequest (a 2.1 nyolc mezője) rögzített bemenetekkel. */
+export function sealRequestValid() {
+  return M([
+    ['package', M([
+      ['bindings', [httpBinding({ host: 'api.github.com', method: 'PATCH', path: '/repos/o/r/git/refs/heads/b0', body: '{"sha":"0"}', domain: 'github:o/r', reversibility: 'exact' })]],
+      ['policy_digest', D32(1)], ['mandate_digest', D32(2)], ['workload_id', 'spiffe://riftseal.test/workload/wl-test-1'], ['executor_id', 'exec-test-1'],
+      ['expires_at', T0 + 3600], ['commitments', [M([['path', ['base_versions', 'refs/heads/main']], ['value', 'b'.repeat(40)]])]],
+    ])],
+    ['reads', [M([['id', 'readme'], ['classification', 'public']])]], ['target', M([['classification', 'internal']])],
+    ['steps', []], ['diff', M([['files', []]])], ['frames', []], ['predicates', [[]]], ['requested_decision', 'approve'],
+  ]);
+}
+
+const without = (m, k) => new Map([...m].filter(([x]) => x !== k));
+const withKey = (m, k, v) => new Map([...m, [k, v]]);
+
+function sealRequestVector() {
+  const v = sealRequestValid();
+  const inv = [
+    ['seal-request-missing-target', without(v, 'target'), 'MIP-SEAL-17', '$.target'],
+    ['seal-request-unknown-field', withKey(v, 'extensions', M([['x', 1]])), 'MIP-SEAL-17', '$.extensions'],
+    ['seal-request-bad-decision', withKey(v, 'requested_decision', 'yolo'), 'MIP-SEAL-17', '$.requested_decision'],
+    ['seal-request-unlisted-label', withKey(v, 'target', M([['classification', 'secret']])), 'MIP-OBJ-35', '$.target.classification'],
+  ];
+  return {
+    vector: 'seal-request', version: 1, source: source(), signed: false,
+    valid: { name: 'seal-request-valid', hex: hex(encode(v)), diag: diag(v) },
+    invalid: inv.map(([name, m, rule, path]) => ({ name, hex: hex(encode(m)), expect: { code: 'E_SEAL_REJECTED', rule, field_path: path } })),
+  };
+}
+
+const cfg = (o = {}) => M([[6, T0], ['mode', o.mode ?? 'enforce'], ['ref', o.ref ?? 'refs/heads/main'], ['config_version', o.version ?? 1]]);
+const signAs = (k, payload) => signWith({ alg: k.doc.jwk.kty === 'EC' ? -9 : -19, kid: k.kid, typ: HOOK_CONFIG_TYP, payload: encode(payload) }, k.signRaw);
+
+function hookConfigVector(K) {
+  const valid = cfg();
+  const inv = [
+    ['hook-config-executor-signed', signAs(K.executor, valid), 'a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető'],
+    ['hook-config-unsigned', encode(valid), 'a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető'],
+    ['hook-config-unknown-mode', signAs(K.owner, cfg({ mode: 'audit' })), 'ismeretlen mód'],
+    ['hook-config-other-ref', signAs(K.owner, cfg({ ref: 'refs/heads/release' })), 'más refre szól'],
+    ['hook-config-version-zero', signAs(K.owner, cfg({ version: 0 })), 'a config_version nem nő'],
+  ];
+  return {
+    vector: 'hook-config', version: 1, source: source(), typ: HOOK_CONFIG_TYP, signer: { key_file: 'conformance/keys/owner-signing.ed25519.json', alg: -19, role: 'owner' }, signed: true,
+    valid: (() => { const b = signAs(K.owner, valid); return { name: 'hook-config-valid', hex: hex(b), payload_hex: hex(encode(valid)), payload_diag: diag(valid), digests: { input: hex(digest('input', b)) } }; })(),
+    invalid: inv.map(([name, bytes, reason]) => ({ name, hex: hex(bytes), expect: { layer: 'hook', code: 'E_HOOK_CONFIG', reason } })),
+    context: { ref: 'refs/heads/main', current_config_version: 0 },
+  };
+}
+
+export function generateVectors12ap() {
+  const K = loadKeys();
+  return { 'conformance/vectors/seal-request.v1.json': sealRequestVector(), 'conformance/vectors/hook-config.v1.json': hookConfigVector(K) };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const files = generateVectors12ap();
+  for (const [p, v] of Object.entries(files)) writeFileSync(new URL(p, ROOT), `${JSON.stringify(v, null, 2)}\n`);
+  console.log(`${Object.keys(files).length} 1.2ap-vektor írva`);
+}

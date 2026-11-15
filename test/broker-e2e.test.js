@@ -3,7 +3,8 @@
 // `wire_digest` a végrehajtó aláírt állítása (MIP-WIRE-10), titok-érték nélkül (MIP-WIRE-12).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mcpWorld, sealMcp, issueMcp, frame, MCP_SCOPE } from './p5a/mcp-world.js';
+import { mcpWorld, sealMcp, issueMcp, frame, MCP_SCOPE, MCP_HOST } from './p5a/mcp-world.js';
+import { scopeMandate } from './p2a/world.js';
 import { SECRET } from './p5a/broker-world.js';
 import { SKIP, tpmWorld } from './p2a/tpm-world.js';
 import { consumptionPoint, anchor, M, DISPLAY, SPIFFE, decode } from './p2a/world.js';
@@ -58,7 +59,8 @@ test('P5a e2e (szoftveres tár, observe): stub → Permit → broker → mock MC
 });
 
 test('P5a e2e (TPM-tár, enforce): stub → Permit → broker → mock MCP → horgonyzott receipt → verifier exit 0, a kérés-kötés receiptje proves: request', T, async () => {
-  const tw = await tpmWorld({});
+  // MIP 1.2ap U-115: a TPM-világ mandátumának scope.hosts-a az MCP-hosztot is tartalmazza (az mcpWorld saját világának mintájára)
+  const tw = await tpmWorld({ world: { mandate: scopeMandate({ hosts: ['api.github.com', MCP_HOST] }) } });
   let bw;
   try {
     bw = await mcpWorld({ worldInstance: tw });

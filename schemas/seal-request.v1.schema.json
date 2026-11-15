@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/seal-request.v1.schema.json",
+  "title": "seal-request (JSON-vetítés)",
+  "description": "A MIP 1.2ap 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "package": {
+      "type": "object"
+    },
+    "reads": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "target": {
+      "type": "object"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "diff": {
+      "type": "object"
+    },
+    "frames": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "predicates": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "requested_decision": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "package",
+    "reads",
+    "target",
+    "steps",
+    "diff",
+    "frames",
+    "predicates",
+    "requested_decision"
+  ],
+  "additionalProperties": false
+}

@@ -44,6 +44,20 @@ export function reattestation(k, { counterId, chainId, predecessorChainId = null
 /**
  * @param o { config, policy: (p) => p, mandate: (m) => m, storeId, leaseSeconds }
  */
+/**
+ * MIP 1.2ap U-115 (MIP-PROTO-46): a mandátum hatókörének (`scope.repo`, `scope.branch`, `scope.hosts`) felülírása a tesztvilágban;
+ * a kibocsátó a Permit-kérés `target_scope`-ját ehhez méri. @returns a `makeWorld({ mandate })` transzformációja
+ */
+export function scopeMandate({ repo, branch, hosts } = {}, then = (m) => m) {
+  return (m) => {
+    const s = new Map(m.get('scope'));
+    if (repo !== undefined) s.set('repo', repo);
+    if (branch !== undefined) s.set('branch', branch);
+    if (hosts !== undefined) s.set('hosts', hosts);
+    return then(new Map([...m, ['scope', s]]));
+  };
+}
+
 export function makeWorld(o = {}) {
   const K = keys();
   const clock = { t: o.t ?? T0 };

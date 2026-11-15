@@ -118,6 +118,8 @@ def test_conformance_vector(doc):
         e = c["expect"]
         data = bytes.fromhex(c["hex"])
         k = _public(_key_file(e["verifyKey"])) if e.get("verifyKey") else key
+        if e["layer"] == "hook":
+            continue  # MIP 1.2ap U-105: a hook-config módváltási szabályai a hook rétegéé (test/mip12ap-sealer-hook.test.js méri)
         if e["layer"] == "cose":
             with pytest.raises(CoseError) as ex:
                 verify(data, k, expected_typ=e.get("expectedTyp"))

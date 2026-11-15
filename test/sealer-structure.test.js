@@ -57,8 +57,8 @@ test('MIP-CONF-126: só-ismétlés két vetület-mezőn; nem SEALED (E_SALT_REPE
 });
 
 test('MIP-CONF-318: 64 bites só egy vetület-mezőn; nem SEALED (MIP-OBJ-8: legalább 16 bájt)', () => {
-  assert.deepEqual(rejection(() => sealPackage(base({ salt: () => new Uint8Array(8).fill(5) }))), ['E_PRECONDITION_FAILED', 'MIP-OBJ-8', '$.commitments[0]']);
-  assert.deepEqual(rejection(() => sealPackage(base({ salt: () => new Uint8Array(15).fill(5) }))), ['E_PRECONDITION_FAILED', 'MIP-OBJ-8', '$.commitments[0]']);
+  assert.deepEqual(rejection(() => sealPackage(base({ salt: () => new Uint8Array(8).fill(5) }))), ['E_SEAL_REJECTED', 'MIP-OBJ-8', '$.commitments[0]']);
+  assert.deepEqual(rejection(() => sealPackage(base({ salt: () => new Uint8Array(15).fill(5) }))), ['E_SEAL_REJECTED', 'MIP-OBJ-8', '$.commitments[0]']);
   assert.equal(rejection(() => sealPackage(base({ salt: () => new Uint8Array(32).fill(5) }))), null, '32 bájt elfogadva');
 });
 
@@ -81,7 +81,7 @@ test('MIP-CONF-319: generátor-szintű teszt: N = 4096 só a platform CSPRNG-jé
 });
 
 test('MIP-CONF-127: két atomitási tartományt érintő csomag; nem SEALED (MIP-OBJ-9)', () => {
-  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [binding(), binding({ ref: 'b1', domain: 'github:o/r2' })] }))), ['E_PRECONDITION_FAILED', 'MIP-OBJ-9', '$.bindings']);
+  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [binding(), binding({ ref: 'b1', domain: 'github:o/r2' })] }))), ['E_SEAL_REJECTED', 'MIP-OBJ-9', '$.bindings']);
 });
 
 test('MIP-CONF-183: belső ellentmondás, hiányzó mező, tiltott enum-érték és a 2.1 mezőtáblán kívüli érték; strukturált hiba (kód, szabály, mezőút), nem SEALED', () => {
@@ -107,20 +107,20 @@ test('MIP-CONF-183: belső ellentmondás, hiányzó mező, tiltott enum-érték 
     [with_(pkg, 'bindings', [with_(b0, 'action_digest', null)]), 'MIP-OBJ-13', '$.bindings[0].action_digest'],
     [with_(pkg, 'bindings', [with_(b0, 'wire_digest', D32(4))]), 'MIP-OBJ-13', '$.bindings[0].wire_digest'],
   ];
-  for (const [p, rule, path] of cases) assert.deepEqual(rejection(() => checkPackage(p)), ['E_PRECONDITION_FAILED', rule, path], `${rule} ${path}`);
+  for (const [p, rule, path] of cases) assert.deepEqual(rejection(() => checkPackage(p)), ['E_SEAL_REJECTED', rule, path], `${rule} ${path}`);
   // a sealPackage ugyanezt a checkert hívja: a lezárás a tiltott enum-értékű kötésre nem ad csomagot
-  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [with_(b0, 'form', 'patch')] }))), ['E_PRECONDITION_FAILED', 'MIP-OBJ-10', '$.bindings[0].form']);
+  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [with_(b0, 'form', 'patch')] }))), ['E_SEAL_REJECTED', 'MIP-OBJ-10', '$.bindings[0].form']);
 });
 
 test('MIP-CONF-191: ismeretlen `extensions` kulcs (a csomagon és a kötésen); elutasítva (MIP-SEAL-23)', () => {
   const pkg = sealPackage(base()).pkg;
   const ext = new Map([['x-vendor', 1]]);
-  assert.deepEqual(rejection(() => checkPackage(with_(pkg, 'extensions', ext))), ['E_PRECONDITION_FAILED', 'MIP-SEAL-23', '$.extensions']);
-  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [with_(binding(), 'extensions', ext)] }))), ['E_PRECONDITION_FAILED', 'MIP-SEAL-23', '$.bindings[0].extensions']);
-  assert.deepEqual(rejection(() => checkPackage(with_(pkg, 'extensions', new Map()))), ['E_PRECONDITION_FAILED', 'MIP-SEAL-23', '$.extensions'], 'üres extensions is: a 2.1 tábla nem ismeri');
+  assert.deepEqual(rejection(() => checkPackage(with_(pkg, 'extensions', ext))), ['E_SEAL_REJECTED', 'MIP-SEAL-23', '$.extensions']);
+  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [with_(binding(), 'extensions', ext)] }))), ['E_SEAL_REJECTED', 'MIP-SEAL-23', '$.bindings[0].extensions']);
+  assert.deepEqual(rejection(() => checkPackage(with_(pkg, 'extensions', new Map()))), ['E_SEAL_REJECTED', 'MIP-SEAL-23', '$.extensions'], 'üres extensions is: a 2.1 tábla nem ismeri');
 });
 
 test('P6 2.2: a csomag szöveg-mezőiben bidi- vagy zero-width karakter (MIP-SEAL-12) a lezáráskor elutasítva', () => {
-  assert.deepEqual(rejection(() => sealPackage(base({ workloadId: 'spiffe://riftseal.test/workload/wl‮1-tset' }))), ['E_PRECONDITION_FAILED', 'MIP-SEAL-12', '$.workload_id']);
-  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [binding({ domain: 'github:o/r​' })] }))), ['E_PRECONDITION_FAILED', 'MIP-SEAL-12', '$.bindings[0].atomicity_domain']);
+  assert.deepEqual(rejection(() => sealPackage(base({ workloadId: 'spiffe://riftseal.test/workload/wl‮1-tset' }))), ['E_SEAL_REJECTED', 'MIP-SEAL-12', '$.workload_id']);
+  assert.deepEqual(rejection(() => sealPackage(base({ bindings: [binding({ domain: 'github:o/r​' })] }))), ['E_SEAL_REJECTED', 'MIP-SEAL-12', '$.bindings[0].atomicity_domain']);
 });

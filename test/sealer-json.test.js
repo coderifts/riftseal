@@ -1,6 +1,6 @@
 // Covers: MIP-CONF-143, MIP-CONF-144, MIP-CONF-174, MIP-CONF-175, MIP-CONF-176, MIP-CONF-177, MIP-CONF-283, MIP-CONF-284,
 // MIP-CONF-285, MIP-CONF-286, MIP-CONF-287, MIP-CONF-288, MIP-CONF-289, MIP-CONF-290, MIP-CONF-291, MIP-CONF-292, MIP-CONF-293,
-// MIP-CONF-294, MIP-CONF-295.
+// MIP-CONF-294, MIP-CONF-295, MIP-CONF-846, MIP-CONF-847.
 // P6 2.1: the sealer's strict JSON parser (MIP-SEAL-1…9, RFC 8259 grammar): each forbidden input is rejected with the rule id,
 // the EMILIA canonicalization vectors (conformance/external, by name) are run in full, and every golden JSON file under
 // conformance/ is accepted unchanged.
@@ -21,7 +21,7 @@ const vector = (id) => EMILIA.vectors.find((v) => v.id === id);
 function ruleOf(input, o) {
   try { parseStrictJson(input, o); return null; } catch (e) {
     assert.ok(e instanceof StrictJsonError, `StrictJsonError expected, got ${e}`);
-    assert.equal(e.code, 'E_PRECONDITION_FAILED');
+    assert.equal(e.code, 'E_SEAL_REJECTED');
     return e.rule;
   }
 }
@@ -117,14 +117,14 @@ test('MIP-CONF-177: érvénytelen UTF-8 bájt elutasítva (MIP-SEAL-3): magányo
   assert.equal(ruleOf(wrap(0xc3, 0xa9)), null, 'é érvényes');
 });
 
-test('P6 2.1: a puszta RFC 8259 nyelvtani hibák (vezető nulla, nyers vezérlőkarakter, záró vessző, BOM, nem string kulcs, maradék, rossz escape) elutasítva', () => {
+test('MIP-CONF-846: a puszta RFC 8259 nyelvtani hibák (vezető nulla, nyers vezérlőkarakter, záró vessző, BOM, nem string kulcs, maradék, rossz escape) elutasítva', () => {
   for (const s of ['[01]', '[-01]', '{"a":"x\u0001"}', '[1,]', '{"a":1,}', '﻿{}', '{1:2}', '{a:1}', '{} {}', '["\\x41"]', '[1.]', '[.5]', '[+1]', "{'a':1}", '']) {
     assert.equal(ruleOf(s), 'RFC8259', JSON.stringify(s));
   }
   assert.equal(ruleOf(new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d])), 'RFC8259', 'UTF-8 BOM bájtként');
 });
 
-test('P6 2.1: méretkorlát (alapérték a mandátum package_size_limit-je, 1 MiB): a nagyobb bemenet elutasítva', () => {
+test('MIP-CONF-847: méretkorlát (alapérték a mandátum package_size_limit-je, 1 MiB): a nagyobb bemenet elutasítva', () => {
   const big = `["${'a'.repeat(1048576)}"]`;
   assert.equal(ruleOf(big), 'package_size_limit');
   assert.equal(ruleOf('[1,2,3]', { maxBytes: 6 }), 'package_size_limit');

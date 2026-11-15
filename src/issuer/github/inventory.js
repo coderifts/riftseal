@@ -124,11 +124,22 @@ export function protections(s, { ref, checkAppId }) {
   return { ...out, ...chain, mode: out.non_fast_forward && out.deletion && out.merge_queue && out.required_check && bypass === 0 && chainOk ? 'enforce' : 'observe' };
 }
 
-/** A `writers_outside_executor` (MIP-GIT-18): bypass-szereplők, írási jogú collaboratorok, csapatok, nem read-only deploy keyek, más `contents: write` Appok. */
-export function writersOutsideExecutor(s, { ownAppIds }) {
-  return s.rulesets.reduce((n, r) => n + r.bypass_actors.length, 0) + s.collaborators.length + s.teams.length
-    + s.keys.filter((k) => !k.read_only).length + s.installations.filter((i) => !ownAppIds.includes(i.app_id)).length;
+/**
+ * A `writers_outside_executor` (MIP-GIT-18) írói, azonosítóval: bypass-szereplők, írási jogú collaboratorok, csapatok, nem read-only
+ * deploy keyek, más `contents: write` Appok. MIP 1.2ap U-72 (MIP-GIT-23): a mandátum tulajdonosi identitása (`ownerLogin`, a leltárban
+ * név szerint azonosítva) collaboratorként kimarad; bypass-szereplőként (a `bypass_actors` listáján) továbbra is számít.
+ */
+export function writerKeys(s, { ownAppIds, ownerLogin = null }) {
+  return [
+    ...s.rulesets.flatMap((r) => r.bypass_actors.map((b, i) => `bypass:${r.id}:${b.actor_type ?? ''}:${b.actor_id ?? i}:${b.bypass_mode ?? ''}`)),
+    ...s.collaborators.filter((c) => c.login !== ownerLogin).map((c) => `collaborator:${c.login}`),
+    ...s.teams.map((t) => `team:${t.slug ?? t.name}`),
+    ...s.keys.filter((k) => !k.read_only).map((k) => `key:${k.id}`),
+    ...s.installations.filter((i) => !ownAppIds.includes(i.app_id)).map((i) => `app:${i.app_id}`),
+  ];
 }
+
+export function writersOutsideExecutor(s, o) { return writerKeys(s, o).length; }
 
 /** A history azon verziói, amelyeket az adott App telepítése írt (az actor az App), a már látottak után. */
 function mutationsBy(snapshot, appId, seen) {
@@ -146,8 +157,9 @@ export class Inventory {
   /**
    * @param o { inventoryApp, issuerApp, scope { org, owner, repo, ref }, checkAppId, onAlert(kind, detail), faults { omit(snapshot) } }
    */
-  constructor({ inventoryApp, issuerApp, scope, checkAppId, onAlert = () => {}, faults = {}, verifyReattestation }) {
-    Object.assign(this, { inventoryApp, issuerApp, scope, checkAppId, onAlert, faults, verifyReattestation });
+  constructor({ inventoryApp, issuerApp, scope, checkAppId, onAlert = () => {}, faults = {}, verifyReattestation, ownerLogin = null, executorAppIds = [] }) {
+    // executorAppIds: a végrehajtó saját Appjai (például a Permit-lánc publikáló Appja, MIP-GIT-8): nem a végrehajtón kívüli írók
+    Object.assign(this, { inventoryApp, issuerApp, scope, checkAppId, onAlert, faults, verifyReattestation, ownerLogin, executorAppIds });
     this.state = 'unknown'; this.reason = 'nincs leltár';
     this.tainted = null; this.pendingEvents = 0;
     this.prevReport = null; this.prevOwn = null; this.seenVersions = new Set();
@@ -177,9 +189,13 @@ export class Inventory {
     await this.#chainFastForward(own.snapshot.chain);
     this.prevReport = rep.snapshot; this.prevOwn = own.snapshot;
     this.pendingEvents = 0;
+    const prevProtections = this.protections ?? null;
     this.protections = protections(own.snapshot, { ref: this.scope.ref, checkAppId: this.checkAppId });
+    // MIP 1.2ap U-73: a merge_queue menet közbeni eltávolítása riasztás a tulajdonosnak (a cél observe)
+    if (prevProtections?.merge_queue && !this.protections.merge_queue) this.onAlert('merge_queue_removed', { ref: this.scope.ref, repository: `${this.scope.owner}/${this.scope.repo}` });
     this.mode = this.protections.mode;
-    this.writers = writersOutsideExecutor(own.snapshot, { ownAppIds: [this.checkAppId, this.inventoryApp.appId, this.issuerApp.appId] });
+    this.writerList = writerKeys(own.snapshot, { ownAppIds: [this.checkAppId, this.inventoryApp.appId, this.issuerApp.appId, ...this.executorAppIds], ownerLogin: this.ownerLogin });
+    this.writers = this.writerList.length;
     this.#set('clean', null);
     return this.current();
   }

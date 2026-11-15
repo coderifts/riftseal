@@ -106,6 +106,8 @@ export function rowCeiling(r, { trustedTransition, anchored }) {
   if (r.get('assurance_level') === 'observe' || r.get('enforcement') === 'observe') return { value: 'decision', code: 'decision_observe' };
   const atomicTransition = r.get('outcome') === 'TRANSITION_OBSERVED' && r.get('precondition') === 'atomic_on_write' && trustedTransition;
   if (atomicTransition && r.get('propagation_modeled') === true && r.get('egress_closed') === true && anchored) return { value: 'complete_effect', code: 'complete_effect' };
+  // MIP 1.2ap U-117 (MIP-VER-16 (6), MIP-OBJ-26): horgony nélkül a (6) sor plafonja `request`
+  if (atomicTransition && !anchored) return { value: 'request', code: 'request_row' };
   if (atomicTransition) return { value: 'resource_transition', code: 'resource_transition_row' };
   return { value: 'request', code: 'request_row' };
 }

@@ -1,0 +1,75 @@
+{
+  "vector": "hook-config",
+  "version": 1,
+  "source": {
+    "mip": "spec/mip/riftseal-mip-v1.2ap.md",
+    "sha256": "3b8e8c2a8da8b75e736ff9d364802c7db746822141f88ce72f032e19e4ec2bfc"
+  },
+  "typ": "application/vnd.riftseal.hook-config.v1+cwt",
+  "signer": {
+    "key_file": "conformance/keys/owner-signing.ed25519.json",
+    "alg": -19,
+    "role": "owner"
+  },
+  "signed": true,
+  "valid": {
+    "name": "hook-config-valid",
+    "hex": "845854a30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e3010782b6170706c69636174696f6e2f766e642e726966747365616c2e686f6f6b2d636f6e6669672e76312b637774a05838a4061a6af3b000637265666f726566732f68656164732f6d61696e646d6f646567656e666f7263656e636f6e6669675f76657273696f6e015840ccb3b44ed9bee625f76d26b2059808d981403099090f8edccec81c5eac7c89c8da07309591196d033e181af67b009d25a174f3b79bffe03e717b17d8c5361e06",
+    "payload_hex": "a4061a6af3b000637265666f726566732f68656164732f6d61696e646d6f646567656e666f7263656e636f6e6669675f76657273696f6e01",
+    "payload_diag": "{6: 1794355200, \"mode\": \"enforce\", \"ref\": \"refs/heads/main\", \"config_version\": 1}",
+    "digests": {
+      "input": "b6a285bc486598d04b89aeea56f02268c1cb7d53b5ea82c929ef6c817b6884a7"
+    }
+  },
+  "invalid": [
+    {
+      "name": "hook-config-executor-signed",
+      "hex": "845854a30128045820f41bdf2947d193d06de4ec7934debcee279ee1fb2a7d69081622405635dbe6db10782b6170706c69636174696f6e2f766e642e726966747365616c2e686f6f6b2d636f6e6669672e76312b637774a05838a4061a6af3b000637265666f726566732f68656164732f6d61696e646d6f646567656e666f7263656e636f6e6669675f76657273696f6e015840f258d19e9d88fcbba8e9a5b4890623a644171e58032cd3e410550a63955b6aaed7126f512d4276adc97513a19e88e35284702377ba8a081d442d06c20452d8be",
+      "expect": {
+        "layer": "hook",
+        "code": "E_HOOK_CONFIG",
+        "reason": "a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető"
+      }
+    },
+    {
+      "name": "hook-config-unsigned",
+      "hex": "a4061a6af3b000637265666f726566732f68656164732f6d61696e646d6f646567656e666f7263656e636f6e6669675f76657273696f6e01",
+      "expect": {
+        "layer": "hook",
+        "code": "E_HOOK_CONFIG",
+        "reason": "a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető"
+      }
+    },
+    {
+      "name": "hook-config-unknown-mode",
+      "hex": "845854a30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e3010782b6170706c69636174696f6e2f766e642e726966747365616c2e686f6f6b2d636f6e6669672e76312b637774a05836a4061a6af3b000637265666f726566732f68656164732f6d61696e646d6f64656561756469746e636f6e6669675f76657273696f6e0158405351f0043e6b6eac245f30a47a6ec8233549637990a52d11fbee995dea11aafea030ecb91db3799d7efe7f37c598fc7e6c8f936dae89db722bc3c9be572f1c0c",
+      "expect": {
+        "layer": "hook",
+        "code": "E_HOOK_CONFIG",
+        "reason": "ismeretlen mód"
+      }
+    },
+    {
+      "name": "hook-config-other-ref",
+      "hex": "845854a30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e3010782b6170706c69636174696f6e2f766e642e726966747365616c2e686f6f6b2d636f6e6669672e76312b637774a0583ba4061a6af3b0006372656672726566732f68656164732f72656c65617365646d6f646567656e666f7263656e636f6e6669675f76657273696f6e015840578f94ab0ee074b947cda8cb892d29501e496d1f41ef8b113d1c7c68db3a9d63396b19284a66b139021914505b74c31c107f9998a0c62642bf7f0cadb17e4f06",
+      "expect": {
+        "layer": "hook",
+        "code": "E_HOOK_CONFIG",
+        "reason": "más refre szól"
+      }
+    },
+    {
+      "name": "hook-config-version-zero",
+      "hex": "845854a30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e3010782b6170706c69636174696f6e2f766e642e726966747365616c2e686f6f6b2d636f6e6669672e76312b637774a05838a4061a6af3b000637265666f726566732f68656164732f6d61696e646d6f646567656e666f7263656e636f6e6669675f76657273696f6e005840421f58e1d172293af63502bcec661ab4ac9906f488b185ab50db74ab3e19dffc2b5ba35b7b585245b5d59e3808058e49ca83dd6fbce823203adc490906b10203",
+      "expect": {
+        "layer": "hook",
+        "code": "E_HOOK_CONFIG",
+        "reason": "a config_version nem nő"
+      }
+    }
+  ],
+  "context": {
+    "ref": "refs/heads/main",
+    "current_config_version": 0
+  }
+}

@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { MIP_FILE } from './mip-pin.js';
 
 const MIP = new URL(`../../${MIP_FILE}`, import.meta.url);
+const mipUrl = (file) => (file ? new URL(`../../${file}`, import.meta.url) : MIP);
 const NON_COSE = {
   EffectPackage: 'effect-package',
+  SealRequest: 'seal-request', // MIP 1.2ap U-85
   ActionBinding: 'action-binding',
   'Broker-transzformáció (a broker konfigurációja, nem aláírt MIP-objektum)': 'broker-transform',
 };
@@ -45,8 +47,8 @@ export function parseKey(s) {
  * { slug: { name, typ|null, fields: [{ path, key, type, raw }] } } a 2.1 szakaszból. A horgony (`anchor`, `+cbor` typ)
  * fejléc-táblát hordoz: { name, typ, fields: [], header: [{ name, label, place, type, raw }] }.
  */
-export function readTable21() {
-  const text = readFileSync(MIP, 'utf8');
+export function readTable21(file) {
+  const text = readFileSync(mipUrl(file), 'utf8');
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;

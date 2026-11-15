@@ -16,7 +16,7 @@ import { verifyBundle } from '../src/verifier/index.js';
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
-const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json'].includes(f));
+const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json', 'seal-request.v1.json', 'hook-config.v1.json'].includes(f)); // az 1.2ap két új vektora: test/mip12ap-*.test.js
 const pub = (file) => {
   const { jwk } = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
   const { d, ...publicJwk } = jwk;

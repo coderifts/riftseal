@@ -1,0 +1,15 @@
+{
+  "bundle": "consume-leaf-rejected-rt",
+  "conf": [
+    "MIP-CONF-839"
+  ],
+  "note": "MIP 1.2ap U-116: REJECTED consume-levél mellett proves: resource_transition",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CONSUME_LEAF_REJECTED"
+    ]
+  }
+}

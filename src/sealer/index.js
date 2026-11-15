@@ -18,6 +18,7 @@ import { computePredicates, rejectAgentPredicates } from './predicates.js';
 
 export { parseStrictJson, StrictJsonError } from './strict-json.js';
 export { PreSealError, SealError } from './errors.js';
+export { sealRequestFromCbor, SEAL_REQUEST_FIELDS } from './request.js';
 export { checkPackage, checkSalts } from './structure.js';
 export { checkMcpFrame } from './wire3.js';
 export { parseHttpFrame } from './http-frame.js';

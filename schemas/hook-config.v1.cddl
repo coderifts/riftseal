@@ -1,0 +1,8 @@
+; hook-config.v1.cddl — a MIP 1.2ap 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+hook-config = {
+  6: uint,  ; iat (2.1: uint)
+  "mode": tstr,  ; mode (2.1: tstr)
+  "ref": tstr,  ; ref (2.1: tstr)
+  "config_version": uint,  ; config_version (2.1: uint)
+}

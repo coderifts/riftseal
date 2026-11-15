@@ -13,6 +13,7 @@ from .constants import (
 from .objects import State, open_signed
 from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
+from .consume_leaf import consume_leaf_issues
 
 
 def _as_of(a):
@@ -179,7 +180,7 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
     return "evaluated", merge
 
 
-def _permit_content(o, receipt, policy, mode, T, issuer_keys=()):
+def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
     if not _usable(o["permit"]):
         return ["E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING"]
     permit = o["permit"].payload
@@ -194,6 +195,11 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=()):
     # P5a K-9 (MIP-OBJ-44): a mandátum-történet láncelemét sem írhatja alá a kibocsátó-operátor kulcsa
     if any(h["kid"] == k.kid for h in o["history"] for k in list(issuer_keys) + list(o["reg_keys"])):
         return out + ["E_MANDATE_ISSUER_SIGNED"]
+    # MIP 1.2ap U-51 (MIP-OBJ-44): a tulajdonosi pinben aláírt objektum nélkül álló kibocsátói kulcs-bejegyzés nem fogadható
+    issuer_kids = [k.kid for k in list(issuer_keys) + list(o["reg_keys"])]
+    signed = lambda kid: kid == o["mandate"].kid or any(h["kid"] == kid for h in o["history"])
+    if any(k.kid in issuer_kids and not signed(k.kid) for k in owner_keys):
+        return out + ["E_PIN_UNSIGNED_KEY"]
     out += rules.mandate_static(mandate, o["mandate"].payload_bytes, permit, policy)
     if mode != "none":
         out += rules.mandate_at(mandate, permit, o["history"], T)
@@ -234,12 +240,12 @@ def _evaluate(st, b, pin):
     policy_content = o["policy"].payload if _usable(o["policy"]) else None
     rctx = {"anchored": anchor is not None, "countersignature_present": o["countersignature"] is not None,
             "policy": policy_content, "trusted_transition": trusted}
-    r_issues = rules.receipt_issues(receipt, permit, rctx)
+    r_issues = rules.receipt_issues(receipt, permit, rctx) + (consume_leaf_issues(st, b["consume_leaf"], receipt, next((a for a in anchors if a["kind"] == "log"), None)) if b.get("consume_leaf") is not None else [])
     if r_issues:
         st.reasons.extend({"object": "receipt", "code": c, "message": ""} for c in r_issues)
         return {"verdict": MALFORMED, "receipt": receipt}
 
-    p_issues = _permit_content(o, receipt, policy, mode, T, pin["issuers"])
+    p_issues = _permit_content(o, receipt, policy, mode, T, pin["issuers"], pin["owners"])
     permit_valid = not p_issues
     pol_issues = rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None else ["E_POLICY_MISSING"]
     for c in p_issues + pol_issues:

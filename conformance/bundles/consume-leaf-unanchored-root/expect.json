@@ -1,0 +1,15 @@
+{
+  "bundle": "consume-leaf-unanchored-root",
+  "conf": [
+    "MIP-CONF-849"
+  ],
+  "note": "MIP 1.2ap javítás: a consume-levél store_root-ja nem a bundle horgonyzott gyökere (a napló nem tartalmazza); a levél nem bizonyíték",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CONSUME_LEAF_ANCHOR"
+    ]
+  }
+}

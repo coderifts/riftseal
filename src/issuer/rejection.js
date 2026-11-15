@@ -7,6 +7,8 @@ export const CODES = Object.freeze([
   'E_AUDIENCE_MISMATCH', 'E_DIGEST_MISMATCH', 'E_REPLAY', 'E_PRECONDITION_FAILED', 'E_OVER_CEILING',
   // MIP 1.2an
   'E_UNSUPPORTED_VERSION', 'E_BINDING_HELD', 'E_POLICY_DENIED',
+  // MIP 1.2ap U-82
+  'E_SEAL_REJECTED',
 ]);
 export const NEXT_ACTIONS = Object.freeze(['retry', 'retry_after', 'human', 'reseal', 'none']);
 

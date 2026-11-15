@@ -17,7 +17,6 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const states = (hw, jti) => hw.store.disk.records.filter((r) => r.get('jti') && hex(r.get('jti')) === jti).map((r) => r.get('state'));
 const lastAudit = (hw) => hw.service.audit.at(-1);
 const FEATURE = 'refs/heads/feature';
-const featureScope = (hw) => new Map([...hw.targetScope, ['ref', FEATURE]]);
 
 async function withWorld(o, fn) {
   const hw = await hookWorld(o);
@@ -45,7 +44,8 @@ function countActivations(hw) {
 test('MIP-CONF-553: egy push két ref-sorral, mindkettőt más Permit fedi, a két bizonyíték két push optionben; az egész push elutasítva, fogyasztás nélkül', async () => {
   await withWorld({}, async (hw) => {
     const a = preparePush(hw);
-    const b = preparePush(hw, { files: { 'README.md': 'feature\n' }, targetScope: featureScope(hw), evidenceScope: featureScope(hw) });
+    // MIP 1.2ap U-115: a feature-ref a mandátum scope.branch-én kívül esik, rá Permit nem adható; a második Permit is a védett refre szól
+    const b = preparePush(hw, { files: { 'README.md': 'feature\n' } });
     const r = await push(hw, a, { options: [`permit-proof=${a.proofB64}`, `permit-proof=${b.proofB64}`], refspec: [`${a.tip}:${REF}`, `${b.tip}:${FEATURE}`] });
     wholePushRejected(hw, r, [a.jti, b.jti], a.parent);
   });
@@ -72,7 +72,7 @@ test('MIP-CONF-568: több ref-sor egy pushban, `--atomic` kéréssel vagy anélk
 test('MIP-CONF-569: két ref-sor, két érvényes bizonyíték, az egyik ref célspecifikus ellenőrzése bukna; az egész push elutasítva, fogyasztás nélkül, egyik jti sem fogy el', async () => {
   await withWorld({}, async (hw) => {
     const good = preparePush(hw);
-    const bad = preparePush(hw, { files: { 'README.md': 'feature\n' }, targetScope: featureScope(hw), evidenceScope: featureScope(hw), boundTreeSha256: new Uint8Array(32).fill(4) });
+    const bad = preparePush(hw, { files: { 'README.md': 'feature\n' }, boundTreeSha256: new Uint8Array(32).fill(4) });
     const r = await push(hw, good, { options: [`permit-proof=${good.proofB64}`, `permit-proof=${bad.proofB64}`], refspec: [`${good.tip}:${REF}`, `${bad.tip}:${FEATURE}`] });
     wholePushRejected(hw, r, [good.jti, bad.jti], good.parent);
     // a két Permit külön pushban továbbra is a sajátja szerint dől el: a jó elfogadva

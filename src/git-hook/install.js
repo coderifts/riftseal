@@ -16,7 +16,7 @@ const sq = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
  * @param o { socketPath, node (a node bináris), hooks (alapérték: mindkettő), advertisePushOptions (alapérték true), certNonceSeed }
  * @returns a megírt hook-fájlok útja
  */
-export function installHooks(bareDir, { socketPath, node = process.execPath, hooks = ['pre-receive', 'post-receive'], advertisePushOptions = true, certNonceSeed = null }) {
+export function installHooks(bareDir, { socketPath, node = process.execPath, hooks = ['pre-receive', 'post-receive'], advertisePushOptions = true, certNonceSeed = null, receiveDenies = true }) {
   const written = hooks.map((h) => {
     const file = join(bareDir, 'hooks', h);
     writeFileSync(file, `#!/bin/sh\nexec ${sq(node)} ${sq(HOOK_BIN)} ${sq(h)} ${sq(socketPath)}\n`);
@@ -24,8 +24,19 @@ export function installHooks(bareDir, { socketPath, node = process.execPath, hoo
     return file;
   });
   runGit(['config', 'receive.advertisePushOptions', advertisePushOptions ? 'true' : 'false'], { gitDir: bareDir });
+  // MIP 1.2ap U-114 (MIP-GIT-13): a munkarepón a force push és a törlés git-szintű tiltása kötelező
+  if (receiveDenies) for (const k of WORK_REPO_RECEIVE) runGit(['config', k, 'true'], { gitDir: bareDir });
   if (certNonceSeed) runGit(['config', 'receive.certNonceSeed', certNonceSeed], { gitDir: bareDir });
   return written;
+}
+
+/** MIP 1.2ap U-114 (MIP-GIT-13): a munkarepón kötelező git-szintű tiltás (a hosztolt `non_fast_forward` és `deletion` megfelelője). */
+export const WORK_REPO_RECEIVE = Object.freeze(['receive.denyNonFastForwards', 'receive.denyDeletes']);
+
+/** @returns a munkarepó hiányzó kötelező beállításai (üres: rendben; MIP-GIT-13). */
+export function workRepoViolations(bareDir) {
+  const get = (k) => { try { return runGit(['config', '--bool', '--get', k], { gitDir: bareDir }).toString('utf8').trim(); } catch { return null; } };
+  return WORK_REPO_RECEIVE.filter((k) => get(k) !== 'true');
 }
 
 /** A lánc-ref append-only (MIP-GIT-7, MIP-GIT-8): a git beépített force push- és törlés-tiltása a Permit-repón. */

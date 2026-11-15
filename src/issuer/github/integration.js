@@ -26,10 +26,12 @@ export class GithubIntegration {
    * @param o { iss, issuerApp, inventoryApp, checkApp: { appId, installationId }, scope { org, owner, repo, ref, repositoryId },
    *   limit (a GIT-29 policy-korlát), ghec, faults }
    */
-  constructor({ iss, issuerApp, inventoryApp, checkApp, scope, limit = 1000, ghec = false, faults = {} }) {
-    Object.assign(this, { iss, issuerApp, checkApp, scope, limit, ghec, faults });
+  constructor({ iss, issuerApp, inventoryApp, checkApp, scope, limit = 1000, ghec = false, faults = {}, ownerLogin = null, executorAppIds = [] }) {
+    Object.assign(this, { iss, issuerApp, checkApp, scope, limit, ghec, faults, ownerLogin });
+    // MIP 1.2ap U-72 (MIP-GIT-22): a tulajdonos aláírt újraattesztálása által nyugtázott írók; ezen kívüli író: writes_suspended
+    this.acknowledgedWriters = new Set();
     this.inventory = new Inventory({
-      inventoryApp, issuerApp, scope, checkAppId: checkApp.appId, faults: faults.inventory ?? {},
+      inventoryApp, issuerApp, scope, checkAppId: checkApp.appId, faults: faults.inventory ?? {}, ownerLogin, executorAppIds,
       onAlert: (kind, detail) => iss.alert(kind, detail), verifyReattestation: (b) => Boolean(iss.openReattestation(b)),
     });
     this.receipted = new Map(); // commit OID → jti
@@ -49,11 +51,26 @@ export class GithubIntegration {
   blocker(ts) {
     if (!this.covers(ts)) return null;
     if (this.inventory.current() === 'tainted') return `a leltár tainted (${this.inventory.tainted.reason}); újraattesztálás nélkül nem áll vissza (MIP-GIT-28)`;
+    const suspended = this.writesSuspended();
+    if (suspended.length) return `writes_suspended: a leltárban nem nyugtázott író (${suspended.join(', ')}); a tulajdonos aláírt újraattesztálása oldja (MIP-GIT-22)`;
     if (this.suspended.size) return `receipt nélküli commit a védett ágon (${[...this.suspended.keys()].join(', ')}): utólagos emberi jóváhagyású receiptig vagy visszavonásig (MIP-GIT-29)`;
     if (this.target === 'unknown' && this.lastAt !== null) return 'az egyeztetés eredménye unknown: nem igazolt intervallum (MIP-GIT-29)';
     if (this.target === 'unverified') return 'a ruleset-history szerint a tiltás megszakadt: nem igazolt intervallum (MIP-GIT-29)';
     return null;
   }
+
+  /** MIP 1.2ap U-72 (MIP-GIT-22): a leltár nem nyugtázott írói (üres: a cél nincs felfüggesztve). */
+  writesSuspended() { return (this.inventory.writerList ?? []).filter((k) => !this.acknowledgedWriters.has(k)); }
+
+  /** A `writes_suspended` feloldása kizárólag a tulajdonos aláírt újraattesztálásával: a jelen írói nyugtázva (MIP-GIT-22). */
+  clearWritesSuspended(reattestation) {
+    if (!this.iss.openReattestation(reattestation)) throw new GithubError('E_REATTESTATION', 'a writes_suspended csak a tulajdonos aláírt újraattesztálásával oldható (MIP-GIT-22)');
+    this.acknowledgedWriters = new Set(this.inventory.writerList ?? []);
+    return this.writesSuspended();
+  }
+
+  /** MIP-GIT-23: az observe mód csak `writers_outside_executor` = 0 mellett kapcsolható be (a tulajdonosi identitás kimarad). */
+  observeAllowed() { return this.inventory.current() === 'clean' && this.inventory.writers === 0; }
 
   /** A hosztolt út enforce-a (MIP-GIT-17, MIP-GIT-28): clean leltár, enforce-képes ág és igazolt intervallum mellett. */
   enforceAllowed() {
@@ -252,6 +269,6 @@ export async function installationMandate(issuerApp, { scope, adminLogin, worklo
   const repo = await issuerApp.call('GET', `/repos/${scope.owner}/${scope.repo}`);
   if (repo.status !== 200 || repo.body.id !== scope.repositoryId) throw new GithubError('E_REPO', 'a repository_id nem a lekért repóé');
   const s = new Map(base.get('scope'));
-  s.set('repo', `${scope.owner}/${scope.repo}`); s.set('branch', scope.ref); s.set('workloads', [...workloads]);
+  s.set('repo', `${scope.owner}/${scope.repo}`); s.set('branch', scope.ref.replace(/^refs\/heads\//, '')); s.set('workloads', [...workloads]); // MIP 1.2ap U-115: a scope.branch rövid név (ref = refs/heads/<branch>)
   return new Map([...base, ['scope', s]]);
 }

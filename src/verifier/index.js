@@ -11,6 +11,7 @@ import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
 import { permitBindingIssues, revocationIssues, policyIssues, permitTtl, writerEpochIssues } from './permit.js';
 import { receiptIssues, versionIssue, rowCeiling, overclaimIssue } from './receipt.js';
+import { consumeLeafIssues } from './consume-leaf.js';
 import { countersignStatus } from './countersign.js';
 import { effectiveProves } from './proves.js';
 import { verifyAnchor, AnchorError } from './anchor.js';
@@ -195,6 +196,12 @@ function permitContentIssues(o, ctx) {
     out.push({ object: 'mandate-history', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandátum-történet láncelemét a kibocsátó-operátor kulcsa írta alá (MIP-OBJ-44)' });
     return out;
   }
+  // MIP 1.2ap U-51 (MIP-OBJ-44): a tulajdonosi pinben aláírt objektum nélkül álló kibocsátói kulcs-bejegyzés nem fogadható
+  const signedByOwnerKey = (k) => sameBytes(k.kid, o.mandate.kid) || o.history.some((h) => sameBytes(k.kid, h.kid));
+  if ((ctx.ownerKeys ?? []).some((k) => [...ctx.issuerKeys, ...o.regKeys].some((i) => sameBytes(i.kid, k.kid)) && !signedByOwnerKey(k))) {
+    out.push({ object: 'pin', code: 'E_PIN_UNSIGNED_KEY', message: 'a tulajdonosi pinben aláírt objektum nélküli kibocsátói kulcs-bejegyzés (MIP-OBJ-44)' });
+    return out;
+  }
   out.push(...checkMandateStatic({ mandate, mandateBytes: o.mandate.payloadBytes, permit, policy: ctx.policy }));
   if (ctx.mode !== 'none') out.push(...checkMandateAt({ mandate, permit, history: o.history, T: ctx.T }));
   out.push(...checkApprovals({ mandate, permit, receipt: ctx.receipt, decision: ctx.receipt.get('decision') }));
@@ -222,10 +229,10 @@ function evaluate(st, b, pin) {
   // csak a pinelt tulajdonosi aláírással érvényes policyból jönnek
   const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
   const rctx = { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted };
-  const rIssues = receiptIssues(receipt, permit, rctx);
+  const rIssues = [...receiptIssues(receipt, permit, rctx), ...(b.consumeLeaf ? consumeLeafIssues(st, b.consumeLeaf, receipt, anchors.find((x) => x.kind === 'log') ?? null) : [])];
   if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
 
-  const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers });
+  const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers, ownerKeys: pin.owners });
   st.reasons.push(...pIssues);
   const permitValid = pIssues.length === 0;
   const polIssues = policy ? policyIssues(policy, o.policy.payloadBytes, permit) : [{ object: 'policy', code: 'E_POLICY_MISSING', message: 'nincs a tulajdonosi pinnel érvényes policy' }];

@@ -1,0 +1,15 @@
+{
+  "bundle": "consume-leaf-rejected-transition",
+  "conf": [
+    "MIP-CONF-838"
+  ],
+  "note": "MIP 1.2ap U-116: REJECTED consume-levél mellett TRANSITION_OBSERVED",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CONSUME_LEAF_REJECTED"
+    ]
+  }
+}
