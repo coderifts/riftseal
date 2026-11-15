@@ -5,7 +5,8 @@
 // every MUST / MUST NOT rule with a test and not only positive ones (except the two "positive is enough" rules, MIP-VER-25 and
 // MIP-CONF-5; the rules without a test are exactly the marked deployment obligations), unique rule identifiers, and zero forbidden
 // words in the review copy. MIP 1.2aq (U-153, MIP-CONF-9): the annex of error codes by area equals a grep of `src/` (without
-// `src/fixtures/`) done here independently of the generator. Without python3 the generator tests are skipped.
+// `src/fixtures/`) done here independently of the generator. P13: the generated src/sealer/known-conf-ids.js equals the 12.9 trace
+// table (the sealer reads no MIP file at run time). Without python3 the generator tests are skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,6 +15,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { MIP_AQ_FILE, MIP_AQ_SHA256, MIP_AQ_REVIEW_SHA256 } from '../src/fixtures/mip-pin.js';
+import { knownConfIdsModule, KNOWN_CONF_IDS_FILE } from '../src/fixtures/known-conf-ids.js';
+import { componentsOf } from '../src/fixtures/issuer-conf.js';
+import { KNOWN_CONF_IDS } from '../src/sealer/known-conf-ids.js';
 
 const ROOT = new URL('../', import.meta.url).pathname;
 const GEN = join(ROOT, 'spec/mip/generator');
@@ -158,4 +162,15 @@ test('MIP-CONF-855: Meta: a 18. melléklet (hibakódok területenként) a `src/`
   assert.deepEqual(annex, [...code].sort((x, y) => Buffer.compare(Buffer.from(key(x)), Buffer.from(key(y)))), 'területenként, azon belül kód szerint rendezve');
   // az összesítő sor a kód mostani számaival
   assert.match(text, new RegExp(`Összesen ${code.length} kód, ${new Set(areas).size} terület \\(MIP-CONF-9\\)`));
+});
+
+test('P13 (MIP-SEAL-28): a generált src/sealer/known-conf-ids.js a MIP 1.2aq 12.9 minden nem törölt CONF-azonosítója, és a generátor mostani kimenete', () => {
+  assert.equal(readFileSync(join(ROOT, KNOWN_CONF_IDS_FILE), 'utf8'), knownConfIdsModule(), 'futtasd: npm run fixtures');
+  // független olvasás: a CONF-lefedettség sorai (componentsOf) ugyanazt a halmazt adják
+  const text = readFileSync(join(ROOT, MIP_AQ_FILE), 'utf8');
+  assert.deepEqual([...KNOWN_CONF_IDS].sort(), [...componentsOf(text).keys()].sort());
+  assert.equal(new Set(KNOWN_CONF_IDS).size, KNOWN_CONF_IDS.length);
+  assert.ok(Object.isFrozen(KNOWN_CONF_IDS));
+  const deleted = parse(text).deleted;
+  assert.deepEqual(KNOWN_CONF_IDS.filter((id) => deleted.has(id)), [], 'törölt azonosító nincs benne');
 });

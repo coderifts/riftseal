@@ -2,8 +2,8 @@
 // CONF-tesztre hivatkozik (E_PASSPORT_UNTESTED), és nincs benne ellentmondás: ugyanaz a mező kétszer eltérő értékkel, vagy a
 // mezőlista `precondition` / `deterministic` bejegyzése a fej értékével ellentétes (E_PASSPORT_CONTRADICTION). A lezáró
 // adapter-regisztere (AdapterRegistry) hívja; a `knownTests` a regiszter által ismert CONF-azonosítók halmaza.
-import { readFileSync } from 'node:fs';
 import { SealError } from './errors.js';
+import { KNOWN_CONF_IDS } from './known-conf-ids.js';
 
 const CONF_ID = /^MIP-CONF-\d+$/;
 const HEADER_FIELDS = ['precondition', 'deterministic'];
@@ -60,24 +60,7 @@ export const BUILTIN_PASSPORTS = Object.freeze({
   ]),
 });
 
-/** A MIP, amelynek 12.9 táblájából a létező CONF-tesztek halmaza olvasódik (MIP-SEAL-28 „létező CONF-teszt”). */
-export const PASSPORT_MIP_FILE = new URL('../../spec/mip/riftseal-mip-v1.2aq.md', import.meta.url);
-
-/**
- * A 12.9 nyomkövetési tábla (szabály → tesztek) minden CONF-azonosítója, a „Törölt tesztazonosítók” nélkül (MIP 1.2aq-c; ugyanúgy
- * olvasva, mint a CONF-lefedettség, src/fixtures/issuer-conf.js `componentsOf`). @returns Set<string>
- */
-export function mipConfIds(text) {
-  const sec = text.slice(text.indexOf('### 12.9'), text.indexOf('## 13.'));
-  const ids = new Set();
-  // a sor: | szabály | kulcsszó | tesztek | …; csak a tesztek oszlopa (a szabály-azonosító, pl. MIP-CONF-9, nem teszt)
-  for (const m of sec.matchAll(/^\| MIP-[A-Z]+-\d+ \| MUST(?: NOT)? \| (.*?) \|/gm)) for (const t of m[1].matchAll(/MIP-CONF-\d+/g)) ids.add(t[0]);
-  const deleted = new Set((text.match(/Törölt tesztazonosítók[^\n]*/)?.[0] ?? '').match(/MIP-CONF-\d+/g) ?? []);
-  return new Set([...ids].filter((id) => !deleted.has(id)));
-}
-
-/** A létező (a 12.9-ben szabályhoz tartozó, nem törölt) CONF-tesztek; a két beépített útlevél hivatkozásai ennek részei. */
-export const KNOWN_PASSPORT_TESTS = mipConfIds(readFileSync(PASSPORT_MIP_FILE, 'utf8'));
+export const KNOWN_PASSPORT_TESTS = new Set(KNOWN_CONF_IDS);
 
 /**
  * A lezáró adapter-regisztere (MIP-SEAL-28): csak ellenőrzött útlevelű adapter regisztrálható; a kötés-építők (az MCP-kötés és a
