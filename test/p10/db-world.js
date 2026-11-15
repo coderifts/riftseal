@@ -1,0 +1,147 @@
+// A P10 DB-tesztjeinek világa: a valódi PostgreSQL-en egy éles (`rs_<tag>_live`) és egy próba-adatbázis (`rs_<tag>_probe`, a
+// „klón”), a végrehajtói szerepkör (`rs_exec_<tag>`: nem superuser, EXECUTE-jog nélkül, `statement_timeout`-tal), tesztenként saját séma mindkét
+// adatbázisban, és a P2a világ (kibocsátó, szoftveres tár, fogyasztási pont a DB `target_scope`-jával). A csomag a próbán
+// lezárva (prepareSqlBinding), a Permit a kibocsátótól, a fogyasztás a DbAdapter-en.
+import { randomBytes } from 'node:crypto';
+import { connect as netConnect } from 'node:net';
+import { PgClient } from '../../src/db/pg-client.js';
+import { DbAdapter, dbTargetScope, prepareSqlBinding, sqlMaterial, sqlBinding } from '../../src/db/adapter.js';
+import { sessionFingerprint } from '../../src/db/catalog.js';
+import { sealPackage } from '../../src/executor/package.js';
+import { activationEvidence } from '../../src/executor/receipt.js';
+import { targetScopeHash } from '../../src/issuer/activation.js';
+import { makeWorld, consumptionPoint, issue, SPIFFE } from '../p2a/world.js';
+import { startPg } from './pg-server.js';
+
+const EXEC_PASSWORD = randomBytes(12).toString('hex');
+
+/**
+ * Csak teszt: titkosítatlan TCP-transport a helyi teszt-szerverhez (a src/db alatt csak a pinelt TLS váza áll, MIP-DB-15). A
+ * szállítási identitás nem ellenőrzött, ezért a receipt `proves`-e legfeljebb `request` (MIP-DB-12).
+ * @returns Promise<Duplex> a nyitott socket a startup előtt
+ */
+export function plainTransportForTests(host, port, { connectTimeoutMs = 10000 } = {}) {
+  return new Promise((ok, fail) => {
+    const s = netConnect({ host, port });
+    const t = setTimeout(() => { s.destroy(); fail(new Error(`időtúllépés: ${host}:${port}`)); }, connectTimeoutMs);
+    s.once('connect', () => { clearTimeout(t); ok(s); });
+    s.once('error', (e) => { clearTimeout(t); fail(e); });
+  });
+}
+let SEQ = 0;
+
+/**
+ * A szerver, a két adatbázis és a két végrehajtói szerepkör (a második: MIP-CONF-255, eltérő szerepkör a próbán és élesben); a fájl
+ * `before`-jében egyszer. A nevek a `tag`-gel fájlonként egyediek: a CI-ben a tesztfájlok párhuzamosan ugyanazt a szervert használják.
+ */
+export async function setupServer(tag) {
+  const pg = await startPg();
+  const admin = await PgClient.connect({ ...pg.admin, transport: plainTransportForTests });
+  const role = `rs_exec_${tag}`;
+  const role2 = `rs_exec2_${tag}`;
+  const liveDb = `rs_${tag}_live`;
+  const probeDb = `rs_${tag}_probe`;
+  for (const name of [role, role2]) {
+    const exists = (await admin.query('select count(*)::text from pg_catalog.pg_roles where rolname = $1', [name])).rows[0][0] !== '0';
+    await admin.simple(`${exists ? 'alter' : 'create'} role ${name} login password '${EXEC_PASSWORD}'`);
+    await admin.simple(`alter role ${name} set statement_timeout = '5s'`);
+  }
+  for (const db of [liveDb, probeDb]) {
+    await admin.simple(`drop database if exists ${db} with (force)`);
+    await admin.simple(`create database ${db}`);
+  }
+  await admin.close();
+  const conn = (database, user = 'postgres', password = pg.admin.password) => ({ ...pg.admin, database, user, password, transport: plainTransportForTests });
+  return {
+    pg, conn, role, role2, liveDb, probeDb,
+    exec: (database = liveDb) => conn(database, role, EXEC_PASSWORD), exec2: (database = liveDb) => conn(database, role2, EXEC_PASSWORD),
+    adminOn: (database) => PgClient.connect(conn(database)),
+  };
+}
+
+/**
+ * Tesztenkénti séma mindkét adatbázisban ugyanazzal a sémával és adattal; a `setup` a séma nevét kapja.
+ * @returns { schema, t: (name) => 'schema.name', live, probe (admin kliensek), close }
+ */
+export async function schemaWorld(srv, setup, { extensions = [], grants = true } = {}) {
+  SEQ += 1;
+  const schema = `s${SEQ}_${randomBytes(3).toString('hex')}`;
+  const clients = {};
+  for (const [k, db] of [['live', srv.liveDb], ['probe', srv.probeDb]]) {
+    const c = await srv.adminOn(db);
+    for (const e of extensions) await c.simple(`create extension if not exists "${e}" schema public`);
+    await c.simple(`create schema ${schema}; grant usage on schema ${schema} to ${srv.role}, ${srv.role2}; set search_path = ${schema}`);
+    await c.simple(setup(schema));
+    if (grants) {
+      await c.simple(`grant select, insert, update, delete on all tables in schema ${schema} to ${srv.role}, ${srv.role2}; grant usage, select on all sequences in schema ${schema} to ${srv.role}, ${srv.role2}`);
+      await c.simple(`revoke execute on all routines in schema ${schema} from public; revoke execute on all routines in schema public from public`);
+    }
+    await c.simple('reset search_path');
+    clients[k] = c;
+  }
+  return {
+    schema, t: (name) => `${schema}.${name}`, ...clients,
+    close: async () => { await clients.live.close(); await clients.probe.close(); },
+  };
+}
+
+/**
+ * A teljes út: lezárás a próbán, Permit, adapter. @param plan a prepareSqlBinding terve (a `domain` nélkül)
+ * @returns { w, sealed, permit, material, scope, cp, adapter, evidence, run }
+ */
+export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, adapter: adapterOpts = {}, world = {}, crafted = false } = {}) {
+  const live = liveTarget ?? srv.exec(srv.liveDb);
+  const probe = await PgClient.connect(probeTarget ?? srv.exec(crafted ? srv.liveDb : srv.probeDb));
+  let prepared;
+  try {
+    if (crafted) {
+      // csak teszt: a lezárás leletei nélkül összeállított anyag (az adapter saját ellenőrzésének méréséhez)
+      const fp = await sessionFingerprint(probe);
+      const material = sqlMaterial(plan, { role: fp.role, settings: fp.settings }, {});
+      prepared = { material, binding: sqlBinding(material, 'db:rs_live'), diff: {} };
+    } else prepared = await prepareSqlBinding(probe, { ...plan, domain: 'db:rs_live' });
+  } finally { await probe.close(); }
+  const w = makeWorld(world);
+  const scope = dbTargetScope(srv.exec(srv.liveDb), scopeTables ?? plan.tables);
+  const sealed = sealPackage({
+    bindings: [prepared.binding], policyDigest: w.iss.policy.digest, mandateDigest: w.iss.mandate.digest, workloadId: SPIFFE, executorId: 'exec-test-1',
+    expiresAt: w.now() + 3600, commitments: [{ path: ['base_versions', 'refs/heads/main'], value: 'b'.repeat(40) }],
+  });
+  const permit = issue(w, sealed, { targetScope: scope });
+  if (permit.rejection) throw permit.rejection;
+  const cp = consumptionPoint(w, w.store, () => w.lease, { id: 'cp-db-1', targetScope: scope });
+  cp.trace = true;
+  const adapter = new DbAdapter({
+    target: live, pin: null, transport: plainTransportForTests, cp, executorKeys: [{ kid: w.K.executor.kid, key: w.K.executor.publicKey }], ...adapterOpts,
+  });
+  const evidenceBy = (key) => activationEvidence({
+    jti: permit.payload.get(7), aud: permit.payload.get(3), iat: w.now(), packageDigest: permit.payload.get('package_digest'),
+    consumptionPointId: cp.id, targetScopeHash: targetScopeHash(scope), nonce: new Uint8Array(randomBytes(16)),
+  }, key);
+  const evidence = evidenceBy(w.K.executor.privateKey);
+  const run = (o = {}) => adapter.execute({ permit: permit.payload, permitBytes: permit.bytes, evidence: o.evidence ?? evidence, pkg: sealed.pkg, material: o.material ?? prepared.material });
+  return { w, sealed, permit, material: prepared.material, diff: prepared.diff, scope, cp, adapter, evidence, evidenceBy, run };
+}
+
+/** A tábla sorai egy SELECT-tel (a tesztek állapot-ellenőrzése). */
+export async function rowsOf(client, sql) {
+  return (await client.simple(sql))[0].rows;
+}
+
+/**
+ * A fogyasztás receiptje (megfigyelő mód) és a verifier bírálata: a DB-cél receiptje a meglévő verifierrel (MIP-VER-16; megbízható
+ * szerver-állítás nélkül a `proves` legfeljebb `request`). Új bundle nem kerül a conformance-készletbe.
+ */
+export async function verifyDbReceipt(f, outcome = 'REQUEST_DISPATCHED') {
+  const { writeReceipt, assembleBundle } = await import('../../src/executor/stub.js');
+  const { signObject } = await import('../../src/fixtures/bundle-build.js');
+  const { verifyBundle } = await import('../../src/verifier/index.js');
+  const { DISPLAY, M } = await import('../p2a/world.js');
+  const { w, permit } = f;
+  const kss = w.iss.latestKeyStatus();
+  const rc = writeReceipt({ permit, outcome, now: w.now, displayDigest: DISPLAY, workloadId: SPIFFE, keyStatusSnapshotId: 'kss-1', store: w.store, lease: w.lease, timeErrorBound: 120, maxTimeErrorBound: 250, executorKey: w.K.executor.privateKey, decision: 'approve' });
+  const m = w.iss.mandate.payload;
+  const hist = signObject(w.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', 1], ['mandate_digest', w.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
+  const bundle = assembleBundle({ receipt: rc.bytes, permit: permit.bytes, mandateBytes: w.mandateBytes, policyBytes: w.policyBytes, register: w.iss.keyRegisterObject(), revocation: w.iss.revocationSnapshot(), keyStatus: [kss], countersignature: undefined, owner: w.K.owner, issuer: w.K.issuer, mandateHistory: [hist], asOf: { value: w.now(), source: 'nts' } });
+  return { rc, v: verifyBundle(bundle) };
+}

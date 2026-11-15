@@ -15,6 +15,22 @@ jobs:
       fail-fast: false
       matrix:
         node: [20, 24]
+    # P10: a DB-adapter tesztjei (test/db-*.test.js) a valódi PostgreSQL-szolgáltatás ellen; RIFTSEAL_PG_URL mellett a teszt-helper
+    # nem indít saját konténert (test/p10/pg-server.js); a jelszó futásonként más
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: rs-ci-${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      RIFTSEAL_PG_URL: postgres://postgres:rs-ci-${{ github.run_id }}@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
