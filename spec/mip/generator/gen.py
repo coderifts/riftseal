@@ -2,10 +2,12 @@ import json, os, re, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from rules import R, DEF
 from tests import T as TESTS
+from changes12ap import CHANGES, NOTES, TEST_COMPONENT, PENDING
+import statetable
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ao.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -45,8 +47,8 @@ tid, tinfo, DELETED = {}, {}, []
 for i, (k, typ, title, trs, src) in enumerate(TESTS):
     assert k not in tid, k
     tid[k] = f"MIP-CONF-{100 + i}"
-    if typ == "D":  # törölt teszt: a száma foglalt marad, nem kerül újra kiosztásra
-        DELETED.append(tid[k]); continue
+    if typ == "D":  # törölt teszt: a száma foglalt marad, nem kerül újra kiosztásra; a cím a törlés jelölése
+        DELETED.append((tid[k], title)); continue
     tinfo[k] = (typ, title, trs, src)
 
 # --- szabályok: azonosítók területenként 1-től
@@ -58,7 +60,9 @@ for area in [a for a, _ in AREAS] + ["CONF"] + [a for a, _ in LATE]:
         rules.append(dict(id=f"MIP-{area}-{n}", area=area, kw=kw, text=text, ref=ref, tests=tk, cp=cp, pre=pre))
 
 must = [r for r in rules if r["kw"] in ("MUST", "MUST NOT")]
-missing_tests = [r["id"] for r in must if not r["tests"]]
+# telepítési kötelezettség (1.2ap U-97): a szabály mérése nem CONF-sor, a hivatkozás jelöli
+DEPLOY = [r["id"] for r in must if not r["tests"] and "telepítési kötelezettség" in r["ref"]]
+missing_tests = [r["id"] for r in must if not r["tests"] and r["id"] not in DEPLOY]
 assert not missing_tests, missing_tests
 # F2: fázis-hivatkozás (P<szám>) csak a Hivatkozás oszlopban állhat, a szabályszövegben nem
 phase_in_text = [r["id"] for r in rules if re.search(r"\bP\d+\b", r["text"])]
@@ -66,7 +70,7 @@ assert not phase_in_text, phase_in_text
 
 # F1: MUST/MUST NOT szabályhoz nem tartozhat csak pozitív teszt, kivéve "pozitív elég" jelöléssel a Hivatkozásban
 DECIDING = ("N", "F", "M", "G", "R")
-positive_only = [r["id"] for r in must if not any(tinfo[k][0] in DECIDING for k in r["tests"]) and "pozitív elég" not in r["ref"]]
+positive_only = [r["id"] for r in must if r["tests"] and not any(tinfo[k][0] in DECIDING for k in r["tests"]) and "pozitív elég" not in r["ref"]]
 positive_ok = [r["id"] for r in must if not any(tinfo[k][0] in DECIDING for k in r["tests"]) and "pozitív elég" in r["ref"]]
 assert not positive_only, positive_only
 used = {k for r in rules for k in r["tests"]} | {k for v in SOLO_VARIANTS.values() for k in v}
@@ -92,14 +96,14 @@ L = []
 A = L.append
 A("# RiftSeal Minimális Integrációs Profil (MIP)")
 A("")
-A("**MIP-verzió: 1.2ao** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-13 · belső fájl")
+A("**MIP-verzió: 1.2ap** · azonosító-karakterlánc a receiptben és a végpont-szerződésben: `riftseal-mip/1.0` · kelt: 2026-11-15 · belső fájl")
 A("")
-A("Az 1.2ao build-javító kiadás az 1.2an-ból: a mechanizmus változatlan; a kiadás a TPM-tár, a GitHub App-út és a hosztolt út építésének 34 ütközését rögzíti: a TPM-tanúsítás (TPM_ST_ATTEST_NV) és az EK-visszavonás forrása (a policy `tpm_ek_revoked_serials` mezője), a kibocsátói NV- és ECDAA-elutasítás, a TSA-imprint és a TSA-pin, az üres `scope.workloads`, a Permit-lánc (MIP-GIT-7, MIP-GIT-8) a `CodeRifts-Permit-Digest` trailerrel, a bukás-jelentés a REJECTED levél mellett, az ellenjegyzés `issuer_verified` és a receipt `merge_group_size` mezője, a `check_rejected` audit-ok, a hosztolt lease-domén, a GIT-29 párosítása és feloldása, a webhook-aláírás és az App-JWT bájtsora (2.2), az 5.1 opcionális `failure_report` mezője, két új szabály (MIP-OBJ-43, MIP-OBJ-44), a MIP-DEF-24 és a MIP-DEF-25 törlése és 24 új conformance-teszt.")
+A("Az 1.2ap build-javító kiadás az 1.2ao-ból: a döntési tábla 87 tétele (U-35…U-122): 25 döntés (a (d) változat, kivéve U-57, U-97, U-114: (e)), 61 szövegezés és egy kódváltozás (U-73); öt új szabály a területek végén (MIP-OBJ-45, MIP-PROTO-46, MIP-SEAL-32, MIP-SEAL-33, MIP-VER-30), két törölt teszt (MIP-CONF-329, MIP-CONF-195), 20 új conformance-teszt, három új 2.1 sor (SealRequest, hook-config, próba-token) és a bundle `consume-leaf` eleme, a commit előtti javítással (J-1…J-4: a consume-levél tár-gyökerének horgonya, a MIP-OBJ-45 teljes átmenet-táblája, a 0 ref-soros push, a nem egész szám kódja); tételenként: 17. Változásnapló.")
 A("")
 A("## 0. Hatókör, verzió, kulcsszavak, azonosítók, hivatkozások")
 A("")
 A("- **Hatókör.** A MIP a RiftSeal normatív része: objektumok, bájtok, protokoll, pre-seal szabályok, verifier, adapterek (git, MCP/HTTP, adatbázis, interaktív), szóló profil, fordítók, conformance, mérési terv. Az indoklás a v5.6a tervben él; a MIP csak szabályt és tesztet tartalmaz.")
-A("- **Verzió.** Ez a fájl a MIP 1.2ao; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
+A("- **Verzió.** Ez a fájl a MIP 1.2ap; a dokumentum-revízió nem a wire-verzió, ezért a `riftseal-mip/1.0` azonosító-karakterlánc változatlan. A receipt és minden végpont-üzenet hordozza a `mip_version` mezőt; ismeretlen verzióra a verifier UNKNOWN_PROFILE_VERSION-t ad (MIP-VER-21).")
 A("- **Kulcsszavak.** MUST, MUST NOT, SHOULD, MAY az RFC 2119 szerint. Minden MUST és MUST NOT sorhoz legalább egy conformance-teszt tartozik (12.9).")
 A("- **Azonosítók.** `MIP-<TERÜLET>-<szám>`, területek: OBJ, WIRE, PROTO, SEAL, VER, GIT, MCP, DB, UI, SOLO, XLT, CONF, MEAS, DIV, DEF. Az azonosítók stabilak: törölt szabály száma nem kerül újra kiosztásra, új szabály a terület végére kerül. A conformance-tesztek a CONF területen a 100-as sávtól számozódnak (MIP-CONF-100 …), a CONF-szabályok 1-től.")
 A("- **Verdikt-nevek** kizárólag a v5.6a 7. státusz-táblájából és a 7. pont UNKNOWN_PROFILE_VERSION státuszából, és a MIP 5.1 táblájának két aktív-kulcs nevéből (SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID); az aláírónkénti státusz szerkezet, nem új verdikt.")
@@ -108,11 +112,14 @@ A("- **Rövidítések a nyomkövetési táblában.** Fogyasztási pont: `hook` (
 A("")
 for area, title in AREAS:
     A(f"## {title}"); A(""); L.extend(rule_rows(area)); A("")
+    for n in NOTES.get(area, []): A(n); A("")
+    if area == "OBJ": L.extend(statetable.table_lines())  # 1.2ap javítás: a MIP-OBJ-45 teljes táblája
     if area in annex12ad.ANNEX: L.extend(annex12ad.ANNEX[area]())
 
 # 12. CONF
 A("## 12. CONF — conformance"); A("")
 A("### 12.0 Szabályok"); A(""); L.extend(rule_rows("CONF")); A("")
+for n in NOTES.get("12.0", []): A(n); A("")
 groups = [
  ("12.1 Pozitív vektorok", lambda k, t: t[0] == "P" and not k.startswith("em-")),
  ("12.2 Negatív vektorok (a T34 és az átvett esetek nélkül)", lambda k, t: t[0] == "N" and not k.startswith(("t34-", "em-"))),
@@ -130,8 +137,9 @@ for gt, pred in groups:
         if pred(k, t):
             A(f"| {tid[k]} | {TYP[t[0]]} | {esc(t[1])} | {', '.join(t[2]) or '—'} | {esc(t[3])} |")
     A("")
+    for n in NOTES.get(gt.split(" ")[0], []): A(n); A("")
 if DELETED:
-    A("Törölt tesztazonosítók (a számuk nem kerül újra kiosztásra): " + ", ".join(DELETED) + "."); A("")
+    A("Törölt tesztazonosítók (a számuk nem kerül újra kiosztásra): " + ", ".join(f"{i} ({t})" if t.startswith("törölve") else i for i, t in DELETED) + "."); A("")
 A("### 12.8 T-mátrix és lefedettség"); A("")
 A("| T-sor | Támadás | Tesztek |"); A("|---|---|---|")
 for t, name in TNAMES.items():
@@ -140,15 +148,17 @@ for t, ks in SOLO_VARIANTS.items():
     A(f"| {t} | {TNAMES[t.split('-')[0]]}, szóló változat (egy ember, két eszköz) | {', '.join(tid[k] for k in ks)} |")
 A("")
 A("### 12.9 Nyomkövetési tábla (minden MUST és MUST NOT)"); A("")
-COMPONENTS = ("verifier", "store", "issuer", "consumption point", "anchor", "integration", "other")
+COMPONENTS = ("verifier", "store", "issuer", "consumption point", "broker", "anchor", "integration", "other")
 assert sorted(COMP) == sorted(r["id"] for r in must), "components.json ≠ a MUST/MUST NOT szabályok"
 assert all(v in COMPONENTS for v in COMP.values())
-A("A „Komponens” oszlop a szabály ellenőrzésének szereplője (" + ", ".join(f"`{c}`" for c in COMPONENTS) + "); egy teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél `integration`."); A("")
+A("A „Komponens” oszlop a szabály ellenőrzésének szereplője (" + ", ".join(f"`{c}`" for c in COMPONENTS) + "); egy teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél `integration`." + " Teszt-komponens kivétel (1.2ap U-47): " + ", ".join(f"{tid[k]} → `{v}`" for k, v in TEST_COMPONENT.items()) + "; a `pending` jelölésű teszt (1.2ap U-80) a verifier által nem mért eset."); A("")
 A("| Szabály | Kulcsszó | Tesztek | Fogyasztási pont | Előfeltétel | T-sor | Komponens |"); A("|---|---|---|---|---|---|---|")
 for r in must:
     trs = sorted({t for k in r["tests"] for t in tinfo[k][2]}, key=lambda x: int(re.sub(r"\D", "", x)))
-    A(f"| {r['id']} | {r['kw']} | {', '.join(tid[k] for k in r['tests'])} | {r['cp']} | {r['pre']} | {', '.join(trs) or '—'} | {COMP[r['id']]} |")
+    tl = ", ".join(tid[k] + (" (pending)" if k in PENDING else "") for k in r["tests"]) or ("— (telepítési kötelezettség, 1.2ap U-97)" if r["id"] in DEPLOY else "—")
+    A(f"| {r['id']} | {r['kw']} | {tl} | {r['cp']} | {r['pre']} | {', '.join(trs) or '—'} | {COMP[r['id']]} |")
 A("")
+for n in NOTES.get("12.9", []): A(n); A("")
 for area, title in LATE:
     A(f"## {title}"); A(""); L.extend(rule_rows(area)); A("")
 NORM_DEF = [n for n, (txt, ref) in enumerate(DEF, 1) if ref.startswith("TL; definíció")]
@@ -165,6 +175,12 @@ for n, (txt, ref) in enumerate(DEF, 1):
 A("")
 if DEL_DEF:
     A("Törölt DEF-azonosítók (a számuk nem kerül újra kiosztásra): " + "; ".join(f"MIP-DEF-{n} ({DEF[n - 1][1].removeprefix('TÖRÖLT 1.2ao: ')})" for n in DEL_DEF) + "."); A("")
+A("## 17. Változásnapló 1.2ao → 1.2ap"); A("")
+A("A döntési tábla tételei (döntés: 2026-11-15; a (d) változat, kivéve U-57, U-97, U-114: (e)).")
+A("")
+A("| Tétel | Osztály | Változás |"); A("|---|---|---|")
+for u, cls, txt in CHANGES: A(f"| {u} | {cls} | {esc(txt)} |")
+A("")
 
 text = "\n".join(L)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
@@ -177,7 +193,7 @@ tc = {}
 for k, t in tinfo.items(): tc[t[0]] = tc.get(t[0], 0) + 1
 stats = dict(positive_only=positive_only, positive_ok=positive_ok, rules=len(rules), per_area=per_area, keywords=kwc, must_total=len(must), def_items=len(DEF) - len(DEL_DEF), deleted_defs=[f'MIP-DEF-{n}' for n in DEL_DEF],
              tests=len(tinfo), tests_by_type=tc, negative_like=sum(v for k, v in tc.items() if k in ("N",)),
-             uncovered_T=uncovered, deleted_tests=DELETED, unused_tests=[tid[k] + " " + k for k in tinfo if k not in used],
+             uncovered_T=uncovered, deleted_tests=[i for i, _ in DELETED], deployment_obligations=DEPLOY, changes=len(CHANGES), unused_tests=[tid[k] + " " + k for k in tinfo if k not in used],
              lines=text.count("\n") + 1, bytes=len(text.encode("utf-8")))
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

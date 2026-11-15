@@ -5,6 +5,7 @@
 # MIP 1.2al: egész-határ (2^53 − 1), a log_checkpoints és a log-consistency sora, a verifier_version jelentése, a hiba-elsőbbség.
 # MIP 1.2am: a consume-rekord és a tár-levél sora (2.1), a hálózati alak (2.3, MIP-WIRE-18) és a kibocsátói függőség megjegyzése.
 # MIP 1.2an: scope.workloads, a policy időzítési mezői, a fej-benyújtás sora (2.1), a 2.3 teljes törzs-táblája, a git-nonce bájtsora (2.2).
+# MIP 1.2ap: a SealRequest és a próba-token sora, a hook-config objektum (2.1), a bundle `consume-leaf` eleme, a policy elemsémái a leírásban, a `translators[].type` enumja.
 # MIP 1.2ao: a policy `tpm_ek_revoked_serials`, az ellenjegyzés `issuer_verified`, a receipt `merge_group_size`, a bukás-jelentés bővítése, a TSA-pin (2.1), a webhook-aláírás és az App-JWT (2.2), a `failure_report` (5.1).
 import json, os
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -101,6 +102,12 @@ OBJ = [
   ("target_scope_hash", "tstr", "bstr, 32", "2.2 `target-scope`", "szabály"),
   ("nonce", "tstr", "bstr, ≥ 16", "friss, legalább 128 bites, vagy a MIP-GIT-2 / MIP-GIT-27 szerint származtatott", "szabály"),
  ]),
+ ("Hook-konfiguráció", "hook-config", "MIP-GIT-14 (aláíró: a mandátum `owner` szerepű kulcsa, MIP-DEF-21)", [
+  IAT,
+  ("mode", "tstr", "tstr", "∈ {`observe`, `enforce`}", "szabály"),
+  ("ref", "tstr", "tstr", "a védett ref teljes alakja (`refs/heads/<név>`)", "szabály"),
+  ("config_version", "tstr", "uint", "szigorúan növekvő; nem növekvő verzió elutasítás", "szabály"),
+ ]),
  ("Bukás-jelentés", "failure-report", "MIP-GIT-17", [
   ("jti", "7 (`cti`)", "bstr, 16", "", "szabály"),
   ("iat", "6", "uint", "NTS-forrásból (MIP-GIT-17)", "szabály"),
@@ -155,9 +162,9 @@ OBJ = [
   ("veto_window", "tstr", "uint", "a vétóablak, egész másodperc (MIP-PROTO-1, MIP-PROTO-5)", "szabály"),
   ("lease_queue_max", "tstr", "uint", "a lease-sor felső határa, egész másodperc (MIP-PROTO-1, MIP-PROTO-2, MIP-PROTO-33)", "szabály"),
   ("margin", "tstr", "uint", "az időzítési tartalék, egész másodperc (MIP-PROTO-1, MIP-PROTO-2)", "szabály"),
-  ("read_operations", "tstr", "array", "(host, metódus, útvonal-sablon) sorok (MIP-SEAL-18)", "próza"),
+  ("read_operations", "tstr", "array", "(host, metódus, útvonal-sablon) sorok (MIP-SEAL-18); elem {`host` tstr, `method` tstr, `route_template` tstr, `params` map}", "próza"),
   ("inference_egress", "tstr", "map", "{`mode` tstr ∈ {`off`, `allowlist`}}; az egyetlen lista az `inference_allowlist` (MIP-SEAL-18, MIP-MCP-20)", "szabály"),
-  ("interactive_patterns", "tstr", "array", "az interaktív minták táblája (MIP-MCP-4)", "próza"),
+  ("interactive_patterns", "tstr", "array", "az interaktív minták táblája (MIP-MCP-4); elem {`name`, `count_limit` uint, `task_seconds` uint}", "próza"),
   ("anchor_sources", "tstr", "array (map)", "a TSA- és naplólista: {`kind` tstr ∈ {`log`, `tsa`}, `name` tstr, `public_key` COSE_Key / null} (MIP-OBJ-21, MIP-OBJ-28, MIP-VER-10)", "szabály"),
   ("countersign_deadline", "tstr", "uint", "egész másodperc (MIP-OBJ-22)", "próza"),
   ("classification_table", "tstr", "map", "a besorolási tábla (MIP-OBJ-35)", "próza"),
@@ -171,7 +178,7 @@ OBJ = [
   ("split_threshold_hunks", "tstr", "uint", "MIP-SEAL-21", "próza"),
   ("split_threshold_files", "tstr", "uint", "MIP-SEAL-21", "próza"),
   ("cedar_policy", "tstr", "tstr", "a Cedar szigorú részhalmazán (MIP-SEAL-30)", "próza"),
-  ("inference_allowlist", "tstr", "array", "az egyetlen inference-lista (MIP-MCP-20, MIP-SEAL-18)", "próza"),
+  ("inference_allowlist", "tstr", "array", "az egyetlen inference-lista (MIP-MCP-20, MIP-SEAL-18); elem {`host`, `provider`, `region`, `model`, `method`, `route_template`, `max_bytes` uint}", "próza"),
   ("trusted_servers", "tstr", "array (map)", "{`name` tstr, `endpoint` tstr, `public_key` map} (MIP-DEF-18)", "próza"),
   ("sampling_rate", "tstr", "tstr", "tizedes alakú arány (MIP-SOLO-6)", "próza"),
   ("sampling_interval", "tstr", "uint", "egész másodperc (MIP-SOLO-6)", "próza"),
@@ -248,7 +255,7 @@ PACKAGE = [
   ("base_generations", "tstr", "map (tstr → uint)", "kiinduló generációk", "szabály"),
   ("runtime_descriptor_digest", "tstr", "bstr, 32", "futtatókörnyezet-leíró hash", "próza"),
   ("ceiling_profile_digest", "tstr", "bstr, 32", "plafon-profil hash", "próza"),
-  ("translators", "tstr", "array (map)", "{`type` tstr, `version` tstr, `digest` bstr 32}", "szabály"),
+  ("translators", "tstr", "array (map)", "{`type` tstr, `version` tstr, `digest` bstr 32}; `translators[].type` ∈ {`F0`, `F1`, `F2`} (F-osztály); a fajtát, a verziót és a kódot a `digest` azonosítja", "szabály"),
   ("policy_digest", "tstr", "bstr, 32", "", "szabály"),
   ("mandate_digest", "tstr", "bstr, 32", "", "szabály"),
   ("tool_schema_digest", "tstr", "bstr, 32", "tool-séma-digest", "próza"),
@@ -278,6 +285,21 @@ PACKAGE = [
   ("predicates", "tstr", "map", "nevezett tények a lezáráskori értékkel (MIP-OBJ-15)", "próza"),
   ("action_digest", "tstr", "bstr, 32", "lezáráskor (MIP-OBJ-13)", "szabály"),
   ("wire_digest", "tstr", "bstr, 32 / null", "küldéskor; lezáráskor null (MIP-OBJ-13)", "szabály"),
+ ]),
+ ("SealRequest", "MIP-SEAL-17, nem aláírt bemenet (a lezárási kérés)", [
+  ("package", "tstr", "map", "a lezárandó EffectPackage mezői", "szabály"),
+  ("reads", "tstr", "array (map)", "{`id`, `classification`} (MIP-OBJ-35)", "szabály"),
+  ("target", "tstr", "map", "{`classification`} (MIP-OBJ-35)", "szabály"),
+  ("steps", "tstr", "array (map)", "{`creates`, `id_assignment` ∈ {`server`, `client`}, `uses`} (MIP-SEAL-20)", "szabály"),
+  ("diff", "tstr", "map", "{`files`: [{`path`, `hunks`, `privileged_exec_later` bool, `symlink_target`}]} (MIP-SEAL-21/22/25)", "szabály"),
+  ("frames", "tstr", "array (map)", "{`kind` ∈ {`mcp`, `http`}, `raw` bstr, `binding_index`} (MIP-WIRE-3)", "szabály"),
+  ("predicates", "tstr", "array (array (tstr))", "kötésenként a kért predikátumnevek (MIP-OBJ-15)", "szabály"),
+  ("requested_decision", "tstr", "tstr", "∈ {`auto`, `approve`} (MIP-SEAL-16/25/29)", "szabály"),
+ ]),
+ ("Próba-token (a broker objektuma, nem aláírt)", "MIP-MCP-17, MIP-MCP-21", [
+  ("type", "tstr", "tstr", "`riftseal-probe-token/v1`", "szabály"),
+  ("instance_id", "tstr", "tstr", "a próbapéldány azonosítója", "szabály"),
+  ("ceiling_profile_digest", "tstr", "bstr, 32", "a plafon-profil hashe", "szabály"),
  ]),
 ]
 
@@ -342,6 +364,17 @@ def wire_annex():
     A("| `warning` | `warning` (JSON-szöveg) | szöveg | tájékoztató felirat (tesztanyagnál „test material, not a secret”); nem kötelező |")
     A("| `kid` | `kid` (JSON-szöveg) | szöveg, 64 hex-jegy | a TSA-kulcs RFC 9679 thumbprintje (MIP-WIRE-16) |")
     A("| `cose_key` | `cose_key` (JSON-szöveg) | szöveg, hex | a TSA nyilvános kulcsának COSE_Key-e, determinisztikus CBOR-ban, hexben; a policy `anchor_sources` `kind: tsa` bejegyzésének `public_key`-ével egyezik |")
+    A("")
+    A("**Bundle `consume-leaf` eleme (CBOR)** — MIP-VER-30 (opcionális; a receipt jti-jének horgonyzott consume-levele; az 5.1 `inputs` azonosítója `application/vnd.riftseal.consume-leaf.v1+cbor`)")
+    A("")
+    A("| Mező | Kulcs | CBOR-típus | Leírás |"); A("|---|---|---|---|")
+    A("| `record` | `record` (tstr) | bstr | a tár-levél: a 2.1 Consume-rekord determinisztikus CBOR-ja (MIP-OBJ-26) |")
+    A("| `store_id` | `store_id` (tstr) | tstr | a tár azonosítója (a receipt `store_id`-jével egyezik) |")
+    A("| `leaf_index` | `leaf_index` (tstr) | uint | a levél indexe a tár Merkle-fájában |")
+    A("| `tree_size` | `tree_size` (tstr) | uint | a horgonyzott fa mérete |")
+    A("| `store_root` | `store_root` (tstr) | bstr, 32 | a horgonyzott `store_root` (MIP-PROTO-44) |")
+    A("| `inclusion_path` | `inclusion_path` (tstr) | array (bstr, 32) | az RFC 6962 inclusion proof a `store_root`-ig |")
+    A("| `anchor_inclusion` | `anchor_inclusion` (tstr) | array | [`tree_size` uint, `leaf_index` uint, `inclusion_path` [* bstr, 32]]: a napló-levél (a determinisztikus CBOR-tömb [`store_id`, `tree_size`, `store_root`]) RFC 6962 inclusion proofja a bundle anchor-elemének napló-gyökeréig (MIP-VER-30, MIP-PROTO-44) |")
     A("")
     A("**Bundle `log-consistency` eleme (CBOR)** — MIP-VER-20, RFC 6962 §2.1.2, RFC 9162 §2.1.4.2")
     A("")
@@ -452,7 +485,7 @@ def seal_annex():
     A("")
     A("| Objektum | Sémafájlok | Arany fájl | Érvényes eset | Érvénytelen esetek (a címük szerint ezt az objektumtípust hordozó negatív tesztek) |")
     A("|---|---|---|---|---|")
-    extra = [("Assertion-rekord (MIP-DEF-20)", "assertion-record"), ("Fej-assertion (MIP-PROTO-19)", "head-assertion"), ("Horgony (MIP-OBJ-28)", "anchor")]
+    extra = [("Assertion-rekord (MIP-DEF-20)", "assertion-record"), ("Fej-assertion (MIP-PROTO-19)", "head-assertion"), ("Horgony (MIP-OBJ-28)", "anchor"), ("SealRequest (MIP-SEAL-17)", "seal-request")]
     rows = [(n, s) for n, s, *_ in OBJ] + extra
     for name, slug in rows:
         g = G.get(slug, {"pos": [], "neg": []})
@@ -485,7 +518,7 @@ def ver_annex():
     ]:
         A(f"| {f} | {c} | {s} |")
     A("")
-    A("**A `proves_ceiling` zárt listája** (okkód → a plafon és a szabály): `none_unjudgeable` → `none` (exit 2); `none_invalid_receipt` → `none` (a végrehajtói verdikt elutasító, MIP-OBJ-38); `none_invalid_permit` → `none` (a kibocsátói verdikt elutasító, MIP-VER-26); `decision_observe` → `decision` (MIP-VER-16 (1), MIP-VER-18); `decision_countersign` → `decision` (nincs érvényes ellenjegyzés, MIP-VER-10); `decision_policy` → `decision` (elutasított policy, MIP-VER-27); `decision_time_error_bound` → `decision` (MIP-VER-27); `decision_anchor_window` → `decision` (a horgony-feltétel, MIP-VER-27); `decision_grace` → `decision` (horgony nélkül a türelmi ágon kívül, MIP-VER-27, MIP-VER-19); `request_key_status` → `request` (`key_status_evaluation: not_evaluated`, MIP-VER-19); `request_mandate` → `request` (`mandate_status_evaluation: not_evaluated`, MIP-DEF-21); `request_row` → `request` (MIP-VER-16 (2)–(5), (7), (8)); `resource_transition_row` → `resource_transition` (MIP-VER-16 (6)); `complete_effect` → `complete_effect` (MIP-VER-16 (9), MIP-VER-17); `receipt_claim` → a receipt saját `proves`-e, ha minden plafon alatt áll. Több, a hatályos értéket adó plafon közül a lista sorrendjében első áll.")
+    A("**A `proves_ceiling` zárt listája** (okkód → a plafon és a szabály): `none_unjudgeable` → `none` (exit 2); `none_invalid_receipt` → `none` (a végrehajtói verdikt elutasító, MIP-OBJ-38); `none_invalid_permit` → `none` (a kibocsátói verdikt elutasító, MIP-VER-26); `decision_observe` → `decision` (MIP-VER-16 (1), MIP-VER-18); `decision_countersign` → `decision` (nincs érvényes ellenjegyzés, MIP-VER-10); `decision_policy` → `decision` (elutasított policy, MIP-VER-27); `decision_time_error_bound` → `decision` (MIP-VER-27); `decision_anchor_window` → `decision` (a horgony-feltétel, MIP-VER-27); `decision_grace` → `decision` (horgony nélkül a türelmi ágon kívül, MIP-VER-27, MIP-VER-19); `request_key_status` → `request` (`key_status_evaluation: not_evaluated`, MIP-VER-19); `request_mandate` → `request` (`mandate_status_evaluation: not_evaluated`, MIP-DEF-21); `request_row` → `request` (MIP-VER-16 (2)–(5), (7), (8), és a (6) sor horgony nélkül, 1.2ap U-117); `resource_transition_row` → `resource_transition` (MIP-VER-16 (6)); `complete_effect` → `complete_effect` (MIP-VER-16 (9), MIP-VER-17); `receipt_claim` → a receipt saját `proves`-e, ha minden plafon alatt áll. Több, a hatályos értéket adó plafon közül a lista sorrendjében első áll.")
     A("")
     A("**Nem bírálható bemenet (exit 2) kimenete:** `signers.executor` és `signers.issuer` a MALFORMED, illetve az UNKNOWN_PROFILE_VERSION, `signers.countersigner` null, a `receipt_verdict` ugyanez, a két értékelés `not_evaluated`, a `countersign` `pending`, a `proves` `none`, a `proves_ceiling` `none_unjudgeable`, a `mip_version` null, ha a receipt nem olvasható. Exit 3 mellett nincs JSON-kimenet.")
     A("")
