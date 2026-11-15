@@ -17,8 +17,7 @@
     "base_versions": {
       "type": "object",
       "additionalProperties": {
-        "type": "integer",
-        "minimum": 0
+        "type": "string"
       }
     },
     "base_generations": {

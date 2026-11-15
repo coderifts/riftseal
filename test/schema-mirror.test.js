@@ -1,3 +1,4 @@
+// Covers: MIP-CONF-192, MIP-CONF-795.
 // MIP-SEAL-24: a 2.1 mezőtábla dönt. A teszt a MIP-fájlból saját, a generátortól független olvasással veszi ki
 // objektumonként a mezőút + kulcs + típus listát, és a schemas/*.v1.cddl sorait ehhez méri; a JSON Schema
 // kulcsait a vetítési szabállyal (egész kulcs → decimális szöveg); a fájlok tartalmát a generátor kimenetével.
@@ -5,6 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateSchemas, SCHEMA_OBJECTS } from '../src/fixtures/schemas.js';
+import { readdirSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -92,4 +96,37 @@ for (const slug of SCHEMA_OBJECTS) {
 
 test('MIP-CONF-795: a schemas/ fájljai a generátor mostani kimenetével azonosak', () => {
   for (const [p, content] of Object.entries(generateSchemas())) assert.equal(read(p), content, p);
+});
+
+/** P11: a schemas/ generált párjai (a 2.1-ből, src/fixtures/schemas.js); a horgony és a verifier-kimenet külön alakú (schemas-special.js). */
+function generatedPairs() {
+  const dir = new URL('schemas/', ROOT);
+  return readdirSync(dir).filter((f) => f.endsWith('.v1.cddl')).sort().map((f) => {
+    const cddl = readFileSync(new URL(f, dir), 'utf8');
+    return { f, cddl, json: JSON.parse(readFileSync(new URL(f.replace('.cddl', '.schema.json'), dir), 'utf8')), generated: /mezőtáblájából generálva \(src\/fixtures\/schemas\.js\)/.test(cddl.split('\n')[0]) };
+  });
+}
+
+test('MIP-CONF-192: a JSON Schema nem a CDDL-objektum JSON-vetítésével egyezik (a MIP-SEAL-24 vetítési szabálya szerint) ugyanarra az objektumra; a CI elutasítja', () => {
+  const pairs = generatedPairs();
+  assert.deepEqual(pairs.filter((p) => !p.generated).map((p) => p.f), ['anchor.v1.cddl', 'verifier-output.v1.cddl']);
+  const generated = pairs.filter((p) => p.generated);
+  assert.equal(generated.length, 16);
+  // a generátortól független vetítés (egész kulcs → decimális szöveg, bstr → base64url, .size n → ⌈4n/3⌉) minden párra egyezik
+  const diffs = generated.filter((p) => !isDeepStrictEqual(normalize(projectCddl(p.cddl)), structural(p.json))).map((p) => p.f);
+  assert.deepEqual(diffs, []);
+  // a mért eltérés-fajták mind elutasítva: más értéktípus, hiányzó mező, rossz base64url-hossz, egész kulcs szövegesítés nélkül
+  const ep = generated.find((p) => p.f === 'effect-package.v1.cddl');
+  const mutants = [
+    (j) => { j.properties.base_versions.additionalProperties = { type: 'integer', minimum: 0 }; },
+    (j) => { delete j.properties.reads; },
+    (j) => { j.properties.policy_digest.maxLength = 44; },
+  ];
+  for (const mutate of mutants) {
+    const j = structuredClone(ep.json); mutate(j);
+    assert.ok(!isDeepStrictEqual(normalize(projectCddl(ep.cddl)), structural(j)), mutate.toString());
+  }
+  const permit = generated.find((p) => p.f === 'permit.v1.cddl');
+  const j = structuredClone(permit.json); j.properties.jti7 = j.properties['7']; delete j.properties['7'];
+  assert.ok(!isDeepStrictEqual(normalize(projectCddl(permit.cddl)), structural(j)), 'az egész map-kulcs decimális szöveg-kulcs');
 });

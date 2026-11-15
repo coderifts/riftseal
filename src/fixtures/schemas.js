@@ -74,7 +74,8 @@ function jsonType(f, fields) {
     if (t.min !== undefined) s.minLength = b64len(t.min);
   } else if (t.base === 'map') {
     const kids = childrenOf(fields, f.path);
-    s = kids.length ? objectSchema(kids, fields) : t.values ? { type: 'object', additionalProperties: { type: 'integer', minimum: 0 } } : { type: 'object' };
+    // P11 (MIP-CONF-192): a map értéktípusa a 2.1 szerint (korábban minden értékes map uint-ra vetült: base_versions tstr → tstr)
+    s = kids.length ? objectSchema(kids, fields) : t.values ? { type: 'object', additionalProperties: jsonType({ ...f, type: { base: t.values } }, []) } : { type: 'object' };
   } else {
     const kids = childrenOf(fields, f.path);
     s = { type: 'array', items: kids.length ? objectSchema(kids, fields) : t.of ? jsonType({ ...f, type: t.of }, []) : {} };
