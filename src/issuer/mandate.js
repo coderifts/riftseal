@@ -7,6 +7,7 @@ import { decode } from '../cbor.js';
 import { checkPayload } from '../verifier/schema.js';
 import { digest } from '../digest.js';
 import { TYP } from './constants.js';
+import { ALLOWED_FORMAT, ALLOWED_TYPES } from './webauthn.js';
 
 export class MandateError extends Error {
   constructor(code, message) {
@@ -16,8 +17,12 @@ export class MandateError extends Error {
   }
 }
 
-/** A mandátum megnyitása: aláírás a pinelt tulajdonosi kulccsal, 2.1 séma, M-of-N, érvényesség. */
-export function openMandate(bytes, { ownerKey, policy }) {
+/**
+ * A mandátum megnyitása: aláírás a pinelt tulajdonosi kulccsal, 2.1 séma, M-of-N, érvényesség, és a credential-bejegyzések
+ * attesztációja a MIP-SOLO-1 engedőlistáján (`packed`, `basic_full` / `attca`): az `owner` szerepű bejegyzésre profiltól
+ * függetlenül (a tulajdonosi objektum autentikátora), szóló profilban minden bejegyzésre (a helyettesítő kulcs is).
+ */
+export function openMandate(bytes, { ownerKey, policy, profile = null }) {
   let opened;
   try { opened = coseVerify(bytes, ownerKey, { expectedTyp: TYP.mandate }); } catch (e) {
     throw new MandateError('E_MANDATE_SIGNATURE', `a mandátumot nem a pinelt tulajdonosi kulcs írta alá (${e.code ?? e.message})`);
@@ -28,6 +33,12 @@ export function openMandate(bytes, { ownerKey, policy }) {
   const mofn = payload.get('m_of_n');
   const m = mofn.get('m');
   if (mofn.get('n') !== n || !Number.isSafeInteger(m) || m < 1 || m > n) throw new MandateError('E_M_OF_N', `az M-of-N érvénytelen (m = ${m}, n = ${mofn.get('n')}, approver = ${n}; MIP-DEF-21)`);
+  for (const [i, c] of payload.get('credentials').entries()) {
+    if (c.get('role') !== 'owner' && profile !== 'solo') continue;
+    if (c.get('attestation_format') !== ALLOWED_FORMAT || !ALLOWED_TYPES.includes(c.get('attestation_type'))) {
+      throw new MandateError('E_CREDENTIAL_ATTESTATION', `a credentials[${i}] (${c.get('role')}) attesztációja (${c.get('attestation_format')}, ${c.get('attestation_type')}) a MIP-SOLO-1 engedőlistáján kívül`);
+    }
+  }
   const workloads = payload.get('scope').get('workloads');
   if (!workloads.length) throw new MandateError('E_MANDATE_WORKLOADS', 'a scope.workloads legalább egy SPIFFE ID (MIP-PROTO-7, MIP-DEF-21)');
   const max = policy?.get('mandate_max_validity');

@@ -98,7 +98,7 @@ export class Issuer {
 
   /** Új mandátum (MIP-PROTO-36): növekvő verzió, a tágítás csak a tulajdonos új aláírásával; elfogadáskor mandate_epoch++. */
   installMandate(bytes) {
-    const m = openMandate(bytes, { ownerKey: this.ownerKey, policy: this.policy?.payload });
+    const m = openMandate(bytes, { ownerKey: this.ownerKey, policy: this.policy?.payload, profile: this.config.profile });
     if (this.mandate) {
       // a tágítás (és minden módosítás) csak új, a pinelt tulajdonosi kulccsal aláírt mandátummal, nagyobb verzióval
       if (m.payload.get('mandate_version') <= this.mandate.payload.get('mandate_version')) throw new MandateError('E_MANDATE_VERSION', 'a mandate_version csak nőhet (MIP-PROTO-36, MIP-DEF-21)');
