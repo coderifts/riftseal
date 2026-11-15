@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/adapter-passport.v1.schema.json",
+  "title": "adapter-passport (JSON-vetítés)",
+  "description": "A MIP 1.2aq 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "type": "object",
+  "properties": {
+    "adapter_id": {
+      "type": "string"
+    },
+    "consume_store": {
+      "type": "string"
+    },
+    "precondition": {
+      "type": "string",
+      "enum": [
+        "atomic_on_write",
+        "read_only",
+        "none"
+      ]
+    },
+    "deterministic": {
+      "type": "boolean"
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "test": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "test"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "adapter_id",
+    "consume_store",
+    "precondition",
+    "deterministic",
+    "fields"
+  ],
+  "additionalProperties": false
+}

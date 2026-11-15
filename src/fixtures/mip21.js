@@ -10,17 +10,31 @@ const NON_COSE = {
   SealRequest: 'seal-request', // MIP 1.2ap U-85
   ActionBinding: 'action-binding',
   'Broker-transzformáció (a broker konfigurációja, nem aláírt MIP-objektum)': 'broker-transform',
+  'Adapter-útlevél (az adapter deklarációja, nem aláírt)': 'adapter-passport', // MIP 1.2aq U-162
 };
 
-/** CBOR-típus a 2.1 típusoszlopából: { base, size, min, nullable, of, values } */
+/**
+ * CBOR-típus a 2.1 típusoszlopából: { base, size, min, nullable, of, values, enum, optional }. MIP 1.2aq (U-163): a zárt enum
+ * `tstr ∈ {`a`, `b`}` alakú (`enum`), az opcionális mező `, opcionális` utótagot visel (`optional`, csak ha igaz).
+ */
 export function parseType(s) {
   let t = s.trim();
+  const optional = /, opcionális$/.test(t);
+  if (optional) t = t.replace(/, opcionális$/, '');
+  const out = parseBase(t);
+  return optional ? { ...out, optional: true } : out;
+}
+
+function parseBase(s) {
+  let t = s;
   const nullable = / \/ null$/.test(t);
   if (nullable) t = t.replace(/ \/ null$/, '');
+  const e = /^tstr ∈ \{(.+)\}$/.exec(t);
+  if (e) return { base: 'tstr', enum: [...e[1].matchAll(/`([^`]+)`/g)].map((m) => m[1]), nullable };
   let m = /^bstr(?:, (≥ )?(\d+))?$/.exec(t);
   if (m) return { base: 'bstr', size: m[2] && !m[1] ? Number(m[2]) : undefined, min: m[1] ? Number(m[2]) : undefined, nullable };
   m = /^array(?: \((.+)\))?$/.exec(t);
-  if (m) return { base: 'array', of: m[1] ? parseType(m[1]) : undefined, nullable };
+  if (m) return { base: 'array', of: m[1] ? parseBase(m[1]) : undefined, nullable };
   m = /^map \(tstr → (\w+)\)$/.exec(t);
   if (m) return { base: 'map', values: m[1], nullable };
   if (['tstr', 'uint', 'bool', 'map'].includes(t)) return { base: t, nullable };

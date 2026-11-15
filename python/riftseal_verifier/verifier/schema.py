@@ -79,6 +79,8 @@ def _check_map(path, m, flds, fields):
             raise SchemaError(f"{path}: a 2.1-ben nem szereplő mező vagy kulcstípus: {k!r}")
     for k, f in expected.items():
         if k not in m:
+            if f["type"].get("optional"):
+                continue  # MIP 1.2aq: az opcionális mező hiányozhat (a 2.1 `, opcionális` jelölése)
             raise SchemaError(f"{path}: hiányzó mező: {f['path']}")
         _check_type(f"{path}.{f['path'].split('.')[-1].replace('[]', '')}", f["type"], m[k], fields, f["path"])
 

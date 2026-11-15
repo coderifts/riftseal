@@ -15,6 +15,7 @@ import { bindingBlocker } from './bindings.js';
 import { targetScopeIssue } from './activation.js';
 import { repoUrlHash } from '../git-hook/scope.js';
 import { checkDisplay } from './display.js';
+import { soloDescriptorFor } from './solo.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -153,7 +154,7 @@ function verifyApprovals(iss, req, d) {
   for (const rec of req.get('approvals')) {
     let cred;
     try {
-      cred = verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'approver', nonces: iss.nonces, purpose: 'approval', rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo' });
+      cred = verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'approver', nonces: iss.nonces, purpose: 'approval', rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null });
     } catch (e) {
       if (e instanceof AssertionError) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: `érvénytelen jóváhagyás (${e.code})`, retryable: true, nextAction: 'human' });
       throw e;
@@ -222,7 +223,7 @@ function buildPermit(iss, req, d, st) {
     ['enforcement', iss.config.enforcement], ['mip_version', MIP_VERSION],
   ]);
   const bytes = signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.permit, payload: encode(payload) }, iss.signer.signRaw);
-  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto });
+  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(st) : null });
   return bytes;
 }
 
@@ -252,7 +253,9 @@ export function requestPermit(iss, body, ctx) {
   if (display) st.render = display;
   if (req.get('break_glass')) {
     checkBreakGlass(iss, req, d, st);
-    Object.assign(st, { decisionAt: iss.now(), state: 'WAITING', approvals: req.get('break_glass').get('assertions'), auto: false, breakGlassDuration: req.get('break_glass').get('duration') });
+    // a két tulajdonosi assertion (MIP-PROTO-35); a `breakGlassAssertions` a szóló leíró forrása (MIP-SOLO-8, 1.2aq-c)
+    const assertions = req.get('break_glass').get('assertions');
+    Object.assign(st, { decisionAt: iss.now(), state: 'WAITING', approvals: assertions, breakGlassAssertions: assertions, auto: false, breakGlassDuration: req.get('break_glass').get('duration') });
   } else {
     decide(iss, req, d, st);
   }

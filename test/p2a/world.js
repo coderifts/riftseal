@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { encode } from '../../src/cbor.js';
 import { signWith } from '../../src/cose.js';
 import { loadKeys } from '../../src/fixtures/keys.js';
-import { T0, M, policyPayload, mandatePayload, assertionRecord, RENDER } from '../../src/fixtures/build.js';
+import { T0, M, policyPayload, mandatePayload, assertionRecord, RENDER, ORIGIN } from '../../src/fixtures/build.js';
 import { Issuer } from '../../src/issuer/issuer.js';
 import { TYP } from '../../src/issuer/constants.js';
 import { Rejection, BadRequest } from '../../src/issuer/rejection.js';
@@ -62,7 +62,9 @@ export function makeWorld(o = {}) {
   const K = keys();
   const clock = { t: o.t ?? T0 };
   const now = () => clock.t;
-  const iss = new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config: o.config ?? {}, canaryCheck: o.canaryCheck, def17Log: o.def17Log ?? null });
+  // MIP 1.2aq-c (MIP-SOLO-9): szóló profilban az approval_origin kötelező; a tesztvilág alapértéke a fixture-assertionök originje
+  const config = o.config?.profile === 'solo' && !('approvalOrigin' in o.config) ? { ...o.config, approvalOrigin: ORIGIN } : (o.config ?? {});
+  const iss = new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config, canaryCheck: o.canaryCheck, def17Log: o.def17Log ?? null });
   const policy = (o.policy ?? ((p) => p))(policyPayload(K));
   // MIP 1.2an (MIP-PROTO-1–3): az időzítési paraméterek a tulajdonos által aláírt policy mezői
   for (const [k, f] of [['vetoWindow', 'veto_window'], ['leaseQueueMax', 'lease_queue_max'], ['margin', 'margin']]) {

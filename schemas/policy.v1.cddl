@@ -1,4 +1,4 @@
-; policy.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; policy.v1.cddl — a MIP 1.2aq 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 policy = {
   6: uint,  ; iat (2.1: uint)
@@ -31,4 +31,12 @@ policy = {
   "sampling_rate": tstr,  ; sampling_rate (2.1: tstr)
   "sampling_interval": uint,  ; sampling_interval (2.1: uint)
   "translator_digests": [* bstr .size 32],  ; translator_digests (2.1: array (bstr, 32))
+  ? "db_servers": [* policy-db-servers-elem],  ; db_servers (2.1: array (map), opcionális)
+  ? "model_provider_hosts": [* tstr],  ; model_provider_hosts (2.1: array (tstr), opcionális)
+}
+
+policy-db-servers-elem = {
+  "dsn_hash": bstr .size 32,  ; db_servers[].dsn_hash (2.1: bstr, 32)
+  "spki_sha256": bstr .size 32,  ; db_servers[].spki_sha256 (2.1: bstr, 32)
+  ? "ca_digest": bstr .size 32,  ; db_servers[].ca_digest (2.1: bstr, 32, opcionális)
 }

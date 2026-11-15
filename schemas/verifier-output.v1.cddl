@@ -16,7 +16,11 @@ verifier-output = {
   "proves_ceiling": proves-ceiling,
   ; a MIP 1.2ao 5.1 opcionális sora: csak failure-report.cbor-t hordozó bundle-nél
   ? "failure_report": failure-report-summary,
+  ; a MIP 1.2aq 5.1 opcionális sora: csak `solo` mezőt hordozó receiptnél (MIP-SOLO-8)
+  ? "solo": solo-summary,
 }
+
+solo-summary = { "profile": "solo", "substitutes": [* ("second_hardware_key" / "timelock" / "sampling")], "credential_id": tstr / null }
 
 failure-report-summary = { "digest": bstr .size 32, "signature": "valid" / "invalid" / "unknown_signer" / "malformed", "reason": tstr / null, "jti_matches_receipt": bool }
 

@@ -1,0 +1,24 @@
+{
+  "bundle": "solo-profile-receipt",
+  "conf": [
+    "MIP-CONF-109"
+  ],
+  "note": "MIP 1.2aq U-164: szóló profil a második hardverkulccsal és időzárral; a verdikt és a proves a valid-request.v1-ével azonos",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "solo": {
+      "profile": "solo",
+      "substitutes": [
+        "second_hardware_key",
+        "timelock"
+      ],
+      "credential_id": "uIU63KHSCVAUNBTqKwoBDA"
+    }
+  }
+}

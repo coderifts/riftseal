@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/receipt.v1.schema.json",
   "title": "receipt (JSON-vetítés)",
-  "description": "A MIP 1.2ao 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "description": "A MIP 1.2aq 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
   "type": "object",
   "properties": {
     "6": {
@@ -20,7 +20,12 @@
       "minimum": 0
     },
     "decision": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "approve",
+        "auto",
+        "deny"
+      ]
     },
     "permit_ref": {
       "type": "object"
@@ -29,7 +34,13 @@
       "type": "string"
     },
     "outcome": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "APPROVED_REQUEST",
+        "REQUEST_DISPATCHED",
+        "UNCERTAIN",
+        "TRANSITION_OBSERVED"
+      ]
     },
     "new_generation": {
       "type": "integer",
@@ -91,16 +102,40 @@
       ]
     },
     "proves": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "none",
+        "decision",
+        "request",
+        "resource_transition",
+        "complete_effect"
+      ]
     },
     "enforcement": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "server_hook",
+        "required_check_post",
+        "broker",
+        "db_adapter",
+        "observe"
+      ]
     },
     "inventory_state_at_issuance": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "clean",
+        "unknown",
+        "tainted"
+      ]
     },
     "inventory_state_at_consumption": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "clean",
+        "unknown",
+        "tainted"
+      ]
     },
     "new_tip_oid": {
       "anyOf": [
@@ -129,7 +164,20 @@
     "claims": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "enum": [
+          "EFFECT_PERMITTED",
+          "TRANSITION_OBSERVED",
+          "REQUEST_DISPATCHED",
+          "NO_DISPATCH_PROVEN",
+          "ANCHORED",
+          "COUNTERSIGNED",
+          "STORE_ROOT_ANCHORED",
+          "DELAY_BOUNDED",
+          "INVENTORY_CLEAN",
+          "ENFORCE_ACTIVE",
+          "OBSERVE_ONLY"
+        ]
       }
     },
     "wire_digest": {
@@ -163,7 +211,12 @@
       ]
     },
     "precondition": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "atomic_on_write",
+        "read_only",
+        "none"
+      ]
     },
     "propagation_modeled": {
       "type": "boolean"
@@ -188,6 +241,45 @@
     "writer_epoch": {
       "type": "integer",
       "minimum": 0
+    },
+    "solo": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "enum": [
+            "solo"
+          ]
+        },
+        "substitutes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "second_hardware_key",
+              "timelock",
+              "sampling"
+            ]
+          }
+        },
+        "credential_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "contentEncoding": "base64url"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "profile",
+        "substitutes",
+        "credential_id"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

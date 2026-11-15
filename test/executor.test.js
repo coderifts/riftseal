@@ -1,5 +1,7 @@
 // P2a, végrehajtó-stub: EffectPackage → Permit (mTLS, CBOR) → aktiválás → fogyasztás a szoftveres tárban → megfigyelő módú
 // receipt → ellenjegyzés; a meglévő verifier a receiptet exit 0-val, proves ≤ decision (observe) plafonnal bírálja.
+// MIP 1.2aq U-164: szóló profilban a stub csak a Permit-válaszból (nem a kibocsátó objektumából) veszi a `solo` leírót, és a
+// receiptbe másolja; csapat-profilban a mező hiányzik.
 // Mellette: a verifier futásidejű függőség-gráfja (node_modules nem szerepelhet), a teszt-CA determinizmusa és a
 // cedar-wasm pontos pinje.
 import { test } from 'node:test';
@@ -20,8 +22,8 @@ import { observeBundle } from './p2a/bundle.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-async function stubFlow() {
-  const w = makeWorld();
+async function stubFlow({ profile } = {}) {
+  const w = makeWorld(profile ? { config: { profile } } : {});
   const net = await startServer(w.iss);
   try {
     const c = client(net.port);
@@ -34,18 +36,36 @@ async function stubFlow() {
     const kssId = decode(coseVerify(kssBytes, w.K.issuer.publicKey).payload).get('snapshot_id');
     const { result } = await consumeWithEvidence(cp, permit, { executorKey: w.K.executor.privateKey, now: w.now, effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
     assert.equal(result.state, 'COMMITTED');
-    const rc = writeReceipt({ permit, outcome: result.outcome, now: w.now, displayDigest: DISPLAY, workloadId: SPIFFE, keyStatusSnapshotId: kssId, store: w.store, lease: w.lease, timeErrorBound: 120, maxTimeErrorBound: w.iss.policy.payload.get('max_time_error_bound'), executorKey: w.K.executor.privateKey, decision: 'approve' });
+    // a végrehajtó a `solo` leírót csak a HTTP-válaszból veszi (külön folyamatú végrehajtó: a kibocsátó objektumához nem fér)
+    const rc = writeReceipt({ permit, outcome: result.outcome, now: w.now, displayDigest: DISPLAY, workloadId: SPIFFE, keyStatusSnapshotId: kssId, store: w.store, lease: w.lease, timeErrorBound: 120, maxTimeErrorBound: w.iss.policy.payload.get('max_time_error_bound'), executorKey: w.K.executor.privateKey, decision: 'approve', solo: permit.solo });
     const cs = (await c.call('POST', '/v1/countersign', M([['mip_version', 'riftseal-mip/1.0'], ['receipt', rc.bytes]]))).body.get('countersignature');
     const reg = (await c.call('GET', '/v1/snapshots/register')).body.get('object');
     const rev = (await c.call('GET', '/v1/snapshots/revocation')).body.get('object');
     const m = w.iss.mandate.payload;
     const hist = signObject(w.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', m.get('mandate_version')], ['mandate_digest', w.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
     const bundle = assembleBundle({ receipt: rc.bytes, permit: permit.bytes, mandateBytes: w.mandateBytes, policyBytes: w.policyBytes, register: reg, revocation: rev, keyStatus: [kssBytes], countersignature: cs, owner: w.K.owner, issuer: w.K.issuer, mandateHistory: [hist], asOf: { value: w.now(), source: 'nts' } });
-    return { w, rc, v: verifyBundle(bundle) };
+    return { w, rc, permit, v: verifyBundle(bundle) };
   } finally {
     await net.close();
   }
 }
+
+test('MIP-CONF-109: Szóló profil a második hardverkulccsal, időzárral; a receipt a szóló profilt és a helyettesítőt megnevezi (a leíró a Permit-válaszból, az aláírt Permiten kívül)', async () => {
+  const { w, rc, permit, v } = await stubFlow({ profile: 'solo' });
+  // a leíró a válasz borítékában áll, a Permit payloadjában nem (a Permit sémája változatlan)
+  assert.equal(permit.payload.has('solo'), false);
+  assert.deepEqual([permit.solo.get('profile'), permit.solo.get('substitutes')], ['solo', ['second_hardware_key', 'sampling']]);
+  assert.equal(Buffer.from(permit.solo.get('credential_id')).toString('hex'), w.K.approver2.webauthn.credential_id_hex);
+  assert.deepEqual(rc.payload.get('solo'), permit.solo);
+  assert.equal(v.exitCode, 0, JSON.stringify(v.detail?.reasons));
+  assert.deepEqual(v.output.solo, { profile: 'solo', substitutes: ['second_hardware_key', 'sampling'], credential_id: Buffer.from(permit.solo.get('credential_id')).toString('base64url') });
+  // kontroll: csapat-profilban a válaszban és a receiptben sincs `solo`, az 5.1 kimenetben sem
+  const team = await stubFlow();
+  assert.equal(team.permit.solo, null);
+  assert.equal(team.rc.payload.has('solo'), false);
+  assert.equal('solo' in team.v.output, false);
+  assert.equal(team.v.exitCode, 0);
+});
 
 test('P2a végrehajtó-stub: a végpontok ellen a stub a kliens; a verifier a szoftveres tárból írt receiptet exit 0-val, proves ≤ decision (observe) plafonnal bírálja', async () => {
   const { v, rc } = await stubFlow();

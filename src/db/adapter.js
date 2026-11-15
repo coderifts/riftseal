@@ -1,16 +1,17 @@
 // A DB-adapter (MIP-DB): a jóváhagyott SQL lezárása a próba-forráson (a (b′) út anyaga: utasítások, a sor-diff, a deklarált
 // szekvenciák, a session ujjlenyomata, az alapállapot zárolása vagy verziója) és a végrehajtás az éles szerveren a fogyasztási
 // ponton (MIP-PROTO-11: ATTEMPTED, utána a hatás, majd COMMITTED vagy REJECTED). A (b′) feltételeinek hiányában az út (c), a
-// receipt `proves: request` (MIP-DB-2). A kapcsolatot a `transport` adja (src/db/transport.js); megadott transport nélkül a
-// pinelt TLS váza áll, amely most elutasít, így pin nélküli és pinelt szerverre sincs írás (MIP-DB-12, MIP-DB-15). A szállítási
-// identitás ellenőrzése nélkül a `proves` legfeljebb `request` (MIP-DB-12).
-import { createHash } from 'node:crypto';
+// receipt `proves: request` (MIP-DB-2); tranzakció nélkül nincs írás (MIP 1.2aq U-128). A kapcsolatot megadott transport nélkül a
+// pinelt TLS adja (src/db/transport.js), a pin a kibocsátó policy-jának `db_servers` bejegyzéséből (MIP-DB-15, U-135); pin nélküli
+// szerverre nincs írás. DEF-18 állítás nélkül a `proves` legfeljebb `request` (MIP-DB-12).
+import { X509Certificate } from 'node:crypto';
 import { decode, encode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { digest } from '../digest.js';
 import { TYP } from '../issuer/constants.js';
 import { targetScopeHash } from '../issuer/activation.js';
 import { PreSealError } from '../sealer/errors.js';
+import { DEFAULT_ADAPTERS } from '../sealer/passport.js';
 import { PgClient, PgClientError, PgError } from './pg-client.js';
 import { tlsPinnedTransport } from './transport.js';
 import { analyzeStatement } from './sql-lex.js';
@@ -24,11 +25,11 @@ const qualified = (t) => { const i = t.indexOf('.'); return i < 0 ? `public.${qu
 const ISOLATION = { serializable: 'SERIALIZABLE', 'repeatable read': 'REPEATABLE READ', 'read committed': 'READ COMMITTED' };
 
 /**
- * A DB-cél `dsn_hash`-e: SHA-256 a `postgresql://<kisbetűs hoszt>:<port>/<adatbázis>` alak UTF-8 bájtjain. A MIP-OBJ-40 a mezőt
- * nevezi, a képletét nem (1.2aq-javaslat); a hitelesítő adat nem része.
+ * A DB-cél `dsn_hash`-e (MIP-OBJ-40, MIP 1.2aq U-123): a 2.2 `dsn` digestje a `postgresql://<kisbetűs hoszt>:<port>/<adatbázis>` alak
+ * UTF-8 bájtjain; a hitelesítő adat nem része.
  */
 export function dsnHash({ host, port, database }) {
-  return new Uint8Array(createHash('sha256').update(`postgresql://${String(host).toLowerCase()}:${port}/${database}`, 'utf8').digest());
+  return digest('dsn', new TextEncoder().encode(`postgresql://${String(host).toLowerCase()}:${port}/${database}`));
 }
 
 /** A DB-cél `target_scope`-ja (MIP-OBJ-40): {`dsn_hash`, `tables`}, a táblák bájtlexikografikusan rendezve, ismétlődés nélkül. */
@@ -74,9 +75,13 @@ const toMap = (o) => (Array.isArray(o) ? o.map(toMap) : o && typeof o === 'objec
  * A lezárás a próba-forráson (a „klón”, MIP-DB-13): a leletek, a generált oszlopok kizárása a szándékból, a szekvencia-fogyasztás
  * mérése (a `nextval` a ROLLBACK-kal sem vész el, ezért a BEGIN előtt és a ROLLBACK után mérve), és a sor-diff.
  * @param plan { statements: [{ sql, params }], tables, sequences, intent: [{ table, values }], base, isolation, transactional, domain }
+ * @param o.adapters a lezáró adapter-regisztere (MIP-SEAL-28; alapértéke a beépített útlevelekkel)
  * @returns { material (Map), binding (Map), diff }
  */
-export async function prepareSqlBinding(probe, plan) {
+export async function prepareSqlBinding(probe, plan, { adapters = DEFAULT_ADAPTERS } = {}) {
+  adapters.require('db'); // MIP 1.2aq U-162 (MIP-SEAL-28): csak ellenőrzött útlevelű adapter kap kötést
+  // MIP 1.2aq U-128 (MIP-DB-2): tranzakción kívüli környezetben nincs írás, sem (b′), sem (c); a csomag nem SEALED
+  if (plan.transactional === false) throw new PreSealError('MIP-DB-2', '$.transactional', 'tranzakción kívüli környezet: nincs írás (E_DB_NO_TRANSACTION)');
   const issues = await findings(probe, plan);
   if (issues.length) throw new PreSealError(issues[0].rule, issues[0].path, `${issues[0].cls}: ${issues[0].detail}`);
   for (const [i, it] of (plan.intent ?? []).entries()) {
@@ -125,8 +130,9 @@ export function sqlBinding(material, domain) {
 
 export class DbAdapter {
   /**
-   * @param o { target: { host, port, database, user, password }, pin (a kibocsátó policy-jának szerver-pinje vagy null),
-   *   transport ((host, port) → Promise<Duplex>; nélküle a tlsPinnedTransport(pin)), cp (ConsumptionPoint a DB `target_scope`-pal),
+   * @param o { target: { host, port, database, user, password }, policy (a kibocsátó aláírt policy-jának payloadja: a `db_servers`
+   *   pin forrása, MIP-DB-15), pin (a telepítési tükör {`dsn_hash`, `spki_sha256`, `ca_pem`?} vagy null), caPem (a telepítési CA),
+   *   transport ((host, port) → Promise<Duplex>; nélküle a pinelt TLS), cp (ConsumptionPoint a DB `target_scope`-pal),
    *   executorKeys: [{ kid, key }], faults }
    */
   constructor(o) {
@@ -146,21 +152,33 @@ export class DbAdapter {
   }
 
   /**
-   * MIP-DB-12, MIP-DB-15: megadott transport nélkül a pinelt TLS az út; pin nélküli szerverre ekkor nincs írás, és a pin csak a saját
-   * DSN-jére szól (a `dsn_hash` egyezése a kapcsolódás előtt).
+   * MIP-DB-15 (MIP 1.2aq U-135): megadott transport nélkül a pinelt TLS az út, a pin forrása a kibocsátó policy-jának `db_servers`
+   * bejegyzése a cél `dsn_hash`-ére ({`dsn_hash`, `spki_sha256`, `ca_digest`?}); a telepítési `pin` legfeljebb ugyanezt tükrözi, és a
+   * `ca_digest` a telepítési CA (`caPem`) DER-jének 2.2 `input`-digestje. @returns { issue } vagy { pin } (a transport pinje)
    */
-  #transportIssue() {
-    if (this.transport) return null;
-    if (!this.pin) return 'E_DB_UNPINNED';
-    return same(this.pin.dsn_hash, dsnHash(this.target)) ? null : 'E_DB_TRANSPORT';
+  #pinned() {
+    if (this.transport) return { pin: null };
+    const dh = dsnHash(this.target);
+    const entry = (this.policy?.get('db_servers') ?? []).find((e) => same(e.get('dsn_hash'), dh));
+    if (!entry) return { issue: 'E_DB_UNPINNED' };
+    const spki = entry.get('spki_sha256');
+    const caPem = this.caPem ?? this.pin?.ca_pem ?? null;
+    if (this.pin && (!same(this.pin.dsn_hash, dh) || !same(this.pin.spki_sha256, spki))) return { issue: 'E_DB_PIN_MISMATCH' };
+    const caDigest = entry.get('ca_digest');
+    if (caDigest !== undefined) {
+      let der = null;
+      try { der = caPem ? new Uint8Array(new X509Certificate(caPem).raw) : null; } catch { der = null; }
+      if (!der || !same(digest('input', der), caDigest)) return { issue: 'E_DB_PIN_MISMATCH' };
+    }
+    return { pin: { ca_pem: caPem, spki_sha256: spki } };
   }
 
   /**
    * MIP-DB-12: a `proves: resource_transition` plafonja csak ellenőrzött szállítási identitás (a pinelt TLS, MIP-DB-15) ÉS a
-   * MIP-DEF-18 aláírt szerver-állítás mellett; a PostgreSQL ilyet nem ad, ezért a DB-célon a plafon `request` (1.2aq: honnan jöhet).
+   * MIP-DEF-18 aláírt szerver-állítás mellett; a PostgreSQL ilyet nem ad, ezért a DB-célon a plafon `request` (MIP 1.2aq U-137).
    */
   #ceiling() {
-    const transportVerified = !this.transport && Boolean(this.pin);
+    const transportVerified = !this.transport && Boolean(this.#pinned().pin);
     const trustedStatement = false;
     return { transportVerified, trustedStatement, provesCeiling: transportVerified && trustedStatement ? 'resource_transition' : 'request' };
   }
@@ -172,7 +190,6 @@ export class DbAdapter {
     if (probe.get('role') !== live.role) out.push('role');
     for (const [k, v] of probe.get('settings')) if (live.settings[k] !== v) out.push(`setting:${k}`);
     if (new Set(pids).size !== 1) out.push('pooler');
-    if (!material.get('transactional')) out.push('no_transaction');
     const base = material.get('base').get('kind');
     if (base === 'none') out.push('unlocked_base');
     if (material.get('isolation') !== 'serializable' && base !== 'lock') out.push('isolation');
@@ -185,15 +202,17 @@ export class DbAdapter {
    */
   async execute({ permit, permitBytes, evidence, pkg, material }) {
     if (!this.#evidenceOk(permit, evidence)) return { consumed: false, written: false, reason: 'E_EVIDENCE_CNF' };
-    const t = this.#transportIssue();
-    if (t) return { consumed: false, written: false, reason: t };
+    // MIP 1.2aq U-128 (MIP-DB-2): tranzakción kívüli környezetben sem (b′), sem (c): nincs írás
+    if (!material.get('transactional')) return { consumed: false, written: false, reason: 'E_DB_NO_TRANSACTION' };
+    const pinned = this.#pinned();
+    if (pinned.issue) return { consumed: false, written: false, reason: pinned.issue };
     const binding = pkg.get('bindings')[permit.get('binding_index')];
     if (!same(digest('package-hash', encode(pkg)), permit.get('package_digest')) || !binding || !same(binding.get('action_digest'), sqlActionDigest(material))) {
       return { consumed: false, written: false, reason: 'E_DB_MATERIAL' };
     }
     let client;
     try {
-      client = await PgClient.connect({ ...this.target, transport: this.transport ?? tlsPinnedTransport(this.pin) });
+      client = await PgClient.connect({ ...this.target, transport: this.transport ?? tlsPinnedTransport(pinned.pin) });
     } catch (e) {
       // fail-closed: a szállítás nem jött létre (a pinelt TLS váza elutasít), írás és fogyasztás nincs
       if (e instanceof PgClientError && e.code === 'E_DB_TRANSPORT') return { consumed: false, written: false, reason: 'E_DB_TRANSPORT' };
@@ -223,10 +242,6 @@ export class DbAdapter {
   }
 
   async #transaction(client, material, plan, path, scopeTables) {
-    if (!material.get('transactional')) {
-      await runStatements(client, plan.statements);
-      return { outcome: 'REQUEST_DISPATCHED', path };
-    }
     await client.simple(`begin isolation level ${ISOLATION[material.get('isolation')]}`);
     try {
       const base = await lockBase(client, plain(material.get('base')));

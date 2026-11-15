@@ -69,8 +69,11 @@ const vectors = (cases, o = {}) => () => withSchema(base, async (sw) => {
 test('MIP-CONF-346: DDL a (b′) tranzakcióban; elutasítva', T, vectors((sw) => [
   [`create table ${sw.schema}.x (id int)`, 'ddl', 'MIP-DB-6'], [`alter table ${sw.t('a')} add column z int`, 'ddl', 'MIP-DB-6'], [`truncate ${sw.t('a')}`, 'ddl', 'MIP-DB-6'],
 ]));
-test('MIP-CONF-349: MIP-DB-7 tiltólista, külön vektor: `now()` a (b′) tranzakcióban; elutasítva', T, vectors((sw) => [
+test('MIP-CONF-349: MIP-DB-7 tiltólista, külön vektor: `now()` és családja (`current_timestamp`, `current_date`, `localtimestamp`, `statement_timestamp()` …) a (b′) tranzakcióban; elutasítva', T, vectors((sw) => [
   [`update ${sw.t('a')} set ts = now() where id = 1`, 'now'], [`update ${sw.t('a')} set ts = current_timestamp where id = 1`, 'now'],
+  // MIP 1.2aq U-126: a család többi tagja is
+  [`update ${sw.t('a')} set ts = current_date where id = 1`, 'now'], [`update ${sw.t('a')} set ts = localtimestamp where id = 1`, 'now'],
+  [`update ${sw.t('a')} set ts = statement_timestamp() where id = 1`, 'now'], [`update ${sw.t('a')} set ts = clock_timestamp() where id = 1`, 'now'],
 ]));
 test('MIP-CONF-350: MIP-DB-7 tiltólista, külön vektor: `random()` a (b′) tranzakcióban; elutasítva', T, vectors((sw) => [[`update ${sw.t('a')} set n = (random() * 10)::int where id = 1`, 'random']]));
 test('MIP-CONF-351: MIP-DB-7 tiltólista, külön vektor: `gen_random_uuid()`, `uuidv4()` vagy `uuidv7()` a (b′) tranzakcióban; elutasítva', T, vectors((sw) => [

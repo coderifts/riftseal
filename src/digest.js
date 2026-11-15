@@ -12,6 +12,8 @@ export const DIGEST_KINDS = Object.freeze([
   'package-hash', 'permit-digest', 'receipt-core', 'receipt-chain', 'salted-commitment', 'head-assertion',
   'idempotency-key', 'mandate-digest', 'policy-digest', 'target-scope', 'display-digest', 'canary-list',
   'action-digest', 'wire-digest', 'tree', 'input',
+  // MIP 1.2aq U-123: a DB-cél `dsn_hash`-e (MIP-OBJ-40)
+  'dsn',
 ]);
 
 const ascii = new TextEncoder();

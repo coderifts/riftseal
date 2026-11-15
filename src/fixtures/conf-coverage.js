@@ -6,7 +6,7 @@
 // `test('MIP-CONF-` kezdetet ismerte; az előtagos alak (pl. „verifier: MIP-CONF-117 …”) a P5c-ben került be.
 // `node src/fixtures/conf-coverage.js` kiírja a riportot.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { MIP_NEXT_FILE as MIP_FILE, MIP_NEXT_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2ap: a 12.9 az 1.2ap-ból
+import { MIP_AQ_FILE as MIP_FILE, MIP_AQ_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2aq: a 12.9 az 1.2aq-ból
 import { componentsOf } from './issuer-conf.js';
 import { coverage } from './coverage.js';
 

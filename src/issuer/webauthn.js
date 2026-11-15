@@ -53,7 +53,7 @@ function checkShape(rec) {
   if (!Array.isArray(rec.get('content'))) throw new AssertionError('E_CONTENT_FORMAT', 'a content CBOR-tömb');
 }
 
-function checkChallenge(rec, rpIdHash, forbidBackupEligible) {
+function checkChallenge(rec, rpIdHash, forbidBackupEligible, origin) {
   const a = rec.get('assertion');
   const nonce = rec.get('nonce');
   if (!(nonce instanceof Uint8Array) || nonce.length < MIN_NONCE) throw new AssertionError('E_NONCE', 'nonce nélküli vagy 16 bájtnál rövidebb nonce (MIP-DEF-20)');
@@ -63,6 +63,8 @@ function checkChallenge(rec, rpIdHash, forbidBackupEligible) {
   if (!B64URL.test(cd.challenge)) throw new AssertionError('E_CHALLENGE_ENCODING', 'a challenge base64url-ben áll (MIP-OBJ-27), nem base64-ben');
   const expected = sha256(nonce, encode(rec.get('content'))).toString('base64url');
   if (cd.challenge !== expected) throw new AssertionError('E_CHALLENGE', 'a challenge nem SHA-256(nonce ‖ a content determinisztikus CBOR-tömbje) (MIP-DEF-20)');
+  // MIP 1.2aq U-147 (MIP-SOLO-9): telepítési `approval_origin` mellett a `clientDataJSON.origin` a jóváhagyó app saját originje
+  if (origin && cd.origin !== origin) throw new AssertionError('E_ORIGIN', `a clientDataJSON.origin (${String(cd.origin)}) nem a jóváhagyó app originje (MIP-SOLO-9)`);
   const ad = a.get('authenticatorData');
   if (ad.length < 37) throw new AssertionError('E_AUTH_DATA', 'rövid authenticatorData');
   if (rpIdHash && !sameBytes(ad.subarray(0, 32), rpIdHash)) throw new AssertionError('E_RP_ID', 'az rpIdHash nem a kibocsátó RP-azonosítójáé');
@@ -74,9 +76,9 @@ function checkChallenge(rec, rpIdHash, forbidBackupEligible) {
  * A rekord ellenőrzése. @param o { mandate (payload Map), role ('owner' | 'approver'), requireKeyClassA, nonces: NonceBook,
  * purpose, rpIdHash } → a mandátum credential-bejegyzése.
  */
-export function verifyAssertionRecord(rec, { mandate, role, requireKeyClassA = false, nonces, purpose, rpIdHash, forbidBackupEligible = false }) {
+export function verifyAssertionRecord(rec, { mandate, role, requireKeyClassA = false, nonces, purpose, rpIdHash, forbidBackupEligible = false, origin = null }) {
   checkShape(rec);
-  checkChallenge(rec, rpIdHash, forbidBackupEligible);
+  checkChallenge(rec, rpIdHash, forbidBackupEligible, origin);
   const a = rec.get('assertion');
   const cred = mandate.get('credentials').find((c) => sameBytes(c.get('credential_id'), a.get('credential_id')));
   if (!cred) throw new AssertionError('E_CREDENTIAL', 'a credential_id nincs a tulajdonos által aláírt mandátumban (MIP-OBJ-19)');

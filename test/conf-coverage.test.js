@@ -1,14 +1,15 @@
-// Covers: no CONF row; report consistency for docs/reports/conf-coverage.md (the MIP 1.2ap 747-row coverage table: 729 − 2 deleted + 19 new + 1 from the pre-commit fix).
+// Covers: no CONF row; report consistency for docs/reports/conf-coverage.md (the MIP 1.2aq 751-row coverage table: the 1.2ap 747 − 3
+// deleted (252, 267, 338) + 7 new (850–856)).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { confCoverage, confCoverageMarkdown, namedIds, COMPONENTS } from '../src/fixtures/conf-coverage.js';
 
-test('docs/reports/conf-coverage.md a generátor mostani kimenete; a 747 sor (MIP 1.2ap) komponensenként összeadódik', () => {
+test('docs/reports/conf-coverage.md a generátor mostani kimenete; a 751 sor (MIP 1.2aq) komponensenként összeadódik', () => {
   assert.equal(readFileSync(new URL('../docs/reports/conf-coverage.md', import.meta.url), 'utf8'), confCoverageMarkdown());
   const c = confCoverage();
-  assert.equal(c.total, 747);
-  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 747);
+  assert.equal(c.total, 751);
+  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 751);
   assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].covered, 0), c.covered);
 });
 

@@ -1,6 +1,7 @@
 """Offline verifier (MIP 1.2ao 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
 verziók; horgonyok; aláírók és kulcsállapot; mandátum; policy; visszavonás; receipt-mag; ellenjegyzés;
 proves-plafon; kimenet (JCS)."""
+import base64
 from ..anchor import AnchorError, verify_anchor
 from ..anchor_tsa import verify_tsa_token
 from ..jcs import canonicalize
@@ -305,6 +306,12 @@ def _output(st, r):
     }
     if getattr(st, "failure_report", None) is not None:
         out["failure_report"] = st.failure_report
+    # MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): a receipt `solo` mezőjének JSON-vetítése (a bstr base64url, kitöltés nélkül)
+    if not unjudgeable and r["receipt"] is not None and r["receipt"].get("solo") is not None:
+        s = r["receipt"]["solo"]
+        cid = s["credential_id"]
+        out["solo"] = {"profile": s["profile"], "substitutes": list(s["substitutes"]),
+                       "credential_id": None if cid is None else base64.urlsafe_b64encode(cid).rstrip(b"=").decode("ascii")}
     if unjudgeable:
         code = EXIT_UNJUDGEABLE
     else:

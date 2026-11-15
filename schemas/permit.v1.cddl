@@ -1,4 +1,4 @@
-; permit.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; permit.v1.cddl — a MIP 1.2aq 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 permit = {
   1: tstr,  ; iss (2.1: tstr)
@@ -20,8 +20,8 @@ permit = {
   "approvals_satisfied": bool,  ; approvals_satisfied (2.1: bool)
   "binding_index": uint,  ; binding_index (2.1: uint)
   "target_scope": { * (tstr / int) => any },  ; target_scope (2.1: map)
-  "inventory_state": tstr,  ; inventory_state (2.1: tstr)
-  "enforcement": tstr,  ; enforcement (2.1: tstr)
+  "inventory_state": ("clean" / "unknown" / "tainted"),  ; inventory_state (2.1: tstr ∈ {`clean`, `unknown`, `tainted`})
+  "enforcement": ("server_hook" / "required_check_post" / "broker" / "db_adapter" / "observe"),  ; enforcement (2.1: tstr ∈ {`server_hook`, `required_check_post`, `broker`, `db_adapter`, `observe`})
   "mip_version": tstr,  ; mip_version (2.1: tstr)
 }
 

@@ -267,6 +267,12 @@ function evaluate(st, b, pin) {
 
 
 /** Az 5.1 kimenet (JSON-érték) és az exit kód. */
+/** MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): a receipt `solo` mezőjének JSON-vetítése (a bstr base64url, kitöltés nélkül). */
+function soloField(s) {
+  const id = s.get('credential_id');
+  return { profile: s.get('profile'), substitutes: [...s.get('substitutes')], credential_id: id === null ? null : Buffer.from(id).toString('base64url') };
+}
+
 function output(st, r) {
   const inputs = [...st.inputs]
     .sort((x, y) => Buffer.compare(Buffer.from(x.typ, 'utf8'), Buffer.from(y.typ, 'utf8')) || Buffer.compare(Buffer.from(x.raw), Buffer.from(y.raw)))
@@ -288,6 +294,7 @@ function output(st, r) {
     proves: malformed ? 'none' : r.proves,
     proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
     ...(st.failureReport ? { failure_report: st.failureReport } : {}),
+    ...(!malformed && r.receiptPayload?.get('solo') ? { solo: soloField(r.receiptPayload.get('solo')) } : {}),
   };
   let exitCode;
   if (malformed) exitCode = EXIT.UNJUDGEABLE;

@@ -72,7 +72,10 @@ function checkMap(path, map, flds, fields) {
     if (!expected.has(k)) throw new SchemaError(path, `a 2.1-ben nem szereplő mező vagy kulcstípus: ${String(k)}`);
   }
   for (const [k, f] of expected) {
-    if (!map.has(k)) throw new SchemaError(path, `hiányzó mező: ${f.path} (${String(k)})`);
+    if (!map.has(k)) {
+      if (f.type.optional) continue; // MIP 1.2aq: az opcionális mező hiányozhat (a 2.1 `, opcionális` jelölése)
+      throw new SchemaError(path, `hiányzó mező: ${f.path} (${String(k)})`);
+    }
     checkType(`${path}.${f.path.split('.').pop().replace('[]', '')}`, f.type, map.get(k), fields, f.path);
   }
 }

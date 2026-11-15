@@ -49,6 +49,23 @@ export const DEFAULT_CONFIG = Object.freeze({
   targetBlocker: () => null,
 });
 
+/**
+ * MIP 1.2aq-c (MIP-SOLO-9): a jóváhagyó app telepítési originje (`approvalOrigin`, a `clientDataJSON.origin` mérőpontja). Szóló
+ * profilban kötelező: hiányában a kibocsátó nem indul (fail-closed, nem hagyja ki némán az ellenőrzést); csapat-profilban megadva
+ * mér, megadás nélkül a mérés elmarad (MIP-SOLO-9 SHOULD). Megadott érték csak `https://` origin lehet (út, query nélkül).
+ */
+export function checkApprovalOrigin(config) {
+  const o = config.approvalOrigin;
+  if (o === undefined || o === null) {
+    if (config.profile === 'solo') throw new IssuerError('E_APPROVAL_ORIGIN', 'szóló profilban az approval_origin kötelező telepítési adat (MIP-SOLO-9)');
+    return true;
+  }
+  let u = null;
+  try { u = typeof o === 'string' ? new URL(o) : null; } catch { u = null; }
+  if (!u || u.protocol !== 'https:' || u.origin !== o) throw new IssuerError('E_APPROVAL_ORIGIN', `az approval_origin nem https:// origin: ${String(o)} (MIP-SOLO-9)`);
+  return true;
+}
+
 export class Issuer {
   /**
    * @param o { signer: { alg, kid, signRaw, publicKey, coseKey }, ownerKey (KeyObject: a tulajdonosi aláírókulcs pinje),
@@ -58,6 +75,7 @@ export class Issuer {
     Object.assign(this, { signer, ownerKey, now, def17Log, sink, tsa });
     this.config = { ...DEFAULT_CONFIG, ...config };
     checkTiming(this.config);
+    checkApprovalOrigin(this.config);
     this.executors = executorKeys.map((k) => keyEntry(k));
     this.rpIdHash = new Uint8Array(createHash('sha256').update(this.config.rpId).digest());
     this.policy = null; this.mandate = null; this.widestMandate = null;
@@ -213,13 +231,16 @@ export class Issuer {
 
   // ---- Permitek, visszavonás, riasztás ----
 
-  recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto }) {
+  recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto, solo = null }) {
     const jtiHex = hex(jti);
     const key = bindingKey(packageDigest, bindingIndex);
-    this.permits.set(jtiHex, { jtiHex, payload, bytes, packageDigest, bindingIndex, issuedAt: payload.get(6), notAfter: payload.get(4), activated: false, anchored: false, closed: false, auto, storeId: null });
+    this.permits.set(jtiHex, { jtiHex, payload, bytes, packageDigest, bindingIndex, issuedAt: payload.get(6), notAfter: payload.get(4), activated: false, anchored: false, closed: false, auto, storeId: null, solo });
     bindingState(this, key).permits.push(jtiHex);
     Object.assign(bindingState(this, key), { released: false });
   }
+
+  /** MIP 1.2aq U-164 (MIP-SOLO-8): a szóló profilban kiadott Permit `solo`-leírója a receipthez (más profilban null). */
+  soloDescriptor(jti) { return this.permits.get(hex(jti))?.solo ?? null; }
 
   markActivated(jtiHex, { storeId, writerEpoch }) {
     this.registries.activation.append(new Map([['jti', jtiHex], ['store_id', storeId], ['writer_epoch', writerEpoch], ['at', this.now()]]));

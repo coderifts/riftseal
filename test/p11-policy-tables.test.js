@@ -1,4 +1,4 @@
-// Covers: MIP-CONF-128, MIP-CONF-184, MIP-CONF-374, MIP-CONF-375, MIP-CONF-376.
+// Covers: MIP-CONF-128, MIP-CONF-184, MIP-CONF-374, MIP-CONF-375, MIP-CONF-376, MIP-CONF-414.
 // P11: the disjointness of the three policy classification tables (MIP-SEAL-18) at the policy loader and in the broker, the broker
 // classifying from the disjoint tables (MIP-MCP-4), and the issuer refusing a Permit for an `effect_class: UNKNOWN` binding before
 // the Cedar decision (MIP-OBJ-11). The 156 bundles' policy bytes are untouched: the fixture policy has empty tables.
@@ -41,6 +41,18 @@ test('MIP-CONF-375: egy (host, útvonal-sablon) az `inference_allowlist` és az 
 test('MIP-CONF-376: a modell-szolgáltató hosztja az interaktív minták táblájában; elutasítva', () => {
   // más útvonal-sablonnal is: a szolgáltató hosztja csak az inference_allowlist-ben állhat
   rejects({ inference_allowlist: [inference('llm.example', '/v1/chat')], interactive_patterns: [interactive('llm.example', '/v1/files')] }, 'provider_host_interactive');
+});
+
+test('MIP-CONF-414: A modell-szolgáltató hosztja csak a `read_operations` táblában; elutasítva', () => {
+  // MIP 1.2aq U-159: a szolgáltató hosztja a policy `model_provider_hosts` listájából is (inference_allowlist-bejegyzés nélkül)
+  rejects({ model_provider_hosts: ['LLM.example'], read_operations: [read('llm.example', '/v1/models')] }, 'provider_host_read');
+  rejects({ inference_allowlist: [inference('llm.example', '/v1/chat')], read_operations: [read('llm.example', '/v1/models')] }, 'provider_host_read');
+  // kontroll: a lista más hosztja mellett a read_operations sora megmarad
+  const w = makeWorld();
+  const ok = tables({ model_provider_hosts: ['llm.example'], read_operations: [read('api.github.com', '/repos/{owner}/{repo}')] })(w.iss.policy.payload);
+  assert.deepEqual(seal18Issues(ok), []);
+  w.iss.loadPolicy(signAs(w.K.owner, 'policy', ok));
+  assert.deepEqual(w.iss.policy.payload.get('model_provider_hosts'), ['llm.example']);
 });
 
 test('P11 (MIP-SEAL-18, MIP-MCP-4): diszjunkt táblákkal a policy betöltődik, és a broker a besorolást a három táblából végzi', () => {

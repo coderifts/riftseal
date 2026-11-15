@@ -51,6 +51,8 @@ export const PRECONDITIONS = Object.freeze(['atomic_on_write', 'read_only', 'non
 export const ATTESTATION_STATUS = Object.freeze(['pass', 'fail', 'not_evaluated']);
 
 /** MIP-OBJ-41 zárt `claims` enum. */
+// MIP 1.2aq U-164 (MIP-SOLO-8): a receipt opcionális `solo` mezőjének helyettesítői
+export const SOLO_SUBSTITUTES = Object.freeze(['second_hardware_key', 'timelock', 'sampling']);
 export const CLAIMS = Object.freeze([
   'EFFECT_PERMITTED', 'TRANSITION_OBSERVED', 'REQUEST_DISPATCHED', 'NO_DISPATCH_PROVEN', 'ANCHORED', 'COUNTERSIGNED',
   'STORE_ROOT_ANCHORED', 'DELAY_BOUNDED', 'INVENTORY_CLEAN', 'ENFORCE_ACTIVE', 'OBSERVE_ONLY',

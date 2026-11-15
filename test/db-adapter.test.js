@@ -1,8 +1,9 @@
-// Covers: MIP-CONF-255, MIP-CONF-258, MIP-CONF-344, MIP-CONF-345, MIP-CONF-366, MIP-CONF-367, MIP-CONF-421, MIP-CONF-444, MIP-CONF-518, MIP-CONF-587.
+// Covers: MIP-CONF-255, MIP-CONF-258, MIP-CONF-344, MIP-CONF-345, MIP-CONF-366, MIP-CONF-367, MIP-CONF-421, MIP-CONF-444, MIP-CONF-518, MIP-CONF-587, MIP-CONF-851.
 // P10: the DB adapter (MIP-DB) against a real PostgreSQL 16 through the minimal wire-protocol client (src/db/pg-client.js): the (b′)
 // path with the probe-source row diff and its cascades, the switch to (c) when a (b′) precondition is missing, the tables outside
 // `target_scope.tables`, the version-column CAS, the lost COMMIT response, the foreign `cnf` key and the unpinned server, the
 // consumption order at the consumption point (MIP-PROTO-11), and the receipt judged by the verifier (`proves` at most `request`).
+// MIP 1.2aq: no write outside a transaction, neither (b′) nor (c) (U-128); the pin comes from the policy `db_servers` (U-135).
 // The server is a fresh postgres:16-alpine container of this file (or RIFTSEAL_PG_URL); without either the tests are skipped.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,6 +13,8 @@ import { miniPooler } from './p10/mini-pooler.js';
 import { consumptionConformance } from '../src/executor/consumption-point.js';
 import { PROVES } from '../src/verifier/constants.js';
 import { PgClient, PgError, PgClientError } from '../src/db/pg-client.js';
+import { dsnHash, prepareSqlBinding } from '../src/db/adapter.js';
+import { PreSealError } from '../src/sealer/errors.js';
 
 const T = { skip: PG_SKIP };
 let srv = null;
@@ -131,9 +134,11 @@ test('MIP-CONF-444: DB-adapter idegen `cnf`-kulccsal aláírt bizonyítékot kap
 }));
 
 test('MIP-CONF-587: írás pin nélküli DB-szerverre; nincs írás (és pinelt szerverre sem, amíg a pinelt TLS transport csak váz, MIP-DB-15)', T, () => withSchema(accounts, async (sw) => {
-  // megadott transport nélkül az adapter a src/db/transport.js tlsPinnedTransport-ja: pin nélkül el sem indul, pinnel E_DB_TRANSPORT
-  for (const [pin, reason] of [[null, 'E_DB_UNPINNED'], [{ spki_sha256: new Uint8Array(32).fill(1) }, 'E_DB_TRANSPORT']]) {
-    const f = await dbFlow(srv, debit(sw), { adapter: { transport: null, pin } });
+  // megadott transport nélkül az adapter a src/db/transport.js tlsPinnedTransport-ja: a policy `db_servers` bejegyzése nélkül el sem
+  // indul (E_DB_UNPINNED), bejegyzéssel a plaintext szerver SSLRequest-re adott `N`-je E_DB_TRANSPORT (MIP 1.2aq U-135)
+  const entry = { dsn_hash: dsnHash(srv.exec(srv.liveDb)), spki_sha256: new Uint8Array(32).fill(1) };
+  for (const [servers, reason] of [[[], 'E_DB_UNPINNED'], [[entry], 'E_DB_TRANSPORT']]) {
+    const f = await dbFlow(srv, debit(sw), { adapter: { transport: null }, servers });
     const r = await f.run();
     assert.deepEqual([r.consumed, r.written, r.reason], [false, false, reason]);
     assert.equal(f.w.store.recordOf(f.permit.payload.get(7)), null);
@@ -153,7 +158,7 @@ async function assertPathC(f, reason) {
 
 async function resetAccounts(sw) { await sw.live.simple(`update ${sw.t('accounts')} set balance = 100, version = 1 where id = 1`); }
 
-test('MIP-CONF-255: eltérő szerepkör vagy session-beállítás, tranzakción kívüli környezet vagy nem zárolt alapállapot; (b′) nem támogatott, (c), `proves: request`', T, () => withSchema(accounts, async (sw) => {
+test('MIP-CONF-255: Eltérő szerepkör vagy session-beállítás, vagy nem zárolt alapállapot; (b′) nem támogatott, (c), `proves: request`', T, () => withSchema(accounts, async (sw) => {
   // eltérő szerepkör: a próba egy másik (ugyanígy jogosított) végrehajtói szerepkörrel futott
   await assertPathC(await dbFlow(srv, debit(sw), { probeTarget: srv.exec2(srv.probeDb) }), 'role');
   // eltérő session-beállítás: élesben más TimeZone
@@ -166,11 +171,25 @@ test('MIP-CONF-255: eltérő szerepkör vagy session-beállítás, tranzakción 
     await admin.simple(`alter role ${srv.role} in database ${srv.liveDb} reset timezone`);
     await admin.close();
   }
-  // tranzakción kívüli környezet, illetve nem zárolt (sem verziózott, sem sor-zárolt) alapállapot
-  await resetAccounts(sw);
-  await assertPathC(await dbFlow(srv, debit(sw, { transactional: false })), 'no_transaction');
+  // nem zárolt (sem verziózott, sem sor-zárolt) alapállapot; a tranzakción kívüli környezet nem (c), hanem elutasítás (MIP-CONF-851)
   await resetAccounts(sw);
   await assertPathC(await dbFlow(srv, debit(sw, { base: { kind: 'none' } })), 'unlocked_base');
+}));
+
+test('MIP-CONF-851: Tranzakción kívüli (autocommit) környezet; sem (b′), sem (c), nincs írás (E_DB_NO_TRANSACTION)', T, () => withSchema(accounts, async (sw) => {
+  // a lezáró elutasítja (MIP-DB-2): a terv nem kerül csomagba
+  const probe = await PgClient.connect(srv.exec(srv.probeDb));
+  try {
+    await assert.rejects(prepareSqlBinding(probe, { ...debit(sw, { transactional: false }), domain: 'db:rs_live' }), (e) => e instanceof PreSealError && e.rule === 'MIP-DB-2' && /E_DB_NO_TRANSACTION/.test(e.message));
+  } finally { await probe.close(); }
+  // a lezárón kívül összeállított anyagot az adapter is elutasítja: nincs fogyasztás, nincs (c), nincs írás
+  const f = await dbFlow(srv, debit(sw, { transactional: false }), { crafted: true });
+  const r = await f.run();
+  assert.deepEqual([r.consumed, r.written, r.reason, r.path], [false, false, 'E_DB_NO_TRANSACTION', undefined], JSON.stringify(r));
+  assert.deepEqual([f.cp.steps, f.w.store.recordOf(f.permit.payload.get(7))], [[], null]);
+  assert.deepEqual(await rowsOf(sw.live, `select balance from ${sw.t('accounts')} where id = 1`), [['100']]);
+  // kontroll: ugyanaz a terv tranzakcióban (b′)
+  assert.equal((await (await dbFlow(srv, debit(sw))).run()).path, 'b_prime');
 }));
 
 test('MIP-CONF-344: pooler mögötti session; (b′) nem támogatott, (c)', T, () => withSchema(accounts, async (sw) => {

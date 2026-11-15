@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/permit.v1.schema.json",
   "title": "permit (JSON-vetítés)",
-  "description": "A MIP 1.2ao 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "description": "A MIP 1.2aq 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
   "type": "object",
   "properties": {
     "1": {
@@ -110,10 +110,22 @@
       "type": "object"
     },
     "inventory_state": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "clean",
+        "unknown",
+        "tainted"
+      ]
     },
     "enforcement": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "server_hook",
+        "required_check_post",
+        "broker",
+        "db_adapter",
+        "observe"
+      ]
     },
     "mip_version": {
       "type": "string"
@@ -122,10 +134,10 @@
   "required": [
     "1",
     "3",
-    "4",
-    "5",
-    "6",
     "7",
+    "6",
+    "5",
+    "4",
     "8",
     "package_digest",
     "policy_digest",

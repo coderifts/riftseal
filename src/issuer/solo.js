@@ -70,6 +70,24 @@ export function checkSampling({ records, ownerKey, policy, from, to, receiptCoun
   return true;
 }
 
+/** MIP 1.2aq U-164 (MIP-SOLO-8): a helyettesítők zárt listája a receipt `solo` mezőjében, ebben a sorrendben. */
+export const SOLO_SUBSTITUTES = Object.freeze(['second_hardware_key', 'timelock', 'sampling']);
+
+/**
+ * MIP-SOLO-8 (MIP 1.2aq U-164): a Permit szóló profilú kiadásához használt helyettesítő a receipt `solo` mezőjébe: a második
+ * hardverkulcs (két jóváhagyás, vagy a break-glass úton a második tulajdonosi assertion; a `credential_id` a második assertioné), az
+ * időzár (break-glass) és a mintavételes utóellenőrzés (mindig).
+ * @param st a csomag kibocsátói állapota (`approvals`, `breakGlassAssertions`, `breakGlassDuration`) @returns Map
+ */
+export function soloDescriptorFor(st) {
+  const records = st.breakGlassDuration ? (st.breakGlassAssertions ?? []) : (st.approvals ?? []);
+  const second = records.length >= 2 ? records[1].get('assertion').get('credential_id') : null;
+  const used = new Set(['sampling']);
+  if (second) used.add('second_hardware_key');
+  if (st.breakGlassDuration) used.add('timelock');
+  return new Map([['profile', 'solo'], ['substitutes', SOLO_SUBSTITUTES.filter((x) => used.has(x))], ['credential_id', second]]);
+}
+
 /** MIP-SOLO-7: a sablon előre aláírt folytatási mandátumot tartalmaz, amelynek paramétere a PR száma. */
 export function checkTemplate(template, { ownerKey, policy }) {
   const c = template.continuation;

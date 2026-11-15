@@ -24,7 +24,8 @@ export async function requestPermitOverTls(client, req, issuerPublicKey) {
   if (r.status !== 200) return { ok: false, status: r.status, rejection: r.body };
   const bytes = r.body.get('permit');
   const payload = decode(coseVerify(bytes, issuerPublicKey).payload);
-  return { ok: true, bytes, payload, mipVersion: r.body.get('mip_version') };
+  // MIP 1.2aq U-164 (MIP-SOLO-8): a válasz informatív `solo` leírója (az aláírt Permiten kívül); a végrehajtó a receiptbe másolja
+  return { ok: true, bytes, payload, mipVersion: r.body.get('mip_version'), solo: r.body.get('solo') ?? null };
 }
 
 /** Aktiválás és fogyasztás a fogyasztási ponton; a hatás az `effect` (a stubban szimulált kiküldés). */
@@ -39,11 +40,11 @@ export async function consumeWithEvidence(cp, permit, { executorKey, now, effect
 }
 
 /** Megfigyelő módú receipt a fogyasztás kimenetéből (MIP-OBJ-23, MIP-PROTO-19). */
-export function writeReceipt({ permit, outcome, now, displayDigest, workloadId, keyStatusSnapshotId, store, lease, timeErrorBound, maxTimeErrorBound, executorKey, decision }) {
+export function writeReceipt({ permit, outcome, now, displayDigest, workloadId, keyStatusSnapshotId, store, lease, timeErrorBound, maxTimeErrorBound, executorKey, decision, solo = null }) {
   const payload = observeReceiptPayload({
     permit: permit.payload, outcome, iat: now(), displayDigest, workloadId, keyStatusSnapshotId, storeId: store.storeId,
     writerEpoch: lease.epoch, timeErrorBound, maxTimeErrorBound, inventoryAtConsumption: permit.payload.get('inventory_state'),
-    receiptSeq: 0, previousCoreDigest: null, decision,
+    receiptSeq: 0, previousCoreDigest: null, decision, solo,
   });
   return { payload, bytes: signReceipt(payload, executorKey) };
 }

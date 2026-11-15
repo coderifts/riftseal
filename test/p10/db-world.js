@@ -10,7 +10,7 @@ import { sessionFingerprint } from '../../src/db/catalog.js';
 import { sealPackage } from '../../src/executor/package.js';
 import { activationEvidence } from '../../src/executor/receipt.js';
 import { targetScopeHash } from '../../src/issuer/activation.js';
-import { makeWorld, consumptionPoint, issue, SPIFFE } from '../p2a/world.js';
+import { makeWorld, consumptionPoint, issue, SPIFFE, M } from '../p2a/world.js';
 import { startPg } from './pg-server.js';
 
 const EXEC_PASSWORD = randomBytes(12).toString('hex');
@@ -89,9 +89,11 @@ export async function schemaWorld(srv, setup, { extensions = [], grants = true }
 
 /**
  * A teljes út: lezárás a próbán, Permit, adapter. @param plan a prepareSqlBinding terve (a `domain` nélkül)
+ * @param o.servers a kibocsátó policy `db_servers` bejegyzései ({ dsn_hash, spki_sha256, ca_digest? }; MIP 1.2aq U-135: a pin
+ *   forrása a policy); alapértéke a telepítési `adapter.pin` tükre, ha van
  * @returns { w, sealed, permit, material, scope, cp, adapter, evidence, run }
  */
-export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, adapter: adapterOpts = {}, world = {}, crafted = false } = {}) {
+export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, adapter: adapterOpts = {}, world = {}, crafted = false, servers } = {}) {
   const live = liveTarget ?? srv.exec(srv.liveDb);
   const probe = await PgClient.connect(probeTarget ?? srv.exec(crafted ? srv.liveDb : srv.probeDb));
   let prepared;
@@ -103,7 +105,13 @@ export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, 
       prepared = { material, binding: sqlBinding(material, 'db:rs_live'), diff: {} };
     } else prepared = await prepareSqlBinding(probe, { ...plan, domain: 'db:rs_live' });
   } finally { await probe.close(); }
-  const w = makeWorld(world);
+  const entries = servers ?? (adapterOpts.pin ? [adapterOpts.pin] : []);
+  const withServers = (p) => {
+    const base = (world.policy ?? ((x) => x))(p);
+    if (!entries.length) return base;
+    return new Map([...base, ['db_servers', entries.map((e) => M([['dsn_hash', e.dsn_hash], ['spki_sha256', e.spki_sha256], ...(e.ca_digest ? [['ca_digest', e.ca_digest]] : [])]))]]);
+  };
+  const w = makeWorld({ ...world, policy: withServers });
   const scope = dbTargetScope(srv.exec(srv.liveDb), scopeTables ?? plan.tables);
   const sealed = sealPackage({
     bindings: [prepared.binding], policyDigest: w.iss.policy.digest, mandateDigest: w.iss.mandate.digest, workloadId: SPIFFE, executorId: 'exec-test-1',
@@ -114,7 +122,7 @@ export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, 
   const cp = consumptionPoint(w, w.store, () => w.lease, { id: 'cp-db-1', targetScope: scope });
   cp.trace = true;
   const adapter = new DbAdapter({
-    target: live, pin: null, transport: plainTransportForTests, cp, executorKeys: [{ kid: w.K.executor.kid, key: w.K.executor.publicKey }], ...adapterOpts,
+    target: live, pin: null, transport: plainTransportForTests, policy: w.iss.policy.payload, cp, executorKeys: [{ kid: w.K.executor.kid, key: w.K.executor.publicKey }], ...adapterOpts,
   });
   const evidenceBy = (key) => activationEvidence({
     jti: permit.payload.get(7), aud: permit.payload.get(3), iat: w.now(), packageDigest: permit.payload.get('package_digest'),

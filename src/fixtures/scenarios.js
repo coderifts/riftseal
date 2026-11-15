@@ -351,6 +351,14 @@ export function scenarios() {
     'MIP 1.2ap U-116: COMMITTED consume-levél; a verdikt és a proves a valid-request.v1-ével azonos');
   add('consume-leaf-unanchored-root', ['MIP-CONF-849'], { ...leaf('REJECTED', 'cas_conflict', { logged: false }) }, malformed('E_CONSUME_LEAF_ANCHOR'),
     'MIP 1.2ap javítás: a consume-levél store_root-ja nem a bundle horgonyzott gyökere (a napló nem tartalmazza); a levél nem bizonyíték');
+  // MIP 1.2aq U-160 (MIP-PROTO-22): a visszavonási ablak = Permit-TTL; a pillanatkép a visszavonás előtti, ezért átmegy
+  add('revocation-after-snapshot-within-ttl', ['MIP-CONF-112'], { kss: { presented: [...DEFAULT_KSS, { id: 'kss-3', previous: 'kss-2', iat: T0 + 50 }] } }, ok('request'),
+    'MIP 1.2aq U-160: a végrehajtó kulcsát T0 + 100-kor vonták vissza, a bemutatott legújabb pillanatkép (kss-3, T0 + 50) még aktívnak mutatja; a TTL-en belüli ablakban az élesítés átmegy (MIP-PROTO-22)');
+  // MIP 1.2aq U-164 (MIP-SOLO-8): a szóló profil receiptje a `solo` mezővel; az 5.1 kimenet nem-verdikt `solo` mezője
+  add('solo-profile-receipt', ['MIP-CONF-109'], {
+    receipt: set([['solo', M([['profile', 'solo'], ['substitutes', ['second_hardware_key', 'timelock']], ['credential_id', fixed('solo-second-key', 16)]])]]),
+  }, ok('request', { solo: { profile: 'solo', substitutes: ['second_hardware_key', 'timelock'], credential_id: Buffer.from(fixed('solo-second-key', 16)).toString('base64url') } }),
+  'MIP 1.2aq U-164: szóló profil a második hardverkulccsal és időzárral; a verdikt és a proves a valid-request.v1-ével azonos');
   return S;
 }
 

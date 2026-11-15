@@ -1,13 +1,13 @@
-; receipt.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; receipt.v1.cddl — a MIP 1.2aq 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 receipt = {
   6: uint,  ; iat (2.1: uint)
   "package_digest": bstr .size 32,  ; package_digest (2.1: bstr, 32)
   "binding_index": uint,  ; binding_index (2.1: uint)
-  "decision": tstr,  ; decision (2.1: tstr)
+  "decision": ("approve" / "auto" / "deny"),  ; decision (2.1: tstr ∈ {`approve`, `auto`, `deny`})
   "permit_ref": { * (tstr / int) => any },  ; permit_ref (2.1: map)
   "key_status_snapshot_id": tstr,  ; key_status_snapshot_id (2.1: tstr)
-  "outcome": tstr,  ; outcome (2.1: tstr)
+  "outcome": ("APPROVED_REQUEST" / "REQUEST_DISPATCHED" / "UNCERTAIN" / "TRANSITION_OBSERVED"),  ; outcome (2.1: tstr ∈ {`APPROVED_REQUEST`, `REQUEST_DISPATCHED`, `UNCERTAIN`, `TRANSITION_OBSERVED`})
   "new_generation": uint,  ; new_generation (2.1: uint)
   "assurance_level": tstr,  ; assurance_level (2.1: tstr)
   "isolation_profile": tstr,  ; isolation_profile (2.1: tstr)
@@ -20,23 +20,30 @@ receipt = {
   "egress_rule_version": tstr,  ; egress_rule_version (2.1: tstr)
   "inference_egress_summary": { * (tstr / int) => any },  ; inference_egress_summary (2.1: map)
   "revert_package_commitment": (bstr .size 32 / null),  ; revert_package_commitment (2.1: bstr, 32 / null)
-  "proves": tstr,  ; proves (2.1: tstr)
-  "enforcement": tstr,  ; enforcement (2.1: tstr)
-  "inventory_state_at_issuance": tstr,  ; inventory_state_at_issuance (2.1: tstr)
-  "inventory_state_at_consumption": tstr,  ; inventory_state_at_consumption (2.1: tstr)
+  "proves": ("none" / "decision" / "request" / "resource_transition" / "complete_effect"),  ; proves (2.1: tstr ∈ {`none`, `decision`, `request`, `resource_transition`, `complete_effect`})
+  "enforcement": ("server_hook" / "required_check_post" / "broker" / "db_adapter" / "observe"),  ; enforcement (2.1: tstr ∈ {`server_hook`, `required_check_post`, `broker`, `db_adapter`, `observe`})
+  "inventory_state_at_issuance": ("clean" / "unknown" / "tainted"),  ; inventory_state_at_issuance (2.1: tstr ∈ {`clean`, `unknown`, `tainted`})
+  "inventory_state_at_consumption": ("clean" / "unknown" / "tainted"),  ; inventory_state_at_consumption (2.1: tstr ∈ {`clean`, `unknown`, `tainted`})
   "new_tip_oid": (bstr / null),  ; new_tip_oid (2.1: bstr / null)
   "mip_version": tstr,  ; mip_version (2.1: tstr)
   "projection_version": tstr,  ; projection_version (2.1: tstr)
   "clock_source": tstr,  ; clock_source (2.1: tstr)
   "time_error_bound": uint,  ; time_error_bound (2.1: uint)
-  "claims": [* tstr],  ; claims (2.1: array (tstr))
+  "claims": [* ("EFFECT_PERMITTED" / "TRANSITION_OBSERVED" / "REQUEST_DISPATCHED" / "NO_DISPATCH_PROVEN" / "ANCHORED" / "COUNTERSIGNED" / "STORE_ROOT_ANCHORED" / "DELAY_BOUNDED" / "INVENTORY_CLEAN" / "ENFORCE_ACTIVE" / "OBSERVE_ONLY")],  ; claims (2.1: array (tstr ∈ {`EFFECT_PERMITTED`, `TRANSITION_OBSERVED`, `REQUEST_DISPATCHED`, `NO_DISPATCH_PROVEN`, `ANCHORED`, `COUNTERSIGNED`, `STORE_ROOT_ANCHORED`, `DELAY_BOUNDED`, `INVENTORY_CLEAN`, `ENFORCE_ACTIVE`, `OBSERVE_ONLY`}))
   "wire_digest": (bstr .size 32 / null),  ; wire_digest (2.1: bstr, 32 / null)
   "receipt_seq": uint,  ; receipt_seq (2.1: uint)
   "previous_receipt_core_digest": (bstr .size 32 / null),  ; previous_receipt_core_digest (2.1: bstr, 32 / null)
-  "precondition": tstr,  ; precondition (2.1: tstr)
+  "precondition": ("atomic_on_write" / "read_only" / "none"),  ; precondition (2.1: tstr ∈ {`atomic_on_write`, `read_only`, `none`})
   "propagation_modeled": bool,  ; propagation_modeled (2.1: bool)
   "egress_closed": bool,  ; egress_closed (2.1: bool)
   "merge_group_size": (uint / null),  ; merge_group_size (2.1: uint / null)
   "store_id": tstr,  ; store_id (2.1: tstr)
   "writer_epoch": uint,  ; writer_epoch (2.1: uint)
+  ? "solo": receipt-solo,  ; solo (2.1: map, opcionális)
+}
+
+receipt-solo = {
+  "profile": "solo",  ; solo.profile (2.1: tstr ∈ {`solo`})
+  "substitutes": [* ("second_hardware_key" / "timelock" / "sampling")],  ; solo.substitutes (2.1: array (tstr ∈ {`second_hardware_key`, `timelock`, `sampling`}))
+  "credential_id": (bstr / null),  ; solo.credential_id (2.1: bstr / null)
 }

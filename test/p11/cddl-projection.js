@@ -29,6 +29,9 @@ export function projectType(t, rules) {
   t = t.trim();
   let m;
   if ((m = /^\((.*) \/ null\)$/.exec(t))) return { anyOf: [projectType(m[1], rules), { type: 'null' }] };
+  // MIP 1.2aq (U-163): a zárt enum literál-választék a CDDL-ben, `enum` a JSON-vetítésben
+  if ((m = /^"([^"]*)"$/.exec(t))) return { type: 'string', enum: [m[1]] };
+  if ((m = /^\(("[^"]*"(?: \/ "[^"]*")+)\)$/.exec(t))) return { type: 'string', enum: [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]) };
   if (t === 'tstr') return { type: 'string' };
   if (t === 'uint') return { type: 'integer', minimum: 0 };
   if (t === 'int') return { type: 'integer' };

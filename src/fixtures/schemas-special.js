@@ -90,6 +90,18 @@ const failureReportJson = {
   additionalProperties: false,
 };
 
+// MIP 1.2aq (U-164, MIP-SOLO-8): az opcionális `solo` mező, kizárólag `solo` mezőt hordozó receiptnél
+const SOLO_SUBSTITUTES = ['second_hardware_key', 'timelock', 'sampling'];
+const soloJson = {
+  type: 'object',
+  properties: {
+    profile: { type: 'string', enum: ['solo'] }, substitutes: { type: 'array', items: { type: 'string', enum: SOLO_SUBSTITUTES } },
+    credential_id: { anyOf: [{ type: 'string', pattern: '^[A-Za-z0-9_-]+$' }, { type: 'null' }] },
+  },
+  required: ['profile', 'substitutes', 'credential_id'],
+  additionalProperties: false,
+};
+
 export function verifierOutputCddl() {
   const { fields } = readTable51();
   const f = outputFields();
@@ -101,7 +113,11 @@ export function verifierOutputCddl() {
     ...fields.map((n) => `  "${n}": ${f[n][0]},`),
     '  ; a MIP 1.2ao 5.1 opcionális sora: csak failure-report.cbor-t hordozó bundle-nél',
     '  ? "failure_report": failure-report-summary,',
+    '  ; a MIP 1.2aq 5.1 opcionális sora: csak `solo` mezőt hordozó receiptnél (MIP-SOLO-8)',
+    '  ? "solo": solo-summary,',
     '}',
+    '',
+    'solo-summary = { "profile": "solo", "substitutes": [* (' + alt(SOLO_SUBSTITUTES) + ')], "credential_id": tstr / null }',
     '',
     'failure-report-summary = { "digest": bstr .size 32, "signature": ' + alt(FAILURE_REPORT_SIGNATURE) + ', "reason": tstr / null, "jti_matches_receipt": bool }',
     '',
@@ -121,7 +137,7 @@ export function verifierOutputJsonSchema() {
     title: 'verifier-output (MIP-VER-29)',
     description: 'A MIP 1.2ao 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.',
     type: 'object',
-    properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson },
+    properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson },
     required: fields,
     additionalProperties: false,
   };

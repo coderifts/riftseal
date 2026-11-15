@@ -1,4 +1,4 @@
-; seal-request.v1.cddl — a MIP 1.2ap 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; seal-request.v1.cddl — a MIP 1.2aq 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 seal-request = {
   "package": { * (tstr / int) => any },  ; package (2.1: map)
@@ -8,5 +8,5 @@ seal-request = {
   "diff": { * (tstr / int) => any },  ; diff (2.1: map)
   "frames": [* { * (tstr / int) => any }],  ; frames (2.1: array (map))
   "predicates": [* [* tstr]],  ; predicates (2.1: array (array (tstr)))
-  "requested_decision": tstr,  ; requested_decision (2.1: tstr)
+  "requested_decision": ("auto" / "approve"),  ; requested_decision (2.1: tstr ∈ {`auto`, `approve`})
 }

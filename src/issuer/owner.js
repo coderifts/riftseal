@@ -65,7 +65,7 @@ export function ownerObject(iss, body) {
   if (req.has('object') && !req.has('record')) return result(false, 'COSE_Sign1 alakú tulajdonosi objektum nem fogadható; a MIP-DEF-20 assertion-rekord kell');
   const rec = req.get('record');
   try {
-    verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'owner', requireKeyClassA: true, nonces: null, rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo' });
+    verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'owner', requireKeyClassA: true, nonces: null, rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null });
     checkContent(rec.get('content'), kind);
     if (!iss.nonces.consume(rec.get('nonce'), 'owner')) throw new AssertionError('E_NONCE_REUSED', 'kibocsátói nonce nélküli vagy már elhasznált nonce');
   } catch (e) {

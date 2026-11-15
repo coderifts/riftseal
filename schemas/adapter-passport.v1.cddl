@@ -1,0 +1,15 @@
+; adapter-passport.v1.cddl — a MIP 1.2aq 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+
+adapter-passport = {
+  "adapter_id": tstr,  ; adapter_id (2.1: tstr)
+  "consume_store": tstr,  ; consume_store (2.1: tstr)
+  "precondition": ("atomic_on_write" / "read_only" / "none"),  ; precondition (2.1: tstr ∈ {`atomic_on_write`, `read_only`, `none`})
+  "deterministic": bool,  ; deterministic (2.1: bool)
+  "fields": [* adapter-passport-fields-elem],  ; fields (2.1: array (map))
+}
+
+adapter-passport-fields-elem = {
+  "name": tstr,  ; fields[].name (2.1: tstr)
+  "value": tstr,  ; fields[].value (2.1: tstr)
+  "test": tstr,  ; fields[].test (2.1: tstr)
+}

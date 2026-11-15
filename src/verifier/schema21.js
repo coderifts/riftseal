@@ -1,4 +1,4 @@
-// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2ao 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
+// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2aq 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
 // A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.
 export const SCHEMA21 = Object.freeze({
   'permit': { typ: 'application/vnd.riftseal.permit.v1+cwt', fields: [
@@ -68,6 +68,10 @@ export const SCHEMA21 = Object.freeze({
     {"path":"merge_group_size","key":{"text":"merge_group_size"},"type":{"base":"uint","nullable":true}},
     {"path":"store_id","key":{"text":"store_id"},"type":{"base":"tstr","nullable":false}},
     {"path":"writer_epoch","key":{"text":"writer_epoch"},"type":{"base":"uint","nullable":false}},
+    {"path":"solo","key":{"text":"solo"},"type":{"base":"map","nullable":false,"optional":true}},
+    {"path":"solo.profile","key":{"text":"profile"},"type":{"base":"tstr","nullable":false}},
+    {"path":"solo.substitutes","key":{"text":"substitutes"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false}},
+    {"path":"solo.credential_id","key":{"text":"credential_id"},"type":{"base":"bstr","nullable":true}},
   ] },
   'countersignature': { typ: 'application/vnd.riftseal.countersignature.v1+cwt', fields: [
     {"path":"iss","key":{"int":1},"type":{"base":"tstr","nullable":false}},
@@ -140,6 +144,11 @@ export const SCHEMA21 = Object.freeze({
     {"path":"sampling_rate","key":{"text":"sampling_rate"},"type":{"base":"tstr","nullable":false}},
     {"path":"sampling_interval","key":{"text":"sampling_interval"},"type":{"base":"uint","nullable":false}},
     {"path":"translator_digests","key":{"text":"translator_digests"},"type":{"base":"array","of":{"base":"bstr","size":32,"nullable":false},"nullable":false}},
+    {"path":"db_servers","key":{"text":"db_servers"},"type":{"base":"array","of":{"base":"map","nullable":false},"nullable":false,"optional":true}},
+    {"path":"db_servers[].dsn_hash","key":{"text":"dsn_hash"},"type":{"base":"bstr","size":32,"nullable":false}},
+    {"path":"db_servers[].spki_sha256","key":{"text":"spki_sha256"},"type":{"base":"bstr","size":32,"nullable":false}},
+    {"path":"db_servers[].ca_digest","key":{"text":"ca_digest"},"type":{"base":"bstr","size":32,"nullable":false,"optional":true}},
+    {"path":"model_provider_hosts","key":{"text":"model_provider_hosts"},"type":{"base":"array","of":{"base":"tstr","nullable":false},"nullable":false,"optional":true}},
   ] },
   'revocation-snapshot': { typ: 'application/vnd.riftseal.revocation-snapshot.v1+cwt', fields: [
     {"path":"iss","key":{"int":1},"type":{"base":"tstr","nullable":false}},

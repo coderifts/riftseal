@@ -1,10 +1,14 @@
-// Covers: MIP-CONF-260, MIP-CONF-519, MIP-CONF-552.
+// Covers: MIP-CONF-260, MIP-CONF-519, MIP-CONF-552, MIP-CONF-852, MIP-CONF-856.
 // P10b: the pinned TLS transport of the DB adapter (MIP-DB-15) against real PostgreSQL 16 containers started with `ssl=on` and a
 // pg_hba that rejects plaintext (hostnossl … reject): SSLRequest, verify-full chain and host name against the deployment CA, and
 // the SPKI SHA-256 pin. A second server with another key under the same host name (DNS pointing elsewhere), a server with another
 // CA, and a TLS-terminating MITM that rewrites DataRow messages are rejected before startup. Without a signed DEF-18 server statement
-// the ceiling stays `proves: request` (MIP-DB-12). The certificates are generated in memory; without Docker the tests are skipped.
+// the ceiling stays `proves: request` (MIP-DB-12). MIP 1.2aq: the pin source is the issuer policy's `db_servers` entry and a
+// deployment pin that disagrees with it is rejected (U-135); an SSLRequest answer longer than one byte is rejected (U-138, no
+// container needed). The certificates are generated in memory; without Docker the container tests are skipped.
 import { test, before, after } from 'node:test';
+import { createServer } from 'node:net';
+import { X509Certificate } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { TLS_SKIP, testCa, serverCert, startTlsPg } from './p10/pg-tls.js';
 import { startPg } from './p10/pg-server.js';
@@ -12,11 +16,13 @@ import { tlsMitm } from './p10/tls-mitm.js';
 import { setupServer, schemaWorld, dbFlow, rowsOf, verifyDbReceipt, plainTransportForTests } from './p10/db-world.js';
 import { tlsPinnedTransport } from '../src/db/transport.js';
 import { dsnHash } from '../src/db/adapter.js';
+import { digest } from '../src/digest.js';
 import { PgClient, PgClientError, PgError } from '../src/db/pg-client.js';
 import { PROVES } from '../src/verifier/constants.js';
 
 const T = { skip: TLS_SKIP };
 let ca = null;
+let otherCa = null;
 let A = null; // a pinelt szerver
 let B = null; // ugyanaz a CA és hosztnév, más kulcs
 let C = null; // más CA
@@ -28,6 +34,7 @@ before(async () => {
   if (TLS_SKIP) return;
   ca = testCa('ca');
   const other = testCa('other-ca');
+  otherCa = other;
   certs.a = serverCert(ca, { serial: 2 });
   certs.b = serverCert(ca, { serial: 3 });
   certs.c = serverCert(other, { serial: 4 });
@@ -52,9 +59,9 @@ async function withSchema(fn) {
 }
 
 /** Az adapter elutasít a startup előtt: nincs fogyasztás, aktiválás, tárrekord, és az A szerveren nincs írás. */
-async function rejectedBeforeStartup(f, sw) {
+async function rejectedBeforeStartup(f, sw, reason = 'E_DB_TRANSPORT') {
   const r = await f.run();
-  assert.deepEqual([r.consumed, r.written, r.reason], [false, false, 'E_DB_TRANSPORT'], JSON.stringify(r));
+  assert.deepEqual([r.consumed, r.written, r.reason], [false, false, reason], JSON.stringify(r));
   assert.deepEqual([f.cp.steps, f.w.store.recordOf(f.permit.payload.get(7))], [[], null]);
   assert.deepEqual(await rowsOf(sw.live, `select balance, version from ${sw.t('accounts')}`), [['100', '1']]);
 }
@@ -99,8 +106,8 @@ test('MIP-CONF-519: a DB-hoszt DNS-e más szerverre mutat (a tanúsítvány vagy
   const viaC = { ...srv.exec(), port: C.port };
   await rejectedBeforeStartup(await dbFlow(srv, debit(sw), { liveTarget: viaC, adapter: { transport: null, pin: pinFor(viaC) } }), sw);
   await assert.rejects(tlsPinnedTransport(pinFor(viaC))('localhost', C.port), (e) => e.code === 'E_DB_TRANSPORT' && /TLS:/.test(e.message));
-  // a pin más DSN-é: kapcsolódás sincs
-  await rejectedBeforeStartup(await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(viaB) } }), sw);
+  // a pin más DSN-é (a policy-ban sincs a cél bejegyzése): kapcsolódás sincs (MIP 1.2aq U-135)
+  await rejectedBeforeStartup(await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(viaB) } }), sw, 'E_DB_UNPINNED');
   // kontroll: a valódi szerver a saját pinjével elfogad
   assert.equal((await (await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(srv.exec()) } })).run()).result.state, 'COMMITTED');
 }));
@@ -128,3 +135,37 @@ test('MIP-CONF-260: hamis RETURNING pinelt (MIP-DB-15), de aláírt állítás n
   assert.ok(requestOnly(v));
   assert.equal(rc.payload.get('outcome'), 'REQUEST_DISPATCHED');
 }));
+
+const caDigest = (pem) => digest('input', new Uint8Array(new X509Certificate(pem).raw));
+const entryFor = (target, cert = certs.a, caPem = null) => ({ dsn_hash: dsnHash(target), spki_sha256: cert.spki, ...(caPem ? { ca_digest: caDigest(caPem) } : {}) });
+
+test('MIP-CONF-856: A végrehajtó telepítési pinje eltér a policy `db_servers` bejegyzésétől (más SPKI vagy CA); nincs kapcsolat, nincs írás (E_DB_PIN_MISMATCH)', T, () => withSchema(async (sw) => {
+  const target = srv.exec();
+  // más SPKI: a policy A kulcsát rögzíti, a telepítési pin B-ét
+  await rejectedBeforeStartup(await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(target, certs.b) }, servers: [entryFor(target)] }), sw, 'E_DB_PIN_MISMATCH');
+  // más CA: a policy `ca_digest`-je a másik CA-é, a telepítési CA a sajátja
+  await rejectedBeforeStartup(await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(target) }, servers: [entryFor(target, certs.a, otherCa.pem)] }), sw, 'E_DB_PIN_MISMATCH');
+  // a policy-bejegyzés nélküli telepítési pin nem pin (a forrás a policy)
+  await rejectedBeforeStartup(await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(target) }, servers: [] }), sw, 'E_DB_UNPINNED');
+  // kontroll: egyező SPKI és `ca_digest` mellett, és telepítési pin nélkül (csak a policy és a telepítési CA) is COMMITTED
+  assert.equal((await (await dbFlow(srv, debit(sw), { adapter: { transport: null, pin: pinFor(target) }, servers: [entryFor(target, certs.a, ca.pem)] })).run()).result.state, 'COMMITTED');
+  await sw.live.simple(`update ${sw.t('accounts')} set balance = 100, version = 1 where id = 1`);
+  assert.equal((await (await dbFlow(srv, debit(sw), { adapter: { transport: null, caPem: ca.pem }, servers: [entryFor(target, certs.a, ca.pem)] })).run()).result.state, 'COMMITTED');
+}));
+
+test('MIP-CONF-852: Az SSLRequest-re a szerver több bájtot ad (`S` és utána adat); nincs kapcsolat, a startup nem megy (E_DB_TRANSPORT)', async () => {
+  const received = [];
+  const server = createServer((sock) => {
+    sock.on('data', (d) => { received.push(d); if (received.length === 1) sock.write(Buffer.concat([Buffer.from('S'), Buffer.from([0x16, 0x03, 0x03, 0x00, 0x00])])); });
+    sock.on('error', () => {});
+  });
+  await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+  try {
+    const pin = { ca_pem: testCa('multibyte').pem, spki_sha256: new Uint8Array(32).fill(7) };
+    await assert.rejects(tlsPinnedTransport(pin)('127.0.0.1', server.address().port), (e) => e instanceof PgClientError && e.code === 'E_DB_TRANSPORT' && /nem egy bájt/.test(e.message));
+    await new Promise((ok) => { setTimeout(ok, 50); });
+    // a szerver csak a 8 bájtos SSLRequest-et kapta: se ClientHello, se startup
+    const all = Buffer.concat(received);
+    assert.deepEqual([all.length, all.readInt32BE(4)], [8, 80877103]);
+  } finally { await new Promise((ok) => { server.close(ok); }); }
+});

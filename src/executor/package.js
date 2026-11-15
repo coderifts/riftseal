@@ -7,6 +7,7 @@ import { digest } from '../digest.js';
 import { canonicalBytes, JcsError } from '../jcs.js';
 import { SealError, PreSealError } from '../sealer/errors.js';
 import { checkPackage, checkSalts } from '../sealer/structure.js';
+import { DEFAULT_ADAPTERS } from '../sealer/passport.js';
 
 export { SealError };
 
@@ -37,9 +38,10 @@ export const gitActionDigest = ({ repositoryId, ref, parentOid, treeSha256 }) =>
 /**
  * MCP tools/call kötés: az action_digest a `JCS({method, name, arguments})` bájtján (MIP-WIRE-2; a JSON-RPC `jsonrpc` és `id` nem része).
  * A preimage csak egész számot hordoz: nem egész szám a lezárási bemenetben MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap javítás); a JCS
- * könyvtár saját E_NUMBER kódja (src/jcs.js) a lezárás határán nem jut ki.
+ * könyvtár saját E_NUMBER kódja (src/jcs.js) a lezárás határán nem jut ki. Az `adapters` a lezáró adapter-regisztere (MIP-SEAL-28).
  */
-export function mcpBinding({ call, domain, precondition = 'atomic_on_write', effectClass = 'MUTATE' }) {
+export function mcpBinding({ call, domain, precondition = 'atomic_on_write', effectClass = 'MUTATE', adapters = DEFAULT_ADAPTERS }) {
+  adapters.require('mcp'); // MIP 1.2aq U-162 (MIP-SEAL-28): csak ellenőrzött útlevelű adapter kap kötést
   let preimage;
   try { preimage = canonicalBytes({ method: call.method, name: call.name, arguments: call.arguments }); } catch (e) {
     if (e instanceof JcsError && e.code === 'E_NUMBER') throw new PreSealError('MIP-SEAL-7', '$.arguments', `nem egész szám az action_digest preimage-ében: ${e.message}`);

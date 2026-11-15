@@ -3,7 +3,7 @@
 // nem bírálható (MALFORMED); az ismeretlen MIP- vagy vetület-verzió UNKNOWN_PROFILE_VERSION (MIP-VER-21).
 import {
   MIP_VERSIONS, PROJECTION_VERSIONS, PROVES, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY,
-  ATTESTATION_STATUS, CLAIMS, PRECONDITIONS, provesAbove,
+  ATTESTATION_STATUS, CLAIMS, PRECONDITIONS, SOLO_SUBSTITUTES, provesAbove,
 } from './constants.js';
 
 const issue = (code, message) => ({ object: 'receipt', code, message });
@@ -24,6 +24,11 @@ function enumIssues(r) {
   inEnum('inventory_state_at_issuance', INVENTORY); inEnum('inventory_state_at_consumption', INVENTORY);
   inEnum('precondition', PRECONDITIONS);
   if (r.get('clock_source') !== 'nts') out.push(issue('E_RECEIPT_ENUM', 'clock_source ≠ nts (MIP-OBJ-23)'));
+  // MIP 1.2aq U-164: az opcionális `solo` mező zárt enumjai (MIP-SOLO-8)
+  const solo = r.get('solo');
+  if (solo !== undefined && (solo.get('profile') !== 'solo' || !solo.get('substitutes').every((x) => SOLO_SUBSTITUTES.includes(x)))) {
+    out.push(issue('E_RECEIPT_ENUM', 'solo.profile ∉ {solo} vagy solo.substitutes ∉ zárt enum (MIP-SOLO-8)'));
+  }
   const ar = r.get('attestation_result');
   if (ar.size !== 2 || !ATTESTATION_STATUS.includes(ar.get('status')) || !(ar.get('evidence_digest') === null || (ar.get('evidence_digest') instanceof Uint8Array && ar.get('evidence_digest').length === 32))) {
     out.push(issue('E_RECEIPT_FIELD', 'attestation_result {status, evidence_digest} (2.1)'));

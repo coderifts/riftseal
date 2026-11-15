@@ -1,4 +1,4 @@
-; mandate.v1.cddl — a MIP 1.2ao 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
+; mandate.v1.cddl — a MIP 1.2aq 2.1 mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).
 
 mandate = {
   6: uint,  ; iat (2.1: uint)
@@ -31,10 +31,10 @@ mandate-scope = {
 mandate-credentials-elem = {
   "credential_id": bstr,  ; credentials[].credential_id (2.1: bstr)
   "public_key": { * (tstr / int) => any },  ; credentials[].public_key (2.1: map)
-  "key_class": tstr,  ; credentials[].key_class (2.1: tstr)
+  "key_class": ("A" / "B"),  ; credentials[].key_class (2.1: tstr ∈ {`A`, `B`})
   "aaguid": bstr .size 16,  ; credentials[].aaguid (2.1: bstr, 16)
   "attestation_format": tstr,  ; credentials[].attestation_format (2.1: tstr)
   "attestation_type": tstr,  ; credentials[].attestation_type (2.1: tstr)
-  "role": tstr,  ; credentials[].role (2.1: tstr)
+  "role": ("approver" / "owner"),  ; credentials[].role (2.1: tstr ∈ {`approver`, `owner`})
   "registered_at": uint,  ; credentials[].registered_at (2.1: uint)
 }

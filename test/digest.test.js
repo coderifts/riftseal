@@ -4,14 +4,18 @@ import { readFileSync } from 'node:fs';
 import { DIGEST_KINDS, prefix, digest, WIRE_ID } from '../src/digest.js';
 
 const toHex = (b) => Buffer.from(b).toString('hex');
-const MIP = readFileSync(new URL('../spec/mip/riftseal-mip-v1.2ao.md', import.meta.url), 'utf8');
+import { MIP_AQ_FILE } from '../src/fixtures/mip-pin.js';
+
+const MIP = readFileSync(new URL(`../${MIP_AQ_FILE}`, import.meta.url), 'utf8');
+// MIP 1.2aq U-123: a `dsn` fajta új; a golden prefix-vektor (bájtra változatlan) az 1.2ao 16 fajtáját fedi, a `dsn`-t a MIP-CONF-850 méri
+const AQ_KINDS = ['dsn'];
 const VECTOR = JSON.parse(readFileSync(new URL('../conformance/vectors/digest-prefix.v1.json', import.meta.url), 'utf8'));
 
 test('a digestfajták listája azonos a MIP 2.2 táblájával (sorrend is), a kivétel-sorok nincsenek benne', () => {
   const sec = MIP.slice(MIP.indexOf('### 2.2'), MIP.indexOf('**Kivételek'));
   const fromMip = [...sec.matchAll(/`riftseal-mip\/1\.0\/([a-z-]+)`/g)].map((m) => m[1]);
   assert.deepEqual([...DIGEST_KINDS], fromMip);
-  assert.equal(DIGEST_KINDS.length, 16);
+  assert.equal(DIGEST_KINDS.length, 17);
 });
 
 test('minden prefix bájtsora: ASCII "riftseal-mip/1.0/<fajta>" és egyetlen 0x00', () => {
@@ -27,7 +31,7 @@ test('minden prefix bájtsora: ASCII "riftseal-mip/1.0/<fajta>" és egyetlen 0x0
 });
 
 test('arany vektor conformance/vectors/digest-prefix.v1.json (Python hashlib-bal számolva): bájtra egyezik', () => {
-  assert.equal(VECTOR.cases.length, DIGEST_KINDS.length);
+  assert.deepEqual(VECTOR.cases.map((c) => c.kind), DIGEST_KINDS.filter((k) => !AQ_KINDS.includes(k)));
   for (const c of VECTOR.cases) {
     assert.equal(toHex(prefix(c.kind)), c.prefix_hex, c.name);
     assert.equal(toHex(digest(c.kind, new Uint8Array(Buffer.from(c.preimage_hex, 'hex')))), c.digest_hex, c.name);

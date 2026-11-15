@@ -18,7 +18,7 @@ function checkAssertions(iss, bg, d) {
   for (const rec of bg.get('assertions')) {
     let cred;
     try {
-      cred = verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'owner', requireKeyClassA: true, nonces: iss.nonces, purpose: 'break_glass', rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo' });
+      cred = verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'owner', requireKeyClassA: true, nonces: iss.nonces, purpose: 'break_glass', rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null });
     } catch (e) {
       throw reject(`érvénytelen tulajdonosi assertion (${e.code ?? e.message})`);
     }

@@ -35,6 +35,8 @@ GIT_ENFORCEMENT = ("server_hook", "required_check_post")
 INVENTORY = ("clean", "unknown", "tainted")
 PRECONDITIONS = ("atomic_on_write", "read_only", "none")
 ATTESTATION_STATUS = ("pass", "fail", "not_evaluated")
+# MIP 1.2aq U-164 (MIP-SOLO-8): a receipt opcionális `solo` mezőjének helyettesítői
+SOLO_SUBSTITUTES = ("second_hardware_key", "timelock", "sampling")
 CLAIMS = (
     "EFFECT_PERMITTED", "TRANSITION_OBSERVED", "REQUEST_DISPATCHED", "NO_DISPATCH_PROVEN", "ANCHORED", "COUNTERSIGNED",
     "STORE_ROOT_ANCHORED", "DELAY_BOUNDED", "INVENTORY_CLEAN", "ENFORCE_ACTIVE", "OBSERVE_ONLY",

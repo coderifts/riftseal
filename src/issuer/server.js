@@ -1,7 +1,8 @@
 // A kibocsátói végpontok hálózati alakja (MIP-WIRE-18, MIP 1.2ao 2.3): HTTPS, mTLS (`requestCert`, `rejectUnauthorized`),
 // a workload-identitás a kliens-tanúsítvány SPIFFE URI SAN-ja (MIP-PROTO-7), a kérés- és a válasz-törzs determinisztikus
 // CBOR, `Content-Type: application/cbor`. A COSE-objektumot hordozó válasz {objektum-név: bstr, mip_version} map (a P2a
-// döntése: minden válasz hordozza a `mip_version`-t). Hibás vagy nem-CBOR törzs: HTTP 400, törzs nélkül.
+// döntése: minden válasz hordozza a `mip_version`-t). Hibás vagy nem-CBOR törzs: HTTP 400, törzs nélkül. MIP 1.2aq U-164
+// (MIP-SOLO-8): szóló profilban a Permit-válasz az aláírt Permiten kívül az informatív `solo` leírót is hordozza.
 import { createServer } from 'node:https';
 import { encode, decode } from '../cbor.js';
 import { CONTENT_TYPE, MIP_VERSION } from './constants.js';
@@ -22,6 +23,14 @@ export function workloadIdOf(socket) {
 }
 
 const wrap = (name, bytes) => encode(new Map([[name, bytes], ['mip_version', MIP_VERSION]]));
+
+/** A Permit-válasz (MIP-WIRE-18, 2.3): {permit, mip_version [, solo]}; a `solo` nem része az aláírt Permitnek, és nem verdikt-alap. */
+function permitResponse(iss, bytes) {
+  const out = new Map([['permit', bytes], ['mip_version', MIP_VERSION]]);
+  const solo = iss.soloDescriptor(decode(decode(bytes)[2]).get(7));
+  if (solo) out.set('solo', solo);
+  return encode(out);
+}
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -65,7 +74,7 @@ async function route(iss, req) {
   }
   if (req.method !== 'POST') throw new NotFound('ismeretlen végpont');
   const handlers = {
-    '/v1/permit': async () => wrap('permit', iss.requestPermit(await cborBody(req), { workloadId: workloadIdOf(req.socket) })),
+    '/v1/permit': async () => permitResponse(iss, iss.requestPermit(await cborBody(req), { workloadId: workloadIdOf(req.socket) })),
     '/v1/activate': async () => encode(iss.activate(await cborBody(req))),
     '/v1/countersign': async () => wrap('countersignature', iss.countersign(await cborBody(req))),
     '/v1/anchor': async () => anchor(iss, await cborBody(req)),

@@ -28,7 +28,7 @@ export function observeReceiptPayload(o) {
   if (o.timeErrorBound <= (o.maxTimeErrorBound ?? 0)) claims.push('DELAY_BOUNDED');
   if (p.get('inventory_state') === 'clean' && o.inventoryAtConsumption === 'clean') claims.push('INVENTORY_CLEAN');
   claims.push('OBSERVE_ONLY');
-  return new Map([
+  const payload = new Map([
     [6, o.iat], ['package_digest', p.get('package_digest')], ['binding_index', p.get('binding_index')], ['decision', o.decision],
     ['permit_ref', new Map([['jti', p.get(7)], ['aud', p.get(3)], ['issued_at', p.get(6)], ['not_before', p.get(5)], ['not_after', p.get(4)]])],
     ['key_status_snapshot_id', o.keyStatusSnapshotId], ['outcome', o.outcome], ['new_generation', 8], ['assurance_level', 'observe'],
@@ -42,6 +42,9 @@ export function observeReceiptPayload(o) {
     ['claims', claims], ['wire_digest', o.wireDigest ?? null], ['receipt_seq', o.receiptSeq], ['previous_receipt_core_digest', o.previousCoreDigest],
     ['precondition', o.precondition ?? 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', o.storeId], ['writer_epoch', o.writerEpoch],
   ]);
+  // MIP 1.2aq U-164 (MIP-SOLO-8): szóló profilban a kibocsátó `solo`-leírója (opcionális mező; más profilban a mező nem áll)
+  if (o.solo) payload.set('solo', o.solo);
+  return payload;
 }
 
 /**

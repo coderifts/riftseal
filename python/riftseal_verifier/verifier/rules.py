@@ -15,7 +15,7 @@ from ..digest import digest
 from ..thumbprint import thumbprint, public_key_from_cose
 from ..cbor import CborError
 from .constants import (
-    PROJECTION_VERSIONS, PROVES, PROVES_CEILINGS, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY,
+    PROJECTION_VERSIONS, PROVES, PROVES_CEILINGS, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY, SOLO_SUBSTITUTES,
     PRECONDITIONS, ATTESTATION_STATUS, CLAIMS, PERMIT_MAX_TTL, LEEWAY, MAX_TIME_ERROR_BOUND, min_proves, proves_above,
     is_int, is_safe_uint, SAFE,
 )
@@ -260,6 +260,10 @@ def _enum_issues(r):
         if r[field] not in allowed:
             out.append("E_RECEIPT_ENUM")
     if r["clock_source"] != "nts":
+        out.append("E_RECEIPT_ENUM")
+    # MIP 1.2aq U-164: az opcionális `solo` mező zárt enumjai (MIP-SOLO-8)
+    solo = r.get("solo")
+    if solo is not None and (solo.get("profile") != "solo" or not all(x in SOLO_SUBSTITUTES for x in solo.get("substitutes", []))):
         out.append("E_RECEIPT_ENUM")
     ar = r["attestation_result"]
     ed = ar.get("evidence_digest")

@@ -36,6 +36,7 @@ function checkExpect(r, e) {
   if (e.ceiling) assert.equal(o.proves_ceiling, e.ceiling);
   if (e.countersigner !== undefined) assert.equal(o.signers.countersigner, e.countersigner);
   if (e.log) assert.equal(o.log_completeness, e.log);
+  if (e.solo !== undefined) assert.deepEqual(o.solo, e.solo); // MIP 1.2aq U-164
   for (const code of e.reasons ?? []) assert.ok(r.detail.reasons.some((x) => x.code === code), `hiányzó indok ${code}: ${JSON.stringify(r.detail.reasons)}`);
 }
 
@@ -69,7 +70,10 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
     // MIP 1.2ao 5.1: a `failure_report` opcionális sor; csak failure-report.cbor-t hordozó bundle-nél áll, máshol soha
     const hasReport = existsSync(new URL(`conformance/bundles/${name}/failure-report.cbor`, ROOT));
     assert.equal('failure_report' in o, hasReport, `${name}: failure_report`);
-    assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report').sort(), FIELDS_51, name);
+    // MIP 1.2aq U-164 (MIP-VER-29): a `solo` opcionális, nem-verdikt sor; csak `solo` mezős receiptnél áll
+    const hasSolo = JSON.parse(read(`conformance/bundles/${name}/expect.json`)).expect.solo !== undefined;
+    assert.equal('solo' in o, hasSolo, `${name}: solo`);
+    assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report' && k !== 'solo').sort(), FIELDS_51, name);
     assert.equal(r.json, canonicalize(JSON.parse(r.json)), name);
     assert.deepEqual(Object.keys(o.signers), ['countersigner', 'executor', 'issuer'], name);
     assert.ok(VERDICTS.has(o.signers.executor) && VERDICTS.has(o.signers.issuer), name);
@@ -94,7 +98,8 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
 const keys = loadKeys();
 
 test('verifier: MIP-CONF-330 receipt-mag mezőnként (38 mező) egy elrontott példány → MALFORMED', () => {
-  const fields = SCHEMA21.receipt.fields.filter((f) => !f.path.includes('.'));
+  // MIP 1.2aq: az opcionális `solo` mező (MIP-SOLO-8) hiánya nem hiba; a 38 kötelező mező mindegyike igen
+  const fields = SCHEMA21.receipt.fields.filter((f) => !f.path.includes('.') && !f.type.optional);
   assert.equal(fields.length, 38);
   for (const f of fields) {
     const k = f.key.int ?? f.key.text;

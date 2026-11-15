@@ -5,17 +5,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { generateSchemas, SCHEMA_OBJECTS } from '../src/fixtures/schemas.js';
+import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS } from '../src/fixtures/schemas.js';
+import { MIP_AQ_FILE } from '../src/fixtures/mip-pin.js';
 import { readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
-const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding' };
+const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter-útlevél (az adapter deklarációja, nem aláírt)': 'adapter-passport' };
+// MIP 1.2aq: a sémák forrása az 1.2aq 2.1 mezőtáblája (U-163: zárt enumok, opcionális mezők)
+const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS];
 
 function table21() {
-  const text = read('spec/mip/riftseal-mip-v1.2ao.md');
+  const text = read(MIP_AQ_FILE);
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;
@@ -38,10 +41,15 @@ function table21() {
 function expectedCddl(slug, row, rows) {
   const hasKids = rows.some((r) => r.path.startsWith(`${row.path}.`) || r.path.startsWith(`${row.path}[].`));
   const ref = `${slug}-${row.path.replace(/\[\]/g, '').replace(/[._]/g, '-')}`;
-  const nullable = row.type.endsWith(' / null');
-  const t = row.type.replace(/ \/ null$/, '');
+  const plain = row.type.replace(/, opcionális$/, '');
+  const nullable = plain.endsWith(' / null');
+  const t = plain.replace(/ \/ null$/, '');
   const one = (s) => {
     let m;
+    if ((m = /^tstr ∈ \{(.+)\}$/.exec(s))) {
+      const vs = [...m[1].matchAll(/`([^`]+)`/g)].map((x) => `"${x[1]}"`);
+      return vs.length === 1 ? vs[0] : `(${vs.join(' / ')})`;
+    }
     if ((m = /^bstr, ≥ (\d+)$/.exec(s))) return `bstr .size (${m[1]}..18446744073709551615)`;
     if ((m = /^bstr, (\d+)$/.exec(s))) return `bstr .size ${m[1]}`;
     if ((m = /^map \(tstr → (\w+)\)$/.exec(s))) return `{ * tstr => ${m[1]} }`;
@@ -57,7 +65,7 @@ function expectedCddl(slug, row, rows) {
 function cddlRows(src) {
   const rows = [];
   for (const line of src.split('\n')) {
-    const m = /^ {2}(\S+): (.+),  ; (\S+) \(2\.1: .+\)$/.exec(line);
+    const m = /^ {2}(?:\? )?(\S+): (.+),  ; (\S+) \(2\.1: .+\)$/.exec(line);
     if (m) rows.push({ key: m[1], type: m[2], path: m[3] });
   }
   return rows;
@@ -66,10 +74,10 @@ function cddlRows(src) {
 const t21 = table21();
 
 test('a 2.1 tábla minden 2. pontbeli objektumot tartalmaz', () => {
-  for (const slug of SCHEMA_OBJECTS) assert.ok(t21[slug]?.length > 0, slug);
+  for (const slug of OBJECTS) assert.ok(t21[slug]?.length > 0, slug);
 });
 
-for (const slug of SCHEMA_OBJECTS) {
+for (const slug of OBJECTS) {
   test(`${slug}.v1.cddl = a 2.1 mező+kulcs+típus listája`, () => {
     const rows = t21[slug];
     const got = cddlRows(read(`schemas/${slug}.v1.cddl`));
@@ -111,7 +119,7 @@ test('MIP-CONF-192: a JSON Schema nem a CDDL-objektum JSON-vetítésével egyezi
   const pairs = generatedPairs();
   assert.deepEqual(pairs.filter((p) => !p.generated).map((p) => p.f), ['anchor.v1.cddl', 'verifier-output.v1.cddl']);
   const generated = pairs.filter((p) => p.generated);
-  assert.equal(generated.length, 16);
+  assert.equal(generated.length, 17, 'a 2.1-ből generált párok (1.2aq: az adapter-útlevél is)');
   // a generátortól független vetítés (egész kulcs → decimális szöveg, bstr → base64url, .size n → ⌈4n/3⌉) minden párra egyezik
   const diffs = generated.filter((p) => !isDeepStrictEqual(normalize(projectCddl(p.cddl)), structural(p.json))).map((p) => p.f);
   assert.deepEqual(diffs, []);
