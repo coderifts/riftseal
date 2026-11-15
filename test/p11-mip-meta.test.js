@@ -1,6 +1,7 @@
 // Covers: MIP-CONF-385, MIP-CONF-386, MIP-CONF-387, MIP-CONF-855.
 // P11: the MIP generator's meta checks as conformance tests. The test runs spec/mip/generator (gen.py, copy.py) twice with
-// python3 into temporary directories and measures: deterministic output equal to the published 1.2aq files, every CONF test row
+// python3 into temporary directories and measures: deterministic output equal to the published 1.2ar file (MIP 1.2ar, the English
+// edition, the default layer) and the byte-identical reproduction of the Hungarian 1.2aq and its review copy, every CONF test row
 // referenced by a rule in 12.9, every T row (T1–T60 and the solo variants) with a negative, fault-injection or measurement test,
 // every MUST / MUST NOT rule with a test and not only positive ones (except the two "positive is enough" rules, MIP-VER-25 and
 // MIP-CONF-5; the rules without a test are exactly the marked deployment obligations), unique rule identifiers, and zero forbidden
@@ -14,7 +15,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { MIP_AQ_FILE, MIP_AQ_SHA256, MIP_AQ_REVIEW_SHA256 } from '../src/fixtures/mip-pin.js';
+import { MIP_AQ_FILE, MIP_AQ_SHA256, MIP_AQ_REVIEW_SHA256, MIP_AR_FILE, MIP_AR_SHA256 } from '../src/fixtures/mip-pin.js';
 import { knownConfIdsModule, KNOWN_CONF_IDS_FILE } from '../src/fixtures/known-conf-ids.js';
 import { componentsOf } from '../src/fixtures/issuer-conf.js';
 import { KNOWN_CONF_IDS } from '../src/sealer/known-conf-ids.js';
@@ -34,15 +35,21 @@ const PY = findPython();
 const T = { skip: PY ? false : 'no python3: the generator meta tests are skipped' };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
-/** One generation into a temporary directory: { mip, review, stats, copy }. */
+/** One generation into a temporary directory: the default layer (MIP 1.2ar) { mip, stats }, and the 1.2aq reproduction { aq, review, copy }. */
 function generate() {
   const out = mkdtempSync(join(tmpdir(), 'rs-mipgen-'));
+  const outAq = mkdtempSync(join(tmpdir(), 'rs-mipgen-aq-'));
   try {
     const env = { ...process.env, MIP_OUTDIR: out, PYTHONDONTWRITEBYTECODE: '1' };
     const stats = JSON.parse(execFileSync(PY, ['gen.py'], { cwd: GEN, env, encoding: 'utf8' }));
-    const copy = JSON.parse(execFileSync(PY, ['copy.py'], { cwd: GEN, env, encoding: 'utf8' }));
-    return { mip: readFileSync(join(out, 'riftseal-mip-v1.2aq.md')), review: readFileSync(join(out, 'hatasengedelyezo-mip-v1.2aq-biralati.md')), stats, copy };
-  } finally { rmSync(out, { recursive: true, force: true }); }
+    const envAq = { ...process.env, MIP_OUTDIR: outAq, MIP_LAYER: '12aq', PYTHONDONTWRITEBYTECODE: '1' };
+    execFileSync(PY, ['gen.py'], { cwd: GEN, env: envAq, encoding: 'utf8' });
+    const copy = JSON.parse(execFileSync(PY, ['copy.py'], { cwd: GEN, env: envAq, encoding: 'utf8' }));
+    return {
+      mip: readFileSync(join(out, 'riftseal-mip-v1.2ar.md')), stats,
+      aq: readFileSync(join(outAq, 'riftseal-mip-v1.2aq.md')), review: readFileSync(join(outAq, 'hatasengedelyezo-mip-v1.2aq-biralati.md')), copy,
+    };
+  } finally { rmSync(out, { recursive: true, force: true }); rmSync(outAq, { recursive: true, force: true }); }
 }
 
 let RUN = null;
@@ -63,16 +70,20 @@ function parse(text) {
     else if (i > s128 && i < s129 && /^T\d+/.test(c[0])) tRows.push({ id: c[0], tests: c[2].match(/MIP-CONF-\d+/g) ?? [] });
     else if (i > s129 && i < s13 && /^MIP-[A-Z]+-\d+$/.test(c[0])) trace.push({ id: c[0], kw: c[1], tests: c[2].match(/MIP-CONF-\d+/g) ?? [], cell: c[2] });
   });
-  const deleted = new Set((text.match(/Törölt tesztazonosítók[^\n]*/)?.[0] ?? '').match(/MIP-CONF-\d+/g) ?? []);
+  const deleted = new Set((text.match(/Retired test identifiers[^\n]*/)?.[0] ?? '').match(/MIP-CONF-\d+/g) ?? []);
   return { ruleRows, tests, tRows, trace, deleted };
 }
 
 test('MIP-CONF-385: Meta: every CONF test has a rule (the generator check as part of the conformance suite)', T, () => {
   const [a, b] = run();
-  // deterministic and byte-identical to the published 1.2aq
+  // deterministic and byte-identical to the published 1.2ar (the default layer); the 1.2aq reproduction and its review copy
   assert.equal(sha(a.mip), sha(b.mip));
+  assert.equal(sha(a.mip), MIP_AR_SHA256, MIP_AR_FILE);
+  assert.equal(sha(readFileSync(join(ROOT, MIP_AR_FILE))), MIP_AR_SHA256);
+  assert.equal(a.stats.version, '1.2ar');
+  assert.equal(sha(a.aq), sha(b.aq));
   assert.equal(sha(a.review), sha(b.review));
-  assert.equal(sha(a.mip), MIP_AQ_SHA256, MIP_AQ_FILE);
+  assert.equal(sha(a.aq), MIP_AQ_SHA256, MIP_AQ_FILE);
   assert.equal(sha(readFileSync(join(ROOT, MIP_AQ_FILE))), MIP_AQ_SHA256);
   assert.equal(sha(a.review), sha(readFileSync(REVIEW)));
   assert.equal(sha(a.review), MIP_AQ_REVIEW_SHA256);
@@ -90,8 +101,8 @@ test('MIP-CONF-386: Meta: every T row (T1–T60 and the solo variants) has a neg
   const m = parse(run()[0].mip.toString('utf8'));
   const ids = m.tRows.map((t) => t.id);
   for (let n = 1; n <= 60; n += 1) assert.ok(ids.includes(`T${n}`), `T${n}`);
-  assert.ok(ids.some((x) => x.endsWith('-szóló')), 'the solo variants too');
-  const NEG = ['negatív', 'hibainjektálás', 'mérés'];
+  assert.ok(ids.some((x) => x.endsWith('-solo')), 'the solo variants too');
+  const NEG = ['negative', 'fault injection', 'measurement'];
   const bare = m.tRows.filter((t) => !t.tests.some((id) => NEG.includes(m.tests.get(id))));
   assert.deepEqual(bare.map((t) => t.id), []);
   assert.deepEqual(run()[0].stats.uncovered_T, []);
@@ -108,13 +119,13 @@ test('MIP-CONF-387: Meta: every MUST and MUST NOT rule has a test, and none has 
   assert.deepEqual(must.filter((r) => !traceOf.has(r.id)).map((r) => r.id), [], 'every MUST / MUST NOT is in 12.9');
   const noTest = must.filter((r) => traceOf.get(r.id).tests.length === 0);
   // MIP 1.2aq: the deployment obligations (MIP-SEAL-27 and the new 1.2aq markings) have no test, no other MUST lacks one
-  assert.deepEqual(noTest.map((r) => [r.id, /telepítési kötelezettség/.test(traceOf.get(r.id).cell)]).sort(),
+  assert.deepEqual(noTest.map((r) => [r.id, /deployment obligation/.test(traceOf.get(r.id).cell)]).sort(),
     [['MIP-DB-16', true], ['MIP-PROTO-47', true], ['MIP-SEAL-27', true], ['MIP-SOLO-11', true], ['MIP-SOLO-2', true]], 'only the deployment obligations are without a test');
   // deciding test: negative, fault injection, measurement, meta, replay (positive and interop do not decide)
-  const DECIDING = ['negatív', 'hibainjektálás', 'mérés', 'meta', 'visszajátszás'];
+  const DECIDING = ['negative', 'fault injection', 'measurement', 'meta', 'replay'];
   const positiveOnly = must.filter((r) => { const t = traceOf.get(r.id).tests; return t.length > 0 && !t.some((id) => DECIDING.includes(m.tests.get(id))); }).map((r) => r.id);
   assert.deepEqual(positiveOnly.sort(), ['MIP-CONF-5', 'MIP-VER-25']);
-  for (const id of positiveOnly) assert.match(must.find((r) => r.id === id).ref, /pozitív elég/, id);
+  for (const id of positiveOnly) assert.match(must.find((r) => r.id === id).ref, /positive suffices/, id);
 });
 
 // an independent rewrite of the generator grep (spec/mip/generator/changes12aq.py error_codes): an `E_…` identifier between quotes
@@ -145,8 +156,8 @@ function errorCodes() {
 }
 
 test('MIP-CONF-855: Meta: annex 18 (error codes by area) equals the current error codes of `src/` (sorted, with the first file and the count, without line number); on a difference the test fails', () => {
-  const text = readFileSync(join(ROOT, MIP_AQ_FILE), 'utf8');
-  const at = text.indexOf('\n## 18. Melléklet: hibakódok területenként (nem normatív)\n');
+  const text = readFileSync(join(ROOT, MIP_AR_FILE), 'utf8');
+  const at = text.indexOf('\n## 18. Annex: error codes by area (not normative)\n');
   assert.ok(at > 0, 'annex 18');
   const annex = text.slice(at).split('\n').filter((l) => /^\| `E_/.test(l)).map((l) => cells(l)).map(([c, first, n]) => [c.replace(/`/g, ''), first.replace(/`/g, ''), Number(n)]);
   const code = [...errorCodes()].map(([c, [first, n]]) => [c, first, n]);
@@ -161,13 +172,13 @@ test('MIP-CONF-855: Meta: annex 18 (error codes by area) equals the current erro
   const key = (r) => `${area(r[1])}\u0000${r[0]}`;
   assert.deepEqual(annex, [...code].sort((x, y) => Buffer.compare(Buffer.from(key(x)), Buffer.from(key(y)))), 'sorted by area, then by code');
   // the summary line with the current counts of the code
-  assert.match(text, new RegExp(`Összesen ${code.length} kód, ${new Set(areas).size} terület \\(MIP-CONF-9\\)`));
+  assert.match(text, new RegExp(`In total ${code.length} codes, ${new Set(areas).size} areas \\(MIP-CONF-9\\)`));
 });
 
-test('P13 (MIP-SEAL-28): the generated src/sealer/known-conf-ids.js holds every non-deleted CONF id of MIP 1.2aq 12.9, and is the current generator output', () => {
+test('P13 (MIP-SEAL-28): the generated src/sealer/known-conf-ids.js holds every non-deleted CONF id of MIP 1.2ar 12.9, and is the current generator output', () => {
   assert.equal(readFileSync(join(ROOT, KNOWN_CONF_IDS_FILE), 'utf8'), knownConfIdsModule(), 'run: npm run fixtures');
   // independent read: the CONF coverage rows (componentsOf) give the same set
-  const text = readFileSync(join(ROOT, MIP_AQ_FILE), 'utf8');
+  const text = readFileSync(join(ROOT, MIP_AR_FILE), 'utf8');
   assert.deepEqual([...KNOWN_CONF_IDS].sort(), [...componentsOf(text).keys()].sort());
   assert.equal(new Set(KNOWN_CONF_IDS).size, KNOWN_CONF_IDS.length);
   assert.ok(Object.isFrozen(KNOWN_CONF_IDS));

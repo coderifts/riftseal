@@ -1,4 +1,4 @@
-; receipt.v1.cddl: generated from the MIP 1.2aq 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; receipt.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 receipt = {
   6: uint,  ; iat (2.1: uint)
@@ -39,7 +39,7 @@ receipt = {
   "merge_group_size": (uint / null),  ; merge_group_size (2.1: uint / null)
   "store_id": tstr,  ; store_id (2.1: tstr)
   "writer_epoch": uint,  ; writer_epoch (2.1: uint)
-  ? "solo": receipt-solo,  ; solo (2.1: map, opcionális)
+  ? "solo": receipt-solo,  ; solo (2.1: map, optional)
 }
 
 receipt-solo = {

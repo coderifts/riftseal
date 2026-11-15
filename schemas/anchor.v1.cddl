@@ -1,4 +1,4 @@
-; anchor.v1.cddl: from the MIP 1.2ao 2.1 anchor row (application/vnd.riftseal.anchor.v1+cbor), RFC 9942 §5.2.1; generated (src/fixtures/schemas-special.js).
+; anchor.v1.cddl: from the MIP 1.2ar 2.1 anchor row (application/vnd.riftseal.anchor.v1+cbor), RFC 9942 §5.2.1; generated (src/fixtures/schemas-special.js).
 
 anchor = #6.18([
   protected: bstr .cbor anchor-protected,

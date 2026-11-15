@@ -1,4 +1,4 @@
-; broker-transform.v1.cddl: generated from the MIP 1.2aq 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; broker-transform.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 broker-transform = {
   "transform_id": tstr,  ; transform_id (2.1: tstr)

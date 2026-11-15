@@ -4,15 +4,16 @@ import { readFileSync } from 'node:fs';
 import { DIGEST_KINDS, prefix, digest, WIRE_ID } from '../src/digest.js';
 
 const toHex = (b) => Buffer.from(b).toString('hex');
-import { MIP_AQ_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_AR_FILE } from '../src/fixtures/mip-pin.js';
 
-const MIP = readFileSync(new URL(`../${MIP_AQ_FILE}`, import.meta.url), 'utf8');
+// MIP 1.2ar: the 2.2 table of the English edition
+const MIP = readFileSync(new URL(`../${MIP_AR_FILE}`, import.meta.url), 'utf8');
 // MIP 1.2aq U-123: the `dsn` kind is new; the golden prefix vector (byte-unchanged) covers the 16 kinds of 1.2ao, `dsn` is measured by MIP-CONF-850
 const AQ_KINDS = ['dsn'];
 const VECTOR = JSON.parse(readFileSync(new URL('../conformance/vectors/digest-prefix.v1.json', import.meta.url), 'utf8'));
 
 test('the list of digest kinds equals the MIP 2.2 table (order included), the exception rows are not in it', () => {
-  const sec = MIP.slice(MIP.indexOf('### 2.2'), MIP.indexOf('**Kivételek'));
+  const sec = MIP.slice(MIP.indexOf('### 2.2'), MIP.indexOf('**Exceptions'));
   const fromMip = [...sec.matchAll(/`riftseal-mip\/1\.0\/([a-z-]+)`/g)].map((m) => m[1]);
   assert.deepEqual([...DIGEST_KINDS], fromMip);
   assert.equal(DIGEST_KINDS.length, 17);

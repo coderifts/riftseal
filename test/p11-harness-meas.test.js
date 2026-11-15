@@ -97,7 +97,7 @@ test('MIP-CONF-280: Clopper–Pearson reference vector with stratified input (tw
   assert.equal(strata[0].upper, 0.05);
   assert.equal(strata[2].upper.toFixed(4), '0.3942');
   const report = { strata: strata.map((s) => ({ ...s, line: reportLine(s.upper) })) };
-  assert.equal(report.strata[0].line, '<5.0% felső korlát erre a munkafolyamatra');
+  assert.equal(report.strata[0].line, '<5.0% upper bound for this workflow');
   assert.deepEqual(reportIssues(report), []);
   // the pooled (unstratified) number: 3/165 errors in total; the test rejects it
   const pooled = { upper: clopperPearsonUpper(3, 165), line: reportLine(clopperPearsonUpper(3, 165)) };

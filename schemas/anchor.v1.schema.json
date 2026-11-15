@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/anchor.v1.schema.json",
   "title": "anchor (JSON projection)",
-  "description": "JSON projection of the MIP 1.2ao 2.1 anchor row: the COSE_Sign1 array without the #6.18 tag; integer key → decimal text key, bstr → base64url. The CDDL is normative for the CBOR object.",
+  "description": "JSON projection of the MIP 1.2ar 2.1 anchor row: the COSE_Sign1 array without the #6.18 tag; integer key → decimal text key, bstr → base64url. The CDDL is normative for the CBOR object.",
   "type": "array",
   "prefixItems": [
     {

@@ -10,7 +10,7 @@ export function anchorCddl() {
   const { header, typ } = readTable21().anchor;
   const label = (n) => header.find((h) => h.name === n).label;
   return [
-    `; anchor.v1.cddl: from the MIP 1.2ao 2.1 anchor row (${typ}), RFC 9942 §5.2.1; generated (src/fixtures/schemas-special.js).`,
+    `; anchor.v1.cddl: from the MIP 1.2ar 2.1 anchor row (${typ}), RFC 9942 §5.2.1; generated (src/fixtures/schemas-special.js).`,
     '',
     'anchor = #6.18([',
     '  protected: bstr .cbor anchor-protected,',
@@ -41,7 +41,7 @@ export function anchorJsonSchema() {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'schemas/anchor.v1.schema.json',
     title: 'anchor (JSON projection)',
-    description: 'JSON projection of the MIP 1.2ao 2.1 anchor row: the COSE_Sign1 array without the #6.18 tag; integer key → decimal text key, bstr → base64url. The CDDL is normative for the CBOR object.',
+    description: 'JSON projection of the MIP 1.2ar 2.1 anchor row: the COSE_Sign1 array without the #6.18 tag; integer key → decimal text key, bstr → base64url. The CDDL is normative for the CBOR object.',
     type: 'array',
     prefixItems: [
       { type: 'object', properties: { 1: { enum: [-19, -9] }, 4: b64(32), 15: { type: 'object', properties: { 6: { type: 'integer', minimum: 0 } }, required: ['6'], additionalProperties: false }, 395: { const: 1 } }, required: ['1', '4', '15', '395'], additionalProperties: false },
@@ -106,14 +106,14 @@ export function verifierOutputCddl() {
   const { fields } = readTable51();
   const f = outputFields();
   return [
-    '; verifier-output.v1.cddl: from the MIP 1.2ao 5.1 table (MIP-VER-29); the output is JCS-serialized JSON, bstr appears as',
+    '; verifier-output.v1.cddl: from the MIP 1.2ar 5.1 table (MIP-VER-29); the output is JCS-serialized JSON, bstr appears as',
     '; base64url text (4.1 JSON projection). Generated (src/fixtures/schemas-special.js).',
     '',
     'verifier-output = {',
     ...fields.map((n) => `  "${n}": ${f[n][0]},`),
-    '  ; optional row of MIP 1.2ao 5.1: only for a bundle that carries failure-report.cbor',
+    '  ; optional row of MIP 1.2ar 5.1: only for a bundle that carries failure-report.cbor',
     '  ? "failure_report": failure-report-summary,',
-    '  ; optional row of MIP 1.2aq 5.1: only for a receipt that carries a `solo` field (MIP-SOLO-8)',
+    '  ; optional row of MIP 1.2ar 5.1: only for a receipt that carries a `solo` field (MIP-SOLO-8)',
     '  ? "solo": solo-summary,',
     '}',
     '',
@@ -135,7 +135,7 @@ export function verifierOutputJsonSchema() {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'schemas/verifier-output.v1.schema.json',
     title: 'verifier-output (MIP-VER-29)',
-    description: 'The MIP 1.2ao 5.1 verifier output; the document is JSON serialized per JCS (RFC 8785).',
+    description: 'The MIP 1.2ar 5.1 verifier output; the document is JSON serialized per JCS (RFC 8785).',
     type: 'object',
     properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson },
     required: fields,

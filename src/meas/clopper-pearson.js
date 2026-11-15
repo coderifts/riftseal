@@ -77,7 +77,7 @@ export function stratifiedBounds(obs) {
 }
 
 /** The report form (MIP-MEAS-7): the MIP quotation of REPORT_FORM in prereg.js, with X filled in. */
-export const reportLine = (upper) => `<${(upper * 100).toFixed(1)}% felső korlát erre a munkafolyamatra`;
+export const reportLine = (upper) => `<${(upper * 100).toFixed(1)}% upper bound for this workflow`;
 
 /** Report check: per-stratum lines with template and repo; a pooled number without stratification is an error. @returns [{ code, detail }] */
 export function reportIssues(report) {

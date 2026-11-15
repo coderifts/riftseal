@@ -21,7 +21,7 @@ def test_help_lists_flags_and_exit_codes():
     r = run("--help")
     assert r.returncode == 0
     for s in ("--bundle", "--receipt", "--as-of", "--out", "--pin", "--key-status-snapshot", "--log-consistency",
-              "0  VALID", "1  INVALID", "2  unjudgeable", "3  —"):
+              "0  VALID", "1  INVALID", "2  not assessable", "3  —"):
         assert s in r.stdout, s
 
 

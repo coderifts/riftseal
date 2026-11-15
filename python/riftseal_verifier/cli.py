@@ -1,5 +1,5 @@
 """riftseal-verify (Python reference): offline receipt verifier with the same options and exit codes as the JS CLI
-(MIP 1.2ao 5.1: 0 VALID, 1 INVALID, 2 unjudgeable or usage error, 3 missing as_of)."""
+(MIP 1.2ao 5.1: 0 VALID, 1 INVALID, 2 not assessable or usage error, 3 missing as_of)."""
 import argparse
 import sys
 
@@ -11,7 +11,7 @@ EPILOG = """Exit codes (5.1):
   0  VALID          no signer verdict is a rejection (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE)
   1  INVALID        some signer verdict is a rejection (UNKNOWN_KEY_STATUS, REVOKED_KEY,
                     KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_UNANCHORED, SIGNATURE_OR_PERMIT_INVALID)
-  2  unjudgeable    MALFORMED or UNKNOWN_PROFILE_VERSION (also a usage error: then there is no output)
+  2  not assessable MALFORMED or UNKNOWN_PROFILE_VERSION (also a usage error: then there is no output)
   3  —              as_of is missing (no output)
 """
 

@@ -1,14 +1,14 @@
 // Pre-registration of the measurement plan (MIP-MEAS-1–4, MIP-MEAS-7): the record before the measurement starts, without thresholds,
 // the package as the unit, the full MIP-MEAS-3 metric list, every denominator = included + excluded + missing, and the report form. On
-// any violation the measurement does not start. The metric ids belong to this implementation (the MIP lists them by Hungarian names; 1.2aq).
+// any violation the measurement does not start. The metric ids belong to this implementation; the values are the MIP-MEAS-3 names (1.2ar).
 
-/** The MIP-MEAS-3 metrics (id → the MIP name, quoted in Hungarian). */
+/** The MIP-MEAS-3 metrics (id → the MIP name). */
 export const METRICS = Object.freeze({
-  auto_rate: 'automatikus arány', step_up_rate: 'STEP_UP arány', rejected_rate: 'elutasított arány', no_translator_rate: 'E_NO_TRANSLATOR arány',
-  false_accept: 'téves elfogadás', false_reject: 'téves elutasítás', boundary_frequency: 'szakaszhatár gyakorisága', boundary_time: 'szakaszhatár ideje',
-  cas_conflict: 'CAS-ütközés', p50: 'p50 idő', p95: 'p95 idő',
+  auto_rate: 'automatic rate', step_up_rate: 'STEP_UP rate', rejected_rate: 'rejected rate', no_translator_rate: 'E_NO_TRANSLATOR rate',
+  false_accept: 'false accept', false_reject: 'false reject', boundary_frequency: 'stage boundary frequency', boundary_time: 'stage boundary time',
+  cas_conflict: 'CAS conflict', p50: 'p50 time', p95: 'p95 time',
 });
-export const REPORT_FORM = '<X% felső korlát erre a munkafolyamatra';
+export const REPORT_FORM = '<X% upper bound for this workflow';
 const THRESHOLD = /threshold|küszöb|limit|target/i;
 
 export class PreregError extends Error {

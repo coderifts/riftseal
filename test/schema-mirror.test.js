@@ -6,19 +6,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS } from '../src/fixtures/schemas.js';
-import { MIP_AQ_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_AR_FILE } from '../src/fixtures/mip-pin.js';
 import { readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
-const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter-útlevél (az adapter deklarációja, nem aláírt)': 'adapter-passport' };
-// MIP 1.2aq: the source of the schemas is the 1.2aq 2.1 field table (U-163: closed enums, optional fields)
+const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter passport (the adapter declaration, not signed)': 'adapter-passport' };
+// MIP 1.2ar: the source of the schemas is the 2.1 field table of the English edition (U-163: closed enums, optional fields)
 const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS];
 
 function table21() {
-  const text = read(MIP_AQ_FILE);
+  const text = read(MIP_AR_FILE);
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;
@@ -26,7 +26,7 @@ function table21() {
     if (line.startsWith('**')) {
       const typ = /`application\/vnd\.riftseal\.([a-z-]+)\.v1\+cwt`/.exec(line);
       const name = /^\*\*(.+?)\*\*/.exec(line)[1];
-      const slug = typ ? typ[1] : NAMES[name] || (name.startsWith('Broker-transzformáció') ? 'broker-transform' : null);
+      const slug = typ ? typ[1] : NAMES[name] || (name.startsWith('Broker transform') ? 'broker-transform' : null);
       cur = slug ? (out[slug] = []) : null;
       continue;
     }
@@ -41,7 +41,7 @@ function table21() {
 function expectedCddl(slug, row, rows) {
   const hasKids = rows.some((r) => r.path.startsWith(`${row.path}.`) || r.path.startsWith(`${row.path}[].`));
   const ref = `${slug}-${row.path.replace(/\[\]/g, '').replace(/[._]/g, '-')}`;
-  const plain = row.type.replace(/, opcionális$/, '');
+  const plain = row.type.replace(/, optional$/, '');
   const nullable = plain.endsWith(' / null');
   const t = plain.replace(/ \/ null$/, '');
   const one = (s) => {

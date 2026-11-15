@@ -1,4 +1,4 @@
-# GENERATED FILE (python/tools/gen_schema21.py): the MIP 1.2aq 2.1 field table for the verifier payload check.
+# GENERATED FILE (python/tools/gen_schema21.py): the MIP 1.2ar 2.1 field table for the verifier payload check.
 # Table 2.1 is authoritative (MIP-SEAL-24); tests/test_schema21.py checks it against the MIP file.
 SCHEMA21 = {'permit': {'typ': 'application/vnd.riftseal.permit.v1+cwt',
             'fields': [{'path': 'iss', 'key': {'int': 1}, 'type': {'base': 'tstr', 'nullable': False}},

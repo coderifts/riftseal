@@ -10,3 +10,7 @@ export const MIP_NEXT_SHA256 = '3b8e8c2a8da8b75e736ff9d364802c7db746822141f88ce7
 export const MIP_AQ_FILE = 'spec/mip/riftseal-mip-v1.2aq.md';
 export const MIP_AQ_SHA256 = 'aba06e45bcece805383ee3f7f40240d3f02dd7ea34cc5e32a4ff5beddc4371ae';
 export const MIP_AQ_REVIEW_SHA256 = 'd43e5d6e2f99a71eb5259af22b926ce2b798ae4e67462ec30db1df166fba9727';
+// MIP 1.2ar: the English edition of 1.2aq, generated from spec/mip/generator/base12ar.md (changes12ar.py). The schemas, the
+// verifier 2.1 schema, the CONF coverage, the known CONF id module and the P11 meta test read it; there is no review copy.
+export const MIP_AR_FILE = 'spec/mip/riftseal-mip-v1.2ar.md';
+export const MIP_AR_SHA256 = 'ca40ca18314b2b5964d5e4a1835c5df1fe2ae0f36e59444e1d4a733a430450f7';

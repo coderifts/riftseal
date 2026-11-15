@@ -15,7 +15,7 @@ const golden = JSON.parse(readFileSync(join(ROOT, 'conformance/vectors/verifier-
 test('cli: --help lists the options and the exit codes', () => {
   const r = run('--help');
   assert.equal(r.status, 0);
-  for (const s of ['--bundle', '--receipt', '--as-of', '--out', '--pin', '--key-status-snapshot', '--log-consistency', '0  VALID', '1  INVALID', '2  unjudgeable', '3  —']) {
+  for (const s of ['--bundle', '--receipt', '--as-of', '--out', '--pin', '--key-status-snapshot', '--log-consistency', '0  VALID', '1  INVALID', '2  not assessable', '3  —']) {
     assert.ok(r.stdout.includes(s), s);
   }
 });
@@ -47,7 +47,7 @@ test('cli: individual options and --out give the same result', () => {
   }
 });
 
-test('cli: exit 1 (rejecting verdict), 2 (unjudgeable), 3 (as_of missing)', () => {
+test('cli: exit 1 (rejecting verdict), 2 (not assessable), 3 (as_of missing)', () => {
   assert.equal(run('--bundle', bundle('issuer-key-revoked')).status, 1);
   assert.equal(run('--bundle', bundle('receipt-tagged-cose')).status, 2);
   assert.equal(run('--bundle', bundle('unknown-mip-version')).status, 2);

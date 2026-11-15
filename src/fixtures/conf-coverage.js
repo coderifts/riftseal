@@ -6,7 +6,7 @@
 // `test('MIP-CONF-` start; the prefixed form (e.g. "verifier: MIP-CONF-117 ...") was added in P5c.
 // `node src/fixtures/conf-coverage.js` writes the report.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { MIP_AQ_FILE as MIP_FILE, MIP_AQ_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2aq: 12.9 comes from 1.2aq
+import { MIP_AR_FILE as MIP_FILE, MIP_AR_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2ar: 12.9 comes from the English edition
 import { componentsOf } from './issuer-conf.js';
 import { coverage } from './coverage.js';
 
@@ -37,7 +37,7 @@ export function confCoverage() {
   const text = readFileSync(new URL(MIP_FILE, ROOT), 'utf8');
   const comp = componentsOf(text);
   // MIP 1.2ap U-47: the 12.9 test-component exceptions (the MIP marker line, MIP-CONF-n → `component`)
-  const ex = /Teszt-komponens kivétel \([^)]*\): ([^;]*);/.exec(text);
+  const ex = /Test-component exception \([^)]*\): ([^;]*);/.exec(text);
   for (const m of (ex?.[1] ?? '').matchAll(/(MIP-CONF-\d+) → `([a-z ]+)`/g)) if (comp.has(m[1])) comp.set(m[1], m[2]);
   const names = testNames();
   const ver = new Map(coverage().map((r) => [r.id, r.tests.length > 0 && !r.pending]));

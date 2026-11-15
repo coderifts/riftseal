@@ -3,14 +3,15 @@
 // bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
-import { MIP_AQ_FILE } from './mip-pin.js';
+import { MIP_AR_FILE } from './mip-pin.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
 const ROOT = new URL('../../', import.meta.url);
 export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'effect-package', 'action-binding', 'broker-transform'];
 export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config', 'adapter-passport'];
-// MIP 1.2aq: every schema comes from the 1.2aq 2.1 field table (closed enums as enums, optional fields outside `required`, U-163)
-const SOURCE = 'MIP 1.2aq 2.1';
+// MIP 1.2ar: every schema comes from the 2.1 field table of the English edition 1.2ar (closed enums as enums, optional fields outside
+// `required`, U-163)
+const SOURCE = 'MIP 1.2ar 2.1';
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
 
@@ -113,7 +114,7 @@ function withoutEnum(t) {
 
 function schemaModule(t21) {
   const lines = [
-    '// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2aq 2.1 field table for the verifier payload check.',
+    '// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2ar 2.1 field table for the verifier payload check.',
     '// 2.1 is normative (MIP-SEAL-24); test/schema-mirror.test.js measures it against the MIP file.',
     'export const SCHEMA21 = Object.freeze({',
   ];
@@ -129,7 +130,7 @@ function schemaModule(t21) {
 }
 
 export function generateSchemas() {
-  const t21 = readTable21(MIP_AQ_FILE);
+  const t21 = readTable21(MIP_AR_FILE);
   const files = { 'src/verifier/schema21.js': schemaModule(t21) };
   for (const slug of [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS]) {
     const { fields } = t21[slug];

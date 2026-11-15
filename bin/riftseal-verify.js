@@ -35,7 +35,7 @@ Exit codes (5.1):
   0  VALID          no signer verdict is a rejection (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE)
   1  INVALID        some signer verdict is a rejection (UNKNOWN_KEY_STATUS, REVOKED_KEY,
                     KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_UNANCHORED, SIGNATURE_OR_PERMIT_INVALID)
-  2  unjudgeable    MALFORMED or UNKNOWN_PROFILE_VERSION (also a usage error: then there is no output)
+  2  not assessable MALFORMED or UNKNOWN_PROFILE_VERSION (also a usage error: then there is no output)
   3  —              as_of is missing (no output)
 `;
 

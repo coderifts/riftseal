@@ -5,9 +5,14 @@ from tests import T as TESTS
 from changes12ap import CHANGES, NOTES, TEST_COMPONENT, PENDING
 import statetable
 # A réteg: `MIP_LAYER=12ap` az 1.2ap bájtra azonos reprodukciója, az alapértelmezett `12aq` az 1.2aq réteg (changes12aq.py) ráépítve.
-LAYER = os.environ.get("MIP_LAYER", "12aq")
+# MIP 1.2ar (English edition): `MIP_LAYER=12ar` (default) builds the 1.2aq text in memory and composes the English base onto it
+# (changes12ar.py, base12ar.md); `12aq` and `12ap` reproduce the Hungarian editions byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12ar")
 AQ = None
-if LAYER == "12aq":
+AR = None
+if LAYER == "12ar":
+    import changes12ar as AR
+if LAYER in ("12aq", "12ar"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -21,7 +26,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -212,6 +217,9 @@ else:
     A("")
 
 text = "\n".join(L)
+translated = None
+if AR:
+    text, translated = AR.compose(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -224,5 +232,7 @@ stats = dict(positive_only=positive_only, positive_ok=positive_ok, rules=len(rul
              tests=len(tinfo), tests_by_type=tc, negative_like=sum(v for k, v in tc.items() if k in ("N",)),
              uncovered_T=uncovered, deleted_tests=[i for i, _ in DELETED], deployment_obligations=DEPLOY, changes=len(AQ.CHANGES if AQ else CHANGES), unused_tests=[tid[k] + " " + k for k in tinfo if k not in used],
              lines=text.count("\n") + 1, bytes=len(text.encode("utf-8")))
+if AR:
+    stats = dict(stats, version=AR.VERSION, translated_sections=translated)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

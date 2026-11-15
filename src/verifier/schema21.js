@@ -1,4 +1,4 @@
-// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2aq 2.1 field table for the verifier payload check.
+// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2ar 2.1 field table for the verifier payload check.
 // 2.1 is normative (MIP-SEAL-24); test/schema-mirror.test.js measures it against the MIP file.
 export const SCHEMA21 = Object.freeze({
   'permit': { typ: 'application/vnd.riftseal.permit.v1+cwt', fields: [

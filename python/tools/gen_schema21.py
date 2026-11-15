@@ -1,4 +1,4 @@
-"""Generates the verifier 2.1 payload schema (riftseal_verifier/verifier/schema21.py) from the MIP 1.2aq 2.1 field table.
+"""Generates the verifier 2.1 payload schema (riftseal_verifier/verifier/schema21.py) from the MIP 1.2ar 2.1 field table.
 
 Run: python3 python/tools/gen_schema21.py (from the repo root or anywhere). tests/test_schema21.py checks
 that the generated file matches the current content of the MIP.
@@ -8,7 +8,7 @@ import pprint
 import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2aq.md")
+MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md")
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")
 OBJECTS = ("permit", "receipt", "countersignature", "mandate", "policy", "revocation-snapshot", "key-register",
            "key-status-snapshot", "server-statement", "mandate-history")
@@ -19,10 +19,10 @@ ROW = re.compile(r"^\| `([^`]+)` \| (.+?) \| (.+?) \| (.*) \|$")
 
 def parse_type(s):
     t = s.strip()
-    # MIP 1.2aq: an optional field carries the `, opcionális` suffix; a closed enum (`tstr ∈ {…}`) does not go into the verifier payload schema
-    optional = t.endswith(", opcionális")
+    # MIP 1.2ar: an optional field carries the `, optional` suffix; a closed enum (`tstr ∈ {…}`) does not go into the verifier payload schema
+    optional = t.endswith(", optional")
     if optional:
-        t = t[: -len(", opcionális")]
+        t = t[: -len(", optional")]
     out = _parse_base(t)
     if optional:
         out["optional"] = True
@@ -78,14 +78,14 @@ def read_table21(path=MIP):
         if cur is None:
             continue
         r = ROW.match(line)
-        if r and r.group(1) != "Mező":
+        if r and r.group(1) != "Field":
             cur["fields"].append({"path": r.group(1), "key": parse_key(r.group(2)), "type": parse_type(r.group(3))})
     return out
 
 
 def render(t21):
     data = {slug: t21[slug] for slug in OBJECTS}
-    return ("# GENERATED FILE (python/tools/gen_schema21.py): the MIP 1.2aq 2.1 field table for the verifier payload check.\n"
+    return ("# GENERATED FILE (python/tools/gen_schema21.py): the MIP 1.2ar 2.1 field table for the verifier payload check.\n"
             "# Table 2.1 is authoritative (MIP-SEAL-24); tests/test_schema21.py checks it against the MIP file.\n"
             f"SCHEMA21 = {pprint.pformat(data, width=118, sort_dicts=False)}\n")
 

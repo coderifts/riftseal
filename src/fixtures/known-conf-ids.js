@@ -1,9 +1,9 @@
 // The known CONF tests of the sealer's adapter register (MIP-SEAL-28) as a generated module (src/sealer/known-conf-ids.js):
-// every CONF id of the MIP 1.2aq 12.9 trace table (rule → tests), without the deleted test ids, sorted numerically.
+// every CONF id of the MIP 1.2ar 12.9 trace table (rule → tests), without the deleted test ids, sorted numerically.
 // passport.js reads no MIP file at runtime; test/p11-mip-meta.test.js checks that the generated module matches 12.9 and
 // this generator's output. Written by `node src/fixtures/known-conf-ids.js`.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { MIP_AQ_FILE, MIP_AQ_SHA256 } from './mip-pin.js';
+import { MIP_AR_FILE, MIP_AR_SHA256 } from './mip-pin.js';
 
 const ROOT = new URL('../../', import.meta.url);
 export const KNOWN_CONF_IDS_FILE = 'src/sealer/known-conf-ids.js';
@@ -16,18 +16,18 @@ export function mipConfIds(text) {
   const sec = text.slice(text.indexOf('### 12.9'), text.indexOf('## 13.'));
   const ids = new Set();
   for (const m of sec.matchAll(/^\| MIP-[A-Z]+-\d+ \| MUST(?: NOT)? \| (.*?) \|/gm)) for (const t of m[1].matchAll(/MIP-CONF-\d+/g)) ids.add(t[0]);
-  const deleted = new Set((text.match(/Törölt tesztazonosítók[^\n]*/)?.[0] ?? '').match(/MIP-CONF-\d+/g) ?? []);
+  const deleted = new Set((text.match(/Retired test identifiers[^\n]*/)?.[0] ?? '').match(/MIP-CONF-\d+/g) ?? []);
   return [...ids].filter((id) => !deleted.has(id)).sort((a, b) => Number(a.slice(9)) - Number(b.slice(9)));
 }
 
 /** Text of the generated module (deterministic: ten ids per line). */
 export function knownConfIdsModule() {
-  const ids = mipConfIds(readFileSync(new URL(MIP_AQ_FILE, ROOT), 'utf8'));
+  const ids = mipConfIds(readFileSync(new URL(MIP_AR_FILE, ROOT), 'utf8'));
   const rows = [];
   for (let i = 0; i < ids.length; i += 10) rows.push(`  ${ids.slice(i, i + 10).map((x) => `'${x}'`).join(', ')},`);
   return [
-    '// GENERATED FILE (src/fixtures/known-conf-ids.js): every CONF id of the MIP 1.2aq 12.9 trace table, deleted ids excluded.',
-    `// Source: ${MIP_AQ_FILE} (sha256 ${MIP_AQ_SHA256}). Do not edit by hand; run \`npm run fixtures\`.`,
+    '// GENERATED FILE (src/fixtures/known-conf-ids.js): every CONF id of the MIP 1.2ar 12.9 trace table, deleted ids excluded.',
+    `// Source: ${MIP_AR_FILE} (sha256 ${MIP_AR_SHA256}). Do not edit by hand; run \`npm run fixtures\`.`,
     `export const KNOWN_CONF_IDS = Object.freeze([`,
     ...rows,
     ']);',

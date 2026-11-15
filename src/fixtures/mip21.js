@@ -1,16 +1,15 @@
-// Machine reading of the MIP 1.2ao 2.1 field table (per object: field path, key, CBOR type) for the schema generator
+// Machine reading of the MIP 2.1 field table and the 5.1 output table (the English MIP 1.2ar) (per object: field path, key, CBOR type) for the schema generator
 // and for measuring the fixtures against the table. 2.1 is normative (MIP-SEAL-24): the schema mirrors it.
 import { readFileSync } from 'node:fs';
-import { MIP_FILE } from './mip-pin.js';
+import { MIP_AR_FILE } from './mip-pin.js';
 
-const MIP = new URL(`../../${MIP_FILE}`, import.meta.url);
-const mipUrl = (file) => (file ? new URL(`../../${file}`, import.meta.url) : MIP);
+const mipUrl = (file) => new URL(`../../${file ?? MIP_AR_FILE}`, import.meta.url);
 const NON_COSE = {
   EffectPackage: 'effect-package',
   SealRequest: 'seal-request', // MIP 1.2ap U-85
   ActionBinding: 'action-binding',
-  'Broker-transzformáció (a broker konfigurációja, nem aláírt MIP-objektum)': 'broker-transform',
-  'Adapter-útlevél (az adapter deklarációja, nem aláírt)': 'adapter-passport', // MIP 1.2aq U-162
+  'Broker transform (the broker configuration, not a signed MIP object)': 'broker-transform',
+  'Adapter passport (the adapter declaration, not signed)': 'adapter-passport', // MIP 1.2aq U-162 (the 1.2ar title)
 };
 
 /**
@@ -19,8 +18,8 @@ const NON_COSE = {
  */
 export function parseType(s) {
   let t = s.trim();
-  const optional = /, opcionális$/.test(t);
-  if (optional) t = t.replace(/, opcionális$/, '');
+  const optional = /, optional$/.test(t);
+  if (optional) t = t.replace(/, optional$/, '');
   const out = parseBase(t);
   return optional ? { ...out, optional: true } : out;
 }
@@ -81,20 +80,20 @@ export function readTable21(file) {
       continue;
     }
     const r = /^\| `([^`]+)` \| (.+?) \| (.+?) \| (.*) \|$/.exec(line);
-    if (r && r[1] !== 'Mező') cur.fields.push({ path: r[1], key: parseKey(r[2]), type: parseType(r[3]), raw: r[3].trim() });
+    if (r && r[1] !== 'Field') cur.fields.push({ path: r[1], key: parseKey(r[2]), type: parseType(r[3]), raw: r[3].trim() });
   }
   return out;
 }
 
 /** Field names of table 5.1 and the closed list of `proves_ceiling` (the codes of the closed-list paragraph, in order). */
 export function readTable51() {
-  const text = readFileSync(MIP, 'utf8');
+  const text = readFileSync(mipUrl(MIP_AR_FILE), 'utf8');
   const sec = text.slice(text.indexOf('### 5.1'), text.indexOf('## 6.'));
   const rows = [...sec.matchAll(/^\| `([a-z_]+)` \| (.*?) \|/gm)];
   // MIP 1.2ao: the optional row (failure_report) is not a required output field
-  const fields = rows.filter((m) => !m[2].startsWith('opcionális')).map((m) => m[1]);
-  const optional = rows.filter((m) => m[2].startsWith('opcionális')).map((m) => m[1]);
-  const para = sec.split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
+  const fields = rows.filter((m) => !m[2].startsWith('optional')).map((m) => m[1]);
+  const optional = rows.filter((m) => m[2].startsWith('optional')).map((m) => m[1]);
+  const para = sec.split('\n').find((l) => l.startsWith('**The closed list of `proves_ceiling`**'));
   const ceilings = [...para.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]);
   return { fields, optional, ceilings };
 }
