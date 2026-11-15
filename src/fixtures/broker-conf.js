@@ -1,8 +1,8 @@
-// A broker- és az MCP-komponensű CONF-azonosítók (conformance/broker-conf.v1.json), az issuer-conf.v1.json mintájára. A MIP 1.2ao
-// 12.9 táblájában nincs broker vagy mcp komponens (a WIRE-4…12 és az MCP-1…21 sorai „consumption point”), ezért a besorolás a
-// szabály-terület szerint áll (P5a, ütközés U-35): a MIP-WIRE-4…12 és a brokerre szóló MIP-DIV-1 tesztjei `broker`, a MIP-MCP-1…21
-// tesztjei `mcp`; a 12.5 interop-vektor (MIP-CONF-308) külön sorban. A verifier-bundle-lel mért azonosítók (a verifier-conf
-// részei) `verifier_bundle` jelölést kapnak. `node src/fixtures/broker-conf.js` kiírja.
+// The CONF ids with broker and MCP component (conformance/broker-conf.v1.json), modelled on issuer-conf.v1.json. The MIP 1.2ao
+// 12.9 table has no broker or mcp component (the WIRE-4…12 and MCP-1…21 rows are "consumption point"), so the classification
+// follows the rule area (P5a, conflict U-35): the tests of MIP-WIRE-4…12 and of the broker-specific MIP-DIV-1 are `broker`, the
+// tests of MIP-MCP-1…21 are `mcp`; the 12.5 interop vector (MIP-CONF-308) has its own row. Ids measured with a verifier bundle
+// (part of verifier-conf) are marked `verifier_bundle`. `node src/fixtures/broker-conf.js` writes it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { MIP_FILE, MIP_SHA256 } from './mip-pin.js';
 import { componentsOf } from './issuer-conf.js';
@@ -15,7 +15,7 @@ export const BROKER_RULES = Object.freeze([...range('WIRE', 4, 12), 'MIP-DIV-1']
 export const MCP_RULES = Object.freeze(range('MCP', 1, 21));
 export const INTEROP = Object.freeze(['MIP-CONF-308']);
 
-/** A 12.9 sorai: szabály → a hivatkozott tesztek (csak MUST / MUST NOT sor). */
+/** The 12.9 rows: rule → referenced tests (MUST / MUST NOT rows only). */
 export function rulesTests(mipText) {
   const sec = mipText.slice(mipText.indexOf('### 12.9'), mipText.indexOf('## 13.'));
   const out = new Map();
@@ -33,7 +33,7 @@ export function brokerConf() {
   const broker = collect(BROKER_RULES).filter((t) => !mcp.includes(t));
   const entry = (t) => ({ id: t, mip_component: comp.get(t) ?? null, verifier_bundle: verifierIds.has(t) });
   return {
-    source: `MIP 1.2ao 12.9 (${MIP_FILE}): a broker a MIP-WIRE-4…12 és a MIP-DIV-1 tesztjei, az mcp a MIP-MCP-1…21 tesztjei (a 12.9-ben ezek komponense consumption point; a broker/mcp bontás a P5a szabály-terület szerinti besorolása, U-35); a verifier_bundle a verifier-conf.v1.json része`,
+    source: `MIP 1.2ao 12.9 (${MIP_FILE}): broker is the tests of MIP-WIRE-4…12 and MIP-DIV-1, mcp is the tests of MIP-MCP-1…21 (in 12.9 their component is consumption point; the broker/mcp split is the P5a classification by rule area, U-35); verifier_bundle is part of verifier-conf.v1.json`,
     mip_sha256: MIP_SHA256,
     rules: { broker: [...BROKER_RULES], mcp: [...MCP_RULES] },
     counts: { broker: broker.length, mcp: mcp.length, interop: INTEROP.length, verifier_bundle: [...broker, ...mcp].filter((t) => verifierIds.has(t)).length },
@@ -47,5 +47,5 @@ export const brokerConfText = () => JSON.stringify(brokerConf(), null, 2) + '\n'
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(new URL('conformance/broker-conf.v1.json', ROOT), brokerConfText());
-  console.log('conformance/broker-conf.v1.json írva');
+  console.log('conformance/broker-conf.v1.json written');
 }

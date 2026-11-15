@@ -1,6 +1,6 @@
-// A JS referencia-verifier kimenete minden bundle-re (conformance/expected-outputs/<bundle>.json): exit kód és a
-// JCS-kimenet. A Python referencia (MIP-VER-25) paritás-tesztje ezekhez méri magát; a test/verifier.test.js azt méri,
-// hogy a fájlok a JS mostani kimenetével egyeznek. `node src/fixtures/expected-outputs.js` kiírja őket.
+// The JS reference verifier output for every bundle (conformance/expected-outputs/<bundle>.json): exit code and the
+// JCS output. The parity test of the Python reference (MIP-VER-25) measures itself against these; test/verifier.test.js checks
+// that the files match the current JS output. `node src/fixtures/expected-outputs.js` writes them.
 import { readdirSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { verifyBundle } from '../verifier/index.js';
 import { loadBundleDir } from '../verifier/bundle.js';
@@ -23,5 +23,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (existsSync(base)) rmSync(base, { recursive: true });
   mkdirSync(base, { recursive: true });
   for (const [p, c] of Object.entries(files)) writeFileSync(new URL(p, ROOT), c);
-  console.log(`${Object.keys(files).length} elvárt kimenet írva`);
+  console.log(`${Object.keys(files).length} expected outputs written`);
 }

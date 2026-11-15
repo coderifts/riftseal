@@ -1,4 +1,4 @@
-// A bin/riftseal-verify.js: --help, --bundle, egyenkénti kapcsolók, --as-of, --out, és az 5.1 exit kódjai.
+// bin/riftseal-verify.js: --help, --bundle, individual options, --as-of, --out, and the 5.1 exit codes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,21 +12,21 @@ const run = (...args) => spawnSync(process.execPath, [BIN, ...args], { encoding:
 const bundle = (name) => join(ROOT, 'conformance/bundles', name);
 const golden = JSON.parse(readFileSync(join(ROOT, 'conformance/vectors/verifier-output.v1.json'), 'utf8'));
 
-test('cli: --help a kapcsolókat és az exit kódokat sorolja', () => {
+test('cli: --help lists the options and the exit codes', () => {
   const r = run('--help');
   assert.equal(r.status, 0);
-  for (const s of ['--bundle', '--receipt', '--as-of', '--out', '--pin', '--key-status-snapshot', '--log-consistency', '0  VALID', '1  INVALID', '2  nem bírálható', '3  —']) {
+  for (const s of ['--bundle', '--receipt', '--as-of', '--out', '--pin', '--key-status-snapshot', '--log-consistency', '0  VALID', '1  INVALID', '2  unjudgeable', '3  —']) {
     assert.ok(r.stdout.includes(s), s);
   }
 });
 
-test('cli: --bundle valid.v1 → exit 0, a kimenet a verifier-output.v1.json', () => {
+test('cli: --bundle valid.v1 → exit 0, the output is verifier-output.v1.json', () => {
   const r = run('--bundle', bundle('valid.v1'));
   assert.equal(r.status, 0);
   assert.equal(r.stdout, golden.output_jcs);
 });
 
-test('cli: egyenkénti kapcsolók és --out ugyanazt adják', () => {
+test('cli: individual options and --out give the same result', () => {
   const dir = bundle('valid.v1');
   const tmp = mkdtempSync(join(tmpdir(), 'riftseal-cli-'));
   try {
@@ -47,7 +47,7 @@ test('cli: egyenkénti kapcsolók és --out ugyanazt adják', () => {
   }
 });
 
-test('cli: exit 1 (elutasító verdikt), 2 (nem bírálható), 3 (as_of hiányzik)', () => {
+test('cli: exit 1 (rejecting verdict), 2 (unjudgeable), 3 (as_of missing)', () => {
   assert.equal(run('--bundle', bundle('issuer-key-revoked')).status, 1);
   assert.equal(run('--bundle', bundle('receipt-tagged-cose')).status, 2);
   assert.equal(run('--bundle', bundle('unknown-mip-version')).status, 2);
@@ -56,10 +56,10 @@ test('cli: exit 1 (elutasító verdikt), 2 (nem bírálható), 3 (as_of hiányzi
   assert.equal(r3.stdout, '');
 });
 
-test('cli: --as-of felülírja a bundle as-of.json-ját; hibás alak → 2', () => {
+test('cli: --as-of overrides the as-of.json of the bundle; malformed value → 2', () => {
   const r = run('--bundle', bundle('valid.v1'), '--as-of', '1794355400:self_asserted');
   assert.equal(r.status, 0);
   assert.equal(JSON.parse(r.stdout).as_of.source, 'self_asserted');
-  assert.equal(run('--bundle', bundle('valid.v1'), '--as-of', 'tegnap').status, 2);
-  assert.equal(run('--nincs-ilyen').status, 2);
+  assert.equal(run('--bundle', bundle('valid.v1'), '--as-of', 'yesterday').status, 2);
+  assert.equal(run('--no-such-option').status, 2);
 });

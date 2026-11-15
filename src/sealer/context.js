@@ -1,20 +1,21 @@
-// A pre-seal checker kontextus-szabályai: a besorolás (MIP-OBJ-35: minden olvasott forrás és a cél a policy zárt
-// `classification_labels` listájáról hordoz címkét; MIP-SEAL-15/16: magasabb besorolású olvasott forrás → STEP_UP, automatikus
-// Permit nincs), a helyőrző- és handle-minta (MIP-SEAL-19: kötelező szakaszhatár), és az `id_assignment: server` (MIP-SEAL-20:
-// a létrehozó hívás külön csomag; a ráépülő csomag feloldatlan helyőrzővel nem SEALED, a feloldást az előző receiptből vagy
-// az outboxból a hívó adja). A címkék sorrendje a lista sorrendje (alacsonyabbtól a magasabbig): a MIP ezt nem rögzíti (1.2ap).
+// Context rules of the pre-seal checker: classification (MIP-OBJ-35: every read source and the target carries a label from
+// the policy's closed `classification_labels` list; MIP-SEAL-15/16: a read source with higher classification → STEP_UP, no
+// automatic Permit), the placeholder and handle pattern (MIP-SEAL-19: mandatory stage boundary), and `id_assignment: server`
+// (MIP-SEAL-20: the creating call is a separate package; a dependent package with an unresolved placeholder is not SEALED, the
+// caller supplies the resolution from the previous receipt or the outbox). Label order is list order (lowest to highest);
+// the MIP does not fix this (1.2ap).
 import { HANDLE_PREFIX } from '../broker/handles.js';
 import { PreSealError } from './errors.js';
 
 const policyGet = (policy, k) => (policy instanceof Map ? policy.get(k) : policy?.[k]);
 
-/** @returns { sinkViolations: [olvasott forrás azonosítója] } */
+/** @returns { sinkViolations: [read source id] } */
 export function checkClassification({ reads = [], target }, policy) {
   const labels = policyGet(policy, 'classification_labels') ?? [];
   const rank = (c, path) => {
-    if (typeof c !== 'string') throw new PreSealError('MIP-OBJ-35', path, 'hiányzó `classification` címke');
+    if (typeof c !== 'string') throw new PreSealError('MIP-OBJ-35', path, 'missing `classification` label');
     const r = labels.indexOf(c);
-    if (r < 0) throw new PreSealError('MIP-OBJ-35', path, `a policy zárt listáján kívüli címke: ${JSON.stringify(c)}`);
+    if (r < 0) throw new PreSealError('MIP-OBJ-35', path, `label outside the policy's closed list: ${JSON.stringify(c)}`);
     return r;
   };
   const t = rank(target?.classification, '$.target.classification');
@@ -24,7 +25,7 @@ export function checkClassification({ reads = [], target }, policy) {
 
 const PLACEHOLDER = new RegExp(`${HANDLE_PREFIX}[A-Za-z0-9_-]+|\\{\\{[^{}]+\\}\\}|\\$\\{[^{}]+\\}`, 'g');
 
-/** A stringekben (kulcsokban is) talált helyőrző- és handle-minták. */
+/** Placeholder and handle patterns found in strings (keys included). */
 export function placeholdersIn(value, out = new Set()) {
   if (typeof value === 'string') { for (const m of value.match(PLACEHOLDER) ?? []) out.add(m); return out; }
   if (Array.isArray(value)) { value.forEach((v) => placeholdersIn(v, out)); return out; }
@@ -34,29 +35,29 @@ export function placeholdersIn(value, out = new Set()) {
   return out;
 }
 
-/** MIP-SEAL-20: `steps[i]` = { creates?, id_assignment?, uses? } kötésenként. */
+/** MIP-SEAL-20: `steps[i]` = { creates?, id_assignment?, uses? } per binding. */
 export function checkServerIds(steps = []) {
   const created = new Map();
   steps.forEach((s, i) => { if (s?.id_assignment === 'server' && s.creates) created.set(s.creates, i); });
   steps.forEach((s, i) => {
     for (const u of s?.uses ?? []) {
       if (created.has(u)) {
-        throw new PreSealError('MIP-SEAL-20', `$.steps[${i}].uses`, `a(z) ${JSON.stringify(u)} szerveroldali azonosítóját létrehozó hívás (steps[${created.get(u)}]) ugyanebben a csomagban: külön csomag kell, szakaszhatárral`);
+        throw new PreSealError('MIP-SEAL-20', `$.steps[${i}].uses`, `the call that creates the server-side id of ${JSON.stringify(u)} (steps[${created.get(u)}]) is in the same package: a separate package with a stage boundary is required`);
       }
     }
   });
 }
 
 /**
- * MIP-SEAL-19 / MIP-SEAL-20: a ráépülő lépés (amelynek `uses`-a van) tartalmában álló helyőrző nem SEALED; a hibaüzenet
- * megmondja, van-e feloldás (`resolved`: helyőrző → szerveroldali azonosító, az előző receiptből vagy az outboxból).
+ * MIP-SEAL-19 / MIP-SEAL-20: a placeholder in the content of a dependent step (one with `uses`) is not SEALED; the error
+ * message says whether a resolution exists (`resolved`: placeholder → server-side id, from the previous receipt or the outbox).
  */
 export function checkDependentPlaceholders(steps = [], contentByBinding = [], resolved = new Map()) {
   steps.forEach((s, i) => {
     if (!s?.uses?.length) return;
     for (const p of placeholdersIn(contentByBinding[i] ?? [])) {
-      const hint = resolved.has(p) ? `a feloldás megvan (${JSON.stringify(resolved.get(p))}): a szerveroldali azonosítóval kell lezárni` : 'feloldatlan: nincs előző receipt vagy outbox-bejegyzés';
-      throw new PreSealError('MIP-SEAL-20', `$.steps[${i}]`, `a ráépülő csomag helyőrző-handle-t hordoz a szerveroldali azonosító helyett (${p}); ${hint}`);
+      const hint = resolved.has(p) ? `resolution available (${JSON.stringify(resolved.get(p))}): seal with the server-side id` : 'unresolved: no previous receipt or outbox entry';
+      throw new PreSealError('MIP-SEAL-20', `$.steps[${i}]`, `the dependent package carries a placeholder handle instead of the server-side id (${p}); ${hint}`);
     }
   });
 }

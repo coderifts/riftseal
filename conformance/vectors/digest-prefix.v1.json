@@ -1,9 +1,9 @@
 {
   "vector": "digest-prefix",
   "version": 1,
-  "source": "MIP 1.2ai, 2.2 tábla (MIP-WIRE-13); sha256 934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808",
+  "source": "MIP 1.2ai, 2.2 table (MIP-WIRE-13); sha256 934979e27b1782271c1cce01d0400a4c0006cdd69dcf251026c9045d66b47808",
   "rule": "digest = SHA-256(prefix ‖ preimage), prefix = ASCII(\"riftseal-mip/1.0/<digestfajta>\") ‖ 0x00",
-  "generator": "Python 3 hashlib (független a JS-implementációtól)",
+  "generator": "Python 3 hashlib (independent of the JS implementation)",
   "cases": [
     {
       "name": "digest-prefix-package-hash",

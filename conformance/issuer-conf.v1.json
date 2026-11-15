@@ -1,5 +1,5 @@
 {
-  "source": "MIP 1.2ao 12.9 „Komponens” oszlop (spec/mip/riftseal-mip-v1.2ao.md): a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration; a bontás a P2-felmérés (2026-11-12) cím szerinti besorolása",
+  "source": "MIP 1.2ao 12.9 component column (spec/mip/riftseal-mip-v1.2ao.md): a test's component is the majority of the components of the rules referencing it, integration on a tie; the split is the P2 survey's (2026-11-12) classification by title",
   "mip_sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5",
   "counts": {
     "issuer": 122,

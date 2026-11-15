@@ -1,6 +1,6 @@
-// RFC 6962 / RFC 9162 SHA-256 Merkle-fa: levél = SHA-256(0x00 ‖ d), belső csomópont = SHA-256(0x01 ‖ bal ‖ jobb)
-// (a 2.2 kivétel-sora: prefix nélkül, a külső szabvány bájtsora); a gyökér az inclusion proofból az
-// RFC 9162 §2.1.3.2 algoritmusával.
+// RFC 6962 / RFC 9162 SHA-256 Merkle tree: leaf = SHA-256(0x00 ‖ d), inner node = SHA-256(0x01 ‖ left ‖ right)
+// (the 2.2 exception row: no prefix, the byte sequence of the external standard); the root is computed from the
+// inclusion proof with the RFC 9162 §2.1.3.2 algorithm.
 import { createHash } from 'node:crypto';
 
 const h = (...parts) => new Uint8Array(createHash('sha256').update(Buffer.concat(parts.map((p) => Buffer.from(p)))).digest());
@@ -9,8 +9,8 @@ export const leafHash = (data) => h(Uint8Array.of(0x00), data);
 export const nodeHash = (left, right) => h(Uint8Array.of(0x01), left, right);
 
 /**
- * RFC 9162 §2.1.3.2: a gyökér a levél-hashből, a levél indexéből, a fa méretéből és az inclusion pathból.
- * Érvénytelen bizonyítéknál null.
+ * RFC 9162 §2.1.3.2: the root from the leaf hash, the leaf index, the tree size and the inclusion path.
+ * Null for an invalid proof.
  */
 export function rootFromInclusion(leaf, leafIndex, treeSize, path) {
   if (!(Number.isSafeInteger(leafIndex) && Number.isSafeInteger(treeSize)) || leafIndex < 0 || leafIndex >= treeSize) return null;
@@ -35,8 +35,8 @@ export function rootFromInclusion(leaf, leafIndex, treeSize, path) {
 }
 
 /**
- * RFC 9162 §2.1.4.2 (az RFC 6962 §2.1.2 consistency proofja): igaz, ha a `first` méretű `firstHash` gyökerű fa a
- * `second` méretű `secondHash` gyökerű fa előtagja. Hibás vagy hiányos bizonyítéknál hamis.
+ * RFC 9162 §2.1.4.2 (the RFC 6962 §2.1.2 consistency proof): true if the tree of size `first` with root `firstHash` is a
+ * prefix of the tree of size `second` with root `secondHash`. False for an invalid or incomplete proof.
  */
 export function verifyConsistency(first, second, firstHash, secondHash, path) {
   const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;

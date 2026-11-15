@@ -1,6 +1,6 @@
-// MIP-SEAL-13: a tool-sémában nem szereplő kulcs az MCP-argumentumokban elutasítás. A séma a tools/list `inputSchema`-ja
-// (JSON Schema); a kulcskészlet a `properties`, beágyazott objektumra rekurzívan (`properties`, tömbnél az `items`). Az
-// `additionalProperties: true` sem enged ismeretlen kulcsot: a szabály a sémában név szerint szereplő kulcsokra szűkít.
+// MIP-SEAL-13: a key in the MCP arguments that is not in the tool schema is rejected. The schema is the tools/list
+// `inputSchema` (JSON Schema); the key set is `properties`, recursively for nested objects (`properties`, `items` for arrays).
+// `additionalProperties: true` does not allow an unknown key either: the rule narrows to keys named in the schema.
 import { PreSealError } from './errors.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -13,7 +13,7 @@ export function checkMcpArguments(args, schema, path = '$.arguments') {
   if (!isObject(args)) return;
   const props = isObject(schema?.properties) ? schema.properties : {};
   for (const [k, v] of Object.entries(args)) {
-    if (!Object.hasOwn(props, k)) throw new PreSealError('MIP-SEAL-13', `${path}.${k}`, 'a tool-sémában nem szereplő kulcs az MCP-argumentumokban');
+    if (!Object.hasOwn(props, k)) throw new PreSealError('MIP-SEAL-13', `${path}.${k}`, 'key in the MCP arguments that is not in the tool schema');
     checkMcpArguments(v, props[k], `${path}.${k}`);
   }
 }

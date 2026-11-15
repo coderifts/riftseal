@@ -5,7 +5,7 @@
     "MIP-CONF-762",
     "MIP-CONF-114"
   ],
-  "note": "a request plafon (VER-16 (3)/(8)); a CONF-762 REJECTED/cas_conflict állapota nem receipt-mező, a receipt alakja ugyanez; az arany vektorok ebbe a bundle-be kerülnek",
+  "note": "the request ceiling (VER-16 (3)/(8)); the CONF-762 REJECTED/cas_conflict state is not a receipt field, the receipt has the same form; the golden vectors go into this bundle",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

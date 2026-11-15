@@ -1,7 +1,7 @@
-// A tools/list felület-pinje (a CodeRifts mcp-drift mintájára, a MIP szabálya szerint): a pin a csomag `tool_schema_digest`-je
-// (MIP-OBJ-7), a tools/list `tools` tömbjének név szerint rendezett, teljes leíróinak JCS-bájtján számolt 2.2 `input`-digest. A pin
-// eltérése (új, eltűnt vagy megváltozott tool, köztük az annotációk) a hívást visszatartja; az annotációk a pinben bemenetként
-// állnak, a besorolásban nem (MIP-MCP-4).
+// The tools/list surface pin (modelled on CodeRifts mcp-drift, per the MIP rule): the pin is the package `tool_schema_digest`
+// (MIP-OBJ-7), a 2.2 `input` digest over the JCS bytes of the full descriptors of the tools/list `tools` array, sorted by name.
+// A pin mismatch (new, removed or changed tool, annotations included) holds the call; annotations are an input to the pin,
+// not to the classification (MIP-MCP-4).
 import { canonicalBytes } from '../../jcs.js';
 import { digest } from '../../digest.js';
 import { sameBytes } from '../../verifier/keys.js';
@@ -11,9 +11,9 @@ export class SurfaceError extends Error {
 }
 
 export function surfaceDigest(tools) {
-  if (!Array.isArray(tools) || !tools.every((t) => t && typeof t.name === 'string')) throw new SurfaceError('E_SURFACE', 'a tools/list tools tömbje névvel ellátott leírókból áll');
+  if (!Array.isArray(tools) || !tools.every((t) => t && typeof t.name === 'string')) throw new SurfaceError('E_SURFACE', 'the tools/list tools array consists of named descriptors');
   const names = tools.map((t) => t.name);
-  if (new Set(names).size !== names.length) throw new SurfaceError('E_SURFACE', 'ismétlődő tool-név');
+  if (new Set(names).size !== names.length) throw new SurfaceError('E_SURFACE', 'duplicate tool name');
   const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return digest('input', canonicalBytes(sorted, { integersOnly: false }));
 }

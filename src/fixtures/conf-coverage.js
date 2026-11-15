@@ -1,12 +1,12 @@
-// A 729 soros CONF-lefedettségi tábla (docs/reports/conf-coverage.md), a MIP 1.2ao 12.9 komponense szerint (a hivatkozó szabályok
-// komponenseinek többsége, döntetlennél integration). Egy sor fedett, ha a test/ alatti teszt nevezi, vagy a verifier-coverage
-// (src/fixtures/coverage.js: bundle, vektor, dinamikus teszt) fedi és nem pending. Egy teszt akkor nevez egy sort, ha a címe egy vagy
-// több vesszővel elválasztott MIP-CONF azonosítóval kezdődik, opcionálisan egy rövid „<szó>: ” előtag után, és utána „:” vagy szóköz
-// áll; a cím későbbi részében álló azonosító (például „(a MIP-CONF-699 mintája)”) nem számít. A P5b-ig a számlálás csak a
-// `test('MIP-CONF-` kezdetet ismerte; az előtagos alak (pl. „verifier: MIP-CONF-117 …”) a P5c-ben került be.
-// `node src/fixtures/conf-coverage.js` kiírja a riportot.
+// The 729-row CONF coverage table (docs/reports/conf-coverage.md), by MIP 1.2ao 12.9 component (the majority of the
+// referencing rules' components, integration on a tie). A row is covered if a test under test/ names it, or the verifier
+// coverage (src/fixtures/coverage.js: bundle, vector, dynamic test) covers it and it is not pending. A test names a row if its
+// title starts with one or more comma-separated MIP-CONF ids, optionally after a short "<word>: " prefix, followed by ":" or a
+// space; an id later in the title (for example "(modelled on MIP-CONF-699)") does not count. Up to P5b the count only knew the
+// `test('MIP-CONF-` start; the prefixed form (e.g. "verifier: MIP-CONF-117 ...") was added in P5c.
+// `node src/fixtures/conf-coverage.js` writes the report.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { MIP_AQ_FILE as MIP_FILE, MIP_AQ_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2aq: a 12.9 az 1.2aq-ból
+import { MIP_AQ_FILE as MIP_FILE, MIP_AQ_SHA256 as MIP_SHA256 } from './mip-pin.js'; // MIP 1.2aq: 12.9 comes from 1.2aq
 import { componentsOf } from './issuer-conf.js';
 import { coverage } from './coverage.js';
 
@@ -16,13 +16,13 @@ const TITLE = /\btest\((?:'((?:[^'\\]|\\.)*)'|`([^`]*)`)/g;
 const NAMED = /^(?:[A-Za-z0-9 ]{1,24}: )?(MIP-CONF-\d+(?:, MIP-CONF-\d+)*)(?=[: ])/;
 const byNum = (a, b) => Number(a.slice(9)) - Number(b.slice(9));
 
-/** A teszt címe által nevezett CONF-azonosítók (lásd a fejlécet). */
+/** CONF ids named by a test title (see the header). */
 export function namedIds(title) {
   const m = NAMED.exec(title);
   return m ? m[1].split(', ') : [];
 }
 
-/** A test/ alatti tesztcímek által nevezett minden CONF-azonosító, a fájlnévvel. */
+/** Every CONF id named by a test title under test/, with the file name. */
 export function testNames() {
   const out = new Map();
   for (const f of readdirSync(new URL('test/', ROOT)).filter((x) => x.endsWith('.test.js')).sort()) {
@@ -36,7 +36,7 @@ export function testNames() {
 export function confCoverage() {
   const text = readFileSync(new URL(MIP_FILE, ROOT), 'utf8');
   const comp = componentsOf(text);
-  // MIP 1.2ap U-47: a 12.9 teszt-komponens kivételei („Teszt-komponens kivétel (…): MIP-CONF-n → `komponens`”)
+  // MIP 1.2ap U-47: the 12.9 test-component exceptions (the MIP marker line, MIP-CONF-n → `component`)
   const ex = /Teszt-komponens kivétel \([^)]*\): ([^;]*);/.exec(text);
   for (const m of (ex?.[1] ?? '').matchAll(/(MIP-CONF-\d+) → `([a-z ]+)`/g)) if (comp.has(m[1])) comp.set(m[1], m[2]);
   const names = testNames();
@@ -53,12 +53,12 @@ export function confCoverage() {
 export function confCoverageMarkdown() {
   const c = confCoverage();
   const lines = [
-    `# CONF-lefedettség (${c.total} sor)`, '',
-    `A \`node src/fixtures/conf-coverage.js\` kimenete (${MIP_FILE}, sha256 ${MIP_SHA256}); kézzel nem szerkesztendő.`, '',
-    `Fedett: **${c.covered} / ${c.total}**.`, '',
-    '| Komponens | Sor | Fedett | Nyitott |', '|---|---|---|---|',
+    `# CONF coverage (${c.total} rows)`, '',
+    `Output of \`node src/fixtures/conf-coverage.js\` (${MIP_FILE}, sha256 ${MIP_SHA256}); do not edit by hand.`, '',
+    `Covered: **${c.covered} / ${c.total}**.`, '',
+    '| Component | Rows | Covered | Open |', '|---|---|---|---|',
     ...COMPONENTS.map((k) => `| ${k} | ${c.counts[k].total} | ${c.counts[k].covered} | ${c.counts[k].total - c.counts[k].covered} |`),
-    '', '## Nyitott sorok', '',
+    '', '## Open rows', '',
     ...COMPONENTS.flatMap((k) => {
       const ids = c.open.filter((x) => x.component === k).map((x) => x.id.slice(9));
       return ids.length ? [`- ${k} (${ids.length}): ${ids.join(', ')}`] : [];
@@ -71,5 +71,5 @@ export function confCoverageMarkdown() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(new URL('docs/reports/conf-coverage.md', ROOT), confCoverageMarkdown());
   const c = confCoverage();
-  console.log(`docs/reports/conf-coverage.md írva: ${c.covered}/${c.total}`);
+  console.log(`docs/reports/conf-coverage.md written: ${c.covered}/${c.total}`);
 }

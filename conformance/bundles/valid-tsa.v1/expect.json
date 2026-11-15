@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-588"
   ],
-  "note": "RFC 3161 token a receipt 270-es fejlécében, anchored as_of a genTime-mal; az ellenjegyzés 270-es eleme ugyanez a token",
+  "note": "RFC 3161 token in receipt header 270, anchored as_of with the genTime; the countersignature element 270 is the same token",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

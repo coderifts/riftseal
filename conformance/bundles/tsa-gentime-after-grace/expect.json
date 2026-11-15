@@ -1,7 +1,7 @@
 {
   "bundle": "tsa-gentime-after-grace",
   "conf": [],
-  "note": "MIP-VER-27: a genTime a not_after + anchor_grace után (a horgony-feltétel bukik)",
+  "note": "MIP-VER-27: the genTime is after not_after + anchor_grace (the anchor condition fails)",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

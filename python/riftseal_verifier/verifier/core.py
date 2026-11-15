@@ -1,6 +1,6 @@
-"""Offline verifier (MIP 1.2ao 5. szakasz, 5.1 kimenet). Lépések a MIP sorrendjében: pin; boríték és payload;
-verziók; horgonyok; aláírók és kulcsállapot; mandátum; policy; visszavonás; receipt-mag; ellenjegyzés;
-proves-plafon; kimenet (JCS)."""
+"""Offline verifier (MIP 1.2ao section 5, 5.1 output). Steps in MIP order: pin; envelope and payload;
+versions; anchors; signers and key status; mandate; policy; revocation; receipt core; countersignature;
+proves ceiling; output (JCS)."""
 import base64
 from ..anchor import AnchorError, verify_anchor
 from ..anchor_tsa import verify_tsa_token
@@ -115,7 +115,7 @@ def _anchors(st, b, o):
     if isinstance(u, dict) and RFC3161_CTT in u and sig is not None:
         def tsa():
             if not isinstance(token, bytes):
-                raise AnchorError("E_ANCHOR_FORMAT", "a 3161-ctt (270) érték bstr")
+                raise AnchorError("E_ANCHOR_FORMAT", "the 3161-ctt (270) value must be a bstr")
             return verify_tsa_token(token, sig, sources)
         attempt("anchor-tsa", tsa)
     return found
@@ -153,7 +153,7 @@ def _trusted_transition(st, b, o, receipt):
 
 
 def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
-    """(értékelés, állapot-lekérdező kid → dict | None | 'not_evaluated')."""
+    """(evaluation, status lookup kid → dict | None | 'not_evaluated')."""
     if mode == "none":
         return "not_evaluated", lambda kid: "not_evaluated"
     newest, by_id = newest_of_chain(snapshots)
@@ -190,13 +190,13 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
     if o["mandate"] is None or not o["mandate"].ok:
         return out + ["E_MANDATE_SIGNER" if o["mandate"] is not None else "E_MANDATE_MISSING"]
     mandate = o["mandate"].payload
-    # MIP 1.2ao OBJ-44: a mandátumot nem írhatja alá a kibocsátó-operátor kulcsa (pinelt kibocsátói vagy regisztrált kulcs)
+    # MIP 1.2ao OBJ-44: the mandate may not be signed by an issuer-operator key (pinned issuer or registered key)
     if any(k.kid == o["mandate"].kid for k in list(issuer_keys) + list(o["reg_keys"])):
         return out + ["E_MANDATE_ISSUER_SIGNED"]
-    # P5a K-9 (MIP-OBJ-44): a mandátum-történet láncelemét sem írhatja alá a kibocsátó-operátor kulcsa
+    # P5a K-9 (MIP-OBJ-44): a mandate history chain element may not be signed by an issuer-operator key either
     if any(h["kid"] == k.kid for h in o["history"] for k in list(issuer_keys) + list(o["reg_keys"])):
         return out + ["E_MANDATE_ISSUER_SIGNED"]
-    # MIP 1.2ap U-51 (MIP-OBJ-44): a tulajdonosi pinben aláírt objektum nélkül álló kibocsátói kulcs-bejegyzés nem fogadható
+    # MIP 1.2ap U-51 (MIP-OBJ-44): an issuer key entry in the owner pin without a signed object is not acceptable
     issuer_kids = [k.kid for k in list(issuer_keys) + list(o["reg_keys"])]
     signed = lambda kid: kid == o["mandate"].kid or any(h["kid"] == kid for h in o["history"])
     if any(k.kid in issuer_kids and not signed(k.kid) for k in owner_keys):
@@ -210,7 +210,7 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
 
 def _evaluate(st, b, pin):
     o = _open_all(st, b, pin)
-    # P3b: az opcionális bukás-jelentés a verdikttől függetlenül (nem-verdikt kimeneti mező)
+    # P3b: the optional failure report, independent of the verdict (a non-verdict output field)
     if b.get("failure_report") is not None:
         st.failure_report = failure_report_field(st, b["failure_report"], o["reg_keys"], None if o["receipt"].structural else o["receipt"].payload)
     if o["receipt"].structural:
@@ -265,7 +265,7 @@ def _evaluate(st, b, pin):
     executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues)
     issuer = (verdict_row(state_of(o["permit"]), permit[6], anchor_time, o["permit"].sig_valid and permit_valid)
               if permit is not None else SIGNATURE_OR_PERMIT_INVALID)
-    # MIP 1.2ao VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
+    # MIP 1.2ao VER-29 precedence: an own proves above the row ceiling is MALFORMED only with an accepting executor verdict
     if accepting(executor) and rules.overclaim(receipt, rctx):
         st.reason("receipt", "E_PROVES_CEILING")
         return {"verdict": MALFORMED, "receipt": receipt}
@@ -306,7 +306,7 @@ def _output(st, r):
     }
     if getattr(st, "failure_report", None) is not None:
         out["failure_report"] = st.failure_report
-    # MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): a receipt `solo` mezőjének JSON-vetítése (a bstr base64url, kitöltés nélkül)
+    # MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): the JSON projection of the receipt `solo` field (bstr as base64url, unpadded)
     if not unjudgeable and r["receipt"] is not None and r["receipt"].get("solo") is not None:
         s = r["receipt"]["solo"]
         cid = s["credential_id"]
@@ -320,7 +320,7 @@ def _output(st, r):
 
 
 def verify_bundle(bundle, mip_versions=MIP_VERSIONS):
-    """A bundle ellenőrzése. Eredmény: dict exit_code, output (dict vagy None), json (JCS-szöveg vagy None), reasons."""
+    """Verifies a bundle. Result: dict exit_code, output (dict or None), json (JCS text or None), reasons."""
     as_of = _as_of(bundle.get("as_of"))
     if as_of is None:
         return {"exit_code": EXIT_NO_AS_OF, "output": None, "json": None, "reasons": [{"object": "as_of", "code": "E_NO_AS_OF"}]}

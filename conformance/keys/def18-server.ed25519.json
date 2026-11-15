@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
-  "role": "MIP-DEF-18 megbízható erőforrás-szerver kulcsa",
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "MIP-DEF-18 trusted resource server key",
   "alg": -19,
   "jwk": {
     "crv": "Ed25519",

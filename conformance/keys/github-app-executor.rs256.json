@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — teszt-GitHub-App kulcs (P3 mock); éles rendszerben nem használható, a privát rész nyilvános és a címkéből származik.",
-  "role": "a végrehajtó publikáló Appja (MIP-GIT-7/8: a Permit-lánc repóján Contents write, máshol semmi)",
+  "warning": "TEST ONLY: test GitHub App key (P3 mock); not for production use, the private part is public and derived from the label.",
+  "role": "the executor publishing App (MIP-GIT-7/8: Contents write on the Permit chain repo, nothing elsewhere)",
   "alg": "RS256",
   "app_id": 910004,
   "installation_id": 920004,

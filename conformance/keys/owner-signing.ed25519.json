@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
-  "role": "tulajdonosi aláírókulcs (MIP-DEF-21)",
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "owner signing key (MIP-DEF-21)",
   "alg": -19,
   "jwk": {
     "crv": "Ed25519",

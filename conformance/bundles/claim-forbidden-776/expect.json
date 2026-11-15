@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-776"
   ],
-  "note": "a HOSTED_ENFORCE_LIE_PROTECTED kód nincs a zárt enumban",
+  "note": "code HOSTED_ENFORCE_LIE_PROTECTED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

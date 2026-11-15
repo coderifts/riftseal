@@ -1,5 +1,5 @@
-// Az arany fájlok (conformance/vectors/<objektum>.v1.json) előállítása. `node src/fixtures/generate.js` kiírja őket;
-// a `generateVectors()` a fájlok tartalmát adja vissza (a teszt a kétszeri futás bájt-azonosságát ezzel méri).
+// Generates the golden files (conformance/vectors/<object>.v1.json). `node src/fixtures/generate.js` writes them;
+// `generateVectors()` returns the file contents (the test uses it to check that two runs are byte-identical).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
@@ -11,7 +11,7 @@ import { diag } from './diag.js';
 const ROOT = new URL('../../', import.meta.url);
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** A MIP 4.1 táblájának érvénytelen-eset listája objektumonként (a sorban álló MIP-CONF-azonosítók). */
+/** The invalid-case list of the MIP 4.1 table per object (the MIP-CONF ids in the row). */
 export function table41() {
   const mip = readFileSync(new URL(MIP_FILE, ROOT), 'utf8');
   const sec = mip.slice(mip.indexOf('### 4.1'), mip.indexOf('## 5.'));
@@ -62,7 +62,7 @@ export function generateVectors() {
       doc.valid.digests = { challenge: hex(createHash('sha256').update(Buffer.concat([nonce, encode(u.content)])).digest()) };
       doc.valid.credential_key_file = `conformance/keys/${KEY_FILES.approver1}`;
       doc.not_generated = t41[slug]?.invalid || [];
-      doc.note = 'Az assertion-rekord érvénytelen esetei a Permit `approvals` elemeként állnak a permit.v1.json-ban (MIP-CONF-746, -745, -132).';
+      doc.note = 'The invalid cases of the assertion record are in permit.v1.json as elements of the Permit `approvals` (MIP-CONF-746, -745, -132).';
     }
     files[`conformance/vectors/${slug}.v1.json`] = JSON.stringify(doc, null, 2) + '\n';
   }
@@ -72,5 +72,5 @@ export function generateVectors() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const files = generateVectors();
   for (const [p, content] of Object.entries(files)) writeFileSync(new URL(p, ROOT), content);
-  console.log(`${Object.keys(files).length} arany fájl írva`);
+  console.log(`${Object.keys(files).length} golden files written`);
 }

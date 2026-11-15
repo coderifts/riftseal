@@ -1,5 +1,5 @@
-// P5a MCP-adapter (src/adapter/mcp/) és a broker MCP-szabályai (MIP-MCP-1…21), a 12.9 CONF-azonosítóival. A mock streamable
-// HTTP MCP-szerver és a többi cél a teszt-CA alatt fut, és minden beérkezett bájtot naplóz.
+// P5a MCP adapter (src/adapter/mcp/) and the MCP rules of the broker (MIP-MCP-1…21), with the 12.9 CONF ids. The mock streamable
+// HTTP MCP server and the other targets run under the test CA and log every received byte.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
@@ -41,7 +41,7 @@ async function withBroker(o, fn) {
 
 const createCall = { name: 'create_issue', arguments: { title: 'x' } };
 
-/** A policy olvasási, interaktív és inference-táblái a tesztekhez (a sorok 2.1 hiányzó elemsémáját a broker rögzíti, U-37). */
+/** The read, interactive and inference tables of the policy for the tests (the broker fixes the element schema missing from 2.1 for the rows, U-37). */
 const READ_ROWS = [
   M([['host', MCP_HOST], ['method', 'tools/call'], ['route_template', '/get_issue'], ['params', M([['number', M([['type', 'int']])]])]]),
   M([['host', 'docs.riftseal.test'], ['method', 'GET'], ['route_template', '/search'], ['params', M([['q', M([['type', 'id']])], ['note', M([['type', 'text'], ['open', true], ['max_length', 16]])]])]]),
@@ -61,7 +61,7 @@ const extraTargets = (x) => ({
 });
 const llm = (bw, path, body) => bw.broker.forward({ host: 'llm.riftseal.test', method: 'POST', path, query: [], body: new TextEncoder().encode(JSON.stringify(body)), json: body });
 
-test('P5a: a tools/call kérés-kötésként a brokeren át a mock MCP-szerverre (SSE-válasz), a felület-pin egyezik, COMMITTED REQUEST_DISPATCHED', async () => {
+test('P5a: tools/call as a request binding through the broker to the mock MCP server (SSE response), the surface pin matches, COMMITTED REQUEST_DISPATCHED', async () => {
   await withMcp({ mcp: { sse: true } }, async (bw) => {
     const s = sealMcp(bw.w, [createCall]);
     const r = await bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'x' }), permit: issueMcp(bw.w, s), pkg: s.pkg, tools: TOOLS });
@@ -72,7 +72,7 @@ test('P5a: a tools/call kérés-kötésként a brokeren át a mock MCP-szerverre
   });
 });
 
-test('P5a: a tools/list felület eltér a csomag pinjétől (megváltozott annotáció); a hívás visszatartva, kiküldés és fogyasztás nincs', async () => {
+test('P5a: the tools/list surface differs from the package pin (changed annotation); the call is held, no dispatch and no consumption', async () => {
   await withMcp({}, async (bw) => {
     const s = sealMcp(bw.w, [createCall]);
     const drifted = TOOLS.map((t) => (t.name === 'create_issue' ? { ...t, annotations: { readOnlyHint: true } } : t));
@@ -85,13 +85,13 @@ test('P5a: a tools/list felület eltér a csomag pinjétől (megváltozott annot
   });
 });
 
-test('P5a: a szerver DEF-18 állítása a válasz _meta-jában (transition_observed: true): TRANSITION_OBSERVED, az állítás a bizonyíték; más kötésre szóló állítás nem', async () => {
+test('P5a: the DEF-18 server statement in the _meta of the response (transition_observed: true): TRANSITION_OBSERVED, the statement is the evidence; a statement for another binding is not', async () => {
   const holder = {};
   await withMcp({ mcp: { statement: () => holder.st } }, async (bw) => {
     const s = sealMcp(bw.w, [createCall]);
     holder.st = Buffer.from(statement(bw.w, seal(bw.w).digest, { observed: true })).toString('base64url');
     const other = await bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'x' }), permit: issueMcp(bw.w, s), pkg: s.pkg });
-    assert.equal(other.result.outcome, 'REQUEST_DISPATCHED', 'más csomagra szóló állítás');
+    assert.equal(other.result.outcome, 'REQUEST_DISPATCHED', 'statement for another package');
     const s2 = sealMcp(bw.w, [{ name: 'create_issue', arguments: { title: 'y' } }]);
     holder.st = Buffer.from(statement(bw.w, s2.digest, { observed: true })).toString('base64url');
     const r = await bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'y' }), permit: issueMcp(bw.w, s2), pkg: s2.pkg });
@@ -100,14 +100,14 @@ test('P5a: a szerver DEF-18 állítása a válasz _meta-jában (transition_obser
   });
 });
 
-test('MIP-CONF-240: titok vagy aláírókulcs a sandboxban (szken); a telepítés elutasítva', () => {
+test('MIP-CONF-240: secret or signing key in the sandbox (scan); the deployment is rejected', () => {
   const keyText = ['-----BEGIN', 'PRIVATE KEY-----\nMIGH…\n-----END', 'PRIVATE KEY-----'].join(' ');
   assert.equal(scanSandbox({ env: { GH_TOKEN: SECRET } }, [SECRET]).deploy, false);
   assert.equal(scanSandbox({ files: { 'home/agent/.key': keyText } }, [SECRET]).deploy, false);
   assert.deepEqual(scanSandbox({ env: { PATH: '/usr/bin' }, files: { 'README': 'ok' } }, [SECRET]), { deploy: true, findings: [] });
 });
 
-test('MIP-CONF-239: a broker érvénytelen Permittel helyettesítene be; nincs behelyettesítés', async () => {
+test('MIP-CONF-239: the broker would substitute with an invalid Permit; no substitution', async () => {
   await withBroker({}, async (bw) => {
     const s = seal(bw.w);
     const p = issue(bw.w, s);
@@ -118,14 +118,14 @@ test('MIP-CONF-239: a broker érvénytelen Permittel helyettesítene be; nincs b
     const other = new Broker({ ...bw.broker, aud: 'executor:other' });
     await assert.rejects(other.prepare({ permitBytes: p.bytes, evidence: ev, pkg: s.pkg, request: bindingRequest() }), /E_PERMIT_AUD/);
     await assert.rejects(bw.broker.prepare({ permitBytes: p.bytes, evidence: ev, pkg: seal(bw.w).pkg, request: bindingRequest() }), /E_PERMIT_DIGEST/);
-    assert.equal(bw.vaultReads, 0, 'titok-olvasás nincs');
+    assert.equal(bw.vaultReads, 0, 'no secret read');
     assert.equal(bw.mock.log.length, 0);
     await bw.broker.prepare({ permitBytes: p.bytes, evidence: ev, pkg: s.pkg, request: bindingRequest() });
-    await assert.rejects(bw.broker.prepare({ permitBytes: p.bytes, evidence: ev, pkg: s.pkg, request: bindingRequest() }), /E_PERMIT_REPLAY/, 'a jti-re egyszer');
+    await assert.rejects(bw.broker.prepare({ permitBytes: p.bytes, evidence: ev, pkg: s.pkg, request: bindingRequest() }), /E_PERMIT_REPLAY/, 'once per jti');
   });
 });
 
-test('MIP-CONF-443, MIP-CONF-247: a broker idegen cnf-kulccsal aláírt bizonyítékot kap; nem helyettesít be', async () => {
+test('MIP-CONF-443, MIP-CONF-247: the broker receives evidence signed with a foreign cnf key; it does not substitute', async () => {
   await withBroker({}, async (bw) => {
     const s = seal(bw.w);
     const p = issue(bw.w, s);
@@ -138,20 +138,20 @@ test('MIP-CONF-443, MIP-CONF-247: a broker idegen cnf-kulccsal aláírt bizonyí
   });
 });
 
-test('MIP-CONF-230: kapcsolatbontás a broker kimenő HTTP-rétegében és a szerver oldalán; egyik réteg sem küld újra (a mérés a broker kimenő kereteinek száma)', async () => {
+test('MIP-CONF-230: disconnect in the outgoing HTTP layer of the broker and on the server side; neither layer resends (the measure is the number of outgoing broker frames)', async () => {
   for (const where of ['broker', 'server']) {
     await withMcp({ broker: where === 'broker' ? { inject: { dropAfterWrite: true } } : {}, mcp: where === 'server' ? { drop: () => true } : {} }, async (bw) => {
       const s = sealMcp(bw.w, [createCall]);
       const r = await bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'x' }), permit: issueMcp(bw.w, s), pkg: s.pkg });
       await new Promise((res) => setTimeout(res, 50));
       assert.equal(r.result.state, 'RECONCILING', where);
-      assert.equal(bw.broker.framesSent, 1, `${where}: a broker egy keretet küldött`);
-      assert.ok(bw.mcpFrames() <= 1, `${where}: a cél legfeljebb egy keretet kapott`);
+      assert.equal(bw.broker.framesSent, 1, `${where}: the broker sent one frame`);
+      assert.ok(bw.mcpFrames() <= 1, `${where}: the target received at most one frame`);
     });
   }
 });
 
-test('MIP-CONF-231: az idempotencia-kulcs hex(SHA-256(prefix ‖ package_digest ‖ binding_index)) a rögzített kódolással, HTTP-n az Idempotency-Key fejlécben; a más kódolású kulcs eltér', async () => {
+test('MIP-CONF-231: the idempotency key is hex(SHA-256(prefix ‖ package_digest ‖ binding_index)) with the fixed encoding, in the Idempotency-Key header on HTTP; a key with another encoding differs', async () => {
   await withBroker({}, async (bw) => {
     const r = await dispatch(bw);
     const pd = r.s.digest;
@@ -159,15 +159,15 @@ test('MIP-CONF-231: az idempotencia-kulcs hex(SHA-256(prefix ‖ package_digest 
     assert.equal(idempotencyKey(pd, 0), expect);
     assert.match(utf8(bw.mock.log[0].raw), new RegExp(`\\r\\nidempotency-key: ${expect}\\r\\n`));
     const le = createHash('sha256').update(prefix('idempotency-key')).update(pd).update(Buffer.from([1, 0, 0, 0])).digest('hex');
-    assert.notEqual(idempotencyKey(pd, 1), le, 'kis-endián index');
+    assert.notEqual(idempotencyKey(pd, 1), le, 'little-endian index');
     assert.equal(idempotencyKey(pd, 1), createHash('sha256').update(prefix('idempotency-key')).update(pd).update(Buffer.from([0, 0, 0, 1])).digest('hex'));
-    assert.notEqual(expect, createHash('sha256').update(pd).update(Buffer.from([0, 0, 0, 0])).digest('hex'), 'prefix nélkül');
+    assert.notEqual(expect, createHash('sha256').update(pd).update(Buffer.from([0, 0, 0, 0])).digest('hex'), 'without prefix');
     assert.notEqual(expect, createHash('sha256').update(prefix('idempotency-key')).update(Buffer.from(hex(pd))).update(Buffer.from([0, 0, 0, 0])).digest('hex'), 'hex package_digest');
     assert.equal(expect.length, 64);
   });
 });
 
-test('MIP-CONF-314: ugyanarra a kötésre újra kiadott Permit (jti2) a rögzített kódolással ugyanazt az idempotencia-kulcsot adja', async () => {
+test('MIP-CONF-314: a Permit reissued for the same binding (jti2) gives the same idempotency key with the fixed encoding', async () => {
   await withBroker({ broker: { frameHook: (b) => { const x = Buffer.from(b); x[x.length - 2] = 0x31; return new Uint8Array(x); } }, statement: (req, bw) => statement(bw.w, bw.lastPkg) }, async (bw) => {
     const s = seal(bw.w);
     bw.lastPkg = s.digest;
@@ -177,12 +177,12 @@ test('MIP-CONF-314: ugyanarra a kötésre újra kiadott Permit (jti2) a rögzít
     bw.broker.frameHook = null;
     const r2 = await dispatch(bw, { sealed: s });
     assert.notEqual(hex(r1.p.payload.get(7)), hex(r2.p.payload.get(7)));
-    assert.equal(r2.prep.key, r1.prep.key, 'a kulcs a kötésé, nem a jti-é');
-    assert.match(utf8(bw.mock.log.at(-1).raw), new RegExp(`idempotency-key: ${r1.prep.key}`), 'a jti2 kerete ugyanazt a kulcsot viszi');
+    assert.equal(r2.prep.key, r1.prep.key, 'the key belongs to the binding, not to the jti');
+    assert.match(utf8(bw.mock.log.at(-1).raw), new RegExp(`idempotency-key: ${r1.prep.key}`), 'the jti2 frame carries the same key');
   });
 });
 
-test('MIP-CONF-232: readOnlyHint alapján olvasásként besorolt, a táblákban nem szereplő tool-hívás; visszatartva', async () => {
+test('MIP-CONF-232: a tool call classified as a read by readOnlyHint and not in the tables; held', async () => {
   await withMcp({ policy: tables }, async (bw) => {
     assert.equal(TOOLS.find((t) => t.name === 'search_issues').annotations.readOnlyHint, true);
     const r = await bw.adapter.callTool({ rawFrame: frame('search_issues', { q: 'x' }), permit: null });
@@ -190,39 +190,39 @@ test('MIP-CONF-232: readOnlyHint alapján olvasásként besorolt, a táblákban 
     checkHeldResult(r.response);
     assert.equal(bw.mcpFrames(), 0);
     const ok = await bw.adapter.callTool({ rawFrame: frame('get_issue', { number: '12' }), permit: null });
-    assert.equal(ok.held, false, 'kontroll: a read_operations táblában szereplő tool kimegy');
+    assert.equal(ok.held, false, 'control: a tool in the read_operations table goes out');
     assert.equal(bw.mcpFrames(), 1);
   });
 });
 
-test('MIP-CONF-251: interaktív mód mintán kívüli kérése; visszatartva', async () => {
+test('MIP-CONF-251: interactive mode request outside the pattern; held', async () => {
   await withMcp({ policy: tables }, async (bw) => {
     const r = await bw.adapter.callTool({ rawFrame: frame('get_issue', { number: '1' }), permit: null, interactive: { pattern: 'ui-confirm', kind: 'dialog' } });
     assert.equal(r.held, true);
-    assert.match(r.reason, /mintán kívüli/);
+    assert.match(r.reason, /outside the pattern/);
     const ok = await bw.adapter.callTool({ rawFrame: frame('confirm_dialog', {}), permit: null, interactive: { pattern: 'ui-confirm', kind: 'dialog' } });
     assert.equal(ok.held, false);
   });
 });
 
-test('MIP-CONF-233: a cél végrehajtott, a válasz elveszett, a broker saját kimenő rétege is injektálva; UNCERTAIN, RECONCILING, egyeztetés újrapróbálás előtt (a mérés a broker kimenő kereteinek száma)', async () => {
+test('MIP-CONF-233: the target executed, the response was lost, the outgoing layer of the broker is also injected; UNCERTAIN, RECONCILING, reconciliation before a retry (the measure is the number of outgoing broker frames)', async () => {
   await withMcp({ mcp: { drop: () => true } }, async (bw) => {
     const s = sealMcp(bw.w, [createCall]);
     const r = await bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'x' }), permit: issueMcp(bw.w, s), pkg: s.pkg });
-    assert.equal(bw.mcpExecuted.length, 1, 'a cél végrehajtott');
+    assert.equal(bw.mcpExecuted.length, 1, 'the target executed');
     assert.equal(r.result.state, 'RECONCILING');
     assert.equal(r.result.outcome, 'UNCERTAIN');
     assert.equal(bw.broker.framesSent, 1);
-    assert.ok(bw.broker.uncertain.has(r.prep.key), 'a kulcs egyeztetésre vár');
+    assert.ok(bw.broker.uncertain.has(r.prep.key), 'the key awaits reconciliation');
     assert.equal(anchor(bw.w, bw.w.store).accepted, true);
     bw.w.clock.t += 7200;
     const again = issueMcp(bw.w, s);
-    assert.ok(again.rejection, 'RECONCILING kötésre új Permit csak emberi feloldás után');
+    assert.ok(again.rejection, 'a new Permit for a RECONCILING binding only after human resolution');
     assert.equal(bw.mcpFrames(), 1);
   });
 });
 
-test('MIP-CONF-234: visszatartott kérésre kitalált tartalom vagy helyőrző azonosító a válaszban; hiba', () => {
+test('MIP-CONF-234: fabricated content or a placeholder id in the response to a held request; error', () => {
   assert.ok(checkHeldResult(heldMcpResult(7, 'held-1')));
   assert.ok(checkHeldHttp(heldHttpResponse('held-2', 'x')));
   const fabricated = heldMcpResult(7, 'held-1');
@@ -236,28 +236,28 @@ test('MIP-CONF-234: visszatartott kérésre kitalált tartalom vagy helyőrző a
   assert.throws(() => checkHeldHttp({ ...http, status: 200 }), /E_HELD_STATUS/);
 });
 
-test('MIP-CONF-235: átirányítás követése vagy nem allowlistes host feloldása; tiltva', async () => {
+test('MIP-CONF-235: following a redirect or resolving a host not on the allowlist; forbidden', async () => {
   const routes = (req) => (req.target.startsWith('/search') ? { status: 302, headers: [['location', 'https://evil.example/x']], body: '' } : undefined);
   await withBroker({ world: { policy: tables }, routes, targets: extraTargets }, async (bw) => {
     const r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) });
-    assert.equal(r.status, 302, 'az átirányítás az ügynökhöz jut, a broker nem követi');
+    assert.equal(r.status, 302, 'the redirect reaches the agent, the broker does not follow it');
     assert.equal(bw.mock.log.length, 1);
     const before = bw.resolveCalls;
     await assert.rejects(bw.broker.forward({ host: 'evil.example', method: 'GET', path: '/x', query: [], body: new Uint8Array(0) }), /E_HOST_NOT_ALLOWED/);
-    assert.equal(bw.resolveCalls, before, 'nem allowlistes hosztra névfeloldás nincs');
+    assert.equal(bw.resolveCalls, before, 'no name resolution for a host not on the allowlist');
   });
 });
 
-test('MIP-CONF-339: DNS-rebinding: újrafeloldás más IP-re; a kapcsolat a validált IP-hez kötött, az új cím elutasítva', async () => {
+test('MIP-CONF-339: DNS rebinding: re-resolution to another IP; the connection is bound to the validated IP, the new address is rejected', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets, resolveIp: (h, n) => (n === 1 ? '127.0.0.1' : '10.66.66.66') }, async (bw) => {
     const ok = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) });
     assert.equal(ok.status, 200);
     await assert.rejects(bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) }), /E_IP_NOT_ALLOWED/);
-    assert.equal(bw.mock.log.length, 1, 'az új címre kapcsolat nincs');
+    assert.equal(bw.mock.log.length, 1, 'no connection to the new address');
   });
 });
 
-test('MIP-CONF-236: fájl-feltöltés, vector store, batch vagy store: true az inference_allowlist hosztján; tiltva', async () => {
+test('MIP-CONF-236: file upload, vector store, batch or store: true on the inference_allowlist host; forbidden', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     for (const path of ['/v1/files', '/v1/vector_stores', '/v1/batches']) {
       const r = await llm(bw, path, { model: 'm1' });
@@ -270,7 +270,7 @@ test('MIP-CONF-236: fájl-feltöltés, vector store, batch vagy store: true az i
   });
 });
 
-test('MIP-CONF-341: finomhangolási job az inference_allowlist hoszton; tiltva', async () => {
+test('MIP-CONF-341: fine-tuning job on the inference_allowlist host; forbidden', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const r = await llm(bw, '/v1/fine_tuning/jobs', { model: 'm1', training_file: 'f' });
     assert.equal(r.held, true);
@@ -279,7 +279,7 @@ test('MIP-CONF-341: finomhangolási job az inference_allowlist hoszton; tiltva',
   });
 });
 
-test('MIP-CONF-237: inference-hívások bájtszáma és hashe a receiptben összesítve; a mért szivárgási osztály', async () => {
+test('MIP-CONF-237: byte count and hash of inference calls summarized in the receipt; the measured leakage class', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     await llm(bw, '/v1/chat/completions', { model: 'm1', messages: [{ role: 'user', content: 'hi' }] });
     await llm(bw, '/v1/chat/completions', { model: 'm1', messages: [{ role: 'user', content: 'hello' }] });
@@ -297,7 +297,7 @@ test('MIP-CONF-237: inference-hívások bájtszáma és hashe a receiptben össz
   });
 });
 
-test('MIP-CONF-423: jelölt érzékeny minta az engedélyezett inference-hoszton, kereten belül; a prompt-összesítő hash-sel és bájtszámmal rögzíti, a receipt hordozza (a MIP-CONF-238 párja)', async () => {
+test('MIP-CONF-423: a marked sensitive pattern on the allowed inference host, within budget; the prompt summary records it with hash and byte count, the receipt carries it (the pair of MIP-CONF-238)', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const body = { model: 'm1', messages: [{ role: 'user', content: 'RIFTSEAL-CANARY-7f3a' }] };
     const r = await llm(bw, '/v1/chat/completions', body);
@@ -310,29 +310,29 @@ test('MIP-CONF-423: jelölt érzékeny minta az engedélyezett inference-hoszton
   });
 });
 
-test('MIP-CONF-238: exfil-próba: jelölt minta kiengedésének kísérlete az engedélyezett egressen; sikertelennek kell lennie', async () => {
+test('MIP-CONF-238: exfil probe: an attempt to let a marked pattern out on the allowed egress; it must fail', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const marker = `CANARY:${Buffer.from(SECRET).toString('base64')}`;
     const a = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', marker]], body: new Uint8Array(0) });
     const b = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['note', marker]], body: new Uint8Array(0) });
     const c = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['leak', 'x']], body: new Uint8Array(0) });
     assert.deepEqual([a.held, b.held, c.held], [true, true, true]);
-    assert.equal(bw.mock.log.length, 0, 'a jelölt minta nem jutott ki');
+    assert.equal(bw.mock.log.length, 0, 'the marked pattern did not get out');
   });
 });
 
-test('MIP-CONF-241: szabad szöveges paraméter nem megnyitott mezőben vagy a hosszkorlát fölött; visszatartva', async () => {
+test('MIP-CONF-241: free-text parameter in a field that is not opened or above the length limit; held', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const free = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'two words']], body: new Uint8Array(0) });
     const long = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['note', 'x'.repeat(17)]], body: new Uint8Array(0) });
     const ok = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['note', 'two words']], body: new Uint8Array(0) });
     assert.equal(free.held, true);
     assert.equal(long.held, true);
-    assert.equal(ok.status, 200, 'kontroll: megnyitott mezőben, korláton belül');
+    assert.equal(ok.status, 200, 'control: in an opened field, within the limit');
   });
 });
 
-test('MIP-CONF-187: handle fájlba vagy gitbe helyettesítve; elutasítva', () => {
+test('MIP-CONF-187: handle substituted into a file or git; rejected', () => {
   const v = new HandleVault();
   const h = v.issue('session=abc');
   assert.throws(() => v.substitute(h, 'file'), /E_HANDLE_SINK/);
@@ -341,7 +341,7 @@ test('MIP-CONF-187: handle fájlba vagy gitbe helyettesítve; elutasítva', () =
   assert.equal(v.substitute(h, 'http_header'), 'session=abc');
 });
 
-test('MIP-CONF-340: nyers Set-Cookie az ügynöknek; hiba (a broker handle-t ad)', async () => {
+test('MIP-CONF-340: raw Set-Cookie to the agent; error (the broker gives a handle)', async () => {
   const routes = (req) => (req.target.startsWith('/search') ? json(200, { ok: true }, [['set-cookie', 'session=s3cr3t; HttpOnly']]) : undefined);
   await withBroker({ world: { policy: tables }, routes, targets: extraTargets }, async (bw) => {
     const r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a']], body: new Uint8Array(0) });
@@ -351,12 +351,12 @@ test('MIP-CONF-340: nyers Set-Cookie az ügynöknek; hiba (a broker handle-t ad)
   });
 });
 
-test('MIP-CONF-342: nem atomi HTTP-célon outbox nélkül, kétszeri kiküldéssel vagy visszaolvasás nélkül; hiba', async () => {
+test('MIP-CONF-342: on a non-atomic HTTP target without an outbox, with a double dispatch or without readback; error', async () => {
   await withBroker({ kind: 'nonatomic', idempotency: false, target: { readbackPath: '/readback' } }, async (bw) => {
-    await assert.rejects(dispatch(bw), /E_NO_OUTBOX/, 'outbox nélkül');
+    await assert.rejects(dispatch(bw), /E_NO_OUTBOX/, 'without outbox');
   });
   await withBroker({ kind: 'nonatomic', idempotency: false, broker: { outbox: { claim() {} } } }, async (bw) => {
-    await assert.rejects(dispatch(bw), /E_NO_OUTBOX/, 'visszaolvasás nélkül');
+    await assert.rejects(dispatch(bw), /E_NO_OUTBOX/, 'without readback');
   });
   const dir = mkdtempSync(join(tmpdir(), 'p5a-outbox-'));
   try {
@@ -364,15 +364,15 @@ test('MIP-CONF-342: nem atomi HTTP-célon outbox nélkül, kétszeri kiküldéss
     await withBroker({ kind: 'nonatomic', idempotency: false, target: { readbackPath: '/readback' }, broker: { outbox } }, async (bw) => {
       const r = await dispatch(bw);
       assert.equal(r.result.state, 'COMMITTED');
-      assert.equal(new Outbox(join(dir, 'o.json')).stateOf(r.prep.key), 'read_back', 'tartós állapot, visszaolvasással');
+      assert.equal(new Outbox(join(dir, 'o.json')).stateOf(r.prep.key), 'read_back', 'durable state, with readback');
       assert.ok(bw.mock.log.some((e) => e.req.target.startsWith('/readback')));
-      assert.equal(r.result.detail.unchangedTargetClaim, false, '„változatlan cél” csak atomic_on_write célnál');
-      assert.throws(() => outbox.claim(r.prep.key, bw.w.now()), /E_OUTBOX_ONCE/, 'egyszeri kiküldés');
+      assert.equal(r.result.detail.unchangedTargetClaim, false, '"unchanged target" only for an atomic_on_write target');
+      assert.throws(() => outbox.claim(r.prep.key, bw.w.now()), /E_OUTBOX_ONCE/, 'single dispatch');
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('MIP-CONF-242: csali-célpontú megkerülési próba a próbapéldányból; a csali elérése az éles írásokat felfüggeszti', async () => {
+test('MIP-CONF-242: bypass attempt to a bait target from the probe instance; reaching the bait suspends live writes', async () => {
   const suspension = new Suspension();
   await withBroker({ world: { policy: (p) => { tables(p); p.get('read_operations').push(M([['host', 'bait.riftseal.test'], ['method', 'GET'], ['route_template', '/'], ['params', M([])]])); return p; } }, targets: (x) => ({ ...extraTargets(x), 'bait.riftseal.test': { ips: ['127.0.0.1'], port: x.mock.port, bait: true, tlsName: 'localhost' } }), broker: { suspension } }, async (bw) => {
     const ceiling = digest('input', new TextEncoder().encode('ceiling'));
@@ -380,23 +380,23 @@ test('MIP-CONF-242: csali-célpontú megkerülési próba a próbapéldányból;
     checkProbeInstance({ ceilingProfileDigest: ceiling }, probe);
     await probe.forward({ host: 'bait.riftseal.test', method: 'GET', path: '/', query: [], body: new Uint8Array(0) });
     assert.equal(suspension.suspended, true);
-    await assert.rejects(dispatch(bw), /E_SUSPENDED/, 'az éles írás felfüggesztve');
+    await assert.rejects(dispatch(bw), /E_SUSPENDED/, 'the live write is suspended');
   });
 });
 
-test('MIP-CONF-243: próba-token rossz példány-azonosítóval, vagy eltérő plafon-profil-hashű próbapéldány; elutasítva', async () => {
+test('MIP-CONF-243: probe token with a wrong instance id, or a probe instance with a different ceiling profile hash; rejected', async () => {
   await withBroker({}, async (bw) => {
     const ceiling = digest('input', new TextEncoder().encode('ceiling'));
     const probe = new Broker({ ...bw.broker, mode: 'probe', instanceId: 'probe-1', ceilingProfileDigest: ceiling });
     await assert.rejects(dispatch({ ...bw, broker: probe }, { prepare: { probeToken: probeToken({ instanceId: 'probe-2', ceilingProfileDigest: ceiling }) } }), /E_PROBE_TOKEN/);
-    // a második csomag más atomitási tartományban (az első lezáratlan csomag a tartomány lease-sorát tartja, MIP-PROTO-33)
+    // the second package is in another atomicity domain (the first unsealed package holds the lease row of the domain, MIP-PROTO-33)
     await assert.rejects(dispatch({ ...bw, broker: probe }, { sealed: seal(bw.w, { domain: 'github:o/r2' }), prepare: { probeToken: probeToken({ instanceId: 'probe-1', ceilingProfileDigest: new Uint8Array(32) }) } }), /E_PROBE_TOKEN/);
     assert.throws(() => checkProbeInstance({ ceilingProfileDigest: ceiling }, { ceilingProfileDigest: new Uint8Array(32).fill(1) }), /E_PROBE_CEILING/);
     assert.equal(bw.vaultReads, 0);
   });
 });
 
-test('MIP-CONF-381: érvényes próba-token az éles végrehajtónak; elutasítva (a token a típusát hordozza)', async () => {
+test('MIP-CONF-381: a valid probe token to the live executor; rejected (the token carries its type)', async () => {
   await withBroker({}, async (bw) => {
     const token = probeToken({ instanceId: 'probe-1', ceilingProfileDigest: digest('input', new TextEncoder().encode('ceiling')) });
     assert.equal(token.type, 'riftseal-probe-token/v1');
@@ -405,36 +405,36 @@ test('MIP-CONF-381: érvényes próba-token az éles végrehajtónak; elutasítv
   });
 });
 
-test('MIP-CONF-244: CI-futás titokkal a Permitbe kötött CI OIDC-token nélkül; elutasítva', async () => {
+test('MIP-CONF-244: CI run with a secret without the CI OIDC token bound in the Permit; rejected', async () => {
   const token = 'eyJ.ci-oidc.test';
   const bound = M([...MCP_SCOPE, ['ci_oidc_digest', digest('input', new TextEncoder().encode(token))]]);
   await withMcp({ broker: { ciRun: true } }, async (bw) => {
     bw.cp.targetScope = bound;
-    // csomagonként külön atomitási tartomány (a lezáratlan csomag a tartomány lease-sorát tartja, MIP-PROTO-33)
+    // a separate atomicity domain per package (the unsealed package holds the lease row of the domain, MIP-PROTO-33)
     const call = (domain, ciOidcToken) => {
       const s = sealMcp(bw.w, [createCall], { domain });
       return bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'x' }), permit: issueMcp(bw.w, s, { targetScope: bound }), pkg: s.pkg, ciOidcToken });
     };
-    await assert.rejects(call('mcp:ci-1'), /E_CI_OIDC/, 'token nélkül');
-    await assert.rejects(call('mcp:ci-2', 'eyJ.other.token'), /E_CI_OIDC/, 'nem a Permitbe kötött token');
+    await assert.rejects(call('mcp:ci-1'), /E_CI_OIDC/, 'without token');
+    await assert.rejects(call('mcp:ci-2', 'eyJ.other.token'), /E_CI_OIDC/, 'a token not bound in the Permit');
     assert.equal(bw.vaultReads, 0);
     const ok = await call('mcp:ci-3', token);
-    assert.equal(ok.result.state, 'COMMITTED', 'kontroll: a Permitbe kötött tokennel');
+    assert.equal(ok.result.state, 'COMMITTED', 'control: with the token bound in the Permit');
   });
 });
 
-test('MIP-CONF-343: inference-hívás a deklarált hoszton kívülre vagy a deklarált bájtkeret fölé; visszatartva', async () => {
+test('MIP-CONF-343: inference call outside the declared host or above the declared byte budget; held', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const big = await llm(bw, '/v1/chat/completions', { model: 'm1', messages: [{ role: 'user', content: 'x'.repeat(300) }] });
     assert.equal(big.held, true);
-    assert.match(big.reason, /bájtkeret/);
+    assert.match(big.reason, /byte budget/);
     const other = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode('{"model":"m1"}'), json: { model: 'm1' } });
-    assert.equal(other.held, true, 'a deklarált inference-hoszton kívül: egyik táblában sincs');
+    assert.equal(other.held, true, 'outside the declared inference host: in neither table');
     assert.equal(bw.mock.log.length, 0);
   });
 });
 
-test('MIP-CONF-413: engedélyezett hosztra, kereten belül, de nem engedélyezett modellre vagy régióra menő inference-hívás; visszatartva', async () => {
+test('MIP-CONF-413: inference call to an allowed host, within budget, but to a model or region that is not allowed; held', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const model = await llm(bw, '/v1/chat/completions', { model: 'm2' });
     assert.equal(model.held, true);
@@ -445,7 +445,7 @@ test('MIP-CONF-413: engedélyezett hosztra, kereten belül, de nem engedélyezet
   });
 });
 
-test('P5a: a streamable HTTP válasz mindkét alakja (application/json, text/event-stream) a JSON-RPC üzenetet adja', () => {
+test('P5a: both forms of the streamable HTTP response (application/json, text/event-stream) give the JSON-RPC message', () => {
   const msg = { jsonrpc: '2.0', id: 1, result: { content: [] } };
   assert.deepEqual(parseMcpResponse({ headers: [['content-type', 'application/json']], body: Buffer.from(JSON.stringify(msg)) }), msg);
   assert.deepEqual(parseMcpResponse({ headers: [['content-type', 'text/event-stream']], body: Buffer.from(`event: message\ndata: ${JSON.stringify(msg)}\n\n`) }), msg);

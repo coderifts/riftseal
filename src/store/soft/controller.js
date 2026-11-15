@@ -1,6 +1,6 @@
-// A tár vezérlője (MIP-PROTO-9): az író epochját adja és váltáskor monoton növeli, lejáratot hordozó epoch-lease-t ad,
-// a lease lejárta előtt új epochot nem ad ki, a visszavont epoch lease-ét nem újítja, és visszavonás után új epochot
-// kizárólag a tulajdonos aláírt újraattesztálásával ad.
+// The store controller (MIP-PROTO-9): issues the writer's epoch and increments it monotonically on a switch, issues an
+// epoch lease with an expiry, issues no new epoch before the lease expires, does not renew the lease of a revoked epoch,
+// and after a revocation issues a new epoch only with the owner's signed re-attestation.
 
 export class LeaseError extends Error {
   constructor(code, message) {
@@ -33,14 +33,14 @@ export class Controller {
   }
 
   /**
-   * Lease kérése. Ugyanannak az írónak az aktuális epochra megújít; más írónak új epochot csak az előző lease
-   * lejárta után ad; visszavont epoch után csak újraattesztálással (`reattestation`).
+   * Lease request. For the same writer it renews the current epoch; to another writer it issues a new epoch only after the
+   * previous lease expires; after a revoked epoch only with re-attestation (`reattestation`).
    */
   acquire(storeId, holder, { store, reattestation } = {}) {
     const st = this.#state(storeId);
     if (st.needsReattestation) {
       if (!reattestation || !this.verifyReattestation(reattestation, storeId)) {
-        throw new LeaseError('E_REATTESTATION_REQUIRED', 'visszavont epoch után új epoch csak a tulajdonos aláírt újraattesztálásával (MIP-PROTO-9)');
+        throw new LeaseError('E_REATTESTATION_REQUIRED', 'after a revoked epoch a new epoch requires signed re-attestation by the owner (MIP-PROTO-9)');
       }
       st.needsReattestation = false;
       return this.#issue(st, storeId, holder, store);
@@ -50,11 +50,11 @@ export class Controller {
       st.expiresAt = this.now() + this.leaseSeconds;
       return { storeId, epoch: st.epoch, holder, expiresAt: st.expiresAt };
     }
-    if (this.now() < st.expiresAt) throw new LeaseError('E_LEASE_HELD', 'a lease lejárta előtt új epoch nem adható ki (MIP-PROTO-9)');
+    if (this.now() < st.expiresAt) throw new LeaseError('E_LEASE_HELD', 'no new epoch can be issued before the lease expires (MIP-PROTO-9)');
     return this.#issue(st, storeId, holder, store);
   }
 
-  /** A visszavont epoch (MIP-PROTO-9, a kibocsátó aláírt listája): a lease nem újul, új epoch csak újraattesztálással. */
+  /** Revoked epoch (MIP-PROTO-9, the issuer's signed list): the lease is not renewed, a new epoch only with re-attestation. */
   revoke(storeId, epoch) {
     const st = this.#state(storeId);
     st.revoked.add(epoch);

@@ -1,6 +1,5 @@
-// A kulcsregiszter és a kulcsállapot-pillanatkép lánca (MIP-PROTO-25, MIP-PROTO-26, MIP-VER-19): nem-kompromittálási
-// cserére `retire` (retired_at), kompromittálásra kizárólag `revoke` (compromised_at); a kompromittált kulcs retire-rel
-// való lezárása elutasítva.
+// The key register and the key status snapshot chain (MIP-PROTO-25, MIP-PROTO-26, MIP-VER-19): a replacement without compromise
+// uses `retire` (retired_at), a compromise uses only `revoke` (compromised_at); closing a compromised key with retire is rejected.
 
 export class RegisterError extends Error {
   constructor(code, message) {
@@ -24,19 +23,19 @@ export class KeyRegister {
   /** @param op { op: 'retire' | 'revoke', kid, reason: 'rotation' | 'compromise', at } */
   apply({ op, kid, reason, at }) {
     const k = this.keys.get(hex(kid));
-    if (!k) throw new RegisterError('E_UNKNOWN_KEY', 'ismeretlen kulcs');
-    if (k.status !== 'active') throw new RegisterError('E_KEY_CLOSED', 'a kulcs már le van zárva');
+    if (!k) throw new RegisterError('E_UNKNOWN_KEY', 'unknown key');
+    if (k.status !== 'active') throw new RegisterError('E_KEY_CLOSED', 'the key is already closed');
     if (op === 'retire') {
-      if (reason === 'compromise') throw new RegisterError('E_RETIRE_COMPROMISED', 'kompromittált kulcs retire-rel nem zárható, csak revoke-kal (MIP-PROTO-25, MIP-PROTO-26)');
+      if (reason === 'compromise') throw new RegisterError('E_RETIRE_COMPROMISED', 'a compromised key cannot be closed with retire, only with revoke (MIP-PROTO-25, MIP-PROTO-26)');
       this.keys.set(hex(kid), { ...k, status: 'retired', retired_at: at });
       return;
     }
     if (op === 'revoke') {
-      if (reason !== 'compromise') throw new RegisterError('E_REVOKE_NOT_COMPROMISE', 'a revoke csak kompromittálásra (MIP-PROTO-26)');
+      if (reason !== 'compromise') throw new RegisterError('E_REVOKE_NOT_COMPROMISE', 'revoke is only for compromise (MIP-PROTO-26)');
       this.keys.set(hex(kid), { ...k, status: 'revoked', compromised_at: at });
       return;
     }
-    throw new RegisterError('E_OP', `ismeretlen művelet: ${op}`);
+    throw new RegisterError('E_OP', `unknown operation: ${op}`);
   }
 
   entries() {

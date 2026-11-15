@@ -1,16 +1,16 @@
-; anchor.v1.cddl — a MIP 1.2ao 2.1 horgony-sorából (application/vnd.riftseal.anchor.v1+cbor), RFC 9942 §5.2.1; generálva (src/fixtures/schemas-special.js).
+; anchor.v1.cddl: from the MIP 1.2ao 2.1 anchor row (application/vnd.riftseal.anchor.v1+cbor), RFC 9942 §5.2.1; generated (src/fixtures/schemas-special.js).
 
 anchor = #6.18([
   protected: bstr .cbor anchor-protected,
   unprotected: anchor-unprotected,
-  payload: nil,  ; leválasztott: a verifier a levélből és az inclusion proofból számolt Merkle-gyökeret ellenőrzi
+  payload: nil,  ; detached: the verifier checks the Merkle root computed from the leaf and the inclusion proof
   signature: bstr,
 ])
 
 anchor-protected = {
   1: -19 / -9,  ; alg
   4: bstr .size 32,  ; kid (RFC 9679)
-  15: { 6: uint },  ; CWT-claims: iat, a horgony ideje
+  15: { 6: uint },  ; CWT-claims: iat, the anchor time
   395: 1,  ; vds: RFC9162_SHA256
 }
 

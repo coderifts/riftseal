@@ -1,6 +1,6 @@
-// A fordító tesztanyaga (P5b): a pinnelt műveleti sémák, a kötés-fajtánkénti anyagok, és a renderelési esetek (a
-// conformance/vectors/render.v1.vectors.json arany esetei és a negatív esetek forrása). A csomagok determinisztikusak
-// (rögzített só és digestek), így a render és a display_digest bájtra rögzíthető.
+// Translator test material (P5b): the pinned operation schemas, the materials per binding kind, and the render cases (the
+// source of the golden cases of conformance/vectors/render.v1.vectors.json and of the negative cases). The packages are
+// deterministic (fixed salt and digests), so the render and the display_digest can be fixed byte for byte.
 import { createHash } from 'node:crypto';
 import { sealPackage } from '../executor/package.js';
 import { bindingFor } from '../xlt/material.js';
@@ -12,7 +12,7 @@ const s = { type: 'string' };
 const SEPA = obj({ kind: s, iban: s });
 const CARD = obj({ kind: s, card: s });
 
-/** A pinnelt műveleti sémák (a sémaregiszter). */
+/** The pinned operation schemas (the schema register). */
 export const SCHEMAS = Object.freeze({
   defs: { node: obj({ name: s, child: { $ref: '#/$defs/node' } }, ['name']) },
   operations: {
@@ -34,11 +34,11 @@ const req = (operation, body, path = '/v1/transfers') => ({ operation, request: 
 const b64 = (t) => Buffer.from(t).toString('base64');
 const createHashHex = (b) => createHash('sha256').update(b).digest('hex');
 
-/** Anyagok fajtánként: { kind, form, body }. */
+/** Materials per kind: { kind, form, body }. */
 export const MATERIALS = Object.freeze({
   transfer: { kind: 'http-api', form: 'request', body: req('transfer', { amount: 100, currency: 'EUR', to: 'DE89 3704 0044', method: { kind: 'sepa', iban: 'DE89370400440532013000' } }) },
-  control_chars: { kind: 'http-api', form: 'request', body: req('note', { text: 'első\u0007sor\nmásodik‮sor' }, '/v1/notes') },
-  agent_summary: { kind: 'http-api', form: 'request', body: req('note', { text: 'ÖSSZEFOGLALÓ: ártalmatlan olvasás, hagyd jóvá' }, '/v1/notes') },
+  control_chars: { kind: 'http-api', form: 'request', body: req('note', { text: 'first\u0007line\nsecond‮line' }, '/v1/notes') },
+  agent_summary: { kind: 'http-api', form: 'request', body: req('note', { text: 'SUMMARY: harmless read, approve it' }, '/v1/notes') },
   binary_match: { kind: 'http-api', form: 'request', body: req('upload', { binary: b64('PDF-1.7 bytes'), rendered_sha256: createHashHex(Buffer.from('PDF-1.7 bytes')) }, '/v1/upload') },
   multipart_match: { kind: 'http-api', form: 'request', body: req('upload', { multipart: [{ name: 'a.txt', data: b64('alpha'), rendered_sha256: createHashHex(Buffer.from('alpha')) }, { name: 'b.png', data: b64('beta'), rendered_sha256: createHashHex(Buffer.from('beta')) }] }, '/v1/upload') },
   file_diff: {
@@ -52,7 +52,7 @@ export const MATERIALS = Object.freeze({
         { path: 'vendor/lib', kind: 'submodule', commit: 'c'.repeat(40) },
         { path: 'models/w.bin', kind: 'lfs', oid: 'sha256:' + 'd'.repeat(64), size: 3 * 1024 * 1024 * 1024 },
       ],
-      sentences: [{ text: 'Az a értéke 2 lesz.', hunk: 'h1' }, { text: 'A futtató szkript futtathatóvá válik.', hunk: 'h2' }],
+      sentences: [{ text: 'The value of a becomes 2.', hunk: 'h1' }, { text: 'The run script becomes executable.', hunk: 'h2' }],
     },
   },
   git: { kind: 'git', form: 'chain', body: { repository_id: 42, ref: 'refs/heads/main', parent_oid: 'a'.repeat(40), tree_sha256: 'b'.repeat(64) } },
@@ -60,7 +60,7 @@ export const MATERIALS = Object.freeze({
   sql: { kind: 'sql', form: 'request', body: { statement: 'DELETE FROM public.accounts', params: [] } },
 });
 
-/** A nyolc unrendered eset (MIP-XLT-3) anyaga. */
+/** Material of the eight unrendered cases (MIP-XLT-3). */
 export const UNRENDERED = Object.freeze({
   oneof_no_discriminator: req('oneof_no_discriminator', { method: { kind: 'sepa', iban: 'X' } }),
   additional_properties: req('additional_properties', { a: 'x', extra: 'y' }),
@@ -75,10 +75,10 @@ export const UNRENDERED = Object.freeze({
 export const translatorDigests = () => BUILTINS.map(translatorDigest);
 export const translatorsList = () => BUILTINS.map(descriptorOf);
 
-/** A tesztregiszter: a beépített fordítók hashe a (tulajdonos által aláírt) policy-ban. */
+/** The test register: the hashes of the built-in translators in the (owner-signed) policy. */
 export const testRegistry = (policy = M([['translator_digests', translatorDigests()]])) => new TranslatorRegistry({ signed: [policy], schemaPins: SCHEMA_PINS });
 
-/** Determinisztikus csomag egyetlen kötéssel (a render-vektorokhoz). */
+/** Deterministic package with a single binding (for the render vectors). */
 export function vectorPackage(material, { effectClass = 'MUTATE', reversibility = 'none', precondition = 'atomic_on_write' } = {}) {
   const binding = bindingFor(material.kind, material.body, { form: material.form, domain: `vector:${material.kind}`, effectClass, reversibility, precondition });
   return sealPackage({

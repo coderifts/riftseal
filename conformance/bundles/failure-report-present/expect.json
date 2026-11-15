@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-827"
   ],
-  "note": "P3b: bukás-jelentés a bundle-ben (failure-report.cbor), a fogyasztási pont regisztrált kulcsával aláírva",
+  "note": "P3b: failure report in the bundle (failure-report.cbor), signed with the registered key of the consumption point",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

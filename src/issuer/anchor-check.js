@@ -1,7 +1,7 @@
-// A horgonyzáskori benyújtás kibocsátói ellenőrzése (MIP-PROTO-44, MIP-PROTO-13, MIP-OBJ-26): az utolsó horgonyzott
-// E_anchor-tól a (store_root, writer_epoch) párokból újraszámolt fejlánc, számláló-értékenként pontosan egy hármas, a
-// gyökerek a leveleken, a konzisztencia az előző horgonyhoz, az `attempted_at`-korlátok, a COMMITTED utáni REJECTED és a
-// bizonyíték nélküli wire_mismatch; a COMMITTED-nyilvántartás bejegyzései a COMMITTED levelekből a receipttel.
+// Issuer check of the submission at anchoring (MIP-PROTO-44, MIP-PROTO-13, MIP-OBJ-26): the head chain recomputed from the
+// (store_root, writer_epoch) pairs starting at the last anchored E_anchor, exactly one triple per counter value, the roots over
+// the leaves, consistency with the previous anchor, the `attempted_at` bounds, REJECTED after COMMITTED and wire_mismatch without
+// evidence; the COMMITTED register entries come from the COMMITTED leaves with the receipt.
 import { verify as coseVerify } from '../cose.js';
 import { decode } from '../cbor.js';
 import { validateRecord, recordBytes } from '../store/soft/record.js';
@@ -20,32 +20,32 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
 
 function checkHead(iss, st, sub) {
   const h = sub.head;
-  if (!same(sub.counterId, st.counterId) || !same(sub.chainId, st.chainId) || !same(h.counterId, st.counterId) || !same(h.chainId, st.chainId)) return 'a fej nem a regisztrált fogyasztási pont tárából való (counter_id, chain_id; MIP-PROTO-13)';
+  if (!same(sub.counterId, st.counterId) || !same(sub.chainId, st.chainId) || !same(h.counterId, st.counterId) || !same(h.chainId, st.chainId)) return 'the head is not from the store of the registered consumption point (counter_id, chain_id; MIP-PROTO-13)';
   const nonce = iss.anchorNonces.get(sub.storeId);
-  if (!nonce || !same(h.nonce, nonce)) return 'a fej nem a kibocsátó friss nonce-ára szól (MIP-PROTO-44)';
+  if (!nonce || !same(h.nonce, nonce)) return 'the head is not over the issuer fresh nonce (MIP-PROTO-44)';
   if (st.attesting) {
-    // a mutációs fejek sorrendben (nonce nélkül), majd a horgonyzáskori fej a kibocsátói nonce-szal (MIP-PROTO-44)
+    // the mutation heads in order (without nonce), then the anchoring head with the issuer nonce (MIP-PROTO-44)
     for (const t of sub.triples) { const e = checkTpmHead(st, t.head); if (e) return e; }
     return checkTpmHead(st, h, { nonce });
   }
-  if (!verifySoftHead(h, iss.executorKeyFor(st).key)) return 'érvénytelen fej-aláírás';
+  if (!verifySoftHead(h, iss.executorKeyFor(st).key)) return 'invalid head signature';
   return null;
 }
 
-/** Fejlánc és gyökerek: bármely eltérés kompromittálás (MIP-PROTO-44). */
+/** Head chain and roots: any mismatch is a compromise (MIP-PROTO-44). */
 function checkTriples(st, sub, data) {
   const prev = st.lastAnchor;
   const t = sub.triples;
   const counters = t.map((x) => x.counter);
   const expected = Array.from({ length: sub.head.counter - prev.counter }, (_, i) => prev.counter + 1 + i);
-  if (counters.length !== expected.length || counters.some((c, i) => c !== expected[i])) return 'a számláló-értékenként pontosan egy hármas feltétel bukik (hiányzó vagy többlet hármas)';
+  if (counters.length !== expected.length || counters.some((c, i) => c !== expected[i])) return 'the exactly-one-triple-per-counter-value condition fails (missing or extra triple)';
   let e = prev.chain;
   for (const x of t) {
     e = recomputeChain(e, [{ storeRoot: x.storeRoot, writerEpoch: x.writerEpoch }]);
-    if (!same(e, x.chain)) return 'az újraszámolt fejlánc nem egyezik a tanúsított E-vel';
-    if (!same(mth(data.slice(0, x.size)), x.storeRoot)) return 'a hármas store_root-ja a levelekből nem számolható (a gyökerek egymáshoz nem konzisztensek)';
+    if (!same(e, x.chain)) return 'the recomputed head chain does not match the certified E';
+    if (!same(mth(data.slice(0, x.size)), x.storeRoot)) return 'the triple store_root cannot be computed from the leaves (the roots are not consistent with each other)';
   }
-  if (!same(e, sub.head.chain)) return 'az újraszámolt fejlánc nem egyezik a horgonyzott fej E-jével';
+  if (!same(e, sub.head.chain)) return 'the recomputed head chain does not match the E of the anchored head';
   return null;
 }
 
@@ -55,11 +55,11 @@ function checkSemantics(all, fresh) {
     if (!r.get('jti')) continue;
     const k = hex(r.get('jti'));
     const prev = byJti.get(k);
-    if (prev === 'COMMITTED' && r.get('state') === 'REJECTED') return 'COMMITTED utáni REJECTED levél ugyanarra a jti-re';
+    if (prev === 'COMMITTED' && r.get('state') === 'REJECTED') return 'REJECTED leaf after COMMITTED for the same jti';
     byJti.set(k, prev === 'COMMITTED' ? prev : r.get('state'));
   }
   for (const r of fresh) {
-    if (r.get('state') === 'REJECTED' && r.get('reason') === 'wire_mismatch' && r.get('wire_evidence_hash') === null) return 'wire_evidence_hash nélküli wire_mismatch REJECTED (MIP-WIRE-8)';
+    if (r.get('state') === 'REJECTED' && r.get('reason') === 'wire_mismatch' && r.get('wire_evidence_hash') === null) return 'wire_mismatch REJECTED without wire_evidence_hash (MIP-WIRE-8)';
   }
   return null;
 }
@@ -70,8 +70,8 @@ function attemptedBounds(iss, st, fresh, now) {
     if (!r.get('jti')) continue;
     const p = iss.permits.get(hex(r.get('jti')));
     const at = r.get('attempted_at');
-    if (at > now) out.push([r, 'az attempted_at későbbi a rekordot tartalmazó fej horgony-idejénél (MIP-OBJ-26)']);
-    else if (at < st.lastAnchor.time || (p && at < p.issuedAt)) out.push([r, 'visszadátumozott attempted_at (MIP-OBJ-26)']);
+    if (at > now) out.push([r, 'attempted_at is later than the anchor time of the head containing the record (MIP-OBJ-26)']);
+    else if (at < st.lastAnchor.time || (p && at < p.issuedAt)) out.push([r, 'backdated attempted_at (MIP-OBJ-26)']);
   }
   return out;
 }
@@ -84,12 +84,12 @@ function commitEntry(iss, st, sub, r) {
   const receipt = sub.receipts?.get(jti);
   let rp = null;
   try { rp = decode(coseVerify(receipt, iss.executorKeyFor(st).key, { expectedTyp: TYP.receipt }).payload); } catch { rp = null; }
-  if (!rp) return { jti, entry: false, why: 'a receipt aláírása nem a végrehajtó regisztrált kulcsáé' };
+  if (!rp) return { jti, entry: false, why: 'the receipt signature is not from the registered executor key' };
   if (!p || !same(rp.get('package_digest'), p.packageDigest) || rp.get('binding_index') !== p.bindingIndex || !same(r.get('package_digest'), p.packageDigest) || r.get('binding_index') !== p.bindingIndex) {
-    return { jti, entry: false, why: 'a fej-levél package_digest-je vagy binding_index-e nem a Permitben aláírt' };
+    return { jti, entry: false, why: 'the head leaf package_digest or binding_index is not the one signed in the Permit' };
   }
   if (!p.activated) {
-    Object.assign(b, { reconciling: true, reconcileReason: 'a COMMITTED levél jti-je az aktiválási nyilvántartásban nem szerepel' });
+    Object.assign(b, { reconciling: true, reconcileReason: 'the jti of the COMMITTED leaf is not in the activation register' });
     iss.alert('committed_without_activation', { jti });
     return { jti, entry: false, why: 'reconciling' };
   }
@@ -103,7 +103,7 @@ function commitEntry(iss, st, sub, r) {
   return { jti, entry: true };
 }
 
-/** A cél fajtája a Permit target_scope-jából (MIP-OBJ-40): DB-célon bizonyítékos felszabadítás nincs. */
+/** The target kind from the Permit target_scope (MIP-OBJ-40): a DB target has no evidence-based release. */
 export function targetKindOf(p) {
   const ts = p?.payload.get('target_scope');
   if (!ts) return 'unknown';
@@ -137,7 +137,7 @@ function applyRecords(iss, st, sub, fresh, flagged) {
     const b = bindingState(iss, bindingKey(r.get('package_digest'), r.get('binding_index')));
     const state = r.get('state');
     if (state === 'COMMITTED') result.committed.push(commitEntry(iss, st, sub, r));
-    if (state === 'RECONCILING') { Object.assign(b, { reconciling: true, reconcileReason: 'RECONCILING levél' }); result.reconciling.push(jti); }
+    if (state === 'RECONCILING') { Object.assign(b, { reconciling: true, reconcileReason: 'RECONCILING leaf' }); result.reconciling.push(jti); }
     if (state === 'REJECTED' && r.get('reason') === 'store_conflict') iss.revoke(jti);
     else if (state === 'REJECTED') {
       const freed = evidenceFrees(iss, st, sub, r, p);
@@ -150,8 +150,8 @@ function applyRecords(iss, st, sub, fresh, flagged) {
 }
 
 /**
- * A PROTO-42 tartaléka: a fogyasztó aktiválással aktivált, de az aktiválást követő második horgonyzásig fej (levél) nélkül
- * maradt jti-t a kibocsátó visszavonja (a pillanatkép-bejegyzés okot nem hordoz), és a tulajdonosnak riasztás megy.
+ * The PROTO-42 fallback: the issuer revokes a jti activated by a consuming activation that still has no head (leaf) by the
+ * second anchoring after activation (the snapshot entry carries no reason), and an alert goes to the owner.
  */
 function fallbackRevocation(iss, storeId) {
   for (const p of iss.permits.values()) {
@@ -165,8 +165,8 @@ function fallbackRevocation(iss, storeId) {
 }
 
 /**
- * Attesztáló tárnál a horgonyzott fej RFC 3161 horgonya (MIP-PROTO-44, MIP-OBJ-28); a TSA kiesése a MIP-PROTO-30
- * dokumentált felfüggesztése: a fej elfogadott, de horgonyozatlan, és nincs RECONCILING.
+ * For an attesting store, the RFC 3161 anchor of the anchored head (MIP-PROTO-44, MIP-OBJ-28); a TSA outage is the documented
+ * MIP-PROTO-30 suspension: the head is accepted but unanchored, and there is no RECONCILING.
  */
 function anchorHeadWithTsa(iss, st, head, now) {
   if (!iss.tsa || !st.attesting) return {};
@@ -181,10 +181,10 @@ function anchorHeadWithTsa(iss, st, head, now) {
 }
 
 /**
- * P9 (MIP-GIT-17): a bukás-jelentéses kötések horgonyzáskori végkimenete e tár leveleiből. ATTEMPTED (vagy utána COMMITTED /
- * RECONCILING) levél REJECTED nélkül → kompromittálás (MIP-PROTO-44), a writer_epoch visszavonva; REJECTED levél → a REJECTED
- * levél szabálya (a kötés a Permit lejáratáig foglalt); levél nélkül → a kötés szabad. Mellékhatás nélkül dönt:
- * @returns { violation: a kompromittálás oka vagy null, resolved: a feloldandó kötések (csak elfogadott benyújtás után alkalmazva) }
+ * P9 (MIP-GIT-17): the final outcome at anchoring of bindings with a failure report, from this store's leaves. An ATTEMPTED (or
+ * later COMMITTED / RECONCILING) leaf without REJECTED → compromise (MIP-PROTO-44), the writer_epoch revoked; a REJECTED leaf → the
+ * REJECTED leaf rule (the binding is held until the Permit expires); no leaf → the binding is free. Decides without side effects:
+ * @returns { violation: the compromise reason or null, resolved: the bindings to resolve (applied only after an accepted submission) }
  */
 function failureReportAtAnchor(iss, st, all) {
   const resolved = [];
@@ -194,7 +194,7 @@ function failureReportAtAnchor(iss, st, all) {
     const p = iss.permits.get(fr.jti);
     if (p?.storeId && p.storeId !== st.storeId) continue;
     const states = all.filter((r) => r.get('jti') && hex(r.get('jti')) === fr.jti).map((r) => r.get('state'));
-    if (states.length && !states.includes('REJECTED')) return { violation: `bukás-jelentés és ATTEMPTED levél ugyanarra a jti-re (${fr.jti}, MIP-GIT-17)`, resolved: [] };
+    if (states.length && !states.includes('REJECTED')) return { violation: `failure report and ATTEMPTED leaf for the same jti (${fr.jti}, MIP-GIT-17)`, resolved: [] };
     resolved.push(b);
   }
   return { violation: null, resolved };
@@ -203,26 +203,26 @@ function failureReportAtAnchor(iss, st, all) {
 function resolveFailureReports(bindings) {
   for (const b of bindings) {
     b.failureReport = null;
-    if (b.reconcileReason?.startsWith('bukás-jelentés')) Object.assign(b, { reconciling: false, reconcileReason: null });
+    if (b.reconcileReason?.startsWith('failure report')) Object.assign(b, { reconciling: false, reconcileReason: null });
   }
 }
 
-/** A benyújtás ellenőrzése és elfogadása. @returns { accepted, compromised?, reconciling, committed, reason? } */
+/** Checks and accepts the submission. @returns { accepted, compromised?, reconciling, committed, reason? } */
 export function verifyAnchorSubmission(iss, sub) {
   const st = iss.stores.get(sub.storeId);
-  if (!st) return { accepted: false, reason: 'ismeretlen tár' };
-  if (st.compromised) return { accepted: false, compromised: true, reason: 'a tár kompromittált' };
+  if (!st) return { accepted: false, reason: 'unknown store' };
+  if (st.compromised) return { accepted: false, compromised: true, reason: 'the store is compromised' };
   const bad = checkHead(iss, st, sub);
   if (bad) return { accepted: false, reason: bad };
   let fresh;
-  try { fresh = sub.records.map(validateRecord); } catch (e) { return iss.compromise(st, `séma-hiba a levélben: ${e.message}`); }
-  // a tár által állított új gyökér konzisztens-e a kibocsátó utolsó horgonyzott gyökerével (RFC 6962 §2.1.2)
+  try { fresh = sub.records.map(validateRecord); } catch (e) { return iss.compromise(st, `schema error in the leaf: ${e.message}`); }
+  // whether the new root claimed by the store is consistent with the issuer's last anchored root (RFC 6962 §2.1.2)
   if (!isConsistent(st.lastAnchor.size, st.lastAnchor.root, sub.size, sub.root, sub.consistency)) {
     st.reconciling = true;
-    return { accepted: false, reconciling: true, reason: 'a konzisztencia-bizonyíték az utolsó horgonyzott gyökérhez bukik (MIP-PROTO-44)' };
+    return { accepted: false, reconciling: true, reason: 'the consistency proof to the last anchored root fails (MIP-PROTO-44)' };
   }
   const data = [...st.leaves, ...fresh.map(recordBytes)];
-  if (data.length !== sub.size || !same(mth(data), sub.root)) return iss.compromise(st, 'a benyújtott levelek nem a tár állított gyökerét adják');
+  if (data.length !== sub.size || !same(mth(data), sub.root)) return iss.compromise(st, 'the submitted leaves do not yield the root claimed by the store');
   const tri = checkTriples(st, sub, data);
   if (tri) return iss.compromise(st, tri);
   const sem = checkSemantics([...st.leafRecords, ...fresh], fresh);

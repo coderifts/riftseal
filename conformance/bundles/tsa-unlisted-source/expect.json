@@ -1,7 +1,7 @@
 {
   "bundle": "tsa-unlisted-source",
   "conf": [],
-  "note": "MIP-OBJ-21: a tokent nem a policy anchor_sources TSA-ja adta (Ed25519 aláíró)",
+  "note": "MIP-OBJ-21: the token was not issued by a TSA in the policy anchor_sources (Ed25519 signer)",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

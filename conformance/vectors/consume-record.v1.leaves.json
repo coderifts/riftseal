@@ -6,7 +6,7 @@
     "sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5",
     "row": "2.1 Consume-rekord és tár-levél (CBOR)"
   },
-  "note": "a valódi kibocsátói rekord: kibocsátó → fogyasztási pont → szoftveres tár (store_backend: soft); levél = SHA-256(0x00 ‖ CBOR(rekord)), a store_root a sorszám szerinti hozzáfűzés RFC 6962 MTH-ja, a fejlánc E_0-tól d_k = SHA-256(store_root_k ‖ writer_epoch)",
+  "note": "the real issuer record: issuer → consumption point → software store (store_backend: soft); leaf = SHA-256(0x00 ‖ CBOR(record)), store_root is the RFC 6962 MTH of append in sequence order, the head chain from E_0 with d_k = SHA-256(store_root_k ‖ writer_epoch)",
   "package_digest": "66b50c26e4a7a4d752508f3f537b4face535404d8ffb80854b531cc6ad4522ce",
   "writer_epoch": 1,
   "wire_evidence_preimage_hex": "845859a3013204582074200d020a03adec07033d84412a061a4e068574a18c0bd28a89322838cd52871078306170706c69636174696f6e2f766e642e726966747365616c2e7365727665722d73746174656d656e742e76312b637774a05868a5016a64656631382d74657374061a6af3b03c6d62696e64696e675f696e646578016e7061636b6167655f646967657374582066b50c26e4a7a4d752508f3f537b4face535404d8ffb80854b531cc6ad4522ce737472616e736974696f6e5f6f62736572766564f45840e95142ea5045086d6b9145a6472767132c0daa990e84c8625e3822521fee9f77e64d5fb6bb8fd6dd3586005e2b2596ad45bad8b475a26b71b85275d0f44ab204",

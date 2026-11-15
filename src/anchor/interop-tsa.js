@@ -1,8 +1,8 @@
-// Az RFC 3161 interop-profil (MIP-OBJ-28 átvett negatív esetei, MIP-CONF-299…307; EMILIA `timestamp-proof.v1.json`): a vektorok
-// `verifyTimestampProof(timestamp_proof, expected_digest, pinned_tsa_keys)` alakja, valódi (openssl) RSA/SHA-256 tokenekkel,
-// issuerAndSerialNumber sid-del és SPKI kulcs-pinnel. A MIP-út TSA-ellenőrzője (src/anchor-tsa.js `verifyTsaToken`: ESP256 vagy
-// Ed25519, a sid a kulcs RFC 9679 thumbprintje) változatlan; ez a modul ugyanazt a DER-olvasót használja, a tágabb aláíró-profillal,
-// és csak az interop-vektorok mérésére szolgál (a verifier és a kibocsátó nem hívja).
+// The RFC 3161 interop profile (adopted negative cases of MIP-OBJ-28, MIP-CONF-299…307; EMILIA `timestamp-proof.v1.json`): the
+// `verifyTimestampProof(timestamp_proof, expected_digest, pinned_tsa_keys)` form of the vectors, with real (openssl) RSA/SHA-256 tokens,
+// an issuerAndSerialNumber sid and an SPKI key pin. The TSA check of the MIP path (src/anchor-tsa.js `verifyTsaToken`: ESP256 or
+// Ed25519, the sid is the RFC 9679 thumbprint of the key) is unchanged; this module uses the same DER reader with a wider signer
+// profile, and only serves to measure the interop vectors (neither the verifier nor the issuer calls it).
 import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { DerError, oid, octets } from '../der.js';
 import { OID, parseToken, tstInfo, attributes } from '../anchor-tsa.js';
@@ -13,7 +13,7 @@ const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const result = (verified, code, extra = {}) => ({ verified, code, ...extra });
 
-/** `sha256:<64 hex>` vagy csupasz 64 hex; különben null. */
+/** `sha256:<64 hex>` or bare 64 hex; otherwise null. */
 export function parseExpectedDigest(s) {
   const m = /^(?:sha256:)?([0-9a-f]{64})$/.exec(typeof s === 'string' ? s : '');
   return m ? new Uint8Array(Buffer.from(m[1], 'hex')) : null;

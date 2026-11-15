@@ -1,5 +1,5 @@
-"""MIP-VER-1–8 verdikt-tábla aláírónként, MIP-VER-19 láncolt pillanatképek (a legújabb láncelem dönt),
-MIP-OBJ-21/22 és MIP-VER-10 ellenjegyzés, MIP-VER-20 napló-teljesség."""
+"""The MIP-VER-1–8 verdict table per signer, MIP-VER-19 chained snapshots (the newest chain element decides),
+MIP-OBJ-21/22 and MIP-VER-10 countersignature, MIP-VER-20 log completeness."""
 from ..cbor import encode, decode, CborError
 from ..digest import digest
 from ..merkle import verify_consistency
@@ -15,10 +15,10 @@ def accepting(verdict):
     return verdict in ACCEPTING
 
 
-# ---- láncok (kulcsállapot-pillanatkép, mandátum-történet) ----
+# ---- chains (key-status snapshot, mandate history) ----
 
 def newest_of_chain(elements):
-    """A leghosszabb lánc vége; döntetlennél a verifier saját eleme. Elem: dict id, previous, own (+ adatok)."""
+    """The end of the longest chain; on a tie, the verifier's own element. Element: dict id, previous, own (+ data)."""
     by_id = {}
     for e in elements:
         if e["id"] not in by_id or e["own"]:
@@ -51,7 +51,7 @@ def is_ancestor_or_self(by_id, start, ancestor_id):
 
 
 def key_state(snapshot_payload, kid):
-    """A kid key_states-bejegyzése; hiányzó vagy többszörös bejegyzésnél None (fail-closed)."""
+    """The key_states entry of the kid; None for a missing or repeated entry (fail-closed)."""
     hits = [s for s in snapshot_payload["key_states"] if isinstance(s, dict) and s.get("kid") == kid]
     if len(hits) != 1:
         return None
@@ -60,7 +60,7 @@ def key_state(snapshot_payload, kid):
 
 
 def verdict_row(state, sign_time, anchor_time, sound):
-    """Az első illeszkedő sor (MIP-VER-1). state: dict | None (ismeretlen) | 'not_evaluated'."""
+    """The first matching row (MIP-VER-1). state: dict | None (unknown) | 'not_evaluated'."""
     if state == "not_evaluated":
         return SIGNATURE_VALID if sound else SIGNATURE_OR_PERMIT_INVALID
     if not isinstance(state, dict) or state.get("status") not in ("active", "retired", "revoked"):
@@ -79,7 +79,7 @@ def verdict_row(state, sign_time, anchor_time, sound):
     return SIGNATURE_VALID if sound else SIGNATURE_OR_PERMIT_INVALID
 
 
-# ---- ellenjegyzés ----
+# ---- countersignature ----
 
 def _countersign_content(cs, receipt_payload_bytes, anchor, receipt):
     issues = []
@@ -103,7 +103,7 @@ def _countersign_content(cs, receipt_payload_bytes, anchor, receipt):
             issues.append("E_COUNTERSIGN_ANCHOR")
     else:
         issues.append("E_COUNTERSIGN_TIME")
-    # MIP 1.2ao VER-23: az issuer_verified mezőútjai csak a receipt vetület-verziójának nem-null vetület-mezői
+    # MIP 1.2ao VER-23: issuer_verified field paths may only be non-null projection fields of the receipt projection version
     allowed = PROJECTION_FIELDS.get(receipt.get("projection_version"), ())
     for path in p["issuer_verified"]:
         if path not in allowed or receipt.get(path) is None:
@@ -112,7 +112,7 @@ def _countersign_content(cs, receipt_payload_bytes, anchor, receipt):
 
 
 def countersign_status(cs, state_of, receipt, receipt_payload_bytes, anchor, policy, check_time):
-    """(status, a countersigner sor-verdiktje vagy None, indok-kódok)."""
+    """(status, the countersigner row verdict or None, reason codes)."""
     deadline = receipt[6] + policy["countersign_deadline"] if policy is not None else None
     late = "pending" if deadline is None or check_time <= deadline else "lapsed"
     if cs is None:
@@ -133,13 +133,13 @@ def countersign_status(cs, state_of, receipt, receipt_payload_bytes, anchor, pol
     return ("valid" if not issues else late), verdict, issues
 
 
-# ---- napló-teljesség (MIP-VER-20) ----
+# ---- log completeness (MIP-VER-20) ----
 
 _LOG_KEYS = {"consistency_path", "log", "previous_root", "previous_tree_size"}
 
 
 def log_completeness(log_anchor, consistency_bytes, checkpoints):
-    """('proven' | 'unproven', indok-kód vagy None)."""
+    """('proven' | 'unproven', reason code or None)."""
     if consistency_bytes is None:
         return "unproven", None
     if log_anchor is None:

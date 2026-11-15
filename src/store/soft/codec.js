@@ -1,6 +1,6 @@
-// A horgonyzáskori benyújtás (MIP-PROTO-44) CBOR-alakja a `POST /v1/anchor` törzséhez (determinisztikus CBOR map
-// szöveg-kulcsokkal; a P2a döntése, az 1.2an rögzíti). A fej mezői a MIP-PROTO-19 fej-assertionjének szoftveres
-// megfelelői (két TPMS_ATTEST helyett a `qualifying_data` és a szoftveres aláírás, `attestation: soft`).
+// CBOR form of the anchoring submission (MIP-PROTO-44) for the `POST /v1/anchor` body (deterministic CBOR map with text
+// keys; a P2a decision, fixed by 1.2an). The head fields are the software equivalents of the MIP-PROTO-19 head assertion
+// (instead of two TPMS_ATTEST: `qualifying_data` and the software signature, `attestation: soft`).
 
 const HEAD = [['counterId', 'counter_id'], ['chainId', 'chain_id'], ['counter', 'counter'], ['chain', 'chain'], ['prevChain', 'prev_chain'],
   ['storeRoot', 'store_root'], ['size', 'size'], ['writerEpoch', 'writer_epoch'], ['inFlight', 'in_flight'], ['nonce', 'nonce'],

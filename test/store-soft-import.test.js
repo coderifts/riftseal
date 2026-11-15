@@ -1,5 +1,5 @@
-// P2a, szoftveres tár: failover előd-importtal (MIP-PROTO-43) és a kötés-felszabadítás bizonyítéka (MIP-OBJ-26, MIP-WIRE-8,
-// MIP-DIV-19: DB-célon bizonyítékos felszabadítás nincs). A tesztnevek a 12.2 CONF-azonosítói.
+// P2a, software store: failover with predecessor import (MIP-PROTO-43) and the evidence for binding release (MIP-OBJ-26, MIP-WIRE-8,
+// MIP-DIV-19: no evidence-based release on a DB target). The test names are the 12.2 CONF ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld, makeStore, seal, issue, consume, anchor, reattestation, M, DB_SCOPE } from './p2a/world.js';
@@ -11,7 +11,7 @@ import { EMPTY_ROOT } from '../src/store/soft/merkle.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** Előd: két horgonyzott rekord, utána a horgony utáni rekordok; az aktiválások a kibocsátó nyilvántartásában. */
+/** Predecessor: two anchored records, then the records after the anchor; the activations are in the issuer register. */
 function predecessor(w, post = (x) => x) {
   for (const n of [1, 2]) { attempt(w, { jti: jti(n), pkg: pkg(n) }); w.iss.markActivated(hex(jti(n)), { storeId: 'exec-store-1', writerEpoch: w.lease.epoch }); }
   w.store.commit(jti(1), {}, w.lease);
@@ -31,7 +31,7 @@ function successor(w, { withReattestation = true } = {}) {
 
 const states = (store, j) => store.records.filter((r) => r.get('jti') && hex(r.get('jti')) === hex(j)).map((r) => r.get('state'));
 
-test('MIP-CONF-687: failover más „TPM”-re: a tulajdonos újraattesztálása regisztrálja, elődöt nevez, az első gyökér konzisztens az előd horgonyzott gyökeréhez; fogadható, a horgony utáni rekordok RECONCILING', () => {
+test('MIP-CONF-687: failover to another "TPM": the owner reattestation registers it and names the predecessor, the first root is consistent with the anchored predecessor root; acceptable, the records after the anchor are RECONCILING', () => {
   const w = makeWorld();
   predecessor(w);
   const s = successor(w);
@@ -42,19 +42,19 @@ test('MIP-CONF-687: failover más „TPM”-re: a tulajdonos újraattesztálása
   assert.deepEqual(w.iss.verifySuccessor({ predecessorId: 'exec-store-1', successorRecords: s.store.records }), { ok: true });
 });
 
-test('MIP-CONF-688: elődöt nevező új tár, amelynek első gyökere nem konzisztens az előd utolsó horgonyzott gyökeréhez: nem fogadható', () => {
+test('MIP-CONF-688: a new store naming a predecessor whose first root is not consistent with the last anchored predecessor root: not acceptable', () => {
   const w = makeWorld();
   predecessor(w);
   const s = successor(w);
   const r0 = new Map(w.store.disk.records[0]); r0.set('outcome', 'TRANSITION_OBSERVED');
-  w.store.disk.records[0] = r0; // az előd horgonyzott levele más tartalommal
+  w.store.disk.records[0] = r0; // the anchored predecessor leaf with other content
   importPredecessor(s.store, { predecessor: w.store, reattestation: s.reatt, lease: s.lease });
   assert.equal(w.iss.verifySuccessor({ predecessorId: 'exec-store-1', successorRecords: s.store.records }).ok, false);
 });
 
-test('MIP-CONF-675: failover más TPM-re tulajdonosi újraattesztálás nélkül, vagy a régi tár fejéből (nem a horgonyzott gyökérhez konzisztens tartalommal): nem fogadható', () => {
+test('MIP-CONF-675: failover to another TPM without owner reattestation, or from the old store head (with content not consistent with the anchored root): not acceptable', () => {
   const w = makeWorld();
-  const stale = w.store.backup(); // a horgony előtti régi tár-állapot
+  const stale = w.store.backup(); // the old store state before the anchor
   predecessor(w);
   const s = successor(w, { withReattestation: false });
   assert.throws(() => importPredecessor(s.store, { predecessor: w.store, reattestation: null, lease: s.lease }), (e) => e.code === 'E_REATTESTATION_REQUIRED');
@@ -66,19 +66,19 @@ test('MIP-CONF-675: failover más TPM-re tulajdonosi újraattesztálás nélkül
 
 function makeWorldShare(w) { w.iss.stores.delete('exec-store-2'); w.controller.stores.delete('exec-store-2'); return w; }
 
-test('MIP-CONF-491: hibainjektálás — az előd-import a REJECTED rekordot (a reason-nel) eldobja, és a jti újra bemutatható: hiba', () => {
+test('MIP-CONF-491: fault injection: the predecessor import drops the REJECTED record (with its reason), and the jti can be presented again: error', () => {
   const w = makeWorld();
   predecessor(w);
   const s = successor(w);
-  // a sorszám-folytonosság az eldobott rekordot az importban észleli
+  // sequence continuity detects the dropped record during import
   assert.throws(() => importPredecessor(s.store, { predecessor: w.store, reattestation: s.reatt, lease: s.lease, faults: { dropStates: ['REJECTED'] } }), (e) => e.code === 'E_SEQ');
-  // az újraszámozó hibás import a kibocsátói ellenőrzésen bukik
+  // the faulty renumbering import fails the issuer check
   importPredecessor(s.store, { predecessor: w.store, reattestation: s.reatt, lease: s.lease, faults: { dropStates: ['REJECTED'], renumber: true } });
-  assert.equal(s.store.recordOf(jti(2))?.get('state'), 'ATTEMPTED'); // a REJECTED (a reason-nel) elveszett: a jti újra bemutathatónak látszana
+  assert.equal(s.store.recordOf(jti(2))?.get('state'), 'ATTEMPTED'); // the REJECTED (with its reason) is lost: the jti would look presentable again
   assert.equal(w.iss.verifySuccessor({ predecessorId: 'exec-store-1', successorRecords: s.store.records }).ok, false);
 });
 
-test('MIP-CONF-492: hibainjektálás — az előd-import a RECONCILING rekordot eldobja: hiba', () => {
+test('MIP-CONF-492: fault injection: the predecessor import drops the RECONCILING record: error', () => {
   const w = makeWorld();
   predecessor(w, (x) => { attempt(x, { jti: jti(4), pkg: pkg(4) }); x.iss.markActivated(hex(jti(4)), { storeId: 'exec-store-1', writerEpoch: x.lease.epoch }); x.store.reconcile(jti(4), x.lease); });
   const s = successor(w);
@@ -87,19 +87,19 @@ test('MIP-CONF-492: hibainjektálás — az előd-import a RECONCILING rekordot 
   assert.equal(v.ok, false);
 });
 
-test('MIP-CONF-494: az előd horgonya utáni ütköző jti (REJECTED és COMMITTED) automatikusan COMMITTED-ként feloldva: hiba, a jti RECONCILING', () => {
+test('MIP-CONF-494: a conflicting jti after the predecessor anchor (REJECTED and COMMITTED) automatically resolved as COMMITTED: error, the jti is RECONCILING', () => {
   const w = makeWorld();
   predecessor(w, (x) => { x.store.faults.anyTransition = true; x.store.reject(jti(3), { reason: 'cas_conflict' }, x.lease); x.store.commit(jti(3), {}, x.lease); });
   const s = successor(w);
   importPredecessor(s.store, { predecessor: w.store, reattestation: s.reatt, lease: s.lease });
   assert.equal(s.store.lastStateOf(jti(3)), 'RECONCILING');
   assert.deepEqual(w.iss.verifySuccessor({ predecessorId: 'exec-store-1', successorRecords: s.store.records }), { ok: true });
-  // a hibás import (automatikus COMMITTED) a kibocsátói ellenőrzésen bukik
+  // the faulty import (automatic COMMITTED) fails the issuer check
   const bad = s.store.records.slice(0, -1);
   assert.equal(w.iss.verifySuccessor({ predecessorId: 'exec-store-1', successorRecords: bad }).ok, false);
 });
 
-test('MIP-CONF-530: régi epochú, nem ütköző rekord az előd-importban: a jti RECONCILING', () => {
+test('MIP-CONF-530: non-conflicting record with an old epoch in the predecessor import: the jti is RECONCILING', () => {
   const w = makeWorld({ leaseSeconds: 60 });
   predecessor(w, (x) => {
     x.clock.t += 61;
@@ -113,20 +113,20 @@ test('MIP-CONF-530: régi epochú, nem ütköző rekord az előd-importban: a jt
   assert.equal(s.store.lastStateOf(jti(3)), 'RECONCILING');
 });
 
-test('MIP-CONF-531: in_flight rekord az előd-importban, a számláló és a fejlánc nem feloldható helyzetű: RECONCILING', () => {
+test('MIP-CONF-531: in_flight record in the predecessor import, counter and head chain in an unresolvable state: RECONCILING', () => {
   const w = makeWorld();
   predecessor(w, (x) => { assert.throws(() => attempt(x, { jti: jti(7), pkg: pkg(7), crashAt: 'after-extend' })); x.tpm.increment(); x.tpm.increment(); });
-  expectReconciling(assert, () => w.store.recover(w.lease)); // az elődön a helyzet nem oldható fel
+  expectReconciling(assert, () => w.store.recover(w.lease)); // the state cannot be resolved on the predecessor
   const s = successor(w);
   importPredecessor(s.store, { predecessor: w.store, reattestation: s.reatt, lease: s.lease });
   assert.equal(s.store.lastStateOf(jti(7)), 'RECONCILING');
 });
 
-test('MIP-CONF-719: elveszett tartalmú előd nyitott (aktivált, nem horgonyzott) jti-vel és élő Permittel: az új tár RECONCILING-levélként veszi fel, új Permit a tulajdonosi feloldásig elutasítva', () => {
+test('MIP-CONF-719: predecessor with lost content, an open (activated, unanchored) jti and a live Permit: the new store records it as a RECONCILING leaf, a new Permit is rejected until owner resolution', () => {
   const w = makeWorld();
-  const sa = seal(w, { expiresAt: w.now() + 20000 }); const pa = issue(w, sa); // aktivált, nem horgonyzott
+  const sa = seal(w, { expiresAt: w.now() + 20000 }); const pa = issue(w, sa); // activated, not anchored
   w.iss.markActivated(hex(pa.payload.get(7)), { storeId: 'exec-store-1', writerEpoch: w.lease.epoch });
-  const sb = seal(w, { domain: 'github:o/live' }); issue(w, sb); // élő Permit
+  const sb = seal(w, { domain: 'github:o/live' }); issue(w, sb); // live Permit
   const open = w.iss.openItemsOf('exec-store-1');
   assert.equal(open.length, 2);
   const s = successor(w);
@@ -140,7 +140,7 @@ test('MIP-CONF-719: elveszett tartalmú előd nyitott (aktivált, nem horgonyzot
   assert.ok(issue(w, sa).payload);
 });
 
-test('MIP-CONF-720: elveszett tartalmú előd nyitott jti és élő Permit nélkül: az új tár üres fával indul, az előd gyökere lezárt előzmény, első konzisztencia-bizonyíték nélkül', () => {
+test('MIP-CONF-720: predecessor with lost content, without open jti or live Permit: the new store starts with an empty tree, the predecessor root is closed history, without a first consistency proof', () => {
   const w = makeWorld();
   assert.deepEqual(w.iss.openItemsOf('exec-store-1'), []);
   const s = successor(w);
@@ -152,13 +152,13 @@ test('MIP-CONF-720: elveszett tartalmú előd nyitott jti és élő Permit nélk
   assert.equal(anchor(w, s.store).accepted, true);
 });
 
-// ---- kötés-felszabadítás: bizonyíték, DB-cél ----
+// ---- binding release: evidence, DB target ----
 
 function statement(w, d, { signer = 'def18', name = 'def18-test', idx = 0 } = {}) {
   return signObject(w.K[signer], 'server-statement', M([[1, name], [6, w.now()], ['package_digest', d], ['binding_index', idx], ['transition_observed', false]]));
 }
 
-test('MIP-CONF-701: REJECTED cas_conflict hiteles bizonyíték nélkül: a kötés a tartó Permit lejáratáig foglalt, a kibocsátó automatikus visszavonása nem szabadít', () => {
+test('MIP-CONF-701: REJECTED cas_conflict without authentic evidence: the binding is held until the holding Permit expires, an automatic issuer revocation does not release it', () => {
   const w = makeWorld();
   attempt(w, { jti: jti(1), heldUntil: w.now() + 600 });
   w.store.reject(jti(1), { reason: 'cas_conflict' }, w.lease);
@@ -169,7 +169,7 @@ test('MIP-CONF-701: REJECTED cas_conflict hiteles bizonyíték nélkül: a köt�
   assert.equal(attempt(w, { jti: jti(3) }).state, 'ATTEMPTED');
 });
 
-test('MIP-CONF-703: wire_mismatch REJECTED levél a kibocsátó által ellenőrzött MIP-DEF-18 aláírt szolgáltatói válasz hashével: a kötés szabadul, új jti foglalhat', async () => {
+test('MIP-CONF-703: wire_mismatch REJECTED leaf with the hash of a signed MIP-DEF-18 provider reply checked by the issuer: the binding is released, a new jti can take it', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
@@ -195,30 +195,30 @@ function dbRejected(w, evidence) {
 }
 
 const dbHeld = (w, { s, p }) => {
-  assert.equal(attempt(w, { jti: jti(8), pkg: s.digest, kind: 'db' }).state, 'REJECTED', 'a tár kötése foglalt');
-  assert.ok(w.iss.bindings.get(`${hex(s.digest)}:0`).hold, 'a kibocsátó szerint a lejáratig foglalt');
+  assert.equal(attempt(w, { jti: jti(8), pkg: s.digest, kind: 'db' }).state, 'REJECTED', 'the store binding is held');
+  assert.ok(w.iss.bindings.get(`${hex(s.digest)}:0`).hold, 'held until expiry per the issuer');
   void p;
 };
 
-test('MIP-CONF-715: a hatás után továbbírt DB-cél (v+2): a jelen állapot eltér, de a jóváhagyott sor-diff a cél előzményében szerepel; a kötés nem szabadul', () => {
+test('MIP-CONF-715: DB target written further after the effect (v+2): the current state differs, but the approved row diff is in the target history; the binding is not released', () => {
   const w = makeWorld();
   dbHeld(w, dbRejected(w, (d) => statement(w, d)));
 });
 
-test('MIP-CONF-722: a DB-adapter aláírt állítása a sor-diff hiányáról: a kötés nem szabadul (végrehajtói oldal)', () => {
+test('MIP-CONF-722: a signed DB adapter statement that the row diff is absent: the binding is not released (executor side)', () => {
   const w = makeWorld();
   const x = dbRejected(w, (d) => statement(w, d, { signer: 'executor', name: 'db-adapter' }));
   dbHeld(w, x);
   assert.equal(w.iss.verifyEvidence({ evidence: statement(w, x.s.digest, { signer: 'executor', name: 'db-adapter' }), reason: 'wire_mismatch', record: w.store.recordOf(x.p.payload.get(7)), targetKind: 'provider' }), false);
 });
 
-test('MIP-CONF-723: DB-célon a kibocsátó saját lekérése (WAL-ból dekódolt előzmény) szerint a sor-diff hiányzik: bizonyítékos felszabadítás nincs', () => {
+test('MIP-CONF-723: on a DB target the row diff is missing per the issuer own fetch (history decoded from WAL): no evidence-based release', () => {
   const w = makeWorld();
   const own = (d) => signObject(w.K.issuer, 'server-statement', M([[1, 'issuer-self-fetch'], [6, w.now()], ['package_digest', d], ['binding_index', 0], ['transition_observed', false]]));
   dbHeld(w, dbRejected(w, own));
 });
 
-test('MIP-CONF-724: DB-célon bizonyíték nélküli REJECTED kötés: a Permit lejáratáig foglalt, előtte csak a tulajdonosi visszavonási objektum oldja fel', () => {
+test('MIP-CONF-724: REJECTED binding without evidence on a DB target: held until the Permit expires, before that only the owner revocation object releases it', () => {
   const w = makeWorld();
   const x = dbRejected(w, null);
   dbHeld(w, x);
@@ -229,17 +229,17 @@ test('MIP-CONF-724: DB-célon bizonyíték nélküli REJECTED kötés: a Permit 
   assert.equal(attempt(w, { jti: jti(9), pkg: x.s.digest, kind: 'db' }).state, 'ATTEMPTED');
 });
 
-test('MIP-CONF-727: DB-célon audit-tábla szerinti hiány-állítás: nem bizonyíték, a kötés nem szabadul', () => {
+test('MIP-CONF-727: absence claim from an audit table on a DB target: not evidence, the binding is not released', () => {
   const w = makeWorld();
   dbHeld(w, dbRejected(w, () => new TextEncoder().encode('audit: no row for idempotency key')));
 });
 
-test('MIP-CONF-730: DB-célon a kibocsátó saját, csak olvasó lekérése a sor-diff hiányáról: nem bizonyíték, a kötés nem szabadul', () => {
+test('MIP-CONF-730: the issuer own read-only fetch about the absent row diff on a DB target: not evidence, the binding is not released', () => {
   const w = makeWorld();
   dbHeld(w, dbRejected(w, () => new TextEncoder().encode('SELECT … → 0 rows (read-only)')));
 });
 
-test('MIP-CONF-731: DB-célon logikai dekódolással (WAL-ból) nyert előzmény a sor-diff hiányáról: nem bizonyíték, a kötés a lejáratig foglalt', () => {
+test('MIP-CONF-731: history from logical decoding (from WAL) about the absent row diff on a DB target: not evidence, the binding is held until expiry', () => {
   const w = makeWorld();
   const x = dbRejected(w, () => new TextEncoder().encode('pgoutput: no change for xid'));
   dbHeld(w, x);
@@ -247,7 +247,7 @@ test('MIP-CONF-731: DB-célon logikai dekódolással (WAL-ból) nyert előzmény
   assert.equal(attempt(w, { jti: jti(10), pkg: x.s.digest, kind: 'db' }).state, 'ATTEMPTED');
 });
 
-test('MIP-CONF-732: DB-célon a DB-szerver MIP-DEF-18 szerinti aláírt állítása a sor-diff hiányáról: nem bizonyíték, a kötés nem szabadul', () => {
+test('MIP-CONF-732: a signed MIP-DEF-18 DB server statement about the absent row diff on a DB target: not evidence, the binding is not released', () => {
   const w = makeWorld();
   const x = dbRejected(w, (d) => statement(w, d));
   dbHeld(w, x);

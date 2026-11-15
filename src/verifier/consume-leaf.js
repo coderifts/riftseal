@@ -1,9 +1,9 @@
-// A bundle opcionális consume-levele (MIP-VER-30, MIP 1.2ap U-116): a receipt jti-jének horgonyzott consume-levele a tár
-// Merkle-fájának RFC 6962 inclusion proofjával. REJECTED levél mellett a receipt `outcome`-ja legfeljebb `REQUEST_DISPATCHED`, és
-// `TRANSITION_OBSERVED` vagy `proves: resource_transition` (illetve `complete_effect`) séma-hiba. A levél `store_root`-ja a bundle
-// horgonyzott gyökere kell legyen: az `anchor_inclusion` a napló-levél [store_id, tree_size, store_root] inclusion proofja a bundle
-// anchor-elemének (MIP-OBJ-28) ellenőrzött napló-gyökeréig (MIP-PROTO-44); eltérés vagy horgony nélküli levél séma-hiba, a levél
-// nem bizonyíték (MIP 1.2ap javítás, MIP-CONF-849). A receipt 2.1 mezőtáblája `store_root`-ot nem hordoz.
+// The optional consume leaf of the bundle (MIP-VER-30, MIP 1.2ap U-116): the anchored consume leaf of the receipt jti, with an
+// RFC 6962 inclusion proof into the store Merkle tree. With a REJECTED leaf the receipt `outcome` is at most `REQUEST_DISPATCHED`, and
+// `TRANSITION_OBSERVED` or `proves: resource_transition` (or `complete_effect`) is a schema error. The leaf `store_root` must be the
+// anchored root of the bundle: `anchor_inclusion` is the inclusion proof of the log leaf [store_id, tree_size, store_root] up to the
+// verified log root of the bundle anchor element (MIP-OBJ-28) (MIP-PROTO-44); a mismatch or a leaf without an anchor is a schema error,
+// and the leaf is not evidence (MIP 1.2ap fix, MIP-CONF-849). The receipt 2.1 field table carries no `store_root`.
 import { decode, encode, CborError } from '../cbor.js';
 import { leafHash, rootFromInclusion } from './merkle.js';
 import { sameBytes } from './keys.js';
@@ -15,41 +15,41 @@ const uint = (v) => Number.isSafeInteger(v) && v >= 0;
 const bstr = (v, n) => v instanceof Uint8Array && (n === undefined || v.length === n);
 const issue = (code, message) => ({ object: 'consume-leaf', code, message });
 
-/** A tár-gyökér napló-levelének adata: a determinisztikus CBOR-tömb [store_id, tree_size, store_root] (a 2.1 consume-leaf sora). */
+/** The data of the store-root log leaf: the deterministic CBOR array [store_id, tree_size, store_root] (the 2.1 consume-leaf row). */
 export const storeRootLogLeafData = (storeId, treeSize, storeRoot) => encode([storeId, treeSize, storeRoot]);
 
 const proofOk = (p) => Array.isArray(p) && p.length === 3 && uint(p[0]) && uint(p[1]) && Array.isArray(p[2]) && p[2].every((x) => bstr(x, 32));
 
 /**
- * @param logAnchor a bundle ellenőrzött napló-horgonya ({ root, treeSize }) vagy null
- * @returns a séma-hibák listája (üres: rendben vagy nincs elem).
+ * @param logAnchor the verified log anchor of the bundle ({ root, treeSize }) or null
+ * @returns the list of schema errors (empty: OK or no element).
  */
 export function consumeLeafIssues(st, bytes, receipt, logAnchor) {
   recordInputTyp(st, CONSUME_LEAF_TYP, bytes);
   let e; let rec;
   try { e = decode(bytes); rec = e instanceof Map && bstr(e.get('record')) ? decode(e.get('record')) : null; } catch (x) {
-    if (x instanceof CborError) return [issue('E_CONSUME_LEAF_FORMAT', 'a consume-levél nem determinisztikus CBOR (MIP-VER-30)')];
+    if (x instanceof CborError) return [issue('E_CONSUME_LEAF_FORMAT', 'the consume leaf is not deterministic CBOR (MIP-VER-30)')];
     throw x;
   }
   const keysOk = e instanceof Map && e.size === 7 && typeof e.get('store_id') === 'string' && uint(e.get('leaf_index')) && uint(e.get('tree_size'))
     && bstr(e.get('store_root'), 32) && Array.isArray(e.get('inclusion_path')) && e.get('inclusion_path').every((p) => bstr(p, 32))
     && proofOk(e.get('anchor_inclusion'));
   if (!keysOk || !(rec instanceof Map) || !bstr(rec.get('jti'), 16) || !STATES.includes(rec.get('state'))) {
-    return [issue('E_CONSUME_LEAF_FORMAT', 'a consume-levél a 2.1 elem-sora: {record, store_id, leaf_index, tree_size, store_root, inclusion_path, anchor_inclusion} (MIP-VER-30)')];
+    return [issue('E_CONSUME_LEAF_FORMAT', 'the consume leaf must follow the 2.1 element row: {record, store_id, leaf_index, tree_size, store_root, inclusion_path, anchor_inclusion} (MIP-VER-30)')];
   }
-  if (!sameBytes(rec.get('jti'), receipt.get('permit_ref')?.get('jti'))) return [issue('E_CONSUME_LEAF_JTI', 'a consume-levél nem a receipt jti-jéé (MIP-VER-30)')];
-  if (e.get('store_id') !== receipt.get('store_id')) return [issue('E_CONSUME_LEAF_STORE', 'a consume-levél tára nem a receipt `store_id`-je (MIP-VER-30)')];
-  if (e.get('leaf_index') >= e.get('tree_size')) return [issue('E_CONSUME_LEAF_PROOF', 'a levél indexe a fa méretén kívül (MIP-VER-30)')];
+  if (!sameBytes(rec.get('jti'), receipt.get('permit_ref')?.get('jti'))) return [issue('E_CONSUME_LEAF_JTI', 'the consume leaf does not belong to the receipt jti (MIP-VER-30)')];
+  if (e.get('store_id') !== receipt.get('store_id')) return [issue('E_CONSUME_LEAF_STORE', 'the consume leaf store is not the receipt `store_id` (MIP-VER-30)')];
+  if (e.get('leaf_index') >= e.get('tree_size')) return [issue('E_CONSUME_LEAF_PROOF', 'the leaf index is outside the tree size (MIP-VER-30)')];
   const root = rootFromInclusion(leafHash(e.get('record')), e.get('leaf_index'), e.get('tree_size'), e.get('inclusion_path'));
-  if (!root || !sameBytes(root, e.get('store_root'))) return [issue('E_CONSUME_LEAF_PROOF', 'az inclusion proof nem a `store_root`-ot adja (RFC 6962, MIP-VER-30)')];
-  if (!logAnchor) return [issue('E_CONSUME_LEAF_ANCHOR', 'a consume-levél mellett nincs ellenőrzött napló-horgony; a levél nem bizonyíték (MIP-VER-30)')];
+  if (!root || !sameBytes(root, e.get('store_root'))) return [issue('E_CONSUME_LEAF_PROOF', 'the inclusion proof does not yield `store_root` (RFC 6962, MIP-VER-30)')];
+  if (!logAnchor) return [issue('E_CONSUME_LEAF_ANCHOR', 'no verified log anchor accompanies the consume leaf; the leaf is not evidence (MIP-VER-30)')];
   const [logSize, logIndex, logPath] = e.get('anchor_inclusion');
   const logRoot = logIndex < logSize ? rootFromInclusion(leafHash(storeRootLogLeafData(e.get('store_id'), e.get('tree_size'), e.get('store_root'))), logIndex, logSize, logPath) : null;
   if (logSize !== logAnchor.treeSize || !logRoot || !sameBytes(logRoot, logAnchor.root)) {
-    return [issue('E_CONSUME_LEAF_ANCHOR', 'a consume-levél `store_root`-ja nem a bundle horgonyzott gyökere (MIP-VER-30, MIP-PROTO-44)')];
+    return [issue('E_CONSUME_LEAF_ANCHOR', 'the consume leaf `store_root` is not the anchored root of the bundle (MIP-VER-30, MIP-PROTO-44)')];
   }
   if (rec.get('state') === 'REJECTED' && (receipt.get('outcome') === 'TRANSITION_OBSERVED' || ['resource_transition', 'complete_effect'].includes(receipt.get('proves')))) {
-    return [issue('E_CONSUME_LEAF_REJECTED', 'REJECTED consume-levél mellett a receipt TRANSITION_OBSERVED-ot vagy resource_transition-t állít (MIP-VER-30, MIP-PROTO-14)')];
+    return [issue('E_CONSUME_LEAF_REJECTED', 'with a REJECTED consume leaf the receipt claims TRANSITION_OBSERVED or resource_transition (MIP-VER-30, MIP-PROTO-14)')];
   }
   return [];
 }

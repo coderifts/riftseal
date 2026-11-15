@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-211"
   ],
-  "note": "a horgony elutasítva; a receipt horgonyozatlanként bírálva",
+  "note": "anchor rejected; the receipt is judged as unanchored",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

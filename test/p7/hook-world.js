@@ -1,7 +1,7 @@
-// A P7-tesztek világa: ideiglenes bare repók az os.tmpdir() alatt (a munkarepó és a külön Permit-repó, MIP-GIT-8), egy munkamásolat
-// (a végrehajtó), a P2a/P2b-világ (kibocsátó a `cp-git-1` git_hook fogyasztási ponttal, soft vagy TPM tár), a hook-szolgáltatás
-// (src/git-hook/service.js) egy unix socketen, és a telepítő által a bare repóba írt valódi hook-fájlok. A git argv-tömbbel, shell
-// nélkül fut, a felhasználó globális és rendszer-konfigurációja nélkül; a tesztek valódi `git push`-sal mérnek.
+// The world of the P7 tests: temporary bare repos under os.tmpdir() (the work repo and the separate Permit repo, MIP-GIT-8), a working copy
+// (the executor), the P2a/P2b world (issuer with the `cp-git-1` git_hook consumption point, soft or TPM store), the hook service
+// (src/git-hook/service.js) on a unix socket, and the real hook files written into the bare repo by the installer. git runs with an argv
+// array, without shell, without the user global and system configuration; the tests measure with a real `git push`.
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,7 +34,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const sha256 = (s) => new Uint8Array(createHash('sha256').update(s).digest());
 
-/** A teszt git-környezete: a felhasználó globális/rendszer-konfigurációja (pl. core.hooksPath, aláírás) nélkül. */
+/** The test git environment: without the user global/system configuration (e.g. core.hooksPath, signing). */
 export function gitEnv(home, extra = {}) {
   return {
     PATH: process.env.PATH, HOME: home, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
@@ -43,12 +43,12 @@ export function gitEnv(home, extra = {}) {
   };
 }
 
-/** Szinkron git (argv) a teszt környezetével. */
+/** Synchronous git (argv) with the test environment. */
 export function git(hw, args, { cwd = hw.wc, input, env = {} } = {}) {
   return execFileSync('git', args, { cwd, env: gitEnv(hw.home, env), input, stdio: ['pipe', 'pipe', 'pipe'] }).toString('utf8').trim();
 }
 
-/** Aszinkron git (a push alatt a hook a teszt-folyamat socketjét hívja, ezért nem blokkolhat): { code, stdout, stderr }. */
+/** Asynchronous git (during push the hook calls the socket of the test process, so it must not block): { code, stdout, stderr }. */
 export function gitAsync(hw, args, { cwd = hw.wc, env = {} } = {}) {
   return new Promise((ok) => {
     execFile('git', args, { cwd, env: gitEnv(hw.home, env) }, (err, stdout, stderr) => ok({ code: err ? (err.code ?? 1) : 0, stdout, stderr }));
@@ -73,7 +73,7 @@ export async function hookWorld(o = {}) {
   const storeId = o.store === 'tpm' ? 'tpm-store-1' : 'exec-store-1';
   const config = { enforcement: o.store === 'tpm' ? 'server_hook' : 'observe', consumptionPoints: { [CP_ID]: { kind: 'git_hook', storeId } } };
   let w; let store; let lease; let tw = null;
-  // MIP 1.2ap U-115: a mandátum scope.repo-ja a munkarepó URL-je (a kibocsátó a repo_url_hash-t ennek kanonikus alakjához méri)
+  // MIP 1.2ap U-115: the mandate scope.repo is the work repo URL (the issuer checks repo_url_hash against its canonical form)
   const mandate = scopeMandate({ repo: `file://${work}` });
   if (o.store === 'tpm') { tw = await tpmWorld({ world: { config, mandate } }); w = tw; store = tw.tpmStore; lease = () => tw.tpmLease; } else { w = makeWorld({ config, mandate }); store = w.store; lease = () => w.lease; }
   const targetScope = M([['repo_url_hash', repoUrlHash(`file://${work}`)], ['server_identity_hash', sha256('riftseal-test-ssh-host-key')], ['ref', REF], ['repository_full_name', 'o/work']]);
@@ -83,8 +83,8 @@ export async function hookWorld(o = {}) {
     repo: work, permitRepo: permits, cp, aud: w.iss.config.aud, repositoryId: hw.repositoryId, attesting: o.store === 'tpm',
     ownerKeys: [w.K.owner.publicKey], mode: o.mode, signedPush: o.signedPush ?? false, faults: o.faults ?? null, writeReceipt: (x) => writeHookReceipt(hw, x),
   });
-  // P8: a tulajdonos által telepített teljes mandátum (MIP-DEF-21); `o.mandate: false` mellett nincs telepítve
-  // MIP 1.2ap U-110: a hook a tulajdonos aláírt policyját is tartja
+  // P8: the full mandate installed by the owner (MIP-DEF-21); not installed with `o.mandate: false`
+  // MIP 1.2ap U-110: the hook also holds the owner signed policy
   hw.service.installPolicy(w.policyBytes);
   if (o.mandate !== false) hw.service.installMandate(w.mandateBytes);
   hw.socket = join(home, 'h.sock');
@@ -94,7 +94,7 @@ export async function hookWorld(o = {}) {
   return hw;
 }
 
-/** Egy elem hozzáfűzése a Permit-lánchoz a bare Permit-repóban (a végrehajtó publikálása, MIP-GIT-7; git plumbing, argv). */
+/** Appends one entry to the Permit chain in the bare Permit repo (executor publishing, MIP-GIT-7; git plumbing, argv). */
 export function publishLocal(hw, { permitBytes, packagePayload }) {
   const g = (args, input) => git(hw, args, { cwd: hw.permits, input });
   let previous = '';
@@ -107,7 +107,7 @@ export function publishLocal(hw, { permitBytes, packagePayload }) {
   return commit;
 }
 
-/** A fájlok a munkamásolatban: { path: tartalom } (a régiek törölve), a fa OID-ja és a fakódolás. */
+/** The files in the working copy: { path: content } (old ones deleted), the tree OID and the tree encoding. */
 export function stageFiles(hw, files) {
   for (const f of git(hw, ['ls-files']).split('\n').filter(Boolean)) rmSync(join(hw.wc, f), { force: true });
   for (const [p, content] of Object.entries(files)) { mkdirSync(dirname(join(hw.wc, p)), { recursive: true }); writeFileSync(join(hw.wc, p), content); }
@@ -119,7 +119,7 @@ export function stageFiles(hw, files) {
 export const FILES = Object.freeze({ 'README.md': 'riftseal\n', 'src/app.js': 'export const x = 1;\n' });
 
 /**
- * A végrehajtó lépései: a csomag a kiinduló OID-ra és a fára, a Permit, a lánc-publikálás, a commit a trailerekkel, a bizonyíték
+ * The executor steps: the package for the base OID and the tree, the Permit, chain publishing, the commit with the trailers, the evidence
  * (nonce parent_oid ‖ new_tip_oid). @returns { permit, sealed, parent, tip, tree, proofB64, jti }
  */
 export function preparePush(hw, o = {}) {
@@ -147,7 +147,7 @@ export function preparePush(hw, o = {}) {
   return { permit, sealed, parent, tip, tree: staged.tree, treeSha256: staged.treeSha256, jti, proofB64: Buffer.from(proof).toString('base64') };
 }
 
-/** Valódi `git push` a munkamásolatból; a bizonyíték push optionben (MIP-GIT-2). */
+/** A real `git push` from the working copy; the evidence in a push option (MIP-GIT-2). */
 export function push(hw, p, { options, refspec, extra = [], env = {} } = {}) {
   const opts = options ?? [`${PROOF_OPTION}=${p.proofB64}`];
   return gitAsync(hw, ['push', '--porcelain', ...opts.map((x) => `--push-option=${x}`), ...extra, 'origin', ...(refspec ?? [`${p.tip}:${REF}`])], { env });
@@ -155,7 +155,7 @@ export function push(hw, p, { options, refspec, extra = [], env = {} } = {}) {
 
 export const refOf = (hw, ref = REF) => git(hw, ['rev-parse', ref], { cwd: hw.work });
 
-/** A hook receiptje (soft: observe; TPM: server_hook a new_tip_oid-dal, RFC 3161-horgonnyal), az ellenjegyzés és a verifier. */
+/** The hook receipt (soft: observe; TPM: server_hook with new_tip_oid and an RFC 3161 anchor), the countersignature and the verifier. */
 async function writeHookReceipt(hw, { permit, outcome, newTipOid, enforcement }) {
   const { iss, K } = hw;
   const kss = iss.latestKeyStatus();
@@ -164,7 +164,7 @@ async function writeHookReceipt(hw, { permit, outcome, newTipOid, enforcement })
   let attestationDigest = null;
   if (hw.kind === 'tpm') {
     const a = anchor(hw.w, hw.store);
-    if (!a.accepted) throw new Error(`a TPM-tár horgonyzása bukott: ${a.reason}`);
+    if (!a.accepted) throw new Error(`anchoring the TPM store failed: ${a.reason}`);
     attestationDigest = digest('input', hw.store.lastHead.tpm.chain.attest);
   }
   const base = {
@@ -175,7 +175,7 @@ async function writeHookReceipt(hw, { permit, outcome, newTipOid, enforcement })
   const payload = enforced ? new Map([...enforcedReceiptPayload(base), ['new_tip_oid', newTipOid]]) : observeReceiptPayload(base);
   let bytes = signReceipt(payload, K.executor.privateKey);
   if (enforced) { hw.clock.t += 60; bytes = anchorReceipt(hw.tw.tsa, bytes, hw.now()).bytes; hw.clock.t += 10; }
-  // MIP-GIT-25: a kibocsátó maga olvassa vissza a refet; egyezésnél a new_tip_oid issuer_verified
+  // MIP-GIT-25: the issuer reads back the ref itself; on match new_tip_oid is issuer_verified
   const verified = enforced && refOf(hw) === hex(newTipOid);
   const countersignature = iss.countersign(new Map([['mip_version', payload.get('mip_version')], ['receipt', bytes]]), { issuerVerified: verified ? ['new_tip_oid'] : [] });
   const m = iss.mandate.payload;

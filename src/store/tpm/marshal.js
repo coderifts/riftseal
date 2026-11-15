@@ -1,6 +1,6 @@
-// TPM 2.0 bájtsorosítás (TCG TPM 2.0 Library Part 2, big-endian): író és olvasó a parancsokhoz és a TPMS_ATTEST-hez.
-// A konstansok a Part 2 táblái (TPM_CC, TPM_RH, TPM_ST, TPM_ALG_ID, TPMA_NV, TPMA_OBJECT); a helyességüket a valódi
-// TPM (swtpm) válasza méri: rossz parancskódra a TPM TPM_RC_COMMAND_CODE-ot ad.
+// TPM 2.0 serialization (TCG TPM 2.0 Library Part 2, big-endian): writer and reader for the commands and TPMS_ATTEST.
+// The constants are the Part 2 tables (TPM_CC, TPM_RH, TPM_ST, TPM_ALG_ID, TPMA_NV, TPMA_OBJECT); their correctness is
+// measured by the real TPM's (swtpm) response: for a wrong command code the TPM returns TPM_RC_COMMAND_CODE.
 
 export const CC = Object.freeze({
   NV_UndefineSpace: 0x122, Clear: 0x126, NV_DefineSpace: 0x12a, CreatePrimary: 0x131, NV_Increment: 0x134, NV_Extend: 0x136,
@@ -15,7 +15,7 @@ export const GENERATED_VALUE = 0xff544347;
 export const SU = Object.freeze({ CLEAR: 0x0000, STATE: 0x0001 });
 export const SE = Object.freeze({ POLICY: 0x01 });
 
-/** TPMA_NV bitjei (Part 2 Table 233). */
+/** TPMA_NV bits (Part 2 Table 233). */
 export const NV = Object.freeze({
   OWNERWRITE: 1 << 1, AUTHWRITE: 1 << 2, OWNERREAD: 1 << 17, AUTHREAD: 1 << 18, NO_DA: 1 << 25, ORDERLY: 1 << 26,
   CLEAR_STCLEAR: 1 << 27, WRITTEN: 1 << 29,
@@ -24,7 +24,7 @@ export const NT = Object.freeze({ ORDINARY: 0, COUNTER: 1, BITS: 2, EXTEND: 4 })
 export const ntOf = (attrs) => (attrs >>> 4) & 0xf;
 export const withNt = (attrs, nt) => (attrs & ~0xf0) | (nt << 4);
 
-/** TPMA_OBJECT bitjei (Part 2 Table 31). */
+/** TPMA_OBJECT bits (Part 2 Table 31). */
 export const OBJ = Object.freeze({
   fixedTPM: 1 << 1, stClear: 1 << 2, fixedParent: 1 << 4, sensitiveDataOrigin: 1 << 5, userWithAuth: 1 << 6,
   adminWithPolicy: 1 << 7, noDA: 1 << 10, restricted: 1 << 16, decrypt: 1 << 17, sign: 1 << 18,
@@ -32,7 +32,7 @@ export const OBJ = Object.freeze({
 
 export class TpmError extends Error {
   constructor(rc, cc) {
-    super(`TPM_RC 0x${rc.toString(16)} (parancs 0x${(cc ?? 0).toString(16)})`);
+    super(`TPM_RC 0x${rc.toString(16)} (command 0x${(cc ?? 0).toString(16)})`);
     this.name = 'TpmError';
     this.rc = rc;
     this.cc = cc;
@@ -52,7 +52,7 @@ export class Writer {
 
 export class Reader {
   constructor(b) { this.b = Buffer.from(b); this.i = 0; }
-  need(n) { if (this.i + n > this.b.length) throw new Error('csonka TPM-struktúra'); }
+  need(n) { if (this.i + n > this.b.length) throw new Error('truncated TPM structure'); }
   u8() { this.need(1); return this.b[this.i++]; }
   u16() { this.need(2); const v = this.b.readUInt16BE(this.i); this.i += 2; return v; }
   u32() { this.need(4); const v = this.b.readUInt32BE(this.i); this.i += 4; return v; }
@@ -63,7 +63,7 @@ export class Reader {
   get done() { return this.i === this.b.length; }
 }
 
-/** Parancs: fejléc (tag, méret, kód), handle-ök, jelszavas vagy policy munkamenetek, paraméterek. */
+/** Command: header (tag, size, code), handles, password or policy sessions, parameters. */
 export function command(cc, { handles = [], sessions = null, params = new Uint8Array(0) }) {
   const body = new Writer();
   for (const h of handles) body.u32(h);
@@ -82,14 +82,14 @@ export function command(cc, { handles = [], sessions = null, params = new Uint8A
 
 export const pw = (auth = new Uint8Array(0)) => ({ handle: RH.PW, hmac: auth });
 
-/** Válasz: a TPM_RC hibánál TpmError; különben { handles (a megadott számú), params }. */
+/** Response: TpmError on a TPM_RC error; otherwise { handles (the given count), params }. */
 export function response(bytes, { cc, handleCount = 0, sessions = false }) {
   const r = new Reader(bytes);
   r.u16();
   const size = r.u32();
   const rc = r.u32();
   if (rc !== 0) throw new TpmError(rc, cc);
-  if (size !== bytes.length) throw new Error('a TPM-válasz mérete eltér');
+  if (size !== bytes.length) throw new Error('TPM response size mismatch');
   const handles = [];
   for (let i = 0; i < handleCount; i++) handles.push(r.u32());
   let params;

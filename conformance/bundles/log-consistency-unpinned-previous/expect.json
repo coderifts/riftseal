@@ -1,7 +1,7 @@
 {
   "bundle": "log-consistency-unpinned-previous",
   "conf": [],
-  "note": "MIP-VER-20: az előző gyökér nincs a verifier pin-anyagában → unproven",
+  "note": "MIP-VER-20: the previous root is not in the verifier pin material → unproven",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

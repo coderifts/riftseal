@@ -1,9 +1,9 @@
-// P2a, végrehajtó-stub: EffectPackage → Permit (mTLS, CBOR) → aktiválás → fogyasztás a szoftveres tárban → megfigyelő módú
-// receipt → ellenjegyzés; a meglévő verifier a receiptet exit 0-val, proves ≤ decision (observe) plafonnal bírálja.
-// MIP 1.2aq U-164: szóló profilban a stub csak a Permit-válaszból (nem a kibocsátó objektumából) veszi a `solo` leírót, és a
-// receiptbe másolja; csapat-profilban a mező hiányzik.
-// Mellette: a verifier futásidejű függőség-gráfja (node_modules nem szerepelhet), a teszt-CA determinizmusa és a
-// cedar-wasm pontos pinje.
+// P2a, executor stub: EffectPackage → Permit (mTLS, CBOR) → activation → consumption in the software store → observe-mode
+// receipt → countersignature; the existing verifier judges the receipt with exit 0 and a proves ≤ decision (observe) ceiling.
+// MIP 1.2aq U-164: in the solo profile the stub takes the `solo` descriptor only from the Permit response (not from the issuer
+// object) and copies it into the receipt; in the team profile the field is missing.
+// Also: the runtime dependency graph of the verifier (no node_modules allowed), the determinism of the test CA and the
+// exact pin of cedar-wasm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -36,7 +36,7 @@ async function stubFlow({ profile } = {}) {
     const kssId = decode(coseVerify(kssBytes, w.K.issuer.publicKey).payload).get('snapshot_id');
     const { result } = await consumeWithEvidence(cp, permit, { executorKey: w.K.executor.privateKey, now: w.now, effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
     assert.equal(result.state, 'COMMITTED');
-    // a végrehajtó a `solo` leírót csak a HTTP-válaszból veszi (külön folyamatú végrehajtó: a kibocsátó objektumához nem fér)
+    // the executor takes the `solo` descriptor only from the HTTP response (separate-process executor: it cannot reach the issuer object)
     const rc = writeReceipt({ permit, outcome: result.outcome, now: w.now, displayDigest: DISPLAY, workloadId: SPIFFE, keyStatusSnapshotId: kssId, store: w.store, lease: w.lease, timeErrorBound: 120, maxTimeErrorBound: w.iss.policy.payload.get('max_time_error_bound'), executorKey: w.K.executor.privateKey, decision: 'approve', solo: permit.solo });
     const cs = (await c.call('POST', '/v1/countersign', M([['mip_version', 'riftseal-mip/1.0'], ['receipt', rc.bytes]]))).body.get('countersignature');
     const reg = (await c.call('GET', '/v1/snapshots/register')).body.get('object');
@@ -50,16 +50,16 @@ async function stubFlow({ profile } = {}) {
   }
 }
 
-test('MIP-CONF-109: Szóló profil a második hardverkulccsal, időzárral; a receipt a szóló profilt és a helyettesítőt megnevezi (a leíró a Permit-válaszból, az aláírt Permiten kívül)', async () => {
+test('MIP-CONF-109: solo profile with the second hardware key and a time lock; the receipt names the solo profile and the substitute (the descriptor comes from the Permit response, outside the signed Permit)', async () => {
   const { w, rc, permit, v } = await stubFlow({ profile: 'solo' });
-  // a leíró a válasz borítékában áll, a Permit payloadjában nem (a Permit sémája változatlan)
+  // the descriptor is in the response envelope, not in the Permit payload (the Permit schema is unchanged)
   assert.equal(permit.payload.has('solo'), false);
   assert.deepEqual([permit.solo.get('profile'), permit.solo.get('substitutes')], ['solo', ['second_hardware_key', 'sampling']]);
   assert.equal(Buffer.from(permit.solo.get('credential_id')).toString('hex'), w.K.approver2.webauthn.credential_id_hex);
   assert.deepEqual(rc.payload.get('solo'), permit.solo);
   assert.equal(v.exitCode, 0, JSON.stringify(v.detail?.reasons));
   assert.deepEqual(v.output.solo, { profile: 'solo', substitutes: ['second_hardware_key', 'sampling'], credential_id: Buffer.from(permit.solo.get('credential_id')).toString('base64url') });
-  // kontroll: csapat-profilban a válaszban és a receiptben sincs `solo`, az 5.1 kimenetben sem
+  // control: in the team profile there is no `solo` in the response, the receipt or the 5.1 output
   const team = await stubFlow();
   assert.equal(team.permit.solo, null);
   assert.equal(team.rc.payload.has('solo'), false);
@@ -67,7 +67,7 @@ test('MIP-CONF-109: Szóló profil a második hardverkulccsal, időzárral; a re
   assert.equal(team.v.exitCode, 0);
 });
 
-test('P2a végrehajtó-stub: a végpontok ellen a stub a kliens; a verifier a szoftveres tárból írt receiptet exit 0-val, proves ≤ decision (observe) plafonnal bírálja', async () => {
+test('P2a executor stub: the stub is the client against the endpoints; the verifier judges the receipt written from the software store with exit 0 and a proves ≤ decision (observe) ceiling', async () => {
   const { v, rc } = await stubFlow();
   assert.equal(v.exitCode, 0);
   assert.equal(v.output.receipt_verdict, 'SIGNATURE_VALID');
@@ -79,7 +79,7 @@ test('P2a végrehajtó-stub: a végpontok ellen a stub a kliens; a verifier a sz
   assert.ok(!rc.payload.get('claims').includes('ENFORCE_ACTIVE'));
 });
 
-test('MIP-CONF-802: nem-attesztáló (szoftveres) tárból írt receipt: a kibocsátó nem-attesztálóként regisztrálja, a Permit enforcement: observe, a receipt OBSERVE_ONLY, az ENFORCE_ACTIVE állítás MALFORMED', async () => {
+test('MIP-CONF-802: receipt written from a non-attesting (software) store: the issuer registers it as non-attesting, the Permit has enforcement: observe, the receipt OBSERVE_ONLY, an ENFORCE_ACTIVE claim is MALFORMED', async () => {
   const w = makeWorld();
   assert.equal(w.iss.stores.get('exec-store-1').attesting, false);
   assert.equal(w.iss.stores.get('exec-store-1').backend, 'soft');
@@ -93,10 +93,10 @@ test('MIP-CONF-802: nem-attesztáló (szoftveres) tárból írt receipt: a kiboc
   assert.equal(v.exitCode, 2);
   assert.equal(v.output.receipt_verdict, 'MALFORMED');
   const enforced = new Map(rc.payload); enforced.set('enforcement', 'broker');
-  assert.notEqual(verifyBundle(bundleWith(enforced)).exitCode, 0); // a Permit enforcement-je observe: több nem állítható
+  assert.notEqual(verifyBundle(bundleWith(enforced)).exitCode, 0); // the Permit enforcement is observe: no more can be claimed
 });
 
-/** A statikus import-gráf a bin/riftseal-verify.js-ből: csak node:-beépített és relatív (a repóban álló) modul. */
+/** The static import graph from bin/riftseal-verify.js: only node: built-ins and relative (in-repo) modules. */
 function importGraph(entry) {
   const seen = new Set(); const external = [];
   const visit = (file) => {
@@ -114,15 +114,15 @@ function importGraph(entry) {
   return { files: [...seen], external };
 }
 
-test('P2a mérés: a verifier futásidejű függőség-gráfja 0 (a bin/riftseal-verify.js require-fájában node_modules nem szerepel)', () => {
+test('P2a measurement: the runtime dependency graph of the verifier is 0 (no node_modules in the require tree of bin/riftseal-verify.js)', () => {
   const g = importGraph(resolve(ROOT, 'bin/riftseal-verify.js'));
   assert.deepEqual(g.external, []);
   assert.ok(g.files.every((f) => !f.includes('node_modules') && f.startsWith(ROOT)));
-  assert.ok(g.files.every((f) => !f.includes('/src/issuer/')), 'a verifier nem tölti be a kibocsátót (cedar-wasm)');
+  assert.ok(g.files.every((f) => !f.includes('/src/issuer/')), 'the verifier does not load the issuer (cedar-wasm)');
   assert.ok(g.files.length > 10);
 });
 
-test('P2a: a kibocsátó egyetlen futásidejű függősége a @cedar-policy/cedar-wasm 4.14.0, pontos pinnel és package-lock integrity-vel', () => {
+test('P2a: the only runtime dependency of the issuer is @cedar-policy/cedar-wasm 4.14.0, with an exact pin and package-lock integrity', () => {
   const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.dependencies, { '@cedar-policy/cedar-wasm': '4.14.0' });
   const lock = JSON.parse(readFileSync(resolve(ROOT, 'package-lock.json'), 'utf8'));
@@ -130,16 +130,16 @@ test('P2a: a kibocsátó egyetlen futásidejű függősége a @cedar-policy/ceda
   assert.equal(e.version, '4.14.0');
   assert.match(e.integrity, /^sha512-/);
   assert.equal(e.license, 'Apache-2.0');
-  // a src/issuer/ teljes fája (a P3 src/issuer/github/ alkönyvtárával): idegen csomag csak a cedar-wasm
+  // the full src/issuer/ tree (with the P3 src/issuer/github/ subdirectory): the only foreign package is cedar-wasm
   const files = readdirSync(resolve(ROOT, 'src/issuer'), { recursive: true }).filter((f) => f.endsWith('.js'));
   assert.ok(files.includes('github/integration.js'));
-  const issuerSpecs = files.flatMap((f) => [...readFileSync(resolve(ROOT, 'src/issuer', f), 'utf8').matchAll(/(?:from|require\()\s*['"]([^'".][^'"]*)['"]/g)].map((m) => m[1]));
+  const issuerSpecs = files.flatMap((f) => [...readFileSync(resolve(ROOT, 'src/issuer', f), 'utf8').matchAll(/(?:\bfrom|require\()\s*['"]([^'".][^'"]*)['"]/g)].map((m) => m[1]));
   assert.deepEqual([...new Set(issuerSpecs.filter((s) => !s.startsWith('node:')))], ['@cedar-policy/cedar-wasm/nodejs']);
 });
 
-test('P2a: a teszt-CA determinisztikus (a generátor kimenete bájtra a committált PEM-ek), a fájlok fejléce „test material, not a secret”', () => {
+test('P2a: the test CA is deterministic (the generator output is byte-identical to the committed PEMs), the file header is "test material, not a secret"', () => {
   const files = generateCerts();
-  assert.equal(Object.keys(files).length, 13); // + a P2b teszt-TSA: tsa.cert.pem, tsa.key.pem, tsa.pin.json
+  assert.equal(Object.keys(files).length, 13); // + the P2b test TSA: tsa.cert.pem, tsa.key.pem, tsa.pin.json
   for (const [n, content] of Object.entries(files)) {
     assert.equal(readFileSync(resolve(ROOT, 'conformance/keys/ca', n), 'utf8'), content, n);
     const first = n.endsWith('.json') ? JSON.parse(content).warning : content.split('\n')[0];

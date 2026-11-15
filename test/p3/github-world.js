@@ -1,8 +1,8 @@
-// A P3-tesztek világa: a mock GitHub (test/p3/github-mock.js) a három teszt-App-pal (check, kibocsátó-App, leltár-App), a
-// kibocsátó a hosztolt célra (aud = „app_id:installation_id”, MIP-PROTO-24; target_scope {repository_id, installation_id, ref},
-// MIP-OBJ-40), az installációs mandátum (a tulajdonos a repó adminja, scope.workloads a hook SPIFFE ID-je), a GitHub-integráció
-// (leltár, egyeztetés), a hosztolt check a soft vagy a TPM-tárral, a webhook-fogadó, és a végrehajtó (az ügynök) lépései:
-// Permit (a végrehajtó SPIFFE ID-jén, a lease-domén a PR, MIP 1.2ao), a PR fej-commitja a trailerekkel, a merge group.
+// The world of the P3 tests: the mock GitHub (test/p3/github-mock.js) with the three test Apps (check, issuer App, inventory App), the
+// issuer for the hosted target (aud = "app_id:installation_id", MIP-PROTO-24; target_scope {repository_id, installation_id, ref},
+// MIP-OBJ-40), the installation mandate (the owner is the repo admin, scope.workloads is the hook SPIFFE ID), the GitHub integration
+// (inventory, reconciliation), the hosted check with the soft or the TPM store, the webhook receiver, and the executor (agent) steps:
+// Permit (on the executor SPIFFE ID, the lease domain is the PR, MIP 1.2ao), the PR head commit with the trailers, the merge group.
 import { randomBytes } from 'node:crypto';
 import { encode } from '../../src/cbor.js';
 import { decode } from '../../src/cbor.js';
@@ -31,24 +31,24 @@ import { makeWorld, consumptionPoint, approvals, anchor, signAs, DISPLAY, M, SPI
 import { tpmWorld } from '../p2a/tpm-world.js';
 
 export const HOOK_SPIFFE = 'spiffe://riftseal.test/github-hook/riftseal-check';
-/** P3b: a Permit-lánc külön repója (MIP-GIT-8); a végrehajtó publikáló Appja csak ezt éri el. */
+/** P3b: the separate repo of the Permit chain (MIP-GIT-8); the executor publishing App reaches only this one. */
 export const CHAIN = Object.freeze({ owner: 'o', repo: 'r-permits', repositoryId: 424243 });
 export const SCOPE = Object.freeze({ org: 'o', owner: 'o', repo: 'r', ref: 'refs/heads/main', repositoryId: 424242, chain: CHAIN });
 export const WEBHOOK_SECRET = 'riftseal-test-webhook-secret';
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
-/** Az Appok jogai (MIP-GIT-19, MIP-GIT-28); a tesztek felülírhatják. */
+/** The permissions of the Apps (MIP-GIT-19, MIP-GIT-28); tests may override them. */
 export const PERMISSIONS = Object.freeze({
   check: { metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read' },
   issuer: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' },
   inventory: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' },
   executor: { metadata: 'read', contents: 'write' },
 });
-/** A telepítések repó-kiválasztása (null: minden repó). A végrehajtó csak a lánc repóját írhatja (MIP-GIT-8). */
+/** The repo selection of the installations (null: every repo). The executor may write only the chain repo (MIP-GIT-8). */
 export const REPOS = Object.freeze({ check: ['o/r', 'o/r-permits'], issuer: null, inventory: null, executor: ['o/r-permits'] });
 
-/** A lánc-ref rulesetje a lánc repójában: force push- és törlés-tiltás (MIP-GIT-7, MIP-GIT-8). */
+/** The ruleset of the chain ref in the chain repo: force push and deletion are forbidden (MIP-GIT-7, MIP-GIT-8). */
 export const chainRuleset = (o = {}) => ({
   id: 11, name: 'protect-permit-chain', target: 'branch', source_type: 'Repository', source: 'o/r-permits', enforcement: 'active',
   conditions: { ref_name: { include: [CHAIN_REF], exclude: [] } }, rules: [{ type: 'non_fast_forward' }, { type: 'deletion' }], bypass_actors: [], ...o,
@@ -80,17 +80,17 @@ export async function githubWorld(o = {}) {
   clockHolder.now = w.now;
   const rest = restClient({ baseUrl: mock.baseUrl, ca: mock.ca });
   const gh = Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, new GithubApp({ name: n, slug: a.slug, appId: a.appId, installationId: a.installationId, privateKey: a.privateKey, rest, now: w.now })]));
-  // a repó kiinduló állapota: egy commit a main-en, a védett ág rulesetje (a tulajdonos írja)
+  // the initial state of the repo: one commit on main, the ruleset of the protected branch (written by the owner)
   const root = mock.addCommit({ files: [{ path: 'README.md', content: 'riftseal\n' }], message: 'init' });
   mock.setRef('refs/heads/main', root);
   mock.putRuleset(protectedRuleset({ checkAppId: apps.check.appId }), { id: 1, type: 'User' });
   const chainRepo = mock.addRepo(CHAIN.repo, CHAIN.repositoryId);
   if (o.chainRuleset !== false) mock.putRuleset(chainRuleset(o.chainRuleset ?? {}), { id: 1, type: 'User' }, chainRepo);
   o.setup?.(mock, apps);
-  // az installációs mandátum: a tulajdonos a repó adminja, a hook SPIFFE ID-je a scope.workloads
+  // the installation mandate: the owner is the repo admin, the hook SPIFFE ID is in scope.workloads
   const base = new Map(w.iss.mandate.payload);
   base.set('mandate_version', base.get('mandate_version') + 1);
-  // MIP 1.2ao (MIP-GIT-27): a Permitet a végrehajtó kéri a saját SPIFFE ID-jén; a scope.workloads a végrehajtóé és a checké
+  // MIP 1.2ao (MIP-GIT-27): the executor requests the Permit on its own SPIFFE ID; scope.workloads holds the executor and the check
   const mandate = await installationMandate(gh.issuer, { scope: SCOPE, adminLogin: 'owner-admin', workloads: [SPIFFE, HOOK_SPIFFE], base });
   const mandateBytes = signAs(w.K.owner, 'mandate', mandate);
   w.iss.installMandate(mandateBytes);
@@ -102,7 +102,7 @@ export async function githubWorld(o = {}) {
   const cp = consumptionPoint(w, store, lease, { id: 'cp-hosted-1', targetScope });
   const permits = new Map(); const packages = new Map();
   const gw = { ...w, w, tw, mock, apps, gh, integ, store, lease, cp, targetScope, permits, packages, results: [], kind: o.store ?? 'soft', chainRepo, pending: new Set() };
-  // a check a Permitet és a csomagot a láncról veszi; a `hookFaults` (permitSource / packageSource) csak hibainjektáláshoz
+  // the check takes the Permit and the package from the chain; `hookFaults` (permitSource / packageSource) is for fault injection only
   gw.hook = new HostedCheck({
     app: gh.check, scope: SCOPE, chain: CHAIN, cp, executorKey: w.K.executor.privateKey, reportFailure: (b) => integ.recordFailureReport(b),
     refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
@@ -123,7 +123,7 @@ export async function githubWorld(o = {}) {
   return gw;
 }
 
-/** A receipt (soft: observe; TPM: required_check_post, RFC 3161-horgonnyal), az ellenjegyzés saját lekéréssel és a verifier. */
+/** The receipt (soft: observe; TPM: required_check_post, with an RFC 3161 anchor), the countersignature with its own fetch, and the verifier. */
 async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory }) {
   const { iss, K } = gw;
   const kss = iss.latestKeyStatus();
@@ -132,7 +132,7 @@ async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement,
   let attestationDigest = null;
   if (gw.kind === 'tpm') {
     const a = anchor(gw.w, gw.store);
-    if (!a.accepted) throw new Error(`a TPM-tár horgonyzása bukott: ${a.reason}`);
+    if (!a.accepted) throw new Error(`anchoring of the TPM store failed: ${a.reason}`);
     attestationDigest = digest('input', gw.store.lastHead.tpm.chain.attest);
   }
   const payload = hostedReceiptPayload({
@@ -147,7 +147,7 @@ async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement,
   return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output } };
 }
 
-/** A hosztolt receipt verifier-bundle-je: az ellenjegyzés a kibocsátó saját lekérésével, a mandátum-történet, a pillanatképek. */
+/** The verifier bundle of the hosted receipt: the countersignature with the issuer's own fetch, the mandate history, the snapshots. */
 export async function hostedBundle(gw, permit, bytes, { kss = gw.iss.latestKeyStatus(), anchored = false } = {}) {
   const { iss, K } = gw;
   const cs = await gw.integ.countersignVerified(bytes);
@@ -159,14 +159,14 @@ export async function hostedBundle(gw, permit, bytes, { kss = gw.iss.latestKeySt
 
 export const FILES = Object.freeze([{ path: 'README.md', content: 'riftseal\n' }, { path: 'app.js', content: 'export const x = 1;\n' }]);
 
-/** A fakódolás bemenete a végrehajtó saját fájljaiból (MIP-GIT-9). */
+/** The input of the tree encoding from the executor's own files (MIP-GIT-9). */
 export function treeEntries(files) {
   return files.map((f) => ({ path: f.path, mode: f.mode ?? MODES.blob, ...(f.mode === MODES.symlink ? { target: f.target } : { content: new TextEncoder().encode(f.content) }) }));
 }
 
 /**
- * A végrehajtó (az ügynök) lépései: Permit a kiinduló OID-ra és a fára, aktiválási bizonyíték (nonce parent_oid ‖ tree_oid), a PR
- * fej-commitja a trailerekkel, a PR. @returns { permit, sealed, prHead, parent, treeOid, number }
+ * The executor (agent) steps: Permit for the base OID and the tree, activation evidence (nonce parent_oid ‖ tree_oid), the PR
+ * head commit with the trailers, the PR. @returns { permit, sealed, prHead, parent, treeOid, number }
  */
 export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = SPIFFE, domain = `github:o/r#pr${number}`, publish = true } = {}) {
   const { iss, K } = gw;
@@ -183,7 +183,7 @@ export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('re
   const jti = hex(permit.payload.get(7));
   gw.permits.set(jti, permit); gw.packages.set(hex(sealed.digest), sealed.pkg);
   const proof = proofOverride ?? activationEvidence({ jti: permit.payload.get(7), aud: permit.payload.get(3), iat: gw.now(), packageDigest: sealed.digest, consumptionPointId: 'cp-hosted-1', targetScopeHash: targetScopeHash(gw.targetScope), nonce: new Uint8Array(Buffer.concat([raw(parent), raw(treeOid)])) }, K.executor.privateKey);
-  // P3b: a végrehajtó a Permitet és a csomagot a lánc-refre publikálja (a publikáló Appja csak a lánc repóját írja)
+  // P3b: the executor publishes the Permit and the package to the chain ref (its publishing App writes only the chain repo)
   if (publish) track(gw, publishPermit(gw.gh.executor, CHAIN, { permitBytes: bytes, packagePayload: sealed.pkg }));
   const message = `change ${number}\n\n${trailerBlock({ jti, packageDigest: hex(sealed.digest), permitDigest: hex(permitDigest(bytes)), proof })}\n`;
   const prHead = gw.mock.addCommit({ parents: [parent], files, message });
@@ -191,7 +191,7 @@ export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('re
   return { permit, sealed, prHead, parent, treeOid, number, jti };
 }
 
-/** A merge queue egy-PR-es groupja: a merge-eredmény commit [parent_oid, PR-fej] szülőkkel és a PR fájával (MERGE). */
+/** A single-PR group of the merge queue: the merge result commit with parents [parent_oid, PR head] and the PR tree (MERGE). */
 export function mergeGroup(gw, pr, { base = pr.parent, files = FILES, extraPrs = [] } = {}) {
   const head = gw.mock.addCommit({ parents: [base, pr.prHead], files, message: `Merge pull request #${pr.number}` });
   gw.mock.addMergeGroup({ headSha: head, baseSha: base, prs: [pr.number, ...extraPrs] });
@@ -200,7 +200,7 @@ export function mergeGroup(gw, pr, { base = pr.parent, files = FILES, extraPrs =
 
 const repository = () => ({ id: SCOPE.repositoryId, full_name: 'o/r' });
 
-/** A háttérben futó publikálás; a kézbesítések előtt megvárjuk (a check a láncról olvas). */
+/** The publishing running in the background; awaited before deliveries (the check reads from the chain). */
 function track(gw, promise) {
   const p = promise.finally(() => gw.pending.delete(p));
   gw.pending.add(p);

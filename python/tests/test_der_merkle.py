@@ -1,4 +1,4 @@
-"""A Python DER-olvasó és Merkle-réteg: a JS-oldal saját vektoraival egyező elutasítások és a consistency proof."""
+"""The Python DER reader and Merkle layer: rejections matching the JS side's own vectors, and the consistency proof."""
 import hashlib
 
 import pytest

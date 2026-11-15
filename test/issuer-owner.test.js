@@ -1,5 +1,5 @@
-// P2a, kibocsátó: a tulajdonosi objektumok (MIP-OBJ-27, MIP-DEF-20) és a kötés-felszabadítás (MIP-PROTO-13 (4), MIP-OBJ-26),
-// valamint a RECONCILING / COMMITTED kötésre adott új Permit (MIP-PROTO-13). A tesztnevek a 12.2 CONF-azonosítói.
+// P2a, issuer: the owner objects (MIP-OBJ-27, MIP-DEF-20) and binding release (MIP-PROTO-13 (4), MIP-OBJ-26),
+// and a new Permit for a RECONCILING / COMMITTED binding (MIP-PROTO-13). The test names are the 12.2 CONF ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -10,7 +10,7 @@ import { writeReceipt } from '../src/executor/stub.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** REJECTED, bizonyíték nélküli kötés horgonyzva (a kibocsátó szerint a Permit lejáratáig foglalt). */
+/** REJECTED binding without evidence, anchored (per the issuer held until the Permit expires). */
 async function rejectedBinding(w, { reason = 'cas_conflict' } = {}) {
   const s = seal(w);
   const p = issue(w, s);
@@ -30,7 +30,7 @@ function ownerRecord(w, content, { cred = 'ownerWebauthn', nonce, iat = w.now(),
 const send = (w, kind, record) => w.iss.ownerObject(M([['mip_version', 'riftseal-mip/1.0'], ['kind', kind], ['record', record]]));
 const releaseContent = (p, jti = p.payload.get(7)) => ['release_binding', jti, p.payload.get('package_digest'), p.payload.get('binding_index'), 'owner_resolution'];
 
-test('MIP-CONF-712: hiteles bizonyíték nélküli REJECTED kötés: a tulajdonosi visszavonási objektum után a kötés szabad, új Permit kiadható', async () => {
+test('MIP-CONF-712: REJECTED binding without authentic evidence: after the owner revocation object the binding is free, a new Permit can be issued', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
   assert.equal(issue(w, s).rejection?.code, 'E_BINDING_HELD');
@@ -39,16 +39,16 @@ test('MIP-CONF-712: hiteles bizonyíték nélküli REJECTED kötés: a tulajdono
   assert.ok(issue(w, s).payload);
 });
 
-test('MIP-CONF-718: a kibocsátói pillanatkép a jti-t visszavontként sorolja, de tulajdonosi objektum nincs: a bizonyíték nélküli REJECTED kötés nem szabadul', async () => {
+test('MIP-CONF-718: the issuer snapshot lists the jti as revoked, but there is no owner object: the REJECTED binding without evidence is not released', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
   w.iss.revoke(hex(p.payload.get(7)));
   const r = issue(w, s);
   assert.equal(r.rejection?.code, 'E_BINDING_HELD');
-  assert.match(r.rejection.hint, /bizonyíték nélküli REJECTED/);
+  assert.match(r.rejection.hint, /REJECTED without evidence/);
 });
 
-test('MIP-CONF-728: COSE_Sign1 alakú „tulajdonosi” visszavonási objektum (nem WebAuthn-assertion): nem fogadható, a kötés nem szabadul', async () => {
+test('MIP-CONF-728: an "owner" revocation object in COSE_Sign1 form (not a WebAuthn assertion): not acceptable, the binding is not released', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
   const cose = signAs(w.K.owner, 'policy', M([[6, w.now()], ['content', releaseContent(p)]]));
@@ -57,23 +57,23 @@ test('MIP-CONF-728: COSE_Sign1 alakú „tulajdonosi” visszavonási objektum (
   assert.ok(issue(w, s).rejection);
 });
 
-test('MIP-CONF-729: a challenge nem SHA-256(nonce ‖ a content determinisztikus CBOR-tömbje): nem fogadható', async () => {
+test('MIP-CONF-729: the challenge is not SHA-256(nonce ‖ the deterministic CBOR array of the content): not acceptable', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
   const rec = ownerRecord(w, ['release_binding', new Uint8Array(16), p.payload.get('package_digest'), 0, 'x']);
-  rec.set('content', releaseContent(p)); // a content más, mint amire a challenge szól
+  rec.set('content', releaseContent(p)); // the content differs from what the challenge covers
   assert.equal(send(w, 'release_binding', rec).get('reason'), 'E_CHALLENGE');
   assert.ok(issue(w, s).rejection);
 });
 
-test('MIP-CONF-735: tulajdonosi visszavonási assertion key_class B (szoftverkulcs) mandátum-bejegyzésű autentikátorral: nem fogadható', async () => {
+test('MIP-CONF-735: owner revocation assertion with an authenticator whose mandate entry is key_class B (software key): not acceptable', async () => {
   const w = makeWorld({ mandate: (m) => { for (const c of m.get('credentials')) if (c.get('role') === 'owner') c.set('key_class', 'B'); return m; } });
   const { s, p } = await rejectedBinding(w);
   assert.equal(send(w, 'release_binding', ownerRecord(w, releaseContent(p))).get('reason'), 'E_KEY_CLASS');
   assert.ok(issue(w, s).rejection);
 });
 
-test('MIP-CONF-755: a mandátumban key_class B bejegyzésű credential tulajdonosi objektuma (a rekord maga key_class-t nem hordoz): nem hat', async () => {
+test('MIP-CONF-755: owner object of a credential with a key_class B mandate entry (the record itself carries no key_class): no effect', async () => {
   const w = makeWorld({ mandate: (m) => { for (const c of m.get('credentials')) if (c.get('role') === 'owner') c.set('key_class', 'B'); return m; } });
   const { p } = await rejectedBinding(w);
   const rec = ownerRecord(w, releaseContent(p));
@@ -81,7 +81,7 @@ test('MIP-CONF-755: a mandátumban key_class B bejegyzésű credential tulajdono
   assert.equal(send(w, 'release_binding', rec).get('applied'), false);
 });
 
-test('MIP-CONF-736: a content nem kanonikus CBOR-tömb, más mezősorrendű, vagy a challenge base64 a base64url helyett: nem fogadható', async () => {
+test('MIP-CONF-736: the content is not a canonical CBOR array, has another field order, or the challenge is base64 instead of base64url: not acceptable', async () => {
   const w = makeWorld();
   const { p } = await rejectedBinding(w);
   const c = releaseContent(p);
@@ -100,10 +100,10 @@ test('MIP-CONF-736: a content nem kanonikus CBOR-tömb, más mezősorrendű, vag
   assert.ok(['E_CHALLENGE_ENCODING', 'E_CHALLENGE', 'E_SIGNATURE'].includes(r.get('reason')));
 });
 
-test('MIP-CONF-741: tulajdonosi assertion-rekord kibocsátói nonce nélkül, 15 bájtos nonce-szal, vagy elhasznált nonce-szal: nem fogadható', async () => {
+test('MIP-CONF-741: owner assertion record without an issuer nonce, with a 15-byte nonce, or with a used nonce: not acceptable', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
-  assert.equal(send(w, 'release_binding', ownerRecord(w, releaseContent(p), { nonce: new Uint8Array(16).fill(5) })).get('applied'), false); // nem a kibocsátóé
+  assert.equal(send(w, 'release_binding', ownerRecord(w, releaseContent(p), { nonce: new Uint8Array(16).fill(5) })).get('applied'), false); // not the issuer one
   assert.equal(send(w, 'release_binding', ownerRecord(w, releaseContent(p), { nonce: new Uint8Array(15).fill(5) })).get('reason'), 'E_NONCE');
   const noNonce = ownerRecord(w, releaseContent(p)); noNonce.delete('nonce');
   assert.equal(send(w, 'release_binding', noNonce).get('applied'), false);
@@ -113,7 +113,7 @@ test('MIP-CONF-741: tulajdonosi assertion-rekord kibocsátói nonce nélkül, 15
   assert.ok(issue(w, s).payload);
 });
 
-test('MIP-CONF-742: a content-ben más kötés (package_digest vagy binding_index) áll, mint a felszabadítandó: nem hat', async () => {
+test('MIP-CONF-742: the content names another binding (package_digest or binding_index) than the one to release: no effect', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
   const c = releaseContent(p);
@@ -122,10 +122,10 @@ test('MIP-CONF-742: a content-ben más kötés (package_digest vagy binding_inde
   assert.ok(issue(w, s).rejection);
 });
 
-test('MIP-CONF-747: régi, fel nem használt release_binding objektum a jti-A-ra, miközben a kötést jti-B zárja: nem old fel', async () => {
+test('MIP-CONF-747: an old, unused release_binding object for jti-A while jti-B holds the binding: does not release', async () => {
   const w = makeWorld();
   const { s, p } = await rejectedBinding(w);
-  const old = ownerRecord(w, releaseContent(p)); // jti-A-ra, még nem beküldve
+  const old = ownerRecord(w, releaseContent(p)); // for jti-A, not submitted yet
   assert.equal(send(w, 'release_binding', ownerRecord(w, releaseContent(p))).get('applied'), true);
   const pB = issue(w, s);
   assert.ok(pB.payload);
@@ -136,7 +136,7 @@ test('MIP-CONF-747: régi, fel nem használt release_binding objektum a jti-A-ra
   assert.ok(issue(w, s).rejection);
 });
 
-test('MIP-CONF-748: release_binding op-ú objektummal kísérelt COMMITTED-bejegyzés-törlés (vagy fordítva): nem hat', async () => {
+test('MIP-CONF-748: COMMITTED entry deletion attempted with a release_binding op object (or the reverse): no effect', async () => {
   const w = makeWorld();
   const { p } = await rejectedBinding(w);
   assert.equal(send(w, 'delete_committed_entry', ownerRecord(w, releaseContent(p))).get('reason'), 'E_OP');
@@ -144,13 +144,13 @@ test('MIP-CONF-748: release_binding op-ú objektummal kísérelt COMMITTED-bejeg
   assert.equal(send(w, 'release_binding', ownerRecord(w, del)).get('reason'), 'E_OP');
 });
 
-test('MIP-CONF-756: tulajdonosi objektum, amely a content-ben és a rekord szintjén is (eltérő) iat-ot hordoz: séma-hiba', async () => {
+test('MIP-CONF-756: owner object carrying an iat both in the content and at record level (different): schema error', async () => {
   const w = makeWorld();
   const { p } = await rejectedBinding(w);
   assert.equal(send(w, 'release_binding', ownerRecord(w, [...releaseContent(p), w.now() - 5])).get('reason'), 'E_CONTENT_SCHEMA');
 });
 
-test('MIP-CONF-511: outcome UNCERTAIN / state RECONCILING után automatikus újraaktiválás emberi feloldás nélkül: elutasítva', async () => {
+test('MIP-CONF-511: automatic reactivation after outcome UNCERTAIN / state RECONCILING without human resolution: rejected', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
@@ -163,7 +163,7 @@ test('MIP-CONF-511: outcome UNCERTAIN / state RECONCILING után automatikus újr
   assert.match(again.rejection.hint, /RECONCILING/);
 });
 
-test('MIP-CONF-537: RECONCILING rekord, a Permit lejárata (not_after + anchor_grace) után automatikus új Permit: elutasítva', async () => {
+test('MIP-CONF-537: RECONCILING record, automatic new Permit after the Permit expiry (not_after + anchor_grace): rejected', async () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = issue(w, s);
@@ -175,7 +175,7 @@ test('MIP-CONF-537: RECONCILING rekord, a Permit lejárata (not_after + anchor_g
   assert.equal(issue(w, s).rejection?.code, 'E_BINDING_HELD');
 });
 
-test('MIP-CONF-536: kanári package_digest-re a Permit lejárata (not_after + anchor_grace) után új Permit: elutasítva', () => {
+test('MIP-CONF-536: new Permit for a canary package_digest after the Permit expiry (not_after + anchor_grace): rejected', () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = issue(w, s);
@@ -185,7 +185,7 @@ test('MIP-CONF-536: kanári package_digest-re a Permit lejárata (not_after + an
   assert.ok(w.iss.alerts.some((a) => a.kind === 'canary_permit_request'));
 });
 
-test('MIP-CONF-671: COMMITTED kötésre új Permit-kérés: elutasítva', async () => {
+test('MIP-CONF-671: new Permit request for a COMMITTED binding: rejected', async () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = issue(w, s);

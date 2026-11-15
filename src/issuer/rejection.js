@@ -1,5 +1,5 @@
-// A strukturált elutasítás (MIP-PROTO-8) CBOR-mapként (HTTP 422), és a hibás vagy nem-CBOR törzs (HTTP 400, PROTO-8 map
-// nélkül, MIP-WIRE-18). Minden válasz, az elutasítás-map is, hordozza a `mip_version`-t (MIP 1.2ao 2.3).
+// The structured rejection (MIP-PROTO-8) as a CBOR map (HTTP 422), and a malformed or non-CBOR body (HTTP 400, without a PROTO-8
+// map, MIP-WIRE-18). Every response, the rejection map included, carries `mip_version` (MIP 1.2ao 2.3).
 import { MIP_VERSION } from './constants.js';
 
 export const CODES = Object.freeze([
@@ -12,11 +12,11 @@ export const CODES = Object.freeze([
 ]);
 export const NEXT_ACTIONS = Object.freeze(['retry', 'retry_after', 'human', 'reseal', 'none']);
 
-/** Elutasítás a végpont-szerződés szerint: a hívó ezt CBOR-mapként adja vissza (Permit helyett). */
+/** Rejection per the endpoint contract: the caller returns it as a CBOR map (instead of a Permit). */
 export class Rejection extends Error {
   constructor(code, { fieldPath = '', hint = '', retryable = false, nextAction = 'none', extra = {} } = {}) {
-    if (!CODES.includes(code)) throw new Error(`a MIP-PROTO-8 zárt listáján kívüli kód: ${code}`);
-    if (!NEXT_ACTIONS.includes(nextAction)) throw new Error(`ismeretlen next_action: ${nextAction}`);
+    if (!CODES.includes(code)) throw new Error(`code outside the MIP-PROTO-8 closed list: ${code}`);
+    if (!NEXT_ACTIONS.includes(nextAction)) throw new Error(`unknown next_action: ${nextAction}`);
     super(`${code}: ${hint}`);
     this.name = 'Rejection';
     Object.assign(this, { code, fieldPath, hint, retryable, nextAction, extra });
@@ -30,7 +30,7 @@ export class Rejection extends Error {
   }
 }
 
-/** Hibás vagy nem-CBOR törzs, ismeretlen vagy hiányzó mező: HTTP 400, PROTO-8 map nélkül; jti és lease nem keletkezik. */
+/** Malformed or non-CBOR body, unknown or missing field: HTTP 400, without a PROTO-8 map; no jti or lease is created. */
 export class BadRequest extends Error {
   constructor(message) {
     super(message);
@@ -39,7 +39,7 @@ export class BadRequest extends Error {
   }
 }
 
-/** Nem talált végpont vagy objektum (HTTP 404). */
+/** Endpoint or object not found (HTTP 404). */
 export class NotFound extends Error {
   constructor(message) {
     super(message);

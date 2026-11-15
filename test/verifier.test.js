@@ -1,7 +1,7 @@
-// A P1-3 verifier: minden conformance/bundles/<név>/ eset a kézzel rögzített várt eredménnyel (expect.json); a
-// valid.v1 JCS-kimenete a verifier-output.v1.json arany fájl; az 5.1 kimenet alakja (MIP-CONF-796); a receipt-mag
-// és a Permit mezőnkénti elrontása (MIP-CONF-330, -117); a claims-enum a MIP-OBJ-41 listája; a generátorok
-// bájt-azonossága; a lefedettségi riport frissessége.
+// The P1-3 verifier: every conformance/bundles/<name>/ case with the hand-recorded expected result (expect.json); the
+// valid.v1 JCS output is the verifier-output.v1.json golden file; the shape of the 5.1 output (MIP-CONF-796); per-field
+// corruption of the receipt core and the Permit (MIP-CONF-330, -117); the claims enum is the MIP-OBJ-41 list; byte identity
+// of the generators; freshness of the coverage report.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -23,7 +23,7 @@ const VERDICTS = new Set(Object.values(V));
 const FIELDS_51 = ['as_of', 'countersign', 'inputs', 'key_status_evaluation', 'log_completeness', 'mandate_status_evaluation', 'mip_version', 'proves', 'proves_ceiling', 'receipt_verdict', 'signers', 'verifier_version'];
 
 function checkExpect(r, e) {
-  assert.equal(r.exitCode, e.exit, `exit; indokok: ${JSON.stringify(r.detail.reasons)}`);
+  assert.equal(r.exitCode, e.exit, `exit; reasons: ${JSON.stringify(r.detail.reasons)}`);
   if (e.exit === 3) { assert.equal(r.output, null); return; }
   const o = r.output;
   if (e.executor) assert.equal(o.signers.executor, e.executor);
@@ -37,10 +37,10 @@ function checkExpect(r, e) {
   if (e.countersigner !== undefined) assert.equal(o.signers.countersigner, e.countersigner);
   if (e.log) assert.equal(o.log_completeness, e.log);
   if (e.solo !== undefined) assert.deepEqual(o.solo, e.solo); // MIP 1.2aq U-164
-  for (const code of e.reasons ?? []) assert.ok(r.detail.reasons.some((x) => x.code === code), `hiányzó indok ${code}: ${JSON.stringify(r.detail.reasons)}`);
+  for (const code of e.reasons ?? []) assert.ok(r.detail.reasons.some((x) => x.code === code), `missing reason ${code}: ${JSON.stringify(r.detail.reasons)}`);
 }
 
-test(`a bundle-készlet: ${BUNDLES.length} eset, köztük a valid.v1`, () => {
+test(`the bundle set: ${BUNDLES.length} cases, including valid.v1`, () => {
   assert.ok(BUNDLES.includes('valid.v1'));
   assert.ok(BUNDLES.length >= 120);
 });
@@ -52,7 +52,7 @@ for (const name of BUNDLES) {
   });
 }
 
-test('verifier-output.v1.json: a valid.v1 JCS-kimenete és exit kódja (MIP-VER-25 alapja)', () => {
+test('verifier-output.v1.json: the JCS output and exit code of valid.v1 (basis of MIP-VER-25)', () => {
   const golden = JSON.parse(read('conformance/vectors/verifier-output.v1.json'));
   const r = verifyBundle(loadBundleDir(new URL(`${golden.bundle}/`, ROOT).pathname));
   assert.equal(r.exitCode, golden.exit_code);
@@ -60,17 +60,17 @@ test('verifier-output.v1.json: a valid.v1 JCS-kimenete és exit kódja (MIP-VER-
   assert.equal(golden.exit_code, 0);
 });
 
-test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és az exit kód a négy feltételre', () => {
+test('verifier: MIP-CONF-796 the 5.1 output fields, JCS form, verdict names and the exit code for the four conditions', () => {
   const exits = new Set();
   for (const name of BUNDLES) {
     const r = verifyBundle(loadBundleDir(new URL(`conformance/bundles/${name}/`, ROOT).pathname));
     exits.add(r.exitCode);
     if (r.exitCode === 3) { assert.equal(r.json, null); continue; }
     const o = r.output;
-    // MIP 1.2ao 5.1: a `failure_report` opcionális sor; csak failure-report.cbor-t hordozó bundle-nél áll, máshol soha
+    // MIP 1.2ao 5.1: `failure_report` is an optional row; present only for a bundle carrying failure-report.cbor, never elsewhere
     const hasReport = existsSync(new URL(`conformance/bundles/${name}/failure-report.cbor`, ROOT));
     assert.equal('failure_report' in o, hasReport, `${name}: failure_report`);
-    // MIP 1.2aq U-164 (MIP-VER-29): a `solo` opcionális, nem-verdikt sor; csak `solo` mezős receiptnél áll
+    // MIP 1.2aq U-164 (MIP-VER-29): `solo` is an optional, non-verdict row; present only for a receipt with a `solo` field
     const hasSolo = JSON.parse(read(`conformance/bundles/${name}/expect.json`)).expect.solo !== undefined;
     assert.equal('solo' in o, hasSolo, `${name}: solo`);
     assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report' && k !== 'solo').sort(), FIELDS_51, name);
@@ -85,7 +85,7 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
     assert.ok(['nts', 'anchored', 'self_asserted'].includes(o.as_of.source));
     assert.ok(['valid', 'pending', 'lapsed'].includes(o.countersign));
     const cmp = (x, y) => Buffer.compare(Buffer.from(x.typ), Buffer.from(y.typ)) || Buffer.compare(Buffer.from(x.digest, 'base64url'), Buffer.from(y.digest, 'base64url'));
-    assert.deepEqual(o.inputs, [...o.inputs].sort(cmp), `${name}: inputs rendezése (typ, majd a digest bájtjai)`);
+    assert.deepEqual(o.inputs, [...o.inputs].sort(cmp), `${name}: inputs ordering (typ, then the digest bytes)`);
     assert.ok(o.inputs.every((x) => /^[A-Za-z0-9_-]{43}$/.test(x.digest)), `${name}: base64url digest`);
     const accepting = ['SIGNATURE_VALID', 'RETIRED_KEY_VALID_AT_ISSUE'];
     const expected = [o.signers.executor, o.signers.issuer].some((v) => v === 'MALFORMED' || v === 'UNKNOWN_PROFILE_VERSION') ? 2
@@ -97,8 +97,8 @@ test('verifier: MIP-CONF-796 az 5.1 kimenet mezői, JCS-alak, verdikt-nevek és 
 
 const keys = loadKeys();
 
-test('verifier: MIP-CONF-330 receipt-mag mezőnként (38 mező) egy elrontott példány → MALFORMED', () => {
-  // MIP 1.2aq: az opcionális `solo` mező (MIP-SOLO-8) hiánya nem hiba; a 38 kötelező mező mindegyike igen
+test('verifier: MIP-CONF-330 one corrupted instance per receipt core field (38 fields) → MALFORMED', () => {
+  // MIP 1.2aq: a missing optional `solo` field (MIP-SOLO-8) is not an error; each of the 38 required fields is
   const fields = SCHEMA21.receipt.fields.filter((f) => !f.path.includes('.') && !f.type.optional);
   assert.equal(fields.length, 38);
   for (const f of fields) {
@@ -110,7 +110,7 @@ test('verifier: MIP-CONF-330 receipt-mag mezőnként (38 mező) egy elrontott p�
   }
 });
 
-test('verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példány → elutasítva', () => {
+test('verifier: MIP-CONF-117 one corrupted instance per Permit field (26 fields) → rejected', () => {
   const fields = SCHEMA21.permit.fields.filter((f) => !f.path.includes('.'));
   assert.equal(fields.length, 22);
   const nested = SCHEMA21.permit.fields.filter((f) => f.path.includes('.'));
@@ -131,17 +131,17 @@ test('verifier: MIP-CONF-117 Permit-mezőnként (26 mező) egy elrontott példá
   }
 });
 
-test('verifier: a claims-enum pontosan a MIP-OBJ-41 tizenegy kódja (az enum tiltott kódot nem tartalmaz)', () => {
+test('verifier: the claims enum is exactly the eleven MIP-OBJ-41 codes (the enum contains no forbidden code)', () => {
   const mip = read('spec/mip/riftseal-mip-v1.2ao.md');
   const row = mip.split('\n').find((l) => l.startsWith('| MIP-OBJ-41 |'));
-  // a kódok a „kód ↔ alap” párok bal oldalán állnak (a pontosvesszővel tagolt felsorolásban)
+  // the codes stand on the left side of the "code ↔ basis" pairs (in the semicolon-separated list)
   const fromMip = [...new Set(row.split(';').filter((part) => part.includes('↔'))
     .flatMap((part) => [...part.split('↔')[0].matchAll(/`([A-Z_]+)`/g)].map((m) => m[1])))];
   assert.equal(fromMip.length, 11);
   assert.deepEqual([...CLAIMS].sort(), [...fromMip].sort());
 });
 
-test('a conformance/verifier-conf.v1.json a MIP 1.2ao 12.9 Komponens-oszlopából származtatható (147 verifier-teszt)', () => {
+test('conformance/verifier-conf.v1.json is derivable from the MIP 1.2ao 12.9 component column (147 verifier tests)', () => {
   const mip = read('spec/mip/riftseal-mip-v1.2ao.md');
   const sec = mip.slice(mip.indexOf('### 12.9'), mip.indexOf('## 13.'));
   const comp = new Map(); const byTest = new Map();
@@ -163,12 +163,12 @@ test('a conformance/verifier-conf.v1.json a MIP 1.2ao 12.9 Komponens-oszlopábó
   assert.deepEqual(verifier, doc.ids);
 });
 
-test('verifier: a proves_ceiling zárt listája és sorrendje az 5.1 szerinti', () => {
+test('verifier: the closed list and order of proves_ceiling follow 5.1', () => {
   const sec = read('spec/mip/riftseal-mip-v1.2ao.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
   assert.deepEqual([...sec.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]), [...PROVES_CEILINGS]);
 });
 
-test('verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózott ellenőrzése (nem UNKNOWN_PROFILE_VERSION)', () => {
+test('verifier: MIP-CONF-334 versioned check of a receipt with a registered old MIP version (not UNKNOWN_PROFILE_VERSION)', () => {
   const old = 'riftseal-mip/0.9';
   const { files } = buildBundle(keys, { receipt: (m) => new Map(m).set('mip_version', old), permit: (m) => new Map(m).set('mip_version', old) });
   const unregistered = verifyBundle(toBundle(files));
@@ -181,13 +181,13 @@ test('verifier: MIP-CONF-334 regisztrált régi MIP-verziójú receipt verziózo
   assert.equal(r.output.proves, 'request');
 });
 
-test('MIP-CONF-116: conformance/expected-outputs: a JS mostani kimenete minden bundle-re (a Python paritás-teszt alapja, MIP-VER-25)', () => {
+test('MIP-CONF-116: conformance/expected-outputs: the current JS output for every bundle (basis of the Python parity test, MIP-VER-25)', () => {
   const files = generateExpectedOutputs();
   assert.equal(Object.keys(files).length, BUNDLES.length);
   for (const [p, c] of Object.entries(files)) assert.equal(read(p), c, p);
 });
 
-test('két bundle-generátor-futás bájt-azonos, és egyezik a commitolt fájlokkal', () => {
+test('two bundle generator runs are byte-identical and match the committed files', () => {
   const a = generateBundles();
   const b = generateBundles();
   assert.deepEqual(Object.keys(a), Object.keys(b));
@@ -197,9 +197,9 @@ test('két bundle-generátor-futás bájt-azonos, és egyezik a commitolt fájlo
   }
 });
 
-test('docs/reports/p1-3-coverage.md a generátor mostani kimenete, és mind a 147 azonosító besorolt', () => {
+test('docs/reports/p1-3-coverage.md is the current generator output, and all 147 ids are classified', () => {
   const md = coverageMarkdown();
   assert.equal(read('docs/reports/p1-3-coverage.md'), md);
-  assert.equal(md.split('\n').filter((l) => /^\| MIP-CONF-\d+ \| (fedett|pending)/.test(l)).length, 147);
-  assert.ok(!md.includes('NINCS OK'));
+  assert.equal(md.split('\n').filter((l) => /^\| MIP-CONF-\d+ \| (covered|pending)/.test(l)).length, 147);
+  assert.ok(!md.includes('NO REASON'));
 });

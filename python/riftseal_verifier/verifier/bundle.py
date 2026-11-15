@@ -1,4 +1,4 @@
-"""A bundle betöltése: könyvtárból (rögzített fájlnevekkel) vagy egyenként megadott útvonalakból."""
+"""Loads a bundle: from a directory (fixed file names) or from individually given paths."""
 import json
 import os
 import re

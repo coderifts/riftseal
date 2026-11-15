@@ -15,28 +15,28 @@ const keys = {
 };
 const isCose = (code) => (e) => e instanceof CoseError && e.code === code;
 
-// Egy COSE_Sign1 újraépítése megadott elemekkel (a negatív esetekhez).
+// Rebuilds a COSE_Sign1 with the given elements (for the negative cases).
 function rebuild(bytes, mutate) {
   const msg = decode(bytes);
   mutate(msg);
   return encode(msg);
 }
 
-test('oda-vissza: -19 (Ed25519) és -9 (ESP256), címkézetlen, beágyazott payload, kid = RFC 9679 thumbprint', () => {
+test('round trip: -19 (Ed25519) and -9 (ESP256), untagged, embedded payload, kid = RFC 9679 thumbprint', () => {
   for (const alg of [ALG.Ed25519, ALG.ESP256]) {
     const { privateKey, publicKey } = keys[alg];
     const bytes = sign({ alg, typ: TYP, payload }, privateKey);
-    assert.equal(bytes[0], 0x84, 'címkézetlen, négy elemű tömb (nem 0xd2 18-as tag)');
+    assert.equal(bytes[0], 0x84, 'untagged four-element array (not the 0xd2 tag 18)');
     const out = verify(bytes, publicKey, { expectedTyp: TYP });
     assert.equal(out.alg, alg);
     assert.deepEqual(out.payload, payload);
     assert.deepEqual(out.kid, thumbprint(coseKeyFromKeyObject(publicKey)));
     const [, , , sig] = decode(bytes);
-    assert.equal(sig.length, 64, 'Ed25519 és ESP256 (r ‖ s) aláírás 64 bájt');
+    assert.equal(sig.length, 64, 'Ed25519 and ESP256 (r ‖ s) signatures are 64 bytes');
   }
 });
 
-test('a -7, -8 és a MIP-OBJ-1 többi tiltott algja elutasítva (aláíráskor és ellenőrzéskor)', () => {
+test('-7, -8 and the other forbidden algs of MIP-OBJ-1 rejected (at signing and at verification)', () => {
   const { privateKey, publicKey } = keys[ALG.ESP256];
   for (const alg of REJECTED_ALGS) {
     assert.throws(() => sign({ alg, typ: TYP, payload }, privateKey), isCose('E_ALG'));
@@ -50,7 +50,7 @@ test('a -7, -8 és a MIP-OBJ-1 többi tiltott algja elutasítva (aláíráskor �
   }
 });
 
-test('módosított payload, módosított protected fejléc, hiányzó typ, idegen unprotected kulcs: elutasítva', () => {
+test('modified payload, modified protected header, missing typ, foreign unprotected key: rejected', () => {
   const { privateKey, publicKey } = keys[ALG.Ed25519];
   const good = sign({ alg: ALG.Ed25519, typ: TYP, payload }, privateKey);
   const tamperedPayload = rebuild(good, (m) => { const p = Uint8Array.from(m[2]); p[p.length - 1] ^= 1; m[2] = p; });
@@ -64,10 +64,10 @@ test('módosított payload, módosított protected fejléc, hiányzó typ, idege
   assert.throws(() => verify(foreignUnprotected, publicKey), isCose('E_UNPROTECTED'));
   assert.throws(() => sign({ alg: ALG.Ed25519, typ: TYP, payload, unprotected: new Map([[1, -19]]) }, privateKey), isCose('E_UNPROTECTED'));
   const anchored = sign({ alg: ALG.Ed25519, typ: TYP, payload, unprotected: new Map([[270, new Uint8Array([1, 2, 3])]]) }, privateKey);
-  assert.equal(verify(anchored, publicKey).unprotected.get(270).length, 3, 'a MIP-OBJ-28 horgony-kulcsa (270) engedett');
+  assert.equal(verify(anchored, publicKey).unprotected.get(270).length, 3, 'the MIP-OBJ-28 anchor key (270) is allowed');
 });
 
-test('tag, leválasztott payload, más kulcs, nem engedett protected kulcs, rossz kid: elutasítva', () => {
+test('tag, detached payload, other key, protected key not allowed, bad kid: rejected', () => {
   const { privateKey, publicKey } = keys[ALG.Ed25519];
   const good = sign({ alg: ALG.Ed25519, typ: TYP, payload }, privateKey);
   const tagged = new Uint8Array([0xd2, ...good]);
@@ -83,11 +83,11 @@ test('tag, leválasztott payload, más kulcs, nem engedett protected kulcs, ross
   assert.throws(() => verify(good, keys[ALG.ESP256].publicKey), isCose('E_KEY'));
 });
 
-// RFC 9052 C.2.1 Single ECDSA Signature és a C.7.1 '11' kulcsa (https://www.rfc-editor.org/rfc/rfc9052.txt,
-// letöltve 2026-11-11). Az RFC a ToBeSigned bájtjait nem közli; ha a saját Sig_structure-ünkön az RFC
-// aláírása a közölt kulccsal érvényes, akkor a Sig_structure ["Signature1", protected, h'', payload]
-// bájtra azonos azzal, amit az RFC aláírt (az alg-tól független rész).
-test('RFC 9052 C.2.1: a Sig_structure bájtjain az RFC aláírása érvényes (C.7.1 kid "11")', () => {
+// RFC 9052 C.2.1 Single ECDSA Signature and the C.7.1 '11' key (https://www.rfc-editor.org/rfc/rfc9052.txt,
+// downloaded 2026-11-11). The RFC does not publish the ToBeSigned bytes; if the RFC signature is valid with the
+// published key over our own Sig_structure, then the Sig_structure ["Signature1", protected, h'', payload]
+// is byte-identical to what the RFC signed (the alg-independent part).
+test('RFC 9052 C.2.1: the RFC signature is valid over the Sig_structure bytes (C.7.1 kid "11")', () => {
   const protectedBytes = hex('a10126');
   const p = new TextEncoder().encode('This is the content.');
   const signature = hex(`8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4
@@ -102,7 +102,7 @@ a4c345cacb36`);
   const tbs = sigStructure(protectedBytes, p);
   assert.equal(Buffer.from(tbs).toString('hex'), '846a5369676e61747572653143a101264054546869732069732074686520636f6e74656e742e');
   assert.ok(cryptoVerify('sha256', tbs, { key: pub, dsaEncoding: 'ieee-p1363' }, signature));
-  // a teljes RFC-üzenet (18-as tag, -7 alg, unprotected kid) a MIP-borítékban nem fogadható
+  // the full RFC message (tag 18, alg -7, unprotected kid) is not acceptable in the MIP envelope
   const rfcMessage = new Uint8Array([0xd2, ...encode([protectedBytes, new Map([[4, new TextEncoder().encode('11')]]), p, signature])]);
   assert.throws(() => verify(rfcMessage, pub), isCose('E_CBOR'));
 });

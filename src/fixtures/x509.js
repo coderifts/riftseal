@@ -1,5 +1,5 @@
-// Determinisztikus X.509 v3 tanúsítvány (RFC 5280) P-256 kulccsal és ecdsa-with-SHA256 aláírással (RFC 6979), kizárólag
-// tesztanyaghoz: a teszt-CA, a TLS-tanúsítványok (MIP-PROTO-7) és a szintetikus WebAuthn-attesztáció (MIP-SOLO-1).
+// Deterministic X.509 v3 certificate (RFC 5280) with a P-256 key and ecdsa-with-SHA256 signature (RFC 6979), for test
+// material only: the test CA, the TLS certificates (MIP-PROTO-7) and the synthetic WebAuthn attestation (MIP-SOLO-1).
 import { createHash, createPrivateKey } from 'node:crypto';
 import { seq, setOf, ctx, int, oid, octet, tlv, bitString, utf8, bool, utcTime } from './der-write.js';
 import { signP256, p1363ToDer, publicPoint, scalarTo32 } from './ecdsa-p256.js';
@@ -16,7 +16,7 @@ export const OIDS = Object.freeze({
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const sha1 = (b) => new Uint8Array(createHash('sha1').update(b).digest());
 
-/** P-256 kulcsanyag a skalárból: a pont, a SPKI, a node KeyObject és a PKCS#8 PEM. */
+/** P-256 key material from the scalar: the point, the SPKI, the node KeyObject and the PKCS#8 PEM. */
 export function keyMaterial(d) {
   const { x, y } = publicPoint(d);
   const point = new Uint8Array([0x04, ...x, ...y]);
@@ -25,13 +25,13 @@ export function keyMaterial(d) {
   return { d, x, y, point, spki, privateKey, pem: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 }
 
-/** Csak nyilvános P-256 kulcs (pl. a TPM EK-ja) a tanúsítvány alanyaként: a pont és a SPKI. */
+/** Public-only P-256 key (e.g. the TPM EK) as the certificate subject: the point and the SPKI. */
 export function publicKeyMaterial(x, y) {
   const point = new Uint8Array([0x04, ...x, ...y]);
   return { point, spki: seq(seq(oid(OIDS.ecPublicKey), oid(OIDS.prime256v1)), bitString(point)) };
 }
 
-/** Név: [[típus-OID, érték]] → RDNSequence, egy attribútum RDN-enként. */
+/** Name: [[type OID, value]] → RDNSequence, one attribute per RDN. */
 export const name = (attrs) => seq(...attrs.map(([o, v]) => setOf(seq(oid(o), utf8(v)))));
 
 const ext = (o, critical, value) => (critical ? seq(oid(o), bool(true), octet(value)) : seq(oid(o), octet(value)));
@@ -43,7 +43,7 @@ const ext = (o, critical, value) => (critical ? seq(oid(o), bool(true), octet(va
 export function buildCertificate(o) {
   const exts = [];
   exts.push(ext(OIDS.basicConstraints, true, o.ca ? seq(bool(true), ...(o.pathLen !== undefined ? [int(o.pathLen)] : [])) : seq()));
-  // DER BIT STRING a legkisebb kitöltéssel: CA keyCertSign | cRLSign (1 kitöltő bit), levél digitalSignature (7 kitöltő bit)
+  // DER BIT STRING with minimal padding: CA keyCertSign | cRLSign (1 padding bit), leaf digitalSignature (7 padding bits)
   exts.push(ext(OIDS.keyUsage, true, o.ca ? tlv(0x03, Uint8Array.of(0x01, 0x06)) : tlv(0x03, Uint8Array.of(0x07, 0x80))));
   exts.push(ext(OIDS.subjectKeyIdentifier, false, octet(sha1(o.subjectKey.point))));
   exts.push(ext(OIDS.authorityKeyIdentifier, false, seq(ctx(0, sha1(o.issuerKey.point), false))));

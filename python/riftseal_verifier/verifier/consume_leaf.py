@@ -1,7 +1,7 @@
-"""A bundle opcionális consume-levele (MIP-VER-30, MIP 1.2ap U-116), a JS src/verifier/consume-leaf.js párja: a receipt
-jti-jének horgonyzott consume-levele RFC 6962 inclusion prooffal; REJECTED levél mellett TRANSITION_OBSERVED vagy
-resource_transition (complete_effect) séma-hiba; a levél `store_root`-ja az `anchor_inclusion` szerint a bundle ellenőrzött
-napló-gyökerében (MIP-PROTO-44), különben séma-hiba (MIP-CONF-849)."""
+"""The optional consume leaf of the bundle (MIP-VER-30, MIP 1.2ap U-116), counterpart of the JS src/verifier/consume-leaf.js: the
+anchored consume leaf of the receipt jti with an RFC 6962 inclusion proof; with a REJECTED leaf, TRANSITION_OBSERVED or
+resource_transition (complete_effect) is a schema error; the leaf `store_root` must be in the verified log root of the bundle
+per `anchor_inclusion` (MIP-PROTO-44), otherwise a schema error (MIP-CONF-849)."""
 from ..cbor import decode, encode, CborError
 from ..merkle import leaf_hash, root_from_inclusion
 
@@ -18,7 +18,7 @@ def _bstr(v, n=None):
 
 
 def store_root_log_leaf_data(store_id, tree_size, store_root):
-    """A tár-gyökér napló-levelének adata: a determinisztikus CBOR-tömb [store_id, tree_size, store_root]."""
+    """The data of the store-root log leaf: the deterministic CBOR array [store_id, tree_size, store_root]."""
     return encode([store_id, tree_size, store_root])
 
 
@@ -27,7 +27,7 @@ def _proof_ok(p):
 
 
 def consume_leaf_issues(st, data, receipt, log_anchor):
-    """A séma-hibák kódjainak listája (üres: rendben)."""
+    """The list of schema error codes (empty: OK)."""
     st.record(CONSUME_LEAF_TYP, data)
     try:
         e = decode(data)

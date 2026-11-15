@@ -1,7 +1,7 @@
 {
   "bundle": "receipt-writer-epoch-revoked",
   "conf": [],
-  "note": "MIP-PROTO-20 (1.2ak): a receipt (store_id, writer_epoch) párja visszavonva",
+  "note": "MIP-PROTO-20 (1.2ak): the receipt (store_id, writer_epoch) pair is revoked",
   "expect": {
     "exit": 1,
     "executor": "SIGNATURE_OR_PERMIT_INVALID",

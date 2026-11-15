@@ -1,7 +1,7 @@
-// Az MCP-adapter (MIP-MCP-1…21): a végrehajtó tools/call kérése kérés-kötésként (MIP-WIRE-2) a brokeren át a streamable HTTP
-// MCP-szerverre. Permittel: a felület-pin (tools/list), a broker MIP-MCP-13 ellenőrzése és előkészítése, majd a fogyasztási pont
-// (aktiválás, ATTEMPTED, a broker kiküldése mint hatás, COMMITTED / REJECTED / RECONCILING). Permit nélkül: a policy három
-// táblája szerint (MIP-MCP-4, MIP-MCP-8), különben visszatartva (MIP-MCP-6).
+// The MCP adapter (MIP-MCP-1…21): the executor's tools/call request, as a request binding (MIP-WIRE-2), goes through the broker
+// to the streamable HTTP MCP server. With a Permit: the surface pin (tools/list), the broker's MIP-MCP-13 check and preparation,
+// then the consumption point (activation, ATTEMPTED, the broker's dispatch as the effect, COMMITTED / REJECTED / RECONCILING).
+// Without a Permit: according to the policy's three tables (MIP-MCP-4, MIP-MCP-8), otherwise held (MIP-MCP-6).
 import { randomBytes } from 'node:crypto';
 import { targetScopeHash } from '../../issuer/activation.js';
 import { activationEvidence } from '../../executor/receipt.js';
@@ -17,7 +17,7 @@ export class McpAdapter {
   constructor(o) { Object.assign(this, o); }
 
   /**
-   * @param o { rawFrame (bájt), permit: { bytes, payload } | null, pkg, tools (tools/list), probeToken, ciOidcToken, interactive }
+   * @param o { rawFrame (bytes), permit: { bytes, payload } | null, pkg, tools (tools/list), probeToken, ciOidcToken, interactive }
    * @returns { id, held?, response?, result?, prep? }
    */
   async callTool(o) {
@@ -25,7 +25,7 @@ export class McpAdapter {
     if (!o.permit) return this.#unpermitted(frame, o);
     if (o.tools) {
       const s = checkSurface(o.pkg.get('tool_schema_digest'), o.tools);
-      if (!s.pinned) return { id: frame.id, held: true, reason: 'a tools/list felület eltér a csomag pinjétől', response: heldMcpResult(frame.id, heldId()) };
+      if (!s.pinned) return { id: frame.id, held: true, reason: 'the tools/list surface differs from the package pin', response: heldMcpResult(frame.id, heldId()) };
     }
     const p = o.permit.payload;
     const tsh = targetScopeHash(this.cp.targetScope);
@@ -48,8 +48,8 @@ export class McpAdapter {
     const req = { host: this.endpoint.host, method: 'tools/call', route: `/${frame.call.name}`, path: this.endpoint.path, interactive: o.interactive ?? null };
     const kind = classify(this.broker.policy, req);
     const held = (reason) => ({ id: frame.id, held: true, reason, response: heldMcpResult(frame.id, heldId()) });
-    if (o.interactive && kind !== 'interactive') return held('interaktív mód mintán kívüli kérése (MIP-MCP-8)');
-    if (kind === null) return held('a tool-hívás egyik táblában sincs; az annotáció nem besorolás (MIP-MCP-4, MIP-MCP-8)');
+    if (o.interactive && kind !== 'interactive') return held('interactive mode request outside the pattern (MIP-MCP-8)');
+    if (kind === null) return held('the tool call is in none of the tables; an annotation is not a classification (MIP-MCP-4, MIP-MCP-8)');
     if (kind === 'read') {
       const query = Object.entries(frame.call.arguments).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
       const bad = checkReadParams(this.broker.policy, { ...req, query });

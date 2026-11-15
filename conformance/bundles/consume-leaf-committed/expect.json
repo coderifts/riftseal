@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-840"
   ],
-  "note": "MIP 1.2ap U-116: COMMITTED consume-levél; a verdikt és a proves a valid-request.v1-ével azonos",
+  "note": "MIP 1.2ap U-116: COMMITTED consume leaf; verdict and proves equal those of valid-request.v1",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

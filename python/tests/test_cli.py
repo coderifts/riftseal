@@ -1,4 +1,4 @@
-"""A Python CLI (riftseal-verify): --help, --bundle, egyenkénti kapcsolók, --as-of, --out és az 5.1 exit kódjai."""
+"""The Python CLI (riftseal-verify): --help, --bundle, individual flags, --as-of, --out and the 5.1 exit codes."""
 import os
 import subprocess
 import sys
@@ -21,7 +21,7 @@ def test_help_lists_flags_and_exit_codes():
     r = run("--help")
     assert r.returncode == 0
     for s in ("--bundle", "--receipt", "--as-of", "--out", "--pin", "--key-status-snapshot", "--log-consistency",
-              "0  VALID", "1  INVALID", "2  nem bírálható", "3  —"):
+              "0  VALID", "1  INVALID", "2  unjudgeable", "3  —"):
         assert s in r.stdout, s
 
 
@@ -53,5 +53,5 @@ def test_exit_codes():
     assert run("--bundle", bundle("receipt-tagged-cose")).returncode == 2
     r3 = run("--bundle", bundle("as-of-missing"))
     assert r3.returncode == 3 and r3.stdout == ""
-    assert run("--bundle", bundle("valid.v1"), "--as-of", "tegnap").returncode == 2
-    assert run("--nincs-ilyen").returncode == 2
+    assert run("--bundle", bundle("valid.v1"), "--as-of", "yesterday").returncode == 2
+    assert run("--no-such-flag").returncode == 2

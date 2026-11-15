@@ -1,7 +1,7 @@
-// A CAID-vetület (MIP-OBJ-30, MIP-OBJ-31, MIP-OBJ-32) a CAID-MAPPING-PROFILE-v1 szerint: `/name → tool` és
-// `/arguments → args` copy-szabállyal, a `method` az `omitted_source_fields`-ben indokkal, az `action_type` és a `target`
-// a kormányzó profilból. A `target` nem származtatható útválasztási metaadatból, és a vetület a saját `action_digest`-et
-// nem változtatja meg (az MCP-kérés MIP-WIRE-2 JCS-bájtján számolt 2.2 `action-digest`).
+// The CAID projection (MIP-OBJ-30, MIP-OBJ-31, MIP-OBJ-32) per CAID-MAPPING-PROFILE-v1: `/name → tool` and
+// `/arguments → args` with the copy rule, `method` in `omitted_source_fields` with a reason, `action_type` and `target` from
+// the governing profile. The `target` cannot be derived from routing metadata, and the projection does not change its own
+// `action_digest` (the 2.2 `action-digest` computed over the MIP-WIRE-2 JCS bytes of the MCP request).
 import { canonicalBytes } from '../jcs.js';
 import { digest } from '../digest.js';
 
@@ -19,17 +19,17 @@ export class CaidError extends Error {
 export const actionDigest = (frame) => digest('action-digest', canonicalBytes(frame));
 
 /**
- * @param frame az MCP tools/call kérés JSON-értéke ({ jsonrpc, method, params: { name, arguments } })
+ * @param frame the JSON value of the MCP tools/call request ({ jsonrpc, method, params: { name, arguments } })
  * @param profile { actionType, target, targetSource: 'governing_profile' | 'routing_metadata' | … }
- * @param project a vetítő függvény (alapból a profil copy-szabálya; a teszt hibás vetítőt adhat)
+ * @param project the projection function (by default the profile's copy rule; a test may pass a faulty one)
  */
 export function caidProjection(frame, profile, project = defaultProject) {
-  if (ROUTING_SOURCES.includes(profile.targetSource)) throw new CaidError('E_TARGET_ROUTING', 'a target nem származtatható útválasztási metaadatból; a kormányzó profil adja (MIP-OBJ-31)');
-  if (profile.targetSource !== 'governing_profile') throw new CaidError('E_TARGET_SOURCE', 'a target forrása a kormányzó profil');
+  if (ROUTING_SOURCES.includes(profile.targetSource)) throw new CaidError('E_TARGET_ROUTING', 'the target cannot be derived from routing metadata; the governing profile provides it (MIP-OBJ-31)');
+  if (profile.targetSource !== 'governing_profile') throw new CaidError('E_TARGET_SOURCE', 'the target source must be the governing profile');
   const before = actionDigest(frame);
   const projection = project(frame, profile);
   const after = actionDigest(frame);
-  if (Buffer.compare(Buffer.from(before), Buffer.from(after)) !== 0) throw new CaidError('E_ACTION_DIGEST_CHANGED', 'a vetület képzése megváltoztatta a saját action_digest-et (MIP-OBJ-32)');
+  if (Buffer.compare(Buffer.from(before), Buffer.from(after)) !== 0) throw new CaidError('E_ACTION_DIGEST_CHANGED', 'building the projection changed its own action_digest (MIP-OBJ-32)');
   return { projection, actionDigest: after };
 }
 
@@ -40,6 +40,6 @@ function defaultProject(frame, profile) {
     args: structuredClone(frame.params.arguments),
     action_type: profile.actionType,
     target: profile.target,
-    omitted_source_fields: [{ path: '/method', reason: 'a JSON-RPC metódus (tools/call) a vetületben nem hordoz cselekvés-szemantikát' }],
+    omitted_source_fields: [{ path: '/method', reason: 'the JSON-RPC method (tools/call) carries no action semantics in the projection' }],
   };
 }

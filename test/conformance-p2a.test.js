@@ -1,5 +1,5 @@
-// P2a: a conformance/issuer-conf.v1.json (a 12.9 Komponens-oszlopából és a P2-felmérés bontásából) és a teljes rekordú
-// arany levél-vektor (conformance/vectors/consume-record.v1.leaves.json) független újraszámolással.
+// P2a: conformance/issuer-conf.v1.json (from the 12.9 Component column and the P2 survey breakdown) and the full-record
+// golden leaf vector (conformance/vectors/consume-record.v1.leaves.json) with independent recomputation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -15,7 +15,7 @@ const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const sha256 = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
 const fromHex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
-test('a conformance/issuer-conf.v1.json a MIP 1.2ao 12.9 Komponens-oszlopából és a P2-felmérés bontásából származtatható (122 issuer, 105 store)', () => {
+test('conformance/issuer-conf.v1.json is derivable from the MIP 1.2ao 12.9 Component column and the P2 survey breakdown (122 issuer, 105 store)', () => {
   assert.equal(read('conformance/issuer-conf.v1.json'), issuerConfText());
   const d = issuerConf();
   assert.deepEqual(d.counts, { issuer: 122, store: 105, p2a: 179, p2b: 23, p3: 25 });
@@ -24,7 +24,7 @@ test('a conformance/issuer-conf.v1.json a MIP 1.2ao 12.9 Komponens-oszlopából 
   assert.equal(d.p2a.store_soft.length, 82); // 80 + MIP-CONF-799, 802
 });
 
-test('a P2a 179, a P2b 23 és a P3 25 azonosítójának mindegyikéhez tartozik a 12.2 azonosítójával kezdődő nevű teszt', () => {
+test('each of the 179 P2a, 23 P2b and 25 P3 ids has a test whose name starts with the 12.2 id', () => {
   const names = new Set();
   for (const f of readdirSync(new URL('test/', ROOT)).filter((x) => x.endsWith('.test.js'))) {
     for (const m of read(`test/${f}`).matchAll(/test\('(MIP-CONF-\d+)/g)) names.add(m[1]);
@@ -35,21 +35,21 @@ test('a P2a 179, a P2b 23 és a P3 25 azonosítójának mindegyikéhez tartozik 
   assert.equal(d.p3.github.length, 25);
 });
 
-test('MIP-CONF-799: a teljes rekordú arany levél-vektor a generátor mostani kimenete, független újraszámolással egyezik (levél, gyökér, fejlánc), és a végső store_root a MIP által nevezett', async () => {
+test('MIP-CONF-799: the full-record golden leaf vector is the current generator output, matches an independent recomputation (leaf, root, head chain), and the final store_root is the one named by the MIP', async () => {
   const text = read('conformance/vectors/consume-record.v1.leaves.json');
   const named = /öt rekord, a végső `store_root` `([0-9a-f]{64})`, MIP-CONF-799/.exec(read('spec/mip/riftseal-mip-v1.2ao.md'));
-  assert.ok(named, 'a MIP 2.1 a vektort nevezi');
+  assert.ok(named, 'MIP 2.1 names the vector');
   assert.equal(JSON.parse(text).store_root, named[1]);
   assert.equal(text, await consumeVectorText());
   const v = JSON.parse(text);
   const data = v.records.map((r) => fromHex(r.cbor_hex));
   v.records.forEach((r, i) => {
     validateRecord(decode(data[i]));
-    assert.equal(Buffer.from(sha256([0x00], data[i])).toString('hex'), r.leaf, `levél ${r.seq}`);
-    assert.equal(Buffer.from(mth(data.slice(0, i + 1))).toString('hex'), r.store_root_after, `gyökér ${r.seq}`);
+    assert.equal(Buffer.from(sha256([0x00], data[i])).toString('hex'), r.leaf, `leaf ${r.seq}`);
+    assert.equal(Buffer.from(mth(data.slice(0, i + 1))).toString('hex'), r.store_root_after, `root ${r.seq}`);
   });
   assert.equal(v.store_root, v.records.at(-1).store_root_after);
-  // a fejlánc: E_0 = SHA-256(32 × 0 ‖ P), E_k = SHA-256(E_k−1 ‖ SHA-256(store_root_k ‖ writer_epoch 8 bájt))
+  // the head chain: E_0 = SHA-256(32 × 0 ‖ P), E_k = SHA-256(E_k−1 ‖ SHA-256(store_root_k ‖ writer_epoch 8 bytes))
   const P = sha256(new TextEncoder().encode('MIP head-chain provisioning v1'));
   let e = sha256(new Uint8Array(32), P);
   assert.equal(Buffer.from(e).toString('hex'), v.head_chain[0].chain);

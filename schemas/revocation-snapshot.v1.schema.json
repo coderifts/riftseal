@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/revocation-snapshot.v1.schema.json",
-  "title": "revocation-snapshot (JSON-vetítés)",
-  "description": "A MIP 1.2aq 2.1 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "title": "revocation-snapshot (JSON projection)",
+  "description": "Generated from the MIP 1.2aq 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
   "type": "object",
   "properties": {
     "1": {

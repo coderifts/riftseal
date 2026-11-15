@@ -4,7 +4,7 @@
     "MIP-CONF-480",
     "MIP-CONF-114"
   ],
-  "note": "VER-16 (2) sor",
+  "note": "VER-16 row (2)",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

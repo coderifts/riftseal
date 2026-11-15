@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
-  "role": "RFC 3161 TSA aláírókulcsa (közvetlen kulcs-pin, MIP-OBJ-28)",
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "RFC 3161 TSA signing key (direct key pin, MIP-OBJ-28)",
   "alg": -9,
   "jwk": {
     "kty": "EC",

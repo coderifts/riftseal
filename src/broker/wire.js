@@ -1,8 +1,8 @@
-// A kimenő bájt strukturált mezőkből (MIP-WIRE-4, MIP-WIRE-6, MIP-WIRE-11): a kanonikus kérés plusz kizárólag a broker-transzformáció
-// deklarált titok- és időmezői, rögzített HTTP/1.1-keretezéssel (a kérés-sor, a kisbetűs fejlécek névsorban, a query-párok
-// bájtsorrendben). A keretezés fejlécei (`host`, `content-type`, `content-length`, `connection`) a preimage-ből, az `idempotency-key`
-// a Permit kötéséből (MIP-MCP-3), az adapter rögzített fejlécei (MCP-nél `accept`, `mcp-protocol-version`) a konfigurációból
-// származnak; a kliens nyers kerete (framing, fejléc-sorrend, szám- és escape-alak) sehol nem lép be (MIP-WIRE-7).
+// Outgoing bytes from structured fields (MIP-WIRE-4, MIP-WIRE-6, MIP-WIRE-11): the canonical request plus only the declared secret
+// and time fields of the broker transform, with fixed HTTP/1.1 framing (the request line, lowercase headers in name order, query
+// pairs in byte order). The framing headers (`host`, `content-type`, `content-length`, `connection`) come from the preimage, the
+// `idempotency-key` from the Permit binding (MIP-MCP-3), the adapter's fixed headers (for MCP `accept`, `mcp-protocol-version`)
+// from configuration; the client's raw frame (framing, header order, number and escape forms) never enters (MIP-WIRE-7).
 import { compareBytes, encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { canonicalBody, canonicalQuery, hostAuthority } from './canonical.js';
@@ -16,15 +16,15 @@ const SAFE_VALUE = /^[\x20-\x7e]*$/;
 const NAME = /^[a-z0-9-]+$/;
 
 function header(name, value) {
-  if (!NAME.test(name)) throw new WireError('E_HEADER_NAME', `érvénytelen fejlécnév: ${name}`);
-  if (typeof value !== 'string' || !SAFE_VALUE.test(value)) throw new WireError('E_HEADER_VALUE', `a(z) ${name} értéke nyomtatható ASCII`);
+  if (!NAME.test(name)) throw new WireError('E_HEADER_NAME', `invalid header name: ${name}`);
+  if (typeof value !== 'string' || !SAFE_VALUE.test(value)) throw new WireError('E_HEADER_VALUE', `the value of ${name} is printable ASCII`);
   return [name, value];
 }
 
 /**
- * A kimenő struktúra.
- * @param r a kanonikus kérés strukturált mezői (canonical.js `requestArray` bemenete)
- * @param transform a 2.1 broker-transzformáció (Map)
+ * The outgoing structure.
+ * @param r the structured fields of the canonical request (the input of canonical.js `requestArray`)
+ * @param transform the 2.1 broker transform (Map)
  * @param o { secret: (kind: 'query' | 'header', name) => tstr, time: () => tstr, idempotencyKey: tstr | null, fixedHeaders: [[name, value]] }
  */
 export function outboundRequest(r, transform, { secret, time, idempotencyKey = null, fixedHeaders = [] } = {}) {
@@ -43,13 +43,13 @@ export function outboundRequest(r, transform, { secret, time, idempotencyKey = n
     ...transform.get('time_header_fields').map((n) => header(n, time())),
   ];
   const names = headers.map(([n]) => n);
-  if (new Set(names).size !== names.length) throw new WireError('E_HEADER_DUP', 'ismétlődő fejléc a kimenő kérésben');
+  if (new Set(names).size !== names.length) throw new WireError('E_HEADER_DUP', 'duplicate header in the outgoing request');
   return { method: r.method.toUpperCase(), path: r.path, query, headers, body };
 }
 
 const pct = (s) => encodeURIComponent(s);
 
-/** A rögzített szerializálás: a query-párok és a fejlécek determinisztikus sorrendben. */
+/** The fixed serialization: query pairs and headers in deterministic order. */
 export function serialize(o) {
   const q = [...o.query].sort((a, b) => compareBytes(encode(a), encode(b))).map(([n, v]) => `${pct(n)}=${pct(v)}`).join('&');
   const hs = [...o.headers].sort((a, b) => compareBytes(utf8.encode(a[0]), utf8.encode(b[0])));
@@ -61,7 +61,7 @@ export function serialize(o) {
   return out;
 }
 
-/** A `wire_digest` (2.2 `wire-digest`): a vezetéken lévő bájt, nem CBOR. */
+/** The `wire_digest` (2.2 `wire-digest`): the bytes on the wire, not CBOR. */
 export const wireDigest = (bytes) => digest('wire-digest', bytes);
 
 const CRLF2 = Buffer.from('\r\n\r\n');
@@ -80,7 +80,7 @@ const contentLength = (headers) => {
   return v === undefined ? null : Number(v);
 };
 
-/** Egy teljes HTTP/1.1 kérés a bájtsor elején, vagy null, ha még nem érkezett meg (a mock szerverek naplójához). */
+/** A complete HTTP/1.1 request at the start of the bytes, or null if it has not fully arrived (for the mock servers' log). */
 export function parseRequest(bytes) {
   const h = splitHead(bytes);
   if (!h) return null;
@@ -90,12 +90,12 @@ export function parseRequest(bytes) {
   return { method, target, headers: h.headers, body: h.rest.subarray(0, n), length: bytes.length - h.rest.length + n };
 }
 
-/** A HTTP/1.1 válasz (content-length vagy a kapcsolat zárásáig tartó törzs). */
+/** The HTTP/1.1 response (body by content-length or until the connection closes). */
 export function parseResponse(bytes) {
   const h = splitHead(bytes);
-  if (!h) throw new WireError('E_RESPONSE', 'csonka válasz-fej');
+  if (!h) throw new WireError('E_RESPONSE', 'truncated response head');
   const status = Number(h.start.split(' ')[1]);
   const n = contentLength(h.headers);
-  if (n !== null && h.rest.length < n) throw new WireError('E_RESPONSE', 'csonka válasz-törzs');
+  if (n !== null && h.rest.length < n) throw new WireError('E_RESPONSE', 'truncated response body');
   return { status, headers: h.headers, body: n === null ? h.rest : h.rest.subarray(0, n) };
 }

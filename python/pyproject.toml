@@ -7,10 +7,10 @@ name = "riftseal-verifier"
 version = "0.1.0"
 description = "RiftSeal MIP 1.2ao offline reference verifier (Python); byte-identical output with the JS reference (MIP-VER-25)."
 requires-python = ">=3.10"
-# Az egyetlen futásidejű függőség a kriptográfia (Ed25519, P-256); minden más (CBOR, COSE, JCS, DER, Merkle) saját.
-# A verzió pinelt: a paritás-teszt bájt-azonosságot mér, ezért a CI ugyanazt a könyvtárat telepíti.
+# The only runtime dependency is cryptography (Ed25519, P-256); everything else (CBOR, COSE, JCS, DER, Merkle) is our own.
+# The version is pinned: the parity test measures byte identity, so CI installs the same library.
 dependencies = ["cryptography==46.0.5"]
-# Belső csomag: nem publikáljuk (a PyPI elutasítja a Private :: Do Not Upload osztályozót).
+# Internal package: not published (PyPI rejects the Private :: Do Not Upload classifier).
 classifiers = ["Private :: Do Not Upload"]
 
 [project.optional-dependencies]

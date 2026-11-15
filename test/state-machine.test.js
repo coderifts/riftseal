@@ -149,37 +149,37 @@ async function run(id) {
   return got;
 }
 
-test('MIP-CONF-137: az állapot-tábla minden tiltott átmenete a MIP-kódjával elutasítva; az egyetlen visszafelé átmenet a PREPARED → SEALED a MIP-WIRE-8 esetén; COMMITTED csomag nem aktiválható újra', async () => {
+test('MIP-CONF-137: every forbidden transition of the state table rejected with its MIP code; the only backward transition is PREPARED → SEALED in the MIP-WIRE-8 case; a COMMITTED package cannot be activated again', async () => {
   assert.deepEqual(Object.keys(DRIVERS).sort(), TRANSITIONS.map((t) => t.id).sort(), 'every row has a driver');
   for (const t of TRANSITIONS) await run(t.id);
   assert.deepEqual(BACKWARD.map((t) => t.id), ['P8']);
   assert.ok(TRANSITIONS.filter((t) => !t.allowed).every((t) => ['E_BINDING_HELD', 'E_PRECONDITION_FAILED', 'E_EXPIRED', 'E_STATE', 'E_HUMAN_REQUIRED', 'E_REPLAY', 'store_conflict'].includes(t.code)));
 });
 
-test('MIP-CONF-152: vétó után a csomag VETOED, és a Permit-kérésre Permit nem jön létre (E_PRECONDITION_FAILED)', async () => {
+test('MIP-CONF-152: after a veto the package is VETOED, and a Permit request creates no Permit (E_PRECONDITION_FAILED)', async () => {
   const v = await run('P5');
   assert.equal(v.rejection, 'E_PRECONDITION_FAILED');
   await run('P6');
 });
 
-test('MIP-CONF-399: a MIP-WIRE-8 bizonyított visszalépése után (wire_mismatch) új Permit ugyanarra a csomagra a not_after + anchor_grace előtt is kiadható', async () => {
+test('MIP-CONF-399: after a proven MIP-WIRE-8 step back (wire_mismatch) a new Permit for the same package can be issued even before not_after + anchor_grace', async () => {
   await run('P8');
 });
 
-test('MIP-CONF-400: más okú REJECTED rekord után, a not_after + anchor_grace előtt ugyanarra a package_digest-re nincs aktiválás (új Permit nincs; a tár-szintű kísérlet store_conflict)', async () => {
+test('MIP-CONF-400: after a REJECTED record with another reason, no activation for the same package_digest before not_after + anchor_grace (no new Permit; the store-level attempt is store_conflict)', async () => {
   const r = await run('B1');
   assert.equal(r.storeLevel, 'store_conflict');
 });
 
-test('MIP-CONF-422: PREPARED → SEALED visszalépés más okkal (cas_conflict, kézi): elutasítva', async () => {
+test('MIP-CONF-422: PREPARED → SEALED step back with another reason (cas_conflict, manual): rejected', async () => {
   await run('P9');
 });
 
-test('MIP-CONF-470: más okú, bizonyíték nélküli REJECTED rekord, a not_after + anchor_grace után új Permittel (új jti) ugyanarra a package_digest-re: elfogadva', async () => {
+test('MIP-CONF-470: REJECTED record with another reason and no evidence, after not_after + anchor_grace with a new Permit (new jti) for the same package_digest: accepted', async () => {
   await run('B2');
 });
 
-test('MIP-CONF-691: a jti2 store_conflict-tal bukik, a kibocsátó a horgonyzáskor visszavonja, és új Permit a kötésre csak a tartó jti lezárása után adható', async () => {
+test('MIP-CONF-691: jti2 fails with store_conflict, the issuer revokes it at anchoring, and a new Permit for the binding can be issued only after the holding jti is closed', async () => {
   await run('B4');
   await run('B5');
   const w = makeWorld(); const s = seal(w, { expiresAt: w.now() + 7200 });
@@ -191,14 +191,14 @@ test('MIP-CONF-691: a jti2 store_conflict-tal bukik, a kibocsátó a horgonyzás
   assert.ok(issue(w, s).payload, 'after the holder is closed and expired');
 });
 
-test('MIP-CONF-725: elveszett tár, lejárt Permit, horgonyzott COMMITTED kötés: az új Permit-kérésről a kibocsátó COMMITTED-nyilvántartása dönt, elutasítva', async () => {
+test('MIP-CONF-725: lost store, expired Permit, anchored COMMITTED binding: the issuer COMMITTED register decides the new Permit request, rejected', async () => {
   await run('B6');
 });
 
-test('MIP 1.2ap javítás (MIP-OBJ-45): a MIP átmenet–kód táblája (24 sor) soronként azonos a kód TRANSITIONS táblájával (állapot, feltétel, új állapot, megengedett, kód, szabályok)', () => {
+test('MIP 1.2ap fix (MIP-OBJ-45): the transition–code table of the MIP (24 rows) is identical row by row to the TRANSITIONS table of the code (state, condition, new state, allowed, code, rules)', () => {
   const mip = readFileSync(new URL(`../${MIP_NEXT_FILE}`, import.meta.url), 'utf8').split('\n');
   const start = mip.findIndex((l) => l.startsWith('**MIP-OBJ-45 átmenet–kód tábla**'));
-  assert.ok(start > 0, 'a MIP-ben van MIP-OBJ-45 tábla');
+  assert.ok(start > 0, 'the MIP has the MIP-OBJ-45 table');
   const rows = mip.slice(start + 4).filter((l, i, a) => a.slice(0, i + 1).every((x) => x.startsWith('| '))).map((l) => l.slice(2, -2).split(' | '));
   const machine = { 'csomag (MIP-OBJ-33)': 'package', 'kötés (MIP-PROTO-13)': 'binding', 'fogyasztási rekord (MIP-OBJ-26, MIP-OBJ-34)': 'record' };
   const fromMip = rows.map(([id, m, from, event, to, allowed, code, rules]) => ({

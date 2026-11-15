@@ -1,5 +1,5 @@
-// Handle-ok (MIP-MCP-10, MIP-MCP-14): a `Set-Cookie`, a deklarált titok-fejlécek és a `secret: true` mezők értéke az ügynökhöz
-// handle-ként jut; a handle csak a broker kimenő HTTP-kérésébe helyettesíthető, fájlba vagy gitbe soha.
+// Handles (MIP-MCP-10, MIP-MCP-14): the values of `Set-Cookie`, declared secret headers and `secret: true` fields reach the agent
+// as handles; a handle can be substituted only into the broker's outgoing HTTP request, never into a file or git.
 import { randomBytes } from 'node:crypto';
 
 export class HandleError extends Error {
@@ -20,17 +20,17 @@ export class HandleVault {
 
   /** @param sink 'http_header' | 'http_query' | 'http_body' | 'file' | 'git' */
   substitute(handle, sink) {
-    if (!HANDLE_SINKS.includes(sink)) throw new HandleError('E_HANDLE_SINK', `handle nem helyettesíthető ide: ${sink} (MIP-MCP-14)`);
-    if (!this.#values.has(handle)) throw new HandleError('E_HANDLE_UNKNOWN', 'ismeretlen handle');
+    if (!HANDLE_SINKS.includes(sink)) throw new HandleError('E_HANDLE_SINK', `a handle cannot be substituted here: ${sink} (MIP-MCP-14)`);
+    if (!this.#values.has(handle)) throw new HandleError('E_HANDLE_UNKNOWN', 'unknown handle');
     return this.#values.get(handle);
   }
 
   get size() { return this.#values.size; }
 }
 
-/** Fájl- vagy git-tartalom handle-szkennelése: handle a tartalomban elutasítás (MIP-MCP-14). */
+/** Handle scan of file or git content: a handle in the content is a rejection (MIP-MCP-14). */
 export function rejectHandlesIn(content, sink) {
-  if (String(content).includes(HANDLE_PREFIX)) throw new HandleError('E_HANDLE_SINK', `handle a(z) ${sink} tartalmában (MIP-MCP-14)`);
+  if (String(content).includes(HANDLE_PREFIX)) throw new HandleError('E_HANDLE_SINK', `handle in the ${sink} content (MIP-MCP-14)`);
   return content;
 }
 
@@ -47,8 +47,8 @@ function replaceAt(value, path, vault) {
 }
 
 /**
- * A válasz az ügynöknek: a `set-cookie` és a deklarált titok-fejlécek handle-lé, a kimeneti séma `secret: true` mezői
- * handle-lé (új objektumok, a bemenet változatlan).
+ * The response to the agent: `set-cookie` and declared secret headers become handles, the output schema's `secret: true` fields
+ * become handles (new objects, the input is unchanged).
  */
 export function toAgent(response, { vault, secretHeaders = [], outputSchema = null, json = null }) {
   const headers = response.headers.map(([n, v]) => ((n === 'set-cookie' || secretHeaders.includes(n)) ? [n, vault.issue(v)] : [n, v]));

@@ -1,5 +1,5 @@
-"""RFC 6962 / RFC 9162 SHA-256 Merkle-fa: levél = SHA-256(0x00 ‖ d), csomópont = SHA-256(0x01 ‖ bal ‖ jobb);
-inclusion (RFC 9162 §2.1.3.2) és consistency (RFC 9162 §2.1.4.2) ellenőrzés."""
+"""RFC 6962 / RFC 9162 SHA-256 Merkle tree: leaf = SHA-256(0x00 ‖ d), inner node = SHA-256(0x01 ‖ left ‖ right);
+inclusion (RFC 9162 §2.1.3.2) and consistency (RFC 9162 §2.1.4.2) checks."""
 import hashlib
 
 
@@ -11,7 +11,7 @@ def node_hash(left, right):
     return hashlib.sha256(b"\x01" + left + right).digest()
 
 
-SAFE = (1 << 53) - 1  # a JS referencia Number.isSafeInteger-határa: a nagyobb méret érvénytelen bizonyíték
+SAFE = (1 << 53) - 1  # the Number.isSafeInteger limit of the JS reference: a larger size is an invalid proof
 
 
 def _is_uint(v):
@@ -19,7 +19,7 @@ def _is_uint(v):
 
 
 def root_from_inclusion(leaf, leaf_index, tree_size, path):
-    """A gyökér a levél-hashből, az indexből, a méretből és az útból; érvénytelen bizonyítéknál None."""
+    """The root from the leaf hash, the index, the size and the path; None for an invalid proof."""
     if not (_is_uint(leaf_index) and _is_uint(tree_size)) or leaf_index >= tree_size or not isinstance(path, list):
         return None
     fn, sn, r = leaf_index, tree_size - 1, leaf
@@ -40,7 +40,7 @@ def root_from_inclusion(leaf, leaf_index, tree_size, path):
 
 
 def verify_consistency(first, second, first_hash, second_hash, path):
-    """Igaz, ha a `first` méretű fa a `second` méretű fa előtagja (RFC 9162 §2.1.4.2)."""
+    """True if the tree of size `first` is a prefix of the tree of size `second` (RFC 9162 §2.1.4.2)."""
     if not (_is_uint(first) and _is_uint(second)) or first == 0 or first >= second:
         return False
     if not isinstance(path, list) or not path or not all(isinstance(p, bytes) and len(p) == 32 for p in path):

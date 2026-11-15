@@ -1,8 +1,8 @@
-// A broker (MIP-WIRE-4…12, MIP-MCP-1…21): minden hálózati hatás rajta megy át (MIP-MCP-1). A Permit és az aktiválási bizonyíték
-// ellenőrzése a titok-behelyettesítés előtt (MIP-MCP-13); a kimenő kérés a kanonikus kérésből és a deklarált transzformációból,
-// strukturált mezőkből szerializálva (MIP-WIRE-6, MIP-WIRE-11); a küldő réteg kimenő bájtja az újraszámolttal összevetve, és csak
-// egyezéskor megy ki (MIP-WIRE-5); eltérésnél nincs küldés, a jti elfogy, és a kimenet a MIP-WIRE-8 szerinti REJECTED vagy
-// RECONCILING (non-dispatch.js). Egyetlen kimenő keret, újraküldés és átirányítás-követés nélkül (MIP-MCP-2, MIP-MCP-9).
+// The broker (MIP-WIRE-4…12, MIP-MCP-1…21): every network effect goes through it (MIP-MCP-1). The Permit and the activation
+// evidence are checked before secret substitution (MIP-MCP-13); the outgoing request is serialized from structured fields, from
+// the canonical request and the declared transform (MIP-WIRE-6, MIP-WIRE-11); the sending layer's outgoing bytes are compared
+// with the recomputed ones and go out only on a match (MIP-WIRE-5); on a mismatch nothing is sent, the jti is consumed, and the
+// outcome is REJECTED or RECONCILING per MIP-WIRE-8 (non-dispatch.js). One outgoing frame, no resend, no redirect following (MIP-MCP-2, MIP-MCP-9).
 import { decode, encode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { digest } from '../digest.js';
@@ -28,12 +28,12 @@ export const HELD_HEADER = 'coderifts-held';
 const hex = (b) => Buffer.from(b).toString('hex');
 const utf8 = new TextEncoder();
 
-/** A visszatartott kérés HTTP-válasza (MIP-MCP-6): 202, `CodeRifts-Held` fejléc, tartalom nélküli törzs (MIP-MCP-7). */
+/** The HTTP response of a held request (MIP-MCP-6): 202, `CodeRifts-Held` header, a body without content (MIP-MCP-7). */
 export const heldHttpResponse = (id, reason) => ({
   status: 202, headers: [[HELD_HEADER, id]], json: { held: true, id, effect_after: 'stage_commit', body_available: false }, held: true, reason,
 });
 
-/** A kanonikus kérés strukturált mezői; MCP-nél a JSON-RPC tools/call törzs (a JSON-RPC `id` a kötés idempotencia-kulcsa). */
+/** The structured fields of the canonical request; for MCP the JSON-RPC tools/call body (the JSON-RPC `id` is the binding's idempotency key). */
 function structuredRequest(request, idemKey) {
   if (request.kind !== 'mcp') return request;
   const { call } = request;
@@ -47,12 +47,12 @@ export class Broker {
   /**
    * @param o { aud, issuerKey, executorKeys: [{ kid, key }], policy (Map), transforms (TransformRegistry), vault: { value(secretRef, kind, name) },
    *   targets: { host: { ips, port, kind: 'atomic' | 'provider' | 'nonatomic', idempotency, trustedServer, statementPath, readbackPath, region,
-   *   secretResponseHeaders, bait, tlsName (a tanúsítvány-ellenőrzés neve, alapértéke a host) } }, resolve: async (host) => ip, ca, now, mode: 'live' | 'probe', instanceId, ceilingProfileDigest,
+   *   secretResponseHeaders, bait, tlsName (the name for certificate verification, defaults to the host) } }, resolve: async (host) => ip, ca, now, mode: 'live' | 'probe', instanceId, ceilingProfileDigest,
    *   suspension, outbox, ciRun, frameHook: (bytes, ctx) => bytes, inject }
    */
   constructor(o) {
     Object.assign(this, { mode: 'live', ciRun: false, frameHook: null, inject: {}, outbox: null, ...o });
-    // MIP-SEAL-18: a besorolás csak diszjunkt táblákból (a betöltő ugyanígy elutasít, src/issuer/issuer.js)
+    // MIP-SEAL-18: classification only from disjoint tables (the loader rejects the same way, src/issuer/issuer.js)
     const tables = this.policy ? seal18Issues(this.policy) : [];
     if (tables.length) throw new BrokerError('E_POLICY_TABLES', `${tables.map((x) => x.detail).join('; ')} (MIP-SEAL-18)`);
     this.handles = o.handles ?? new HandleVault();
@@ -64,35 +64,35 @@ export class Broker {
     this.sentLog = [];
   }
 
-  /** MIP-MCP-13: a Permit aláírása, aud-ja, ideje, jti-je, digestje és az aktiválási bizonyíték (MIP-PROTO-42) a `cnf`-kulccsal. */
+  /** MIP-MCP-13: the Permit signature, aud, time, jti, digest and the activation evidence (MIP-PROTO-42) with the `cnf` key. */
   authorize({ permitBytes, evidence, pkg }) {
     let permit;
     try { permit = decode(coseVerify(permitBytes, this.issuerKey, { expectedTyp: TYP.permit }).payload); } catch {
-      throw new BrokerError('E_PERMIT_SIGNATURE', 'a Permit aláírása nem a kibocsátóé (MIP-MCP-13)');
+      throw new BrokerError('E_PERMIT_SIGNATURE', 'the Permit is not signed by the issuer (MIP-MCP-13)');
     }
-    if (permit.get(3) !== this.aud) throw new BrokerError('E_PERMIT_AUD', 'a Permit aud-ja nem ez a végrehajtó (MIP-MCP-13)');
+    if (permit.get(3) !== this.aud) throw new BrokerError('E_PERMIT_AUD', 'the Permit aud is not this executor (MIP-MCP-13)');
     const t = this.now();
-    if (t < permit.get(5) || t > permit.get(4)) throw new BrokerError('E_PERMIT_TIME', 'a Permit nem érvényes most');
-    if (this.substituted.has(hex(permit.get(7)))) throw new BrokerError('E_PERMIT_REPLAY', 'a jti-re már történt behelyettesítés (MIP-MCP-13)');
-    if (!sameBytes(digest('package-hash', encode(pkg)), permit.get('package_digest'))) throw new BrokerError('E_PERMIT_DIGEST', 'a csomag nem a Permit package_digest-je (MIP-MCP-13)');
+    if (t < permit.get(5) || t > permit.get(4)) throw new BrokerError('E_PERMIT_TIME', 'the Permit is not valid now');
+    if (this.substituted.has(hex(permit.get(7)))) throw new BrokerError('E_PERMIT_REPLAY', 'a substitution has already happened for this jti (MIP-MCP-13)');
+    if (!sameBytes(digest('package-hash', encode(pkg)), permit.get('package_digest'))) throw new BrokerError('E_PERMIT_DIGEST', 'the package does not match the Permit package_digest (MIP-MCP-13)');
     const binding = pkg.get('bindings')[permit.get('binding_index')];
-    if (!binding) throw new BrokerError('E_PERMIT_DIGEST', 'a Permit kötés-indexe nincs a csomagban');
+    if (!binding) throw new BrokerError('E_PERMIT_DIGEST', 'the Permit binding index is not in the package');
     const cnf = this.executorKeys.find((k) => sameBytes(k.kid, permit.get(8)?.get(3)));
     let ev;
     try { ev = decode(coseVerify(evidence, cnf?.key, { expectedTyp: ACTIVATION_EVIDENCE_TYP }).payload); } catch {
-      throw new BrokerError('E_ACTIVATION_EVIDENCE', 'az aktiválási bizonyíték nem a Permit cnf-kulcsával aláírt (MIP-MCP-13, MIP-PROTO-42)');
+      throw new BrokerError('E_ACTIVATION_EVIDENCE', 'the activation evidence is not signed with the Permit cnf key (MIP-MCP-13, MIP-PROTO-42)');
     }
     if (!sameBytes(ev.get(7), permit.get(7)) || ev.get(3) !== permit.get(3) || !sameBytes(ev.get('package_digest'), permit.get('package_digest'))) {
-      throw new BrokerError('E_ACTIVATION_EVIDENCE', 'az aktiválási bizonyíték más Permitre szól (MIP-PROTO-42)');
+      throw new BrokerError('E_ACTIVATION_EVIDENCE', 'the activation evidence is for another Permit (MIP-PROTO-42)');
     }
     return { permit, binding, bindingIndex: permit.get('binding_index'), packageDigest: permit.get('package_digest') };
   }
 
   async #resolveTarget(host) {
     const target = this.targets[host];
-    if (!target) throw new BrokerError('E_HOST_NOT_ALLOWED', `a(z) ${host} nincs az allowlisten; névfeloldás nincs (MIP-MCP-9)`);
+    if (!target) throw new BrokerError('E_HOST_NOT_ALLOWED', `${host} is not on the allowlist; no name resolution (MIP-MCP-9)`);
     const ip = await this.resolve(host);
-    if (!target.ips.includes(ip)) throw new BrokerError('E_IP_NOT_ALLOWED', `a feloldott cím (${ip}) nem a validált (MIP-MCP-9)`);
+    if (!target.ips.includes(ip)) throw new BrokerError('E_IP_NOT_ALLOWED', `the resolved address (${ip}) is not the validated one (MIP-MCP-9)`);
     return { target, ip };
   }
 
@@ -101,26 +101,26 @@ export class Broker {
     if (!this.ciRun || !usesSecret) return;
     const bound = auth.permit.get('target_scope').get('ci_oidc_digest');
     if (!ciOidcToken || !(bound instanceof Uint8Array) || !sameBytes(digest('input', utf8.encode(ciOidcToken)), bound)) {
-      throw new BrokerError('E_CI_OIDC', 'CI-futás titokkal csak a Permitbe kötött CI OIDC-tokennel (MIP-MCP-18)');
+      throw new BrokerError('E_CI_OIDC', 'a CI run with a secret requires the CI OIDC token bound in the Permit (MIP-MCP-18)');
     }
   }
 
   /**
-   * A kiküldés előkészítése (titok-behelyettesítés csak a MIP-MCP-13 ellenőrzés után). @returns { expected, actual, mismatch, … }
+   * Prepares the dispatch (secret substitution only after the MIP-MCP-13 check). @returns { expected, actual, mismatch, … }
    * @param o { permitBytes, evidence, pkg, request, clientFrame, probeToken, ciOidcToken }
    */
   async prepare(o) {
-    if (this.mode === 'live' && this.suspension?.suspended) throw new BrokerError('E_SUSPENDED', `az éles írások felfüggesztve: ${this.suspension.reason} (MIP-MCP-17)`);
+    if (this.mode === 'live' && this.suspension?.suspended) throw new BrokerError('E_SUSPENDED', `live writes suspended: ${this.suspension.reason} (MIP-MCP-17)`);
     checkProbeToken(this, o.probeToken);
     const auth = this.authorize(o);
     const { target, ip } = await this.#resolveTarget(o.request.host);
     const transform = this.transforms.resolve(auth.permit.get('broker_transform'), o.request.host);
     this.#checkCi(auth, transform, o.ciOidcToken);
     if (target.kind === 'nonatomic' && (!this.outbox || !target.readbackPath)) {
-      throw new BrokerError('E_NO_OUTBOX', 'nem atomi HTTP-célon tartós outbox és szolgáltatói visszaolvasás kell (MIP-MCP-16)');
+      throw new BrokerError('E_NO_OUTBOX', 'a non-atomic HTTP target requires a durable outbox and a provider readback (MIP-MCP-16)');
     }
     const key = idempotencyKey(auth.packageDigest, auth.bindingIndex);
-    if (this.uncertain.has(key)) throw new BrokerError('E_RECONCILE_FIRST', 'elveszett válasz után újrapróbálás előtt egyeztetés (MIP-MCP-5)');
+    if (this.uncertain.has(key)) throw new BrokerError('E_RECONCILE_FIRST', 'after a lost response, reconcile before retrying (MIP-MCP-5)');
     const req = structuredRequest(o.request, key);
     const actionDigest = o.request.kind === 'mcp' ? mcpActionDigest(o.request.call) : requestActionDigest(req, transform);
     const secretRef = auth.permit.get('secret_ref');
@@ -132,13 +132,13 @@ export class Broker {
     });
     this.substituted.add(hex(auth.permit.get(7)));
     const expected = serialize(out);
-    // a küldő réteg (HTTP-kliens, SDK) kimenő bájtja; alapesetben maga a strukturált szerializálás
+    // the outgoing bytes of the sending layer (HTTP client, SDK); by default the structured serialization itself
     const actual = this.frameHook ? this.frameHook(expected, { clientFrame: o.clientFrame, request: req, out }) : expected;
     const mismatch = !sameBytes(actionDigest, auth.binding.get('action_digest')) ? 'action_digest' : (!sameBytes(actual, expected) ? 'wire_bytes' : null);
     return { auth, target, ip, transform, key, expected, actual, mismatch, request: o.request, wireDigest: wireDigest(expected), actionDigest };
   }
 
-  /** A kötés-egyszeriség és a WIRE-8 döntés tára (a fogyasztási pont tárja). */
+  /** The store for binding uniqueness and the WIRE-8 decision (the consumption point's store). */
   async #nonDispatch(prep, ledger) {
     let statement = null;
     if (prep.target.statementPath && (prep.target.kind === 'atomic' || prep.target.idempotency)) {
@@ -156,7 +156,7 @@ export class Broker {
     return { reconciling: true, reason: 'wire_mismatch', outcome: 'UNCERTAIN', why: d.why, sent: false, mismatch: prep.mismatch };
   }
 
-  /** A hatás a fogyasztási pont ATTEMPTED levele után (az `effect`). @param ledger { firstAttemptedAt, packageCommitted } */
+  /** The effect after the consumption point's ATTEMPTED record (the `effect`). @param ledger { firstAttemptedAt, packageCommitted } */
   async send(prep, { ledger, observe = observeHttp }) {
     if (prep.mismatch) return this.#nonDispatch(prep, ledger);
     if (prep.target.kind === 'nonatomic') this.outbox.claim(prep.key, this.now());
@@ -165,7 +165,7 @@ export class Broker {
     const r = await sendOnce({ ip: prep.ip, port: prep.target.port, servername: prep.target.tlsName ?? prep.request.host, ca: this.ca, bytes: prep.expected, inject: this.inject });
     if (r.sent) this.sentLog.push(prep.expected);
     if (r.lost) {
-      // MIP-MCP-5: a kimenet nem ismert; újrapróbálás előtt egyeztetés, és a réteg nem küld újra (MIP-MCP-2)
+      // MIP-MCP-5: the outcome is unknown; reconcile before retrying, and the layer does not resend (MIP-MCP-2)
       this.uncertain.add(prep.key);
       if (prep.target.kind === 'nonatomic') this.outbox.mark(prep.key, 'uncertain');
       return { reconciling: true, reason: 'response_lost', outcome: 'UNCERTAIN', dispatched: r.sent, sent: r.sent, wireDigest: prep.wireDigest };
@@ -190,20 +190,20 @@ export class Broker {
     return r.lost ? null : r.response;
   }
 
-  /** Az egyeztetés (MIP-MCP-5): a bizonytalan kulcs csak a visszaolvasott kimenet rögzítése után próbálható újra. */
+  /** Reconciliation (MIP-MCP-5): an uncertain key can be retried only after the read-back outcome is recorded. */
   reconciled(key) { this.uncertain.delete(key); }
 
   /**
-   * Permit nélküli kérés (olvasás, inference, interaktív): a policy három táblája szerint, különben visszatartva (MIP-MCP-8).
+   * A request without a Permit (read, inference, interactive): per the policy's three tables, otherwise held (MIP-MCP-8).
    * @param req { host, method, path, query, body (bytes), json, interactive }
    */
   async forward(req) {
-    // a besorolás alakja: MCP-nél (host, `tools/call`, `/<tool név>`), a vezetéken a végpont POST-ja
+    // the classification shape: for MCP (host, `tools/call`, `/<tool name>`), on the wire the endpoint POST
     const cls = req.classifyAs ? { ...req, ...req.classifyAs } : req;
     const kind = classify(this.policy, cls);
     const held = (reason) => heldHttpResponse(`held-${hex(digest('input', utf8.encode(`${req.host}${req.method}${req.path}${this.now()}`))).slice(0, 16)}`, reason);
-    if (req.interactive && kind !== 'interactive') return held('interaktív mód mintán kívüli kérése (MIP-MCP-8)');
-    if (kind === null) return held('a kérés egyik táblában sincs (MIP-MCP-8)');
+    if (req.interactive && kind !== 'interactive') return held('interactive mode request outside the pattern (MIP-MCP-8)');
+    if (kind === null) return held('the request is in none of the tables (MIP-MCP-8)');
     if (kind === 'read') {
       const bad = checkReadParams(this.policy, cls);
       if (bad) return held(`${bad} (MIP-MCP-15)`);
@@ -214,7 +214,7 @@ export class Broker {
       this.egress.record({ host: req.host, path: req.path, body: req.body, allowed: d.allowed, reason: d.reason });
       if (!d.allowed) return held(d.reason);
     }
-    if (target.bait) this.suspension?.suspend(`a próbapéldány elérte a csalit (${req.host})`);
+    if (target.bait) this.suspension?.suspend(`the probe instance reached the bait (${req.host})`);
     const qs = (req.query ?? []).map(([n, v]) => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`).join('&');
     const bytes = serialize({
       method: req.method, path: `${req.path}${qs ? `?${qs}` : ''}`, query: [], body: req.body,
@@ -226,11 +226,11 @@ export class Broker {
     return observeHttp(r.response, { policy: this.policy, target, vault: this.handles }).agent;
   }
 
-  /** A receipt `inference_egress_summary`-je (MIP-MCP-12). */
+  /** The receipt `inference_egress_summary` (MIP-MCP-12). */
   egressSummary() { return this.egress.summary(this.policy); }
 }
 
-/** HTTP-válasz megfigyelése: 2xx → REQUEST_DISPATCHED, érvényes DEF-18 állítással (`riftseal-server-statement`) TRANSITION_OBSERVED. */
+/** Observes an HTTP response: 2xx → REQUEST_DISPATCHED, with a valid DEF-18 statement (`riftseal-server-statement`) TRANSITION_OBSERVED. */
 export function observeHttp(response, { policy, target, auth, vault = new HandleVault() }) {
   const st = response.headers.find(([n]) => n === 'riftseal-server-statement')?.[1];
   let statement = null;

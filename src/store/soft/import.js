@@ -1,14 +1,14 @@
-// Failover előd-importtal (MIP-PROTO-43): a más „TPM”-re (szoftveres tárnál: más hoszt-seedre) váltó új tár a tulajdonos
-// aláírt újraattesztálásával regisztrált, elődöt nevez, az előd minden rekordját átveszi (rekordot nem dob el), és az
-// előd utolsó horgonya utáni rekordok jti-je `state: RECONCILING`. Elveszett tartalmú elődnél a kibocsátói
-// nyilvántartásból indul: a nyitott jti-k és az élő Permittel bíró kötések RECONCILING-levelek, az előd utolsó
-// horgonyzott gyökere lezárt előzmény.
+// Failover with predecessor import (MIP-PROTO-43): the new store that moves to another "TPM" (for the software store:
+// another host seed) is registered by the owner's signed re-attestation, names a predecessor, takes over every record of
+// the predecessor (drops no record), and the jti of records after the predecessor's last anchor is `state: RECONCILING`.
+// For a predecessor with lost content it starts from the issuer's register: the open jtis and the bindings with a live
+// Permit become RECONCILING leaves, the predecessor's last anchored root is closed history.
 import { StoreError } from './store.js';
 import { seqBytes } from './record.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** Az előd utolsó horgonya utáni rekordok jti-jei (egy-egy bejegyzés jti-nként, a forrás-rekord kötésével). */
+/** jtis of the records after the predecessor's last anchor (one entry per jti, with the binding of the source record). */
 function postAnchorJtis(records, anchoredSize) {
   const out = new Map();
   for (const r of records.slice(anchoredSize)) {
@@ -19,17 +19,17 @@ function postAnchorJtis(records, anchoredSize) {
 }
 
 /**
- * @param store az új (üres, provisionált) tár
+ * @param store the new (empty, provisioned) store
  * @param o { predecessor: SoftStore, reattestation, lease, faults: { dropStates?: string[] } }
  * @returns { imported, reconciling: jti-hex[], predecessorAnchor }
  */
 export function importPredecessor(store, { predecessor, reattestation, lease, faults = {} }) {
   if (!reattestation || !store.verifyReattestation(reattestation, store.storeId)) {
-    throw new StoreError('E_REATTESTATION_REQUIRED', 'az új tárat a tulajdonos aláírt újraattesztálása regisztrálja (MIP-PROTO-43)');
+    throw new StoreError('E_REATTESTATION_REQUIRED', 'the new store is registered by signed re-attestation of the owner (MIP-PROTO-43)');
   }
   const drop = faults.dropStates ?? [];
   let records = predecessor.disk.records.filter((r) => !drop.includes(r.get('state')));
-  // hibainjektálás: a rekordot eldobó import a sorszámokat újraszámozza (különben az importLeaves E_SEQ-vel elutasít)
+  // fault injection: an import that drops records renumbers the sequence numbers (otherwise importLeaves rejects with E_SEQ)
   if (faults.renumber) records = records.map((r, i) => new Map([...r, ['id', [r.get('id')[0], r.get('id')[1], seqBytes(i + 1)]]]));
   store.importLeaves(records, lease);
   const anchor = predecessor.disk.lastAnchor;
@@ -40,12 +40,12 @@ export function importPredecessor(store, { predecessor, reattestation, lease, fa
 }
 
 /**
- * Elveszett tartalmú előd (MIP-PROTO-43): az új tár a kibocsátói nyilvántartásból indul.
+ * Predecessor with lost content (MIP-PROTO-43): the new store starts from the issuer's register.
  * @param o { predecessorChainId, predecessorAnchor: { size, root }, openItems: [{ jti, packageDigest, bindingIndex }], reattestation, lease }
  */
 export function startFromLostPredecessor(store, { predecessorChainId, predecessorAnchor, openItems, reattestation, lease }) {
   if (!reattestation || !store.verifyReattestation(reattestation, store.storeId)) {
-    throw new StoreError('E_REATTESTATION_REQUIRED', 'az új tárat a tulajdonos aláírt újraattesztálása regisztrálja (MIP-PROTO-43)');
+    throw new StoreError('E_REATTESTATION_REQUIRED', 'the new store is registered by signed re-attestation of the owner (MIP-PROTO-43)');
   }
   for (const o of openItems) store.markReconciling(o, lease);
   store.disk.predecessor = { chainId: predecessorChainId, anchor: { ...predecessorAnchor }, closedHistory: true };

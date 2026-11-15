@@ -1,8 +1,8 @@
-// TPM2_MakeCredential szoftveresen, a hitelesítő (a kibocsátó, MIP-PROTO-19) oldalán, ECC EK-ra (TCG TPM 2.0 Library Part 1
-// §24 „Credential Protection”, §11.4.9.3 KDFe, §11.4.10.2 KDFa): mag = KDFe(SHA-256, Z, „IDENTITY”, ephX, ekX);
-// symKey = KDFa(mag, „STORAGE”, AK-Name, —, 128); hmacKey = KDFa(mag, „INTEGRITY”, —, —, 256);
-// encIdentity = AES-128-CFB(symKey, IV = 0, TPM2B(titok)); credentialBlob = TPM2B(HMAC(hmacKey, encIdentity ‖ Name)) ‖ encIdentity;
-// secret = TPMS_ECC_POINT(ephX, ephY). A valódi TPM2_ActivateCredential ellenőrzi és visszaadja a titkot.
+// TPM2_MakeCredential in software, on the verifier's side (the issuer, MIP-PROTO-19), for an ECC EK (TCG TPM 2.0 Library Part 1
+// §24 "Credential Protection", §11.4.9.3 KDFe, §11.4.10.2 KDFa): seed = KDFe(SHA-256, Z, "IDENTITY", ephX, ekX);
+// symKey = KDFa(seed, "STORAGE", AK-Name, —, 128); hmacKey = KDFa(seed, "INTEGRITY", —, —, 256);
+// encIdentity = AES-128-CFB(symKey, IV = 0, TPM2B(secret)); credentialBlob = TPM2B(HMAC(hmacKey, encIdentity ‖ Name)) ‖ encIdentity;
+// secret = TPMS_ECC_POINT(ephX, ephY). The real TPM2_ActivateCredential verifies and returns the secret.
 import { createECDH, createHash, createHmac, createCipheriv, randomBytes } from 'node:crypto';
 import { Writer } from './marshal.js';
 
@@ -25,7 +25,7 @@ function kdfe(z, lab, partyU, partyV, bits) {
   return Buffer.concat(out).subarray(0, bits / 8);
 }
 
-/** @param ek { x, y } (32-32 bájt), name: az AK Name-je, credential: a titok (≤ 32 bájt) */
+/** @param ek { x, y } (32 bytes each), name: the AK Name, credential: the secret (≤ 32 bytes) */
 export function makeCredential({ ek, name, credential = new Uint8Array(randomBytes(32)) }) {
   const eph = createECDH('prime256v1');
   eph.generateKeys();

@@ -1,11 +1,11 @@
-// A CDDL-objektum JSON-vetítése a MIP-SEAL-24 szabálya szerint, a sémagenerátortól (src/fixtures/schemas.js) függetlenül: az egész
-// map-kulcs decimális szöveg-kulcs, a bstr base64url szöveg kitöltés nélkül (a `.size n` hossza ⌈4n/3⌉), minden más azonos. A
-// bemenet a schemas/*.v1.cddl generált alakja (egy szabály soronként egy taggal); a kimenet a JSON Schema 2020-12 részhalmaza,
-// amelyet a schemas/*.v1.schema.json használ. Csak teszt (MIP-CONF-192).
+// JSON projection of a CDDL object per MIP-SEAL-24, independent of the schema generator (src/fixtures/schemas.js): an integer
+// map key becomes a decimal text key, a bstr becomes base64url text without padding (the length of `.size n` is ⌈4n/3⌉),
+// everything else is the same. The input is the generated form of schemas/*.v1.cddl (one rule, one member per line); the output is
+// the JSON Schema 2020-12 subset used by schemas/*.v1.schema.json. Test only (MIP-CONF-192).
 
 const b64len = (n) => Math.ceil((n * 4) / 3);
 
-/** A CDDL-szöveg szabályai: { name: { members: [{ key, optional, type }] } | { type } }. */
+/** The rules of a CDDL text: { name: { members: [{ key, optional, type }] } | { type } }. */
 export function parseCddl(text) {
   const rules = {};
   const lines = text.split('\n').map((l) => l.replace(/\s+;.*$/, '').replace(/^;.*$/, '')).filter((l) => l.trim());
@@ -16,7 +16,7 @@ export function parseCddl(text) {
     const members = [];
     for (i += 1; i < lines.length && lines[i].trim() !== '}'; i += 1) {
       const m = /^\s*(\? )?("([^"]+)"|-?\d+): (.*),$/.exec(lines[i]);
-      if (!m) throw new Error(`nem értelmezett CDDL-sor: ${lines[i]}`);
+      if (!m) throw new Error(`unparsed CDDL line: ${lines[i]}`);
       members.push({ key: m[3] ?? m[2], optional: Boolean(m[1]), type: m[4].trim() });
     }
     rules[head[1]] = { members };
@@ -24,12 +24,12 @@ export function parseCddl(text) {
   return rules;
 }
 
-/** Egy CDDL-típus vetítése. */
+/** Projection of a CDDL type. */
 export function projectType(t, rules) {
   t = t.trim();
   let m;
   if ((m = /^\((.*) \/ null\)$/.exec(t))) return { anyOf: [projectType(m[1], rules), { type: 'null' }] };
-  // MIP 1.2aq (U-163): a zárt enum literál-választék a CDDL-ben, `enum` a JSON-vetítésben
+  // MIP 1.2aq (U-163): the closed enum is a literal choice in CDDL, `enum` in the JSON projection
   if ((m = /^"([^"]*)"$/.exec(t))) return { type: 'string', enum: [m[1]] };
   if ((m = /^\(("[^"]*"(?: \/ "[^"]*")+)\)$/.exec(t))) return { type: 'string', enum: [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]) };
   if (t === 'tstr') return { type: 'string' };
@@ -47,10 +47,10 @@ export function projectType(t, rules) {
   if (/^-?\d+$/.test(t)) return { const: Number(t) };
   if (rules[t]?.members) return projectObject(rules[t], rules);
   if (rules[t]?.type) return projectType(rules[t].type, rules);
-  throw new Error(`nem vetíthető CDDL-típus: ${t}`);
+  throw new Error(`CDDL type cannot be projected: ${t}`);
 }
 
-/** Egy map-szabály vetítése: a kulcsok szövegként, a kötelezők a `required`-ben, más kulcs nincs. */
+/** Projection of a map rule: keys as text, the mandatory ones in `required`, no other key. */
 export function projectObject(rule, rules) {
   const properties = {};
   for (const mem of rule.members) properties[String(mem.key)] = projectType(mem.type, rules);
@@ -58,19 +58,19 @@ export function projectObject(rule, rules) {
   return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
 }
 
-/** A gyökérszabály (a fájl első szabálya) vetítése. */
+/** Projection of the root rule (the first rule of the file). */
 export function projectCddl(text) {
   const rules = parseCddl(text);
   return projectObject(rules[Object.keys(rules)[0]], rules);
 }
 
-/** A JSON Schema szerkezeti része (a leíró mezők nélkül; a `required` halmaz, ezért rendezve). */
+/** The structural part of a JSON Schema (without the descriptive fields; `required` is a set, so it is sorted). */
 export function structural(schema) {
   const { $schema: _s, $id: _i, title: _t, description: _d, ...rest } = schema;
   return normalize(rest);
 }
 
-/** A `required` listák rendezése mindenütt (a JSON Schema szerint halmaz). */
+/** Sorts the `required` lists everywhere (a set per JSON Schema). */
 export function normalize(x) {
   if (Array.isArray(x)) return x.map(normalize);
   if (!x || typeof x !== 'object') return x;

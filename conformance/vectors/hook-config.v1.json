@@ -28,7 +28,7 @@
       "expect": {
         "layer": "hook",
         "code": "E_HOOK_CONFIG",
-        "reason": "a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető"
+        "reason": "the mode change signature does not verify with an owner key"
       }
     },
     {
@@ -37,7 +37,7 @@
       "expect": {
         "layer": "hook",
         "code": "E_HOOK_CONFIG",
-        "reason": "a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető"
+        "reason": "the mode change signature does not verify with an owner key"
       }
     },
     {
@@ -46,7 +46,7 @@
       "expect": {
         "layer": "hook",
         "code": "E_HOOK_CONFIG",
-        "reason": "ismeretlen mód"
+        "reason": "unknown mode"
       }
     },
     {
@@ -55,7 +55,7 @@
       "expect": {
         "layer": "hook",
         "code": "E_HOOK_CONFIG",
-        "reason": "más refre szól"
+        "reason": "the mode change is for another ref"
       }
     },
     {
@@ -64,7 +64,7 @@
       "expect": {
         "layer": "hook",
         "code": "E_HOOK_CONFIG",
-        "reason": "a config_version nem nő"
+        "reason": "the config_version does not increase"
       }
     }
   ],

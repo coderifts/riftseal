@@ -1,6 +1,6 @@
-// P3, GitHub App-út: a teszt-App kulcsai (determinisztikus RSA), az App-JWT (RS256) bájtsora, az installation token lease-e
-// a tartalékkal, a mock hívásnaplója, a webhook HMAC-SHA256 aláírása, az installációs mandátum és a RIFTSEAL_GITHUB_LIVE
-// konfig-alakja (a valódi api.github.com-ot a teszt nem éri el).
+// P3, GitHub App path: the test App keys (deterministic RSA), the App JWT (RS256) byte string, the installation token lease
+// with the margin, the mock call log, the webhook HMAC-SHA256 signature, the installation mandate and the RIFTSEAL_GITHUB_LIVE
+// config shape (the test does not reach the real api.github.com).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -20,7 +20,7 @@ async function withGw(o, fn) {
   try { await fn(gw); } finally { await gw.close(); }
 }
 
-test('P3 teszt-App kulcsok: a conformance/keys/github-app-*.rs256.json a címkéből determinisztikus generátor kimenete (RSA-2048, e = 65537)', () => {
+test('P3 test App keys: conformance/keys/github-app-*.rs256.json is the output of a generator deterministic from the label (RSA-2048, e = 65537)', () => {
   for (const [name, a] of Object.entries(GITHUB_APPS)) {
     assert.equal(readFileSync(new URL(`../conformance/keys/${a.file}`, import.meta.url), 'utf8'), githubKeyText(name), a.file);
     const k = loadGithubApp(name);
@@ -29,7 +29,7 @@ test('P3 teszt-App kulcsok: a conformance/keys/github-app-*.rs256.json a címké
   }
 });
 
-test('MIP-CONF-820: App-JWT: RS256, fejléc {alg, typ}, törzs {iat: most − 60, exp: most + 540, iss: app_id}; azonos bemenetre bájtra azonos; a mock más kulccsal vagy lejárt JWT-re 401', async () => {
+test('MIP-CONF-820: App JWT: RS256, header {alg, typ}, body {iat: now − 60, exp: now + 540, iss: app_id}; byte-identical for the same input; the mock answers 401 to another key or an expired JWT', async () => {
   const k = loadGithubApp('check');
   const now = 1794355200;
   const a = appJwt({ appId: k.appId, privateKey: k.privateKey, now });
@@ -38,7 +38,7 @@ test('MIP-CONF-820: App-JWT: RS256, fejléc {alg, typ}, törzs {iat: most − 60
   assert.equal(h, '{"alg":"RS256","typ":"JWT"}');
   assert.equal(c, `{"iat":${now - JWT_BACKDATE},"exp":${now + JWT_LIFETIME},"iss":"${k.appId}"}`);
   assert.equal(verifyAppJwt(a.jwt, { publicKey: k.publicKey, appId: k.appId, now }).ok, true);
-  assert.equal(verifyAppJwt(a.jwt, { publicKey: loadGithubApp('issuer').publicKey, appId: k.appId, now }).reason, 'rossz aláírás');
+  assert.equal(verifyAppJwt(a.jwt, { publicKey: loadGithubApp('issuer').publicKey, appId: k.appId, now }).reason, 'bad signature');
   assert.equal(verifyAppJwt(a.jwt, { publicKey: k.publicKey, appId: k.appId, now: now + JWT_LIFETIME + 1 }).ok, false);
   await withGw({}, async (gw) => {
     const forged = appJwt({ appId: gw.apps.check.appId, privateKey: gw.apps.issuer.privateKey, now: gw.now() }).jwt;
@@ -50,17 +50,17 @@ test('MIP-CONF-820: App-JWT: RS256, fejléc {alg, typ}, törzs {iat: most − 60
   });
 });
 
-test('MIP-CONF-820: installation token lease: a lejárat előtti 300 s tartalékon kívül újrahasznált, azon belül új token; a mock naplója a tokenkéréseket és a token-hívásokat méri', async () => {
+test('MIP-CONF-820: installation token lease: reused outside the 300 s margin before expiry, a new token inside it; the mock log measures the token requests and the token calls', async () => {
   await withGw({}, async (gw) => {
     const app = gw.gh.check;
     const before = gw.mock.calls('POST', new RegExp(`/app/installations/${app.installationId}/access_tokens$`)).length;
     const t1 = await app.token();
     assert.equal((await app.token()).token, t1.token);
     gw.clock.t += 3600 - 300 - 1;
-    assert.equal((await app.token()).token, t1.token); // még a tartalékon kívül
+    assert.equal((await app.token()).token, t1.token); // still outside the margin
     gw.clock.t += 1;
     const t2 = await app.token();
-    assert.notEqual(t2.token, t1.token); // a tartalékon belül: új token, a régit nem küldi
+    assert.notEqual(t2.token, t1.token); // inside the margin: new token, the old one is not sent
     const posts = gw.mock.calls('POST', new RegExp(`/app/installations/${app.installationId}/access_tokens$`)).length - before;
     assert.equal(posts, 2);
     const r = await app.call('GET', `/repos/${SCOPE.owner}/${SCOPE.repo}`);
@@ -70,7 +70,7 @@ test('MIP-CONF-820: installation token lease: a lejárat előtti 300 s tartalék
   });
 });
 
-test('MIP-CONF-819: webhook: X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SHA256(titok, törzs)); rossz titokkal vagy aláírás nélkül HTTP 401, a check nem fut', async () => {
+test('MIP-CONF-819: webhook: X-Hub-Signature-256 = "sha256=" ‖ hex(HMAC-SHA256(secret, body)); with a wrong secret or without a signature HTTP 401, the check does not run', async () => {
   const body = Buffer.from('{"zen":"Keep it logically awesome."}');
   assert.equal(signatureOf('s', body), `sha256=${createHmac('sha256', 's').update(body).digest('hex')}`);
   assert.equal(verifySignature('s', body, signatureOf('s', body)), true);
@@ -78,7 +78,7 @@ test('MIP-CONF-819: webhook: X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SH
   assert.equal(verifySignature('s', body, 'sha1=00'), false);
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
-    const bad = await gw.mock.deliver('pull_request', { action: 'opened', number: 1, pull_request: { number: 1, head: { sha: pr.prHead }, base: { sha: pr.parent } } }, { signWith: 'nem-a-titok' });
+    const bad = await gw.mock.deliver('pull_request', { action: 'opened', number: 1, pull_request: { number: 1, head: { sha: pr.prHead }, base: { sha: pr.parent } } }, { signWith: 'not-the-secret' });
     assert.equal(bad.status, 401);
     assert.equal(gw.results.length, 0);
     const u = new URL(gw.mock.webhook.url);
@@ -93,7 +93,7 @@ test('MIP-CONF-819: webhook: X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SH
   });
 });
 
-test('MIP-CONF-818: installációs mandátum: a tulajdonos a repó adminja (nem-admin elutasítva), a scope.workloads a végrehajtó és a hosztolt check SPIFFE ID-ja; a Permit aud-ja „app_id:installation_id”, a target_scope {repository_id, installation_id, ref}', async () => {
+test('MIP-CONF-818: installation mandate: the owner is the repo admin (non-admin rejected), scope.workloads holds the SPIFFE IDs of the executor and the hosted check; the Permit aud is "app_id:installation_id", the target_scope {repository_id, installation_id, ref}', async () => {
   await withGw({}, async (gw) => {
     gw.mock.repo.collaborators.push({ login: 'dev', role_name: 'write', permissions: { push: true, pull: true } });
     await assert.rejects(installationMandate(gw.gh.issuer, { scope: SCOPE, adminLogin: 'dev', workloads: [SPIFFE, HOOK_SPIFFE], base: gw.iss.mandate.payload }), (e) => e.code === 'E_NOT_ADMIN');
@@ -106,11 +106,11 @@ test('MIP-CONF-818: installációs mandátum: a tulajdonos a repó adminja (nem-
     assert.deepEqual([...pr.permit.payload.get('target_scope').keys()].sort(), [...hostedScope(gw.apps.check).keys()].sort());
     assert.equal(pr.permit.payload.get('target_scope').get('installation_id'), gw.apps.check.installationId);
     assert.equal(pr.permit.payload.get('mip_version'), 'riftseal-mip/1.0');
-    assert.ok(openPr(gw, { workloadId: 'spiffe://riftseal.test/workload/wl-other' }).rejection); // a hatókörön kívüli workload
+    assert.ok(openPr(gw, { workloadId: 'spiffe://riftseal.test/workload/wl-other' }).rejection); // workload outside the scope
   });
 });
 
-test('P3 RIFTSEAL_GITHUB_LIVE konfig-alak: a kapcsoló nélkül csak a mock; a kapcsolóval api.github.com, App ID és installation ID a környezetből, a kulcs útja a .coderifts/keys alatt (a kulcsot a konfig nem olvassa)', () => {
+test('P3 RIFTSEAL_GITHUB_LIVE config shape: without the switch only the mock; with the switch api.github.com, App ID and installation ID from the environment, the key path under .coderifts/keys (the config does not read the key)', () => {
   assert.throws(() => githubConfig({}), GithubConfigError);
   assert.deepEqual(githubConfig({}, { baseUrl: 'https://127.0.0.1:1/', ca: 'x' }), { live: false, baseUrl: 'https://127.0.0.1:1/', ca: 'x', apps: null });
   const env = { RIFTSEAL_GITHUB_LIVE: '1' };

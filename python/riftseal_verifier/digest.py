@@ -1,4 +1,4 @@
-"""A MIP 2.2 domén-prefixei (MIP-WIRE-13): prefix = ASCII `riftseal-mip/1.0/<digestfajta>` + 0x00,
+"""MIP 2.2 domain prefixes (MIP-WIRE-13): prefix = ASCII `riftseal-mip/1.0/<digest-kind>` + 0x00,
 digest = SHA-256(prefix ‖ preimage)."""
 import hashlib
 
@@ -12,11 +12,11 @@ DIGEST_KINDS = (
 
 def prefix(kind):
     if kind not in DIGEST_KINDS:
-        raise ValueError(f"ismeretlen digestfajta: {kind}")
+        raise ValueError(f"unknown digest kind: {kind}")
     return f"{WIRE_ID}/{kind}".encode("ascii") + b"\x00"
 
 
 def digest(kind, preimage):
     if not isinstance(preimage, (bytes, bytearray)):
-        raise ValueError("a preimage bájtsor")
+        raise ValueError("preimage must be bytes")
     return hashlib.sha256(prefix(kind) + bytes(preimage)).digest()

@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-554"
   ],
-  "note": "a STORE_PROTECTED_FROM_EXECUTOR kód nincs a zárt enumban",
+  "note": "code STORE_PROTECTED_FROM_EXECUTOR is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

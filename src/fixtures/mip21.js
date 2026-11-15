@@ -1,5 +1,5 @@
-// A MIP 1.2ao 2.1 mezőtáblájának gépi kiolvasása (objektumonként: mezőút, kulcs, CBOR-típus) a séma-generátornak
-// és a fixture-ök táblához mérésének. A 2.1 a normatív (MIP-SEAL-24): a séma ezt tükrözi.
+// Machine reading of the MIP 1.2ao 2.1 field table (per object: field path, key, CBOR type) for the schema generator
+// and for measuring the fixtures against the table. 2.1 is normative (MIP-SEAL-24): the schema mirrors it.
 import { readFileSync } from 'node:fs';
 import { MIP_FILE } from './mip-pin.js';
 
@@ -14,8 +14,8 @@ const NON_COSE = {
 };
 
 /**
- * CBOR-típus a 2.1 típusoszlopából: { base, size, min, nullable, of, values, enum, optional }. MIP 1.2aq (U-163): a zárt enum
- * `tstr ∈ {`a`, `b`}` alakú (`enum`), az opcionális mező `, opcionális` utótagot visel (`optional`, csak ha igaz).
+ * CBOR type from the 2.1 type column: { base, size, min, nullable, of, values, enum, optional }. MIP 1.2aq (U-163): a closed enum
+ * has the form `tstr ∈ {`a`, `b`}` (`enum`), an optional field carries the MIP's optional-marker suffix matched below (`optional`, only when true).
  */
 export function parseType(s) {
   let t = s.trim();
@@ -38,10 +38,10 @@ function parseBase(s) {
   m = /^map \(tstr → (\w+)\)$/.exec(t);
   if (m) return { base: 'map', values: m[1], nullable };
   if (['tstr', 'uint', 'bool', 'map'].includes(t)) return { base: t, nullable };
-  throw new Error(`ismeretlen 2.1 típus: ${s}`);
+  throw new Error(`unknown 2.1 type: ${s}`);
 }
 
-/** A horgony fejléc-táblájának típusai: a 2.1 CBOR-típusai, és az `int` és a `nil` (leválasztott payload). */
+/** Types of the anchor header table: the 2.1 CBOR types, plus `int` and `nil` (detached payload). */
 export function parseHeaderType(s) {
   const t = s.trim();
   if (t === 'int') return { base: 'int' };
@@ -54,12 +54,12 @@ export function parseKey(s) {
   if (m) return { int: Number(m[1]) };
   const t = /^`([^`]+)` \(tstr\)$/.exec(s.trim());
   if (t) return { text: t[1] };
-  throw new Error(`ismeretlen 2.1 kulcs: ${s}`);
+  throw new Error(`unknown 2.1 key: ${s}`);
 }
 
 /**
- * { slug: { name, typ|null, fields: [{ path, key, type, raw }] } } a 2.1 szakaszból. A horgony (`anchor`, `+cbor` typ)
- * fejléc-táblát hordoz: { name, typ, fields: [], header: [{ name, label, place, type, raw }] }.
+ * { slug: { name, typ|null, fields: [{ path, key, type, raw }] } } from section 2.1. The anchor (`anchor`, `+cbor` typ)
+ * carries a header table: { name, typ, fields: [], header: [{ name, label, place, type, raw }] }.
  */
 export function readTable21(file) {
   const text = readFileSync(mipUrl(file), 'utf8');
@@ -86,12 +86,12 @@ export function readTable21(file) {
   return out;
 }
 
-/** Az 5.1 tábla mezőnevei és a `proves_ceiling` zárt listája (a „zárt listája” bekezdés kódjai, sorrendben). */
+/** Field names of table 5.1 and the closed list of `proves_ceiling` (the codes of the closed-list paragraph, in order). */
 export function readTable51() {
   const text = readFileSync(MIP, 'utf8');
   const sec = text.slice(text.indexOf('### 5.1'), text.indexOf('## 6.'));
   const rows = [...sec.matchAll(/^\| `([a-z_]+)` \| (.*?) \|/gm)];
-  // MIP 1.2ao: az „opcionális” sor (failure_report) nem kötelező kimeneti mező
+  // MIP 1.2ao: the optional row (failure_report) is not a required output field
   const fields = rows.filter((m) => !m[2].startsWith('opcionális')).map((m) => m[1]);
   const optional = rows.filter((m) => m[2].startsWith('opcionális')).map((m) => m[1]);
   const para = sec.split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));

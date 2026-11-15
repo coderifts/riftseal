@@ -1,6 +1,6 @@
-// A MIP-objektum borítéka (MIP-WIRE-15/16/17) és payloadja: a protected fejléc előzetes olvasása a kid-hez,
-// majd a P1-1 COSE-réteg teljes ellenőrzése a kiválasztott kulccsal, a payload determinisztikus CBOR-dekódolása
-// és a 2.1 (vagy ideiglenes) mezősor szerinti séma.
+// The MIP object envelope (MIP-WIRE-15/16/17) and payload: a preliminary read of the protected header for the kid,
+// then the full P1-1 COSE layer check with the selected key, deterministic CBOR decoding of the payload,
+// and the schema per the 2.1 (or provisional) field row.
 import { decode, CborError } from '../cbor.js';
 import { generateKeyPairSync } from 'node:crypto';
 import { verify, CoseError } from '../cose.js';
@@ -11,29 +11,29 @@ export class EnvelopeError extends Error {
     super(message);
     this.name = 'EnvelopeError';
     this.code = code;
-    this.signature = signature; // true: az aláírás érvénytelen (verdikt-ág), false: szerkezeti hiba
+    this.signature = signature; // true: the signature is invalid (verdict branch), false: structural error
   }
 }
 
-/** A protected fejléc kid-je és typ-ja előzetesen (aláírás-ellenőrzés nélkül), a kulcs kiválasztásához. */
+/** The kid and typ of the protected header, read up front (without signature verification) to select the key. */
 export function peek(bytes) {
   let msg;
   try { msg = decode(bytes); } catch (e) {
     if (e instanceof CborError) throw new EnvelopeError('E_CBOR', e.message);
     throw e;
   }
-  if (!Array.isArray(msg) || msg.length !== 4 || !(msg[0] instanceof Uint8Array)) throw new EnvelopeError('E_STRUCTURE', 'nem COSE_Sign1');
+  if (!Array.isArray(msg) || msg.length !== 4 || !(msg[0] instanceof Uint8Array)) throw new EnvelopeError('E_STRUCTURE', 'not a COSE_Sign1');
   let ph;
   try { ph = decode(msg[0]); } catch (e) {
     if (e instanceof CborError) throw new EnvelopeError('E_CBOR', `protected: ${e.message}`);
     throw e;
   }
-  if (!(ph instanceof Map)) throw new EnvelopeError('E_STRUCTURE', 'a protected fejléc map');
+  if (!(ph instanceof Map)) throw new EnvelopeError('E_STRUCTURE', 'the protected header must be a map');
   return { kid: ph.get(4), typ: ph.get(16), alg: ph.get(1), unprotected: msg[1], signatureField: msg[3] };
 }
 
 /**
- * Teljes ellenőrzés: boríték a `key`-jel és a várt typ-pal, payload-dekódolás, séma.
+ * Full check: envelope with `key` and the expected typ, payload decoding, schema.
  * @returns {{ payload: Map, payloadBytes: Uint8Array, alg: number, kid: Uint8Array, unprotected: Map }}
  */
 export function open(bytes, slug, key) {
@@ -56,15 +56,15 @@ export function open(bytes, slug, key) {
   return { payload, payloadBytes: v.payload, alg: v.alg, kid: v.kid, unprotected: v.unprotected };
 }
 
-// Eldobható kulcsok a kulcs nélküli szerkezeti ellenőrzéshez: a P1-1 verify az összes szerkezeti feltételt
-// a kid–kulcs egyeztetés előtt méri, így az E_KID itt a „szerkezet rendben, kulcs ismeretlen” jele.
+// Throwaway keys for the keyless structural check: the P1-1 verify checks every structural condition
+// before the kid–key match, so E_KID here means "structure OK, key unknown".
 const THROWAWAY = {
   [-19]: generateKeyPairSync('ed25519').publicKey,
   [-9]: generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey,
 };
 
 /**
- * Szerkezeti ellenőrzés aláírás-ellenőrzés nélkül (ismeretlen aláírókulcsnál): boríték, typ, payload, séma.
+ * Structural check without signature verification (for an unknown signing key): envelope, typ, payload, schema.
  * @returns {{ payload: Map, payloadBytes: Uint8Array }}
  */
 export function openStructure(bytes, slug) {

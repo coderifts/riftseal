@@ -1,10 +1,10 @@
-"""Determinisztikus CBOR (RFC 8949 §4.2.1) a MIP 2.1 típusaira.
+"""Deterministic CBOR (RFC 8949 §4.2.1) for the MIP 2.1 types.
 
-Típusok: uint, negatív int, bstr (bytes), tstr (str), array (list), map (dict, egész és szöveg kulccsal),
-bool, null (None). A kódoló a legrövidebb hosszat és a kódolt kulcsbájtok szerinti sorrendet állítja elő;
-a dekódoló minden mást elutasít: tag, float, simple, undefined, határozatlan hossz, nem legrövidebb
-hossz-kódolás, nem rendezett vagy ismétlődő map-kulcs, érvénytelen UTF-8, csonka bemenet, záró többletbájt.
-A hibakódok azonosak a JS referencia-implementációéval.
+Types: uint, negative int, bstr (bytes), tstr (str), array (list), map (dict, integer and text keys),
+bool, null (None). The encoder emits the shortest lengths and orders keys by their encoded bytes;
+the decoder rejects everything else: tag, float, simple, undefined, indefinite length, non-shortest
+length encoding, unsorted or duplicate map key, invalid UTF-8, truncated input, trailing bytes.
+The error codes are the same as in the JS reference implementation.
 """
 
 MAX_DEPTH = 64
@@ -37,17 +37,17 @@ def _head(major, value):
 def _encode_int(v):
     if v >= 0:
         if v > UINT64_MAX:
-            raise CborError("E_RANGE", "az egész nagyobb 2^64 − 1-nél")
+            raise CborError("E_RANGE", "integer greater than 2^64 − 1")
         return _head(0, v)
     n = -1 - v
     if n > UINT64_MAX:
-        raise CborError("E_RANGE", "az egész kisebb −2^64-nél")
+        raise CborError("E_RANGE", "integer less than −2^64")
     return _head(1, n)
 
 
 def _encode(v, depth):
     if depth > MAX_DEPTH:
-        raise CborError("E_DEPTH", f"a beágyazás mélyebb {MAX_DEPTH}-nél")
+        raise CborError("E_DEPTH", f"nesting deeper than {MAX_DEPTH}")
     if v is None:
         return b"\xf6"
     if v is True:
@@ -60,7 +60,7 @@ def _encode(v, depth):
         try:
             b = v.encode("utf-8")
         except UnicodeEncodeError:
-            raise CborError("E_UTF8", "a szöveg párosítatlan surrogate-ot tartalmaz") from None
+            raise CborError("E_UTF8", "text contains an unpaired surrogate") from None
         return _head(3, len(b)) + b
     if isinstance(v, (bytes, bytearray, memoryview)):
         b = bytes(v)
@@ -71,16 +71,16 @@ def _encode(v, depth):
         enc = []
         for k, x in v.items():
             if not (isinstance(k, str) or _is_int(k)):
-                raise CborError("E_KEY_TYPE", "map-kulcs csak egész vagy szöveg lehet")
+                raise CborError("E_KEY_TYPE", "map key must be an integer or a text string")
             enc.append((_encode(k, depth + 1), x))
         enc.sort(key=lambda e: e[0])
         for i in range(1, len(enc)):
             if enc[i - 1][0] == enc[i][0]:
-                raise CborError("E_DUPLICATE_KEY", "ismétlődő map-kulcs")
+                raise CborError("E_DUPLICATE_KEY", "duplicate map key")
         return _head(5, len(enc)) + b"".join(kb + _encode(x, depth + 1) for kb, x in enc)
     if isinstance(v, float):
-        raise CborError("E_TYPE", "csak egész szám kódolható (float nem)")
-    raise CborError("E_TYPE", f"nem támogatott típus: {type(v).__name__}")
+        raise CborError("E_TYPE", "only integers can be encoded (no float)")
+    raise CborError("E_TYPE", f"unsupported type: {type(v).__name__}")
 
 
 def encode(value):
@@ -90,13 +90,13 @@ def encode(value):
 class _Reader:
     def __init__(self, data):
         if not isinstance(data, (bytes, bytearray, memoryview)):
-            raise CborError("E_INPUT", "a bemenet bájtsor")
+            raise CborError("E_INPUT", "input must be bytes")
         self.b = bytes(data)
         self.i = 0
 
     def take(self, n):
         if self.i + n > len(self.b):
-            raise CborError("E_TRUNCATED", "csonka bemenet")
+            raise CborError("E_TRUNCATED", "truncated input")
         s = self.b[self.i:self.i + n]
         self.i += n
         return s
@@ -106,20 +106,20 @@ def _arg(r, ai):
     if ai < 24:
         return ai
     if ai == 31:
-        raise CborError("E_INDEFINITE", "határozatlan hossz nem engedett")
+        raise CborError("E_INDEFINITE", "indefinite length not allowed")
     if ai >= 28:
-        raise CborError("E_RESERVED", f"fenntartott kiegészítő érték: {ai}")
+        raise CborError("E_RESERVED", f"reserved additional information value: {ai}")
     length = 1 << (ai - 24)
     v = int.from_bytes(r.take(length), "big")
     minimum = 24 if ai == 24 else 1 << (8 * (length // 2))
     if v < minimum:
-        raise CborError("E_NON_PREFERRED", "nem a legrövidebb hossz-kódolás")
+        raise CborError("E_NON_PREFERRED", "not the shortest length encoding")
     return v
 
 
 def _read(r, depth):
     if depth > MAX_DEPTH:
-        raise CborError("E_DEPTH", f"a beágyazás mélyebb {MAX_DEPTH}-nél")
+        raise CborError("E_DEPTH", f"nesting deeper than {MAX_DEPTH}")
     ib = r.take(1)[0]
     major, ai = ib >> 5, ib & 0x1F
     if major == 0:
@@ -133,7 +133,7 @@ def _read(r, depth):
         try:
             return raw.decode("utf-8")
         except UnicodeDecodeError:
-            raise CborError("E_UTF8", "érvénytelen UTF-8") from None
+            raise CborError("E_UTF8", "invalid UTF-8") from None
     if major == 4:
         n = _arg(r, ai)
         return [_read(r, depth + 1) for _ in range(n)]
@@ -145,18 +145,18 @@ def _read(r, depth):
             start = r.i
             key = _read(r, depth + 1)
             if not (isinstance(key, str) or _is_int(key)):
-                raise CborError("E_KEY_TYPE", "map-kulcs csak egész vagy szöveg lehet")
+                raise CborError("E_KEY_TYPE", "map key must be an integer or a text string")
             kb = r.b[start:r.i]
             if prev is not None:
                 if prev == kb:
-                    raise CborError("E_DUPLICATE_KEY", "ismétlődő map-kulcs")
+                    raise CborError("E_DUPLICATE_KEY", "duplicate map key")
                 if prev > kb:
-                    raise CborError("E_KEY_ORDER", "a map-kulcsok nem bájtlexikografikus sorrendűek")
+                    raise CborError("E_KEY_ORDER", "map keys are not in bytewise lexicographic order")
             prev = kb
             out[key] = _read(r, depth + 1)
         return out
     if major == 6:
-        raise CborError("E_TAG", "CBOR-tag nem engedett")
+        raise CborError("E_TAG", "CBOR tag not allowed")
     if ai == 20:
         return False
     if ai == 21:
@@ -164,17 +164,17 @@ def _read(r, depth):
     if ai == 22:
         return None
     if ai == 23:
-        raise CborError("E_SIMPLE", "undefined nem engedett")
+        raise CborError("E_SIMPLE", "undefined not allowed")
     if 25 <= ai <= 27:
-        raise CborError("E_FLOAT", "lebegőpontos szám nem engedett")
+        raise CborError("E_FLOAT", "floating-point number not allowed")
     if ai == 31:
-        raise CborError("E_INDEFINITE", "break-kód határozatlan hossz nélkül")
-    raise CborError("E_SIMPLE", "simple érték nem engedett")
+        raise CborError("E_INDEFINITE", "break code without indefinite length")
+    raise CborError("E_SIMPLE", "simple value not allowed")
 
 
 def decode(data):
     r = _Reader(data)
     value = _read(r, 0)
     if r.i != len(r.b):
-        raise CborError("E_TRAILING", "záró többletbájt")
+        raise CborError("E_TRAILING", "trailing bytes")
     return value

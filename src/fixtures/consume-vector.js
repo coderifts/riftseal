@@ -1,10 +1,10 @@
-// Teljes rekordú arany levél-vektor (conformance/vectors/consume-record.v1.leaves.json) a valódi kibocsátói rekordból: a kibocsátó
-// Permitet ad, a fogyasztási pont aktivál és a szoftveres tárban fogyaszt (ATTEMPTED, COMMITTED; egy második kötésen
-// wire_mismatch REJECTED a DEF-18 állítás `wire_evidence_hash`-ével), és a kanári-import levele. Minden bemenet rögzített
-// (idő, jti, só, HMAC-kulcs, hoszt-seed), így a rekordok, a levelek, a gyökerek és a fejlánc bájtra azonosak.
-// A vektor a MIP 1.2ao 2.1 consume-rekord sorának teljes rekordú arany vektora (MIP-CONF-799). `node src/fixtures/consume-vector.js`.
-// A fájlnév nem `.v1.json` végű, mert a COSE-objektumok vektorait bejáró JS- és Python-tesztek (test/fixtures.test.js,
-// python/tests/test_vectors.py) minden `*.v1.json`-t COSE-vektorként olvasnak; a vektort a test/conformance-p2a.test.js méri.
+// Full-record golden leaf vector (conformance/vectors/consume-record.v1.leaves.json) from the real issuer record: the issuer
+// issues a Permit, the consumption point activates and consumes in the software store (ATTEMPTED, COMMITTED; on a second binding
+// wire_mismatch REJECTED with the `wire_evidence_hash` of the DEF-18 statement), plus the canary import leaf. Every input is fixed
+// (time, jti, salt, HMAC key, host seed), so the records, leaves, roots and head chain are byte-identical.
+// The vector is the full-record golden vector of the MIP 1.2ao 2.1 consume record row (MIP-CONF-799). `node src/fixtures/consume-vector.js`.
+// The file name does not end in `.v1.json` because the JS and Python tests that walk the COSE object vectors (test/fixtures.test.js,
+// python/tests/test_vectors.py) read every `*.v1.json` as a COSE vector; test/conformance-p2a.test.js measures this vector.
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { encode } from '../cbor.js';
@@ -80,7 +80,7 @@ export async function consumeVector() {
   const data = w.store.records.map(recordBytes);
   return {
     vector: 'consume-record', version: 1, source: { mip: MIP_FILE, sha256: MIP_SHA256, row: '2.1 Consume-rekord és tár-levél (CBOR)' },
-    note: 'a valódi kibocsátói rekord: kibocsátó → fogyasztási pont → szoftveres tár (store_backend: soft); levél = SHA-256(0x00 ‖ CBOR(rekord)), a store_root a sorszám szerinti hozzáfűzés RFC 6962 MTH-ja, a fejlánc E_0-tól d_k = SHA-256(store_root_k ‖ writer_epoch)',
+    note: 'the real issuer record: issuer → consumption point → software store (store_backend: soft); leaf = SHA-256(0x00 ‖ CBOR(record)), store_root is the RFC 6962 MTH of append in sequence order, the head chain from E_0 with d_k = SHA-256(store_root_k ‖ writer_epoch)',
     package_digest: hex(sealed.digest), writer_epoch: w.cp.lease().epoch, wire_evidence_preimage_hex: hex(statement),
     records: w.store.records.map((r, i) => ({ seq: i + 1, state: r.get('state'), cbor_hex: hex(data[i]), diag: diag(r), leaf: hex(leafOf(r)), store_root_after: hex(mth(data.slice(0, i + 1))) })),
     store_root: hex(mth(data)),
@@ -92,5 +92,5 @@ export const consumeVectorText = async () => JSON.stringify(await consumeVector(
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(new URL('conformance/vectors/consume-record.v1.leaves.json', ROOT), await consumeVectorText());
-  console.log('conformance/vectors/consume-record.v1.leaves.json írva');
+  console.log('conformance/vectors/consume-record.v1.leaves.json written');
 }

@@ -1,4 +1,4 @@
-// A kibocsátói végpontok kliense (a végrehajtó-stub és a tesztek): HTTPS mTLS a teszt-CA-val, CBOR kérés- és válasz-törzs.
+// Client for the issuer endpoints (the executor stub and the tests): HTTPS mTLS with the test CA, CBOR request and response bodies.
 import { request } from 'node:https';
 import { encode, decode } from '../cbor.js';
 
@@ -25,7 +25,7 @@ export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000 }
           resolve({ status: res.statusCode, body: decoded, bytes });
         });
       });
-      req.on('timeout', () => req.destroy(new Error('időtúllépés')));
+      req.on('timeout', () => req.destroy(new Error('timeout')));
       req.on('error', reject);
       if (payload) req.write(Buffer.from(payload));
       req.end();

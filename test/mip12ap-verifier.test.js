@@ -23,7 +23,7 @@ const set = (pairs) => (m) => { const c = new Map(m); for (const [k, v] of pairs
 const swap = (from, to) => (r) => set([['claims', r.get('claims').map((c) => (c === from ? to : c))]])(r);
 const transition = (proves) => (r) => swap('REQUEST_DISPATCHED', 'TRANSITION_OBSERVED')(set([['outcome', 'TRANSITION_OBSERVED'], ['proves', proves]])(r));
 
-/** A bundle a JS és a Python verifieren: { js: { exit, json, reasons }, py: { exit, json } }. */
+/** The bundle on the JS and the Python verifier: { js: { exit, json, reasons }, py: { exit, json } }. */
 function both(files) {
   const dir = mkdtempSync(join(tmpdir(), 'rsv-'));
   try {
@@ -37,7 +37,7 @@ function both(files) {
 const built = (o) => { const b = buildBundle(keys, o); return b.files ?? b; };
 const codes = (r) => r.js.reasons.map((x) => x.code);
 
-test('MIP-CONF-841: horgonyozatlan receipt TRANSITION_OBSERVED-dal és megbízható szerver-állítással: a plafon `proves: request` (MIP-OBJ-26), a saját `proves: resource_transition` MALFORMED; a JS és a Python bájtra azonos', () => {
+test('MIP-CONF-841: unanchored receipt with TRANSITION_OBSERVED and a trusted server statement: the ceiling is `proves: request` (MIP-OBJ-26), its own `proves: resource_transition` is MALFORMED; JS and Python are byte-identical', () => {
   const unanchored = { anchor: null, asOf: { value: T0 + 200, source: 'nts' } };
   const claimRt = both(built({ ...unanchored, receipt: transition('resource_transition'), serverStatements: [{}] }));
   assert.equal(claimRt.js.exit, 2);
@@ -47,20 +47,20 @@ test('MIP-CONF-841: horgonyozatlan receipt TRANSITION_OBSERVED-dal és megbízha
   const out = JSON.parse(claimReq.js.json);
   assert.deepEqual([claimReq.js.exit, out.proves, out.proves_ceiling], [0, 'request', 'request_row']);
   assert.deepEqual([claimReq.py.exit, claimReq.py.json], [claimReq.js.exit, claimReq.js.json]);
-  // horgonnyal a (6) sor változatlanul resource_transition
+  // with an anchor row (6) stays resource_transition
   const anchored = both(built({ receipt: transition('resource_transition'), serverStatements: [{}] }));
   assert.deepEqual([anchored.js.exit, JSON.parse(anchored.js.json).proves_ceiling], [0, 'resource_transition_row']);
   assert.equal(anchored.py.json, anchored.js.json);
 });
 
-test('MIP-CONF-842: a pin-anyag tulajdonosi kulcs-bejegyzései közt aláírt objektum nélküli kibocsátói kulcs (a mandátumot a tulajdonos írta alá); elutasítva, E_PIN_UNSIGNED_KEY, exit 1; a JS és a Python azonos', () => {
+test('MIP-CONF-842: an issuer key without a signed object among the owner key entries of the pin material (the mandate was signed by the owner); rejected, E_PIN_UNSIGNED_KEY, exit 1; JS and Python are identical', () => {
   const r = both(built({ pinOwners: ['owner', 'issuer'] }));
   const out = JSON.parse(r.js.json);
   assert.equal(r.js.exit, 1);
   assert.ok(codes(r).includes('E_PIN_UNSIGNED_KEY'), JSON.stringify(codes(r)));
   assert.equal(out.signers.issuer, 'SIGNATURE_OR_PERMIT_INVALID');
   assert.deepEqual([r.py.exit, r.py.json], [r.js.exit, r.js.json]);
-  // a meglévő OBJ-44 út (a kibocsátói kulcs alá is írta a mandátumot) változatlanul E_MANDATE_ISSUER_SIGNED
+  // the existing OBJ-44 path (the issuer key also signed the mandate) stays E_MANDATE_ISSUER_SIGNED
   const signed = both(built({ mandateSigner: 'issuer', pinOwners: ['owner', 'issuer'] }));
   assert.ok(codes(signed).includes('E_MANDATE_ISSUER_SIGNED') && !codes(signed).includes('E_PIN_UNSIGNED_KEY'));
 });
@@ -68,20 +68,20 @@ test('MIP-CONF-842: a pin-anyag tulajdonosi kulcs-bejegyzései közt aláírt ob
 const bundleDir = (name) => join(ROOT, 'conformance', 'bundles', name);
 const expected = (name) => JSON.parse(readFileSync(join(ROOT, 'conformance', 'expected-outputs', `${name}.json`), 'utf8'));
 
-test('MIP-CONF-838: a bundle consume-levele a receipt jti-jére REJECTED, a receipt `outcome`-ja TRANSITION_OBSERVED; MALFORMED (E_CONSUME_LEAF_REJECTED), a várt kimenet a Python-paritás bemenete', () => {
+test('MIP-CONF-838: the consume leaf of the bundle is REJECTED for the receipt jti, the receipt `outcome` is TRANSITION_OBSERVED; MALFORMED (E_CONSUME_LEAF_REJECTED), the expected output is the input of the Python parity', () => {
   const r = verifyBundle(loadBundleDir(bundleDir('consume-leaf-rejected-transition')));
   assert.equal(r.exitCode, 2);
   assert.ok(r.detail.reasons.some((x) => x.code === 'E_CONSUME_LEAF_REJECTED'));
   assert.deepEqual([r.exitCode, r.json], [expected('consume-leaf-rejected-transition').exit_code, expected('consume-leaf-rejected-transition').output_jcs]);
 });
 
-test('MIP-CONF-839: a bundle consume-levele REJECTED, a receipt `proves: resource_transition`; MALFORMED (E_CONSUME_LEAF_REJECTED)', () => {
+test('MIP-CONF-839: the consume leaf of the bundle is REJECTED, the receipt has `proves: resource_transition`; MALFORMED (E_CONSUME_LEAF_REJECTED)', () => {
   const r = verifyBundle(loadBundleDir(bundleDir('consume-leaf-rejected-rt')));
   assert.equal(r.exitCode, 2);
   assert.ok(r.detail.reasons.some((x) => x.code === 'E_CONSUME_LEAF_REJECTED'));
 });
 
-test('MIP-CONF-840: a bundle COMMITTED consume-levele; a verdikt és a `proves` a levél nélküli bundle-ével (valid-request.v1) azonos, az `inputs` a consume-levél typ-jával bővül', () => {
+test('MIP-CONF-840: a COMMITTED consume leaf in the bundle; the verdict and `proves` equal those of the bundle without the leaf (valid-request.v1), `inputs` gains the consume leaf typ', () => {
   const withLeaf = JSON.parse(verifyBundle(loadBundleDir(bundleDir('consume-leaf-committed'))).json);
   const without = JSON.parse(verifyBundle(loadBundleDir(bundleDir('valid-request.v1'))).json);
   for (const k of ['signers', 'receipt_verdict', 'proves', 'proves_ceiling', 'countersign']) assert.deepEqual(withLeaf[k], without[k], k);
@@ -89,7 +89,7 @@ test('MIP-CONF-840: a bundle COMMITTED consume-levele; a verdikt és a `proves` 
   assert.ok(!without.inputs.some((i) => i.typ === 'application/vnd.riftseal.consume-leaf.v1+cbor'));
 });
 
-test('MIP 1.2ap U-116: a consume-levél hibái (más tár, hibás inclusion proof, hibás alak, hibás napló-út) MALFORMED, a JS és a Python azonos', () => {
+test('MIP 1.2ap U-116: consume leaf errors (other store, wrong inclusion proof, malformed shape, wrong log path) are MALFORMED, JS and Python are identical', () => {
   const [encode, decode] = [encodeCbor, decodeCbor];
   const base = built({ consumeLeaf: { state: 'COMMITTED' } });
   const leaf = decode(new Uint8Array(base['consume-leaf.cbor']));
@@ -108,34 +108,34 @@ test('MIP 1.2ap U-116: a consume-levél hibái (más tár, hibás inclusion proo
   }
 });
 
-test('MIP-CONF-763: CAS-elutasított, diff-eltérés miatt elutasított vagy visszagörgetett atomi írás receiptje `proves: resource_transition`-nel vagy `outcome: TRANSITION_OBSERVED`-dal; a bundle REJECTED consume-levele mellett elutasítva (MIP-VER-30), a JS és a Python azonos', () => {
+test('MIP-CONF-763: the receipt of an atomic write rejected by CAS, rejected for a diff mismatch or rolled back, with `proves: resource_transition` or `outcome: TRANSITION_OBSERVED`; rejected next to the REJECTED consume leaf of the bundle (MIP-VER-30), JS and Python are identical', () => {
   for (const reason of ['cas_conflict', 'diff_mismatch', 'predicate_mismatch']) {
     for (const [claim, o] of [['TRANSITION_OBSERVED', { receipt: transition('request'), serverStatements: [{}] }], ['resource_transition', { receipt: transition('resource_transition'), serverStatements: [{}] }]]) {
       const r = both(built({ ...o, consumeLeaf: { state: 'REJECTED', reason } }));
       assert.equal(r.js.exit, 2, `${reason} ${claim}`);
       assert.ok(codes(r).includes('E_CONSUME_LEAF_REJECTED'), `${reason} ${claim}: ${JSON.stringify(codes(r))}`);
       assert.deepEqual([r.py.exit, r.py.json], [r.js.exit, r.js.json]);
-      // kontroll: a levél nélküli ugyanilyen bundle elfogadott (a verifier a levél nélkül nem látja az elutasítást)
+      // control: the same bundle without the leaf is accepted (without the leaf the verifier does not see the rejection)
       assert.equal(both(built(o)).js.exit, 0);
     }
   }
 });
 
-test('MIP-CONF-849: a consume-levél `store_root`-ja nem a bundle horgonyzott gyökere; MALFORMED (E_CONSUME_LEAF_ANCHOR), a levél nem bizonyíték; a JS és a Python azonos', () => {
+test('MIP-CONF-849: the `store_root` of the consume leaf is not the anchored root of the bundle; MALFORMED (E_CONSUME_LEAF_ANCHOR), the leaf is not evidence; JS and Python are identical', () => {
   const r = verifyBundle(loadBundleDir(bundleDir('consume-leaf-unanchored-root')));
   assert.deepEqual([r.exitCode, r.json], [expected('consume-leaf-unanchored-root').exit_code, expected('consume-leaf-unanchored-root').output_jcs]);
   assert.ok(r.detail.reasons.some((x) => x.code === 'E_CONSUME_LEAF_ANCHOR'));
-  // a napló nem tartalmazza a levelet, ugyanazzal a COMMITTED levéllel is: a levél nem tesz hozzá bizonyítékot, de el sem fogadható
+  // the log does not contain the leaf, even with the same COMMITTED leaf: the leaf adds no evidence, and it is not accepted either
   const notLogged = both(built({ consumeLeaf: { state: 'COMMITTED', logged: false } }));
   assert.deepEqual([notLogged.js.exit, codes(notLogged).includes('E_CONSUME_LEAF_ANCHOR')], [2, true]);
   assert.deepEqual([notLogged.py.exit, notLogged.py.json], [notLogged.js.exit, notLogged.js.json]);
-  // horgony nélküli bundle (anchor-elem nincs, as_of nts): a consume-levél MALFORMED
+  // bundle without an anchor (no anchor element, as_of nts): the consume leaf is MALFORMED
   const unanchored = both(built({ anchor: null, asOf: { value: T0 + 200, source: 'nts' }, consumeLeaf: { state: 'COMMITTED' } }));
   assert.deepEqual([unanchored.js.exit, codes(unanchored).includes('E_CONSUME_LEAF_ANCHOR')], [2, true], JSON.stringify(codes(unanchored)));
   assert.deepEqual([unanchored.py.exit, unanchored.py.json], [unanchored.js.exit, unanchored.js.json]);
-  // ugyanez levél nélkül elfogadott (kontroll)
+  // the same without the leaf is accepted (control)
   assert.equal(both(built({ anchor: null, asOf: { value: T0 + 200, source: 'nts' } })).js.exit, 0);
-  // a helyes napló-levél, de hamis anchor_inclusion út (más index): MALFORMED
+  // the correct log leaf, but a false anchor_inclusion path (another index): MALFORMED
   const files = built({ consumeLeaf: { state: 'COMMITTED' } });
   const leaf = decodeCbor(new Uint8Array(files['consume-leaf.cbor']));
   const [size, , path] = leaf.get('anchor_inclusion');

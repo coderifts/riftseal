@@ -1,7 +1,7 @@
-// A mérési terv konfidenciahatára (MIP-MEAS-5, MIP-MEAS-6): a Clopper–Pearson egyoldalú felső korlát a binomiális arányra,
-// sablon és repó szerint rétegezve; nulla hibánál a hármas szabály (3/n). Csak aritmetika: a regularizált nem teljes béta-függvény
-// a Lentz-féle folytonos törttel, az inverz felezéssel. Az egyoldalú 95% (α = 0,05) a hármas szabály szintje; a MIP a szintet
-// nem rögzíti (1.2aq).
+// The confidence bound of the measurement plan (MIP-MEAS-5, MIP-MEAS-6): the one-sided Clopper–Pearson upper bound for a binomial
+// proportion, stratified by template and repo; with zero errors the rule of three (3/n). Arithmetic only: the regularized incomplete
+// beta function via Lentz's continued fraction, the inverse via bisection. The one-sided 95% (α = 0.05) is the level of the rule of
+// three; the MIP does not fix the level (1.2aq).
 
 function logGamma(x) {
   // Lanczos (g = 7, n = 9)
@@ -34,7 +34,7 @@ function betaContinuedFraction(a, b, x) {
   return h;
 }
 
-/** A regularizált nem teljes béta-függvény I_x(a, b). */
+/** The regularized incomplete beta function I_x(a, b). */
 export function regularizedBeta(x, a, b) {
   if (x <= 0) return 0;
   if (x >= 1) return 1;
@@ -42,12 +42,12 @@ export function regularizedBeta(x, a, b) {
   return x < (a + 1) / (a + b + 2) ? (front * betaContinuedFraction(a, b, x)) / a : 1 - (front * betaContinuedFraction(b, a, 1 - x)) / b;
 }
 
-/** A binomiális eloszlásfüggvény P(X ≤ k; n, p) = I_{1−p}(n − k, k + 1). */
+/** The binomial distribution function P(X ≤ k; n, p) = I_{1−p}(n − k, k + 1). */
 export const binomialCdf = (k, n, p) => (k >= n ? 1 : regularizedBeta(1 - p, n - k, k + 1));
 
-/** A Clopper–Pearson egyoldalú felső korlát: a legkisebb p, amelyre P(X ≤ x; n, p) ≤ α (x = n mellett 1). */
+/** The one-sided Clopper–Pearson upper bound: the smallest p with P(X ≤ x; n, p) ≤ α (1 when x = n). */
 export function clopperPearsonUpper(x, n, alpha = 0.05) {
-  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(n) || n <= 0 || x < 0 || x > n) throw new RangeError('0 ≤ x ≤ n, n > 0 egész');
+  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(n) || n <= 0 || x < 0 || x > n) throw new RangeError('0 ≤ x ≤ n, n > 0 integer');
   if (x === n) return 1;
   let lo = x / n;
   let hi = 1;
@@ -58,17 +58,17 @@ export function clopperPearsonUpper(x, n, alpha = 0.05) {
   return hi;
 }
 
-/** A MIP felső korlátja: nulla hibánál a hármas szabály (MIP-MEAS-6), különben a Clopper–Pearson (MIP-MEAS-5). */
+/** The MIP upper bound: with zero errors the rule of three (MIP-MEAS-6), otherwise Clopper–Pearson (MIP-MEAS-5). */
 export function upperBound(errors, n) {
   if (errors === 0) return { upper: 3 / n, method: 'rule_of_three' };
   return { upper: clopperPearsonUpper(errors, n), method: 'clopper_pearson' };
 }
 
-/** Rétegenként (sablon × repó) a felső korlát; összevont szám nincs. @param obs [{ template, repo, errors, n }] */
+/** The upper bound per stratum (template × repo); there is no pooled number. @param obs [{ template, repo, errors, n }] */
 export function stratifiedBounds(obs) {
   const strata = new Map();
   for (const o of obs) {
-    if (typeof o.template !== 'string' || typeof o.repo !== 'string') throw new RangeError('minden megfigyelés sablonhoz és repóhoz tartozik (MIP-MEAS-5)');
+    if (typeof o.template !== 'string' || typeof o.repo !== 'string') throw new RangeError('every observation belongs to a template and a repo (MIP-MEAS-5)');
     const k = `${o.template}\u0000${o.repo}`;
     const s = strata.get(k) ?? { template: o.template, repo: o.repo, errors: 0, n: 0 };
     strata.set(k, { ...s, errors: s.errors + o.errors, n: s.n + o.n });
@@ -76,17 +76,17 @@ export function stratifiedBounds(obs) {
   return [...strata.values()].sort((a, b) => a.template.localeCompare(b.template) || a.repo.localeCompare(b.repo)).map((s) => ({ ...s, ...upperBound(s.errors, s.n) }));
 }
 
-/** A jelentés formája (MIP-MEAS-7): „<X% felső korlát erre a munkafolyamatra”. */
+/** The report form (MIP-MEAS-7): the MIP quotation of REPORT_FORM in prereg.js, with X filled in. */
 export const reportLine = (upper) => `<${(upper * 100).toFixed(1)}% felső korlát erre a munkafolyamatra`;
 
-/** A jelentés ellenőrzése: rétegenkénti sorok sablonnal és repóval; rétegzés nélküli összevont szám hiba. @returns [{ code, detail }] */
+/** Report check: per-stratum lines with template and repo; a pooled number without stratification is an error. @returns [{ code, detail }] */
 export function reportIssues(report) {
   const out = [];
-  if (!Array.isArray(report?.strata) || report.strata.length === 0) out.push({ code: 'E_MEAS_POOLED', detail: 'nincs rétegenkénti sor (MIP-MEAS-5)' });
-  if (report && ('pooled' in report || 'upper' in report)) out.push({ code: 'E_MEAS_POOLED', detail: 'rétegzés nélküli összevont szám (MIP-MEAS-5)' });
+  if (!Array.isArray(report?.strata) || report.strata.length === 0) out.push({ code: 'E_MEAS_POOLED', detail: 'no per-stratum line (MIP-MEAS-5)' });
+  if (report && ('pooled' in report || 'upper' in report)) out.push({ code: 'E_MEAS_POOLED', detail: 'pooled number without stratification (MIP-MEAS-5)' });
   for (const s of report?.strata ?? []) {
-    if (typeof s.template !== 'string' || typeof s.repo !== 'string') out.push({ code: 'E_MEAS_POOLED', detail: 'réteg sablon vagy repó nélkül' });
-    if (s.line !== reportLine(s.upper)) out.push({ code: 'E_MEAS_REPORT_FORM', detail: `a sor formája nem a MIP-MEAS-7 szerinti: ${s.line}` });
+    if (typeof s.template !== 'string' || typeof s.repo !== 'string') out.push({ code: 'E_MEAS_POOLED', detail: 'stratum without template or repo' });
+    if (s.line !== reportLine(s.upper)) out.push({ code: 'E_MEAS_REPORT_FORM', detail: `the line form does not follow MIP-MEAS-7: ${s.line}` });
   }
   return out;
 }

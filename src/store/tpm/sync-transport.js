@@ -1,9 +1,10 @@
-// Szinkron TPM-szállítás a swtpm TCP-csatornáira: a szoftveres tár felülete szinkron (src/store/soft/store.js), ezért a
-// socket-I/O egy worker-szálban fut, a hívó szál Atomics.wait-tel vár a válaszra (SharedArrayBuffer). A parancs- és a
-// vezérlőport külön: a vezérlőport a swtpm saját protokollja (CMD_INIT = 2: TPM-reset / init).
+// Synchronous TPM transport over the swtpm TCP channels: the software store interface is synchronous
+// (src/store/soft/store.js), so socket I/O runs in a worker thread and the calling thread waits for the response with
+// Atomics.wait (SharedArrayBuffer). The command and control ports are separate: the control port uses swtpm's own protocol
+// (CMD_INIT = 2: TPM reset / init).
 import { Worker } from 'node:worker_threads';
 
-const SLOT = 1 << 16; // a legnagyobb TPM-üzenet
+const SLOT = 1 << 16; // the largest TPM message
 const WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
 const net = require('node:net');
@@ -37,7 +38,7 @@ parentPort.on('message', async ({ port, len, tpm }) => {
 `;
 
 export class SyncTransport {
-  /** @param o { host, port (parancsport), ctrlPort } */
+  /** @param o { host, port (command port), ctrlPort } */
   constructor({ host = '127.0.0.1', port, ctrlPort, timeoutMs = 10000 }) {
     this.sab = new SharedArrayBuffer(16 + SLOT);
     this.ctl = new Int32Array(this.sab, 0, 4);
@@ -52,15 +53,15 @@ export class SyncTransport {
     this.buf.set(msg, 0);
     this.worker.postMessage({ port, len: msg.length, tpm });
     const r = Atomics.wait(this.ctl, 0, 0, this.timeoutMs);
-    if (r === 'timed-out') throw new Error('a TPM nem válaszolt');
-    if (Atomics.load(this.ctl, 2) !== 0) throw new Error('a TPM-kapcsolat hibás');
+    if (r === 'timed-out') throw new Error('the TPM did not respond');
+    if (Atomics.load(this.ctl, 2) !== 0) throw new Error('TPM connection error');
     return new Uint8Array(this.buf.slice(0, Atomics.load(this.ctl, 1)));
   }
 
-  /** TPM-parancs a parancsporton (a válasz a fejléc méret-mezője szerint). */
+  /** TPM command on the command port (the response per the header size field). */
   send(cmd) { return this.#roundTrip(this.port, cmd, true); }
 
-  /** swtpm vezérlőparancs: 4 bájtos kód + paraméter; a válasz 4 bájtos eredménykód. */
+  /** swtpm control command: 4-byte code + parameter; the response is a 4-byte result code. */
   control(code, param = new Uint8Array(0)) {
     const b = Buffer.alloc(4 + param.length);
     b.writeUInt32BE(code, 0);

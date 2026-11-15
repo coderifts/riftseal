@@ -1,11 +1,11 @@
-// RFC 9162 §2.1.1 Merkle Tree Hash és §2.1.3.1 inclusion path a rekurzív definíció szerint (a fixture-horgonyhoz;
-// a verifier az iteratív §2.1.3.2 ellenőrzést futtatja, így a két oldal független).
+// RFC 9162 §2.1.1 Merkle Tree Hash and §2.1.3.1 inclusion path per the recursive definition (for the fixture anchor;
+// the verifier runs the iterative §2.1.3.2 check, so the two sides are independent).
 import { leafHash, nodeHash } from '../verifier/merkle.js';
 
 function split(n) {
   let k = 1;
   while (k * 2 < n) k *= 2;
-  return k; // a legnagyobb 2-hatvány, amely kisebb n-nél
+  return k; // the largest power of 2 smaller than n
 }
 
 export function mth(leaves) {

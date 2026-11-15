@@ -1,7 +1,7 @@
-// A hook `observe` / `enforce` módja (MIP-GIT-14): a váltás aláírt konfiguráció-változás, és a receipt jelöli (`enforcement:
-// observe` vagy `server_hook`). Az objektum COSE_Sign1 a tulajdonos kulcsával (a MIP-GIT-24 hosztolt mintájára; a hook-útra a MIP az
-// aláírót nem nevezi, 1.2ap), payloadja { 6 (iat), `mode`, `ref`, `config_version` }; a 2.1 ilyen objektumot nem ismer, a `typ` a
-// P7-é (1.2ap). Aláíratlan, nem tulajdonosi aláírású, más refre szóló vagy nem növekvő verziójú változás elutasítva, és a mód nem vált.
+// The hook `observe` / `enforce` mode (MIP-GIT-14): switching is a signed configuration change, and the receipt marks it (`enforcement:
+// observe` or `server_hook`). The object is a COSE_Sign1 with the owner key (after the hosted MIP-GIT-24 pattern; for the hook path the
+// MIP names no signer, 1.2ap), its payload is { 6 (iat), `mode`, `ref`, `config_version` }; 2.1 knows no such object, the `typ` is
+// P7's (1.2ap). An unsigned, non-owner-signed, other-ref or non-increasing-version change is rejected, and the mode does not switch.
 import { verify as coseVerify } from '../cose.js';
 import { decode } from '../cbor.js';
 
@@ -13,20 +13,20 @@ export class ModeError extends Error {
 }
 
 /**
- * @param bytes a konfiguráció-változás COSE_Sign1 bájtja; ownerKeys a tulajdonosi nyilvános kulcsok (a telepített mandátum
- * aláírója); current { mode, configVersion }; ref a védett ref. @returns { mode, configVersion }
+ * @param bytes the COSE_Sign1 bytes of the configuration change; ownerKeys the owner public keys (the signer of the installed
+ * mandate); current { mode, configVersion }; ref the protected ref. @returns { mode, configVersion }
  */
 export function applyModeChange(bytes, { ownerKeys, current, ref }) {
-  if (!(bytes instanceof Uint8Array)) throw new ModeError('a módváltás aláírt objektum (COSE_Sign1), nem nyers beállítás');
+  if (!(bytes instanceof Uint8Array)) throw new ModeError('a mode change is a signed object (COSE_Sign1), not a raw setting');
   let payload = null;
   for (const key of ownerKeys) {
-    try { payload = decode(coseVerify(bytes, key, { expectedTyp: HOOK_CONFIG_TYP }).payload); break; } catch { /* a következő tulajdonosi kulcs */ }
+    try { payload = decode(coseVerify(bytes, key, { expectedTyp: HOOK_CONFIG_TYP }).payload); break; } catch { /* the next owner key */ }
   }
-  if (!(payload instanceof Map)) throw new ModeError('a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető (MIP-GIT-14)');
+  if (!(payload instanceof Map)) throw new ModeError('the mode change signature does not verify with an owner key (MIP-GIT-14)');
   const mode = payload.get('mode');
   const version = payload.get('config_version');
-  if (!MODES.includes(mode)) throw new ModeError(`ismeretlen mód: ${String(mode)}`);
-  if (payload.get('ref') !== ref) throw new ModeError('a módváltás más refre szól');
-  if (!Number.isSafeInteger(version) || version <= current.configVersion) throw new ModeError('a config_version nem nő (visszajátszott módváltás)');
+  if (!MODES.includes(mode)) throw new ModeError(`unknown mode: ${String(mode)}`);
+  if (payload.get('ref') !== ref) throw new ModeError('the mode change is for another ref');
+  if (!Number.isSafeInteger(version) || version <= current.configVersion) throw new ModeError('the config_version does not increase (replayed mode change)');
   return { mode, configVersion: version };
 }

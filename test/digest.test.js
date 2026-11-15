@@ -7,18 +7,18 @@ const toHex = (b) => Buffer.from(b).toString('hex');
 import { MIP_AQ_FILE } from '../src/fixtures/mip-pin.js';
 
 const MIP = readFileSync(new URL(`../${MIP_AQ_FILE}`, import.meta.url), 'utf8');
-// MIP 1.2aq U-123: a `dsn` fajta új; a golden prefix-vektor (bájtra változatlan) az 1.2ao 16 fajtáját fedi, a `dsn`-t a MIP-CONF-850 méri
+// MIP 1.2aq U-123: the `dsn` kind is new; the golden prefix vector (byte-unchanged) covers the 16 kinds of 1.2ao, `dsn` is measured by MIP-CONF-850
 const AQ_KINDS = ['dsn'];
 const VECTOR = JSON.parse(readFileSync(new URL('../conformance/vectors/digest-prefix.v1.json', import.meta.url), 'utf8'));
 
-test('a digestfajták listája azonos a MIP 2.2 táblájával (sorrend is), a kivétel-sorok nincsenek benne', () => {
+test('the list of digest kinds equals the MIP 2.2 table (order included), the exception rows are not in it', () => {
   const sec = MIP.slice(MIP.indexOf('### 2.2'), MIP.indexOf('**Kivételek'));
   const fromMip = [...sec.matchAll(/`riftseal-mip\/1\.0\/([a-z-]+)`/g)].map((m) => m[1]);
   assert.deepEqual([...DIGEST_KINDS], fromMip);
   assert.equal(DIGEST_KINDS.length, 17);
 });
 
-test('minden prefix bájtsora: ASCII "riftseal-mip/1.0/<fajta>" és egyetlen 0x00', () => {
+test('the bytes of every prefix: ASCII "riftseal-mip/1.0/<kind>" and a single 0x00', () => {
   for (const kind of DIGEST_KINDS) {
     const p = prefix(kind);
     const s = `${WIRE_ID}/${kind}`;
@@ -30,7 +30,7 @@ test('minden prefix bájtsora: ASCII "riftseal-mip/1.0/<fajta>" és egyetlen 0x0
   assert.throws(() => prefix('kid'));
 });
 
-test('arany vektor conformance/vectors/digest-prefix.v1.json (Python hashlib-bal számolva): bájtra egyezik', () => {
+test('golden vector conformance/vectors/digest-prefix.v1.json (computed with Python hashlib): byte-identical', () => {
   assert.deepEqual(VECTOR.cases.map((c) => c.kind), DIGEST_KINDS.filter((k) => !AQ_KINDS.includes(k)));
   for (const c of VECTOR.cases) {
     assert.equal(toHex(prefix(c.kind)), c.prefix_hex, c.name);
@@ -38,7 +38,7 @@ test('arany vektor conformance/vectors/digest-prefix.v1.json (Python hashlib-bal
   }
 });
 
-test('a prefix domén-szeparál: ugyanaz a preimage más fajtán más digest', () => {
+test('the prefix separates domains: the same preimage under another kind gives another digest', () => {
   const pre = new TextEncoder().encode('abc');
   const all = new Set(DIGEST_KINDS.map((k) => toHex(digest(k, pre))));
   assert.equal(all.size, DIGEST_KINDS.length);

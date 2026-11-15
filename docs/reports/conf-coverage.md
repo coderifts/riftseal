@@ -1,10 +1,10 @@
-# CONF-lefedettség (751 sor)
+# CONF coverage (751 rows)
 
-A `node src/fixtures/conf-coverage.js` kimenete (spec/mip/riftseal-mip-v1.2aq.md, sha256 aba06e45bcece805383ee3f7f40240d3f02dd7ea34cc5e32a4ff5beddc4371ae); kézzel nem szerkesztendő.
+Output of `node src/fixtures/conf-coverage.js` (spec/mip/riftseal-mip-v1.2aq.md, sha256 aba06e45bcece805383ee3f7f40240d3f02dd7ea34cc5e32a4ff5beddc4371ae); do not edit by hand.
 
-Fedett: **744 / 751**.
+Covered: **744 / 751**.
 
-| Komponens | Sor | Fedett | Nyitott |
+| Component | Rows | Covered | Open |
 |---|---|---|---|
 | verifier | 155 | 152 | 3 |
 | issuer | 128 | 128 | 0 |
@@ -15,7 +15,7 @@ Fedett: **744 / 751**.
 | broker | 39 | 39 | 0 |
 | integration | 67 | 66 | 1 |
 
-## Nyitott sorok
+## Open rows
 
 - verifier (3): 212, 407, 768
 - consumption point (3): 108, 223, 224

@@ -1,6 +1,6 @@
-// A `store_root` RFC 6962 §2.1 Merkle-fája a rekordok CBOR-bájtjain (levél = SHA-256(0x00 ‖ CBOR(rekord))), az üres fa
-// gyökere SHA-256(""); és az RFC 6962 §2.1.2 konzisztencia-bizonyíték előállítása (az ellenőrzés a verifier
-// RFC 9162 §2.1.4.2 algoritmusa, így a két oldal független).
+// The RFC 6962 §2.1 Merkle tree of `store_root` over the records' CBOR bytes (leaf = SHA-256(0x00 ‖ CBOR(record))), the
+// empty tree's root is SHA-256(""); and generation of the RFC 6962 §2.1.2 consistency proof (verification is the verifier's
+// RFC 9162 §2.1.4.2 algorithm, so the two sides are independent).
 import { createHash } from 'node:crypto';
 import { leafHash, nodeHash, verifyConsistency } from '../../verifier/merkle.js';
 
@@ -12,7 +12,7 @@ function split(n) {
   return k;
 }
 
-/** MTH a levél-adatokon (a rekordok CBOR-bájtjain). */
+/** MTH over the leaf data (the records' CBOR bytes). */
 export function mth(data) {
   if (data.length === 0) return EMPTY_ROOT;
   if (data.length === 1) return leafHash(data[0]);
@@ -20,9 +20,9 @@ export function mth(data) {
   return nodeHash(mth(data.slice(0, k)), mth(data.slice(k)));
 }
 
-/** PROOF(m, D[n]) az RFC 6962 §2.1.2 szerint. */
+/** PROOF(m, D[n]) per RFC 6962 §2.1.2. */
 export function consistencyProof(m, data) {
-  if (m === 0 || m >= data.length) return []; // üres régi fa, illetve azonos méret: nincs bizonyíték
+  if (m === 0 || m >= data.length) return []; // empty old tree, or same size: no proof
   const sub = (mm, d, b) => {
     if (mm === d.length) return b ? [] : [mth(d)];
     const k = split(d.length);
@@ -33,8 +33,8 @@ export function consistencyProof(m, data) {
 }
 
 /**
- * A régi (size, root) fa az új előtagja-e. Azonos méretnél a gyökerek egyezése, üres régi fánál mindig igaz
- * (az üres fa minden fa előtagja), egyébként az RFC 9162 §2.1.4.2 ellenőrzés.
+ * Whether the old (size, root) tree is a prefix of the new one. For the same size the roots must match, for an empty old
+ * tree always true (the empty tree is a prefix of every tree), otherwise the RFC 9162 §2.1.4.2 check.
  */
 export function isConsistent(oldSize, oldRoot, newSize, newRoot, proof) {
   const same = Buffer.compare(Buffer.from(oldRoot), Buffer.from(newRoot)) === 0;

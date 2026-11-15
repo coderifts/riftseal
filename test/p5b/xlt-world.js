@@ -1,5 +1,5 @@
-// A P5b fordító- és UI-tesztjeinek világa: a P2a-világ a beépített fordítók hashével a (tulajdonos által aláírt) policy-ban, a kibocsátó
-// fordító-regiszterével és anyag-forrásával (`iss.config.xlt`), a determinisztikus anyagokkal és a teszt-autentikátorral.
+// The world of the P5b translator and UI tests: the P2a world with the hash of the built-in translators in the (owner-signed) policy, the issuer
+// translator register and material source (`iss.config.xlt`), the deterministic materials and the test authenticator.
 import { makeWorld, issue, M } from '../p2a/world.js';
 import { sealPackage } from '../../src/executor/package.js';
 import { bindingFor } from '../../src/xlt/material.js';
@@ -32,7 +32,7 @@ export function xltWorld(o = {}) {
   return w;
 }
 
-/** A csomag a renderelhető anyagokból; az anyagok a kibocsátó anyag-forrásába kerülnek. */
+/** The package from the renderable materials; the materials go into the issuer material source. */
 export function sealMaterials(w, materials, { domain = 'github:o/r', reversibility = 'none', register = true } = {}) {
   const bindings = materials.map((m) => bindingFor(m.kind, m.body, { form: m.form, domain, reversibility }));
   const s = sealPackage({
@@ -45,7 +45,7 @@ export function sealMaterials(w, materials, { domain = 'github:o/r', reversibili
 
 export const renderOf = (w, s, i = 0) => renderBinding({ pkg: s.pkg, bindingIndex: i, material: s.materials[i], registry: w.registry, schemas: SCHEMAS });
 
-/** A két jóváhagyó assertionje a teszt-autentikátorral (a készülék újraszámolja a rendert). */
+/** The assertions of the two approvers with the test authenticator (the device recomputes the render). */
 export function approveRendered(w, s, { i = 0, decision = 'approve', creds = ['approver1', 'approver2'], rendered = renderOf(w, s, i), material = s.materials[i] } = {}) {
   return creds.map((c) => {
     const req = approvalRequest({ packageDigest: s.digest, bindingIndex: i, rendered, nonce: w.iss.nonces.issue('approval'), decision });
@@ -53,7 +53,7 @@ export function approveRendered(w, s, { i = 0, decision = 'approve', creds = ['a
   });
 }
 
-/** Permit a valódi renderrel (a kérés display_digest-je a renderé). */
+/** Permit with the real render (the display_digest of the request is the render one). */
 export function issueRendered(w, s, o = {}) {
   const r = renderOf(w, s, o.bindingIndex ?? 0);
   return { ...issue(w, s, { displayDigest: r.displayDigest, approvals: o.approvals ?? approveRendered(w, s, { i: o.bindingIndex ?? 0, rendered: r }), ...o }), rendered: r };

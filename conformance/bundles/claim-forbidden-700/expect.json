@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-700"
   ],
-  "note": "a DOUBLE_EFFECT_EXCLUDED kód nincs a zárt enumban",
+  "note": "code DOUBLE_EFFECT_EXCLUDED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

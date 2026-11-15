@@ -1,8 +1,8 @@
-// A horgonyzási köteg (MIP-PROTO-27, MIP-PROTO-28, MIP-OBJ-28): a köteg levelei a receiptek signature mezőjének CBOR-kódolásán
-// számolt SHA-256 (a MIP-OBJ-28 levele), a gyökér az RFC 9162 §2.1.1 MTH; a köteg-fejléc a gyökeret, a méretet és az időablakot
-// hordozza, amelynek hossza legfeljebb a policy `anchor_batch_max`-a. Receiptenként RFC 9942 Receipt_For_Inclusion (a 2.1 `anchor`
-// sora) a naplókulccsal, és a köteg-gyökérre RFC 3161 időbélyeg. A köteg-fejléc a kibocsátó nyilvántartásában áll (a 2.1-ben
-// nincs wire-alakja, U-58); a köteg-szerkezet ellenőrzése (`checkBatchInclusion`) a kibocsátói oldalon fut.
+// The anchoring batch (MIP-PROTO-27, MIP-PROTO-28, MIP-OBJ-28): the batch leaves are SHA-256 over the CBOR encoding of the
+// receipts' signature fields (the MIP-OBJ-28 leaf), the root is the RFC 9162 §2.1.1 MTH; the batch header carries the root, the
+// size and the time window, whose length is at most the policy `anchor_batch_max`. Per receipt an RFC 9942 Receipt_For_Inclusion
+// (the 2.1 `anchor` row) with the log key, and an RFC 3161 timestamp over the batch root. The batch header lives in the issuer's
+// registry (it has no wire form in 2.1, U-58); the batch structure check (`checkBatchInclusion`) runs on the issuer side.
 import { encode } from '../cbor.js';
 import { sigStructure } from '../cose.js';
 import { leafHash, nodeHash } from '../verifier/merkle.js';
@@ -16,7 +16,7 @@ export class BatchError extends Error {
 
 const split = (n) => { let k = 1; while (k * 2 < n) k *= 2; return k; };
 
-/** RFC 9162 §2.1.1 MTH a levél-adatokon. */
+/** RFC 9162 §2.1.1 MTH over the leaf data. */
 export function batchRoot(data) {
   if (data.length === 1) return leafHash(data[0]);
   const k = split(data.length);
@@ -32,18 +32,18 @@ export function inclusionPath(m, data) {
 }
 
 /**
- * A köteg: a receiptek signature mezőiből. @param o { signatureFields: [bstr], windowStart, windowEnd, anchorBatchMax }
+ * The batch, built from the receipts' signature fields. @param o { signatureFields: [bstr], windowStart, windowEnd, anchorBatchMax }
  * @returns { header: { root, tree_size, window_start, window_end }, leaves }
  */
 export function buildBatch({ signatureFields, windowStart, windowEnd, anchorBatchMax }) {
-  if (!signatureFields.length) throw new BatchError('E_BATCH_EMPTY', 'üres köteg');
-  if (!(Number.isSafeInteger(windowStart) && Number.isSafeInteger(windowEnd) && windowEnd >= windowStart)) throw new BatchError('E_BATCH_WINDOW', 'a köteg időablaka [window_start, window_end]');
-  if (windowEnd - windowStart > anchorBatchMax) throw new BatchError('E_BATCH_WINDOW', 'a köteg időablaka hosszabb az anchor_batch_max-nál (MIP-PROTO-28)');
+  if (!signatureFields.length) throw new BatchError('E_BATCH_EMPTY', 'empty batch');
+  if (!(Number.isSafeInteger(windowStart) && Number.isSafeInteger(windowEnd) && windowEnd >= windowStart)) throw new BatchError('E_BATCH_WINDOW', 'the batch time window is [window_start, window_end]');
+  if (windowEnd - windowStart > anchorBatchMax) throw new BatchError('E_BATCH_WINDOW', 'the batch time window is longer than anchor_batch_max (MIP-PROTO-28)');
   const leaves = signatureFields.map(anchorLeafData);
   return { header: { root: batchRoot(leaves), tree_size: leaves.length, window_start: windowStart, window_end: windowEnd }, leaves };
 }
 
-/** Receiptenkénti RFC 9942 horgony a köteg-gyökérre (a napló kulcsával; `log` { alg, kid, signRaw }). */
+/** Per-receipt RFC 9942 anchor over the batch root (with the log key; `log` { alg, kid, signRaw }). */
 export function inclusionAnchor(batch, index, log, time) {
   const pb = encode(new Map([[1, log.alg], [4, log.kid], [CWT_CLAIMS, new Map([[6, time]])], [VDS, 1]]));
   const vdp = new Map([[-1, [encode([batch.header.tree_size, index, inclusionPath(index, batch.leaves)])]]]);
@@ -51,22 +51,22 @@ export function inclusionAnchor(batch, index, log, time) {
   return new Uint8Array([0xd2, ...encode([pb, new Map([[VDP, vdp]]), null, sig])]);
 }
 
-/** RFC 3161 időbélyeg a köteg-gyökérre (a token imprintje a gyökér bstr CBOR-kódolásán számolt SHA-256, a MIP-OBJ-28 levél-alakja). */
+/** RFC 3161 timestamp over the batch root (the token imprint is SHA-256 over the CBOR encoding of the root bstr, the MIP-OBJ-28 leaf form). */
 export function timestampBatch(tsa, batch, genTime) {
   return tsa.timestamp(anchorLeafData(batch.header.root), genTime);
 }
 
 /**
- * A köteg-szerkezet ellenőrzése (MIP-PROTO-28): a receipt horgonyának inclusion proofja egy nyilvántartott köteg gyökerére mutat,
- * a köteg-fejléc hordozza az időablakot, és az ablak legfeljebb `anchor_batch_max`; az RFC 3161 token (ha van) a gyökérre szól.
+ * Checks the batch structure (MIP-PROTO-28): the inclusion proof of the receipt anchor points to the root of a registered batch,
+ * the batch header carries the time window, and the window is at most `anchor_batch_max`; the RFC 3161 token (if any) covers the root.
  * @param registry [{ root, tree_size, window_start, window_end, tsaToken? }]
  */
 export function checkBatchInclusion({ anchor, signatureField, registry, policy }) {
   const v = verifyAnchor(anchor, signatureField, policy.get('anchor_sources'));
   const h = registry.find((x) => sameBytes(x.root, v.root) && x.tree_size === v.treeSize);
-  if (!h) throw new BatchError('E_BATCH_ROOT', 'az inclusion proof nem nyilvántartott köteg-gyökérre mutat (MIP-PROTO-28)');
-  if (!Number.isSafeInteger(h.window_start) || !Number.isSafeInteger(h.window_end)) throw new BatchError('E_BATCH_WINDOW', 'a köteg-fejléc nem hordozza az időablakot (MIP-PROTO-28)');
-  if (h.window_end - h.window_start > policy.get('anchor_batch_max')) throw new BatchError('E_BATCH_WINDOW', 'a köteg időablaka hosszabb az anchor_batch_max-nál (MIP-PROTO-28)');
+  if (!h) throw new BatchError('E_BATCH_ROOT', 'the inclusion proof does not point to a registered batch root (MIP-PROTO-28)');
+  if (!Number.isSafeInteger(h.window_start) || !Number.isSafeInteger(h.window_end)) throw new BatchError('E_BATCH_WINDOW', 'the batch header does not carry the time window (MIP-PROTO-28)');
+  if (h.window_end - h.window_start > policy.get('anchor_batch_max')) throw new BatchError('E_BATCH_WINDOW', 'the batch time window is longer than anchor_batch_max (MIP-PROTO-28)');
   const tsa = h.tsaToken ? verifyTsaToken(h.tsaToken, h.root, policy.get('anchor_sources')) : null;
   return { log: v, batch: h, tsa };
 }

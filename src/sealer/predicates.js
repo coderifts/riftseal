@@ -1,33 +1,33 @@
-// MIP-OBJ-15, MIP-OBJ-16: a kötés `predicates` mapje nevezett tények a lezáráskor rögzített értékkel; az értéket a TCB számolja
-// (a `fns` a TCB predikátum-függvényei név szerint), az ügynök csak a nevet kérheti. A végrehajtó a végrehajtás pillanatában
-// ugyanazokkal a függvényekkel újraértékeli, és eltérésnél a kimenet `state: REJECTED`, `reason: predicate_mismatch`
-// (a MIP-OBJ-26 zárt `reason`-enumja), a cél nem érintett.
+// MIP-OBJ-15, MIP-OBJ-16: the binding's `predicates` map holds named facts with values recorded at sealing; the TCB computes
+// the value (`fns` are the TCB predicate functions by name), the agent may only request the name. The executor re-evaluates
+// with the same functions at execution time, and on a mismatch the output is `state: REJECTED`, `reason: predicate_mismatch`
+// (the closed `reason` enum of MIP-OBJ-26); the target is not touched.
 import { encode } from '../cbor.js';
 import { PreSealError } from './errors.js';
 
 const same = (a, b) => Buffer.from(encode(a)).equals(Buffer.from(encode(b)));
 
-/** A kért nevekhez a TCB-értékek mapje; ismeretlen név: nem támogatott predikátum (MIP-SEAL-17). */
+/** Map of TCB values for the requested names; unknown name: unsupported predicate (MIP-SEAL-17). */
 export function computePredicates(names, fns, path) {
   return new Map(names.map((n) => {
-    if (typeof fns?.[n] !== 'function') throw new PreSealError('MIP-SEAL-17', `${path}.${n}`, 'nem támogatott predikátum: a TCB-ben nincs hozzá függvény');
+    if (typeof fns?.[n] !== 'function') throw new PreSealError('MIP-SEAL-17', `${path}.${n}`, 'unsupported predicate: no function for it in the TCB');
     return [n, fns[n]()];
   }));
 }
 
-/** Az ügynöktől érkező kötés nem hordozhat predikátum-értéket (MIP-OBJ-16). */
+/** A binding coming from the agent must not carry predicate values (MIP-OBJ-16). */
 export function rejectAgentPredicates(binding, path) {
   const p = binding.get('predicates');
-  if (p instanceof Map && p.size > 0) throw new PreSealError('MIP-OBJ-16', `${path}.predicates`, `az ügynök által deklarált predikátum-érték: ${[...p.keys()].join(', ')}`);
+  if (p instanceof Map && p.size > 0) throw new PreSealError('MIP-OBJ-16', `${path}.predicates`, `predicate value declared by the agent: ${[...p.keys()].join(', ')}`);
 }
 
-/** A végrehajtás előtti újraértékelés: null egyezésnél, különben az eltérő nevek. */
+/** Re-evaluation before execution: null on match, otherwise the differing names. */
 export function predicateDrift(binding, fns) {
   const drift = [...binding.get('predicates')].filter(([n, v]) => typeof fns?.[n] !== 'function' || !same(fns[n](), v)).map(([n]) => n);
   return drift.length ? drift : null;
 }
 
-/** A fogyasztási pont `effect`-je köré: eltérésnél a hatás nem fut, a kimenet REJECTED predicate_mismatch. */
+/** Wraps the consumption point's `effect`: on a mismatch the effect does not run, the output is REJECTED predicate_mismatch. */
 export const guardEffect = (binding, fns, effect) => async () => {
   const drift = predicateDrift(binding, fns);
   if (drift) return { rejected: true, reason: 'predicate_mismatch', outcome: 'APPROVED_REQUEST', drift };

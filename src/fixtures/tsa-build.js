@@ -1,6 +1,6 @@
-// A fixture RFC 3161 TimeStampTokenje (RFC 3161 §2.4.2, RFC 5652): TSTInfo a receipt signature-mezőjének SHA-256
-// imprintjével, SignedData egy SignerInfo-val (sid: a TSA-kulcs RFC 9679 thumbprintje mint subjectKeyIdentifier;
-// signedAttrs: content-type és message-digest), ecdsa-with-SHA256 (RFC 6979, determinisztikus) vagy Ed25519 (RFC 8419).
+// The fixture RFC 3161 TimeStampToken (RFC 3161 §2.4.2, RFC 5652): TSTInfo with the SHA-256 imprint of the receipt signature
+// field, SignedData with one SignerInfo (sid: the RFC 9679 thumbprint of the TSA key as subjectKeyIdentifier;
+// signedAttrs: content-type and message-digest), ecdsa-with-SHA256 (RFC 6979, deterministic) or Ed25519 (RFC 8419).
 import { createHash } from 'node:crypto';
 import { seq, setOf, octet, ctx, int, oid, genTime } from './der-write.js';
 import { p1363ToDer } from './ecdsa-p256.js';
@@ -21,8 +21,8 @@ export function buildTsaToken(keys, receiptSignatureField, o) {
     seq(oid(OID.contentType), setOf(oid(OID.tstInfo))),
     seq(oid(OID.messageDigest), setOf(octet(hash(ed ? 'sha512' : 'sha256', tst)))),
   ];
-  if (o.malformedAttrs) attrs.push(setOf(octet(new Uint8Array(3)))); // nem SEQUENCE elem a signedAttrs-ban
-  const signedAttrs = setOf(...attrs); // RFC 5652 §5.4: az aláírás bemenete a SET OF (0x31) alak
+  if (o.malformedAttrs) attrs.push(setOf(octet(new Uint8Array(3)))); // non-SEQUENCE element in signedAttrs
+  const signedAttrs = setOf(...attrs); // RFC 5652 §5.4: the signature input is the SET OF (0x31) form
   let sig = ed ? key.signRaw(signedAttrs) : p1363ToDer(key.signRaw(signedAttrs));
   if (o.badSignature) { sig = Uint8Array.from(sig); sig[sig.length - 1] ^= 0x01; }
   const implicitAttrs = Uint8Array.from(signedAttrs); implicitAttrs[0] = 0xa0; // [0] IMPLICIT

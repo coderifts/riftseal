@@ -1,8 +1,8 @@
-// A sandbox titok-szkennelése a telepítés előtt (MIP-MCP-1): a végrehajtó sandboxában (környezet, fájlok) titok-érték vagy
-// aláírókulcs nem állhat; a titkot a broker helyettesíti be.
+// Sandbox secret scan before deployment (MIP-MCP-1): the executor sandbox (environment, files) may hold no secret value or
+// signing key; the broker substitutes the secret.
 export const PRIVATE_KEY_MARKER = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
-/** @param sandbox { env: { név: érték }, files: { útvonal: tartalom } } @param secretValues a broker titok-értékei */
+/** @param sandbox { env: { name: value }, files: { path: content } } @param secretValues the broker's secret values */
 export function scanSandbox(sandbox, secretValues) {
   const findings = [];
   const check = (where, text) => {

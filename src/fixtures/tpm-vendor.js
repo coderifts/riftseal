@@ -1,6 +1,6 @@
-// A teszt-TPM-gyártó (MIP-PROTO-19): determinisztikus gyökér-CA (a kulcs címkéből, RFC 6979), amely a swtpm-példány EK-jára
-// EK-tanúsítványt ad; a gyökér DER-je a policy `tpm_vendor_roots`-ába kerül. Az EK a swtpm saját seedjéből jön, ezért az
-// EK-tanúsítvány futásidőben készül. TEST ONLY.
+// The test TPM vendor (MIP-PROTO-19): a deterministic root CA (key from a label, RFC 6979) that issues an EK certificate for
+// the EK of the swtpm instance; the root DER goes into the policy `tpm_vendor_roots`. The EK comes from the swtpm's own seed, so
+// the EK certificate is made at runtime. TEST ONLY.
 import { scalarFromLabel } from './ecdsa-p256.js';
 import { keyMaterial, publicKeyMaterial, buildCertificate, name, OIDS } from './x509.js';
 
@@ -13,7 +13,7 @@ export function tpmVendor(label = 'tpm-vendor-root') {
   let serial = 100;
   return {
     rootDer,
-    /** EK-tanúsítvány a TPM EK pontjára (x, y). */
+    /** EK certificate for the TPM EK point (x, y). */
     issueEkCert({ x, y }) {
       const s = serial++;
       return {

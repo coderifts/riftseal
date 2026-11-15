@@ -1,7 +1,7 @@
-// Determinisztikus ECDSA P-256 / SHA-256 aláírás (RFC 6979 §3.2) a fixture-generátornak.
-// A node:crypto ECDSA-aláírása véletlen nonce-ot használ, így a kimenet futásonként más lenne; a fixture-ök
-// bájtra rögzítettek, ezért a k az RFC 6979 szerint a kulcsból és az üzenetből jön. Az ellenőrzést a
-// node:crypto végzi (független implementáció). Csak tesztkulcsokra: konstans idejűséget nem ígér.
+// Deterministic ECDSA P-256 / SHA-256 signing (RFC 6979 §3.2) for the fixture generator.
+// node:crypto ECDSA signing uses a random nonce, so the output would differ per run; the fixtures are
+// byte-fixed, so k comes from the key and the message per RFC 6979. Verification is done by
+// node:crypto (an independent implementation). Test keys only: no constant-time guarantee.
 import { createHash, createHmac } from 'node:crypto';
 
 const P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
@@ -53,7 +53,7 @@ const hmac = (k, ...parts) => { const h = createHmac('sha256', k); for (const p 
 function bits2int(b) { return toBig(b); } // qlen = hlen = 256
 function bits2octets(b) { return to32(mod(bits2int(b), N)); }
 
-/** RFC 6979 §3.2 k a d privát skalárhoz és a h1 = SHA-256(üzenet) hash-hez. */
+/** RFC 6979 §3.2 k for the private scalar d and the hash h1 = SHA-256(message). */
 export function rfc6979k(d, h1) {
   const x = to32(d);
   let V = Buffer.alloc(32, 0x01);
@@ -71,20 +71,20 @@ export function rfc6979k(d, h1) {
   }
 }
 
-/** A d privát skalár nyilvános pontja (x, y 32-32 bájt); a determinisztikus teszt-tanúsítványokhoz. */
+/** The public point of the private scalar d (x, y 32 bytes each); for the deterministic test certificates. */
 export function publicPoint(d) {
   const [x, y] = mul(d, G);
   return { x: new Uint8Array(to32(x)), y: new Uint8Array(to32(y)) };
 }
 
-/** Determinisztikus P-256 privát skalár egy címkéből (1 ≤ d < n), csak tesztanyaghoz. */
+/** Deterministic P-256 private scalar from a label (1 ≤ d < n), test material only. */
 export function scalarFromLabel(label) {
   return mod(bits2int(createHash('sha256').update(`riftseal-test-material/${label}`).digest()), N - 1n) + 1n;
 }
 
 export const scalarTo32 = (d) => new Uint8Array(to32(d));
 
-/** Determinisztikus ECDSA P-256 / SHA-256. Kimenet: r ‖ s (64 bájt, IEEE P1363). */
+/** Deterministic ECDSA P-256 / SHA-256. Output: r ‖ s (64 bytes, IEEE P1363). */
 export function signP256(d, message) {
   const h1 = createHash('sha256').update(message).digest();
   const e = bits2int(h1);
@@ -92,11 +92,11 @@ export function signP256(d, message) {
   const R = mul(k, G);
   const r = mod(R[0], N);
   const s = mod(inv(k, N) * (e + r * d), N);
-  if (r === 0n || s === 0n) throw new Error('érvénytelen aláírás (r vagy s = 0)');
+  if (r === 0n || s === 0n) throw new Error('invalid signature (r or s = 0)');
   return new Uint8Array(Buffer.concat([to32(r), to32(s)]));
 }
 
-/** Az r ‖ s (P1363) alak DER-kódolása (a WebAuthn ES256-aláírás alakja). */
+/** DER encoding of the r ‖ s (P1363) form (the WebAuthn ES256 signature form). */
 export function p1363ToDer(sig) {
   const enc = (b) => {
     let i = 0;
@@ -109,8 +109,8 @@ export function p1363ToDer(sig) {
   return new Uint8Array(Buffer.concat([Buffer.from([0x30, body.length]), body]));
 }
 
-/** A P-256 privát skalár a JWK `d` mezőjéből. */
+/** The P-256 private scalar from the JWK `d` field. */
 export function scalarFromJwk(jwk) {
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d) throw new Error('P-256 privát JWK kell');
+  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d) throw new Error('a P-256 private JWK is required');
   return toBig(Buffer.from(jwk.d, 'base64url'));
 }

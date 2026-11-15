@@ -1,6 +1,6 @@
-// A szoftveres tár tesztjeinek segédjei: rögzített jti- és csomag-bájtok, ATTEMPTED a tár szintjén, és a „támadó” által
-// újraaláírt fej (a szoftveres fejet a végrehajtói szoftverkulcs írja alá, ezért a tár írója bármely gyökérre aláírhatja;
-// a MIP-PROTO-19 utolsó mondata szerint a szoftveres tár csak megfigyelő módban állhat).
+// Helpers for the software store tests: fixed jti and package bytes, ATTEMPTED at store level, and a head re-signed by the
+// "attacker" (the software head is signed by the executor software key, so the store writer can sign it over any root;
+// per the last sentence of MIP-PROTO-19 the software store may only run in observer mode).
 import { makeHead } from '../../src/store/soft/head.js';
 
 export const jti = (n) => new Uint8Array(16).fill(n);
@@ -14,7 +14,7 @@ export function attempt(w, o = {}) {
   }, o.lease ?? w.lease, { crashAt: o.crashAt });
 }
 
-/** A tár utolsó fejét a jelenlegi gyökérre és a „TPM” jelenlegi értékeire újraaláírja (a támadó szoftveres fej-hamisítása). */
+/** Re-signs the last store head over the current root and the current "TPM" values (the attacker's software head forgery). */
 export function forgeHead(store) {
   const last = store.disk.heads.at(-1);
   const t = store.tpm.read();

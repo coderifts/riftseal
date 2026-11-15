@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-839"
   ],
-  "note": "MIP 1.2ap U-116: REJECTED consume-levél mellett proves: resource_transition",
+  "note": "MIP 1.2ap U-116: proves: resource_transition with a REJECTED consume leaf",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

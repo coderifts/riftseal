@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
-  "role": "tulajdonosi WebAuthn-credential",
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "owner WebAuthn credential",
   "alg": -7,
   "jwk": {
     "kty": "EC",

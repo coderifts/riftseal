@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-112"
   ],
-  "note": "MIP 1.2aq U-160: a végrehajtó kulcsát T0 + 100-kor vonták vissza, a bemutatott legújabb pillanatkép (kss-3, T0 + 50) még aktívnak mutatja; a TTL-en belüli ablakban az élesítés átmegy (MIP-PROTO-22)",
+  "note": "MIP 1.2aq U-160: the executor key was revoked at T0 + 100, the newest presented snapshot (kss-3, T0 + 50) still shows it active; within the TTL window the activation passes (MIP-PROTO-22)",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

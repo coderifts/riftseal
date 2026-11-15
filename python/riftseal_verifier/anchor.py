@@ -1,7 +1,7 @@
-"""MIP-OBJ-28 RFC 9942 horgony: Receipt_For_Inclusion = #6.18(COSE_Sign1), protected {1 alg, 4 kid, 15 {6 iat},
-395: 1}, unprotected 396 vdp {-1: [+ bstr .cbor [tree_size, leaf_index, inclusion_path]]}, leválasztott payload;
-a levél a receipt signature mezőjének CBOR-kódolásán számolt SHA-256, az aláírás a számolt Merkle-gyökéren
-(RFC 9942 §5.2.1); a napló kulcsa a policy `anchor_sources` `kind: log` bejegyzéséé."""
+"""MIP-OBJ-28 RFC 9942 anchor: Receipt_For_Inclusion = #6.18(COSE_Sign1), protected {1 alg, 4 kid, 15 {6 iat},
+395: 1}, unprotected 396 vdp {-1: [+ bstr .cbor [tree_size, leaf_index, inclusion_path]]}, detached payload;
+the leaf is SHA-256 over the CBOR encoding of the receipt signature field, the signature is over the computed Merkle root
+(RFC 9942 §5.2.1); the log key is the one of the policy `anchor_sources` `kind: log` entry."""
 import hashlib
 
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
@@ -26,38 +26,38 @@ def _is(v, n):
 
 
 def anchor_leaf_data(receipt_signature_field):
-    """SHA-256 a receipt signature mezőjének CBOR-kódolásán (MIP-OBJ-28, RFC 9921 §3.1)."""
+    """SHA-256 over the CBOR encoding of the receipt signature field (MIP-OBJ-28, RFC 9921 §3.1)."""
     return hashlib.sha256(encode(receipt_signature_field)).digest()
 
 
 def _parse(data):
     if not isinstance(data, bytes) or not data or data[0] != 0xD2:
-        raise AnchorError("E_ANCHOR_FORMAT", "a Receipt_For_Inclusion #6.18 címkés COSE_Sign1")
+        raise AnchorError("E_ANCHOR_FORMAT", "Receipt_For_Inclusion is a COSE_Sign1 tagged #6.18")
     try:
         msg = decode(data[1:])
     except CborError as e:
         raise AnchorError("E_ANCHOR_FORMAT", str(e)) from None
     if not isinstance(msg, list) or len(msg) != 4:
-        raise AnchorError("E_ANCHOR_FORMAT", "nem COSE_Sign1")
+        raise AnchorError("E_ANCHOR_FORMAT", "not a COSE_Sign1")
     pb, u, payload, sig = msg
     if payload is not None:
-        raise AnchorError("E_ANCHOR_FORMAT", "a payload leválasztott (MIP-OBJ-28)")
+        raise AnchorError("E_ANCHOR_FORMAT", "the payload must be detached (MIP-OBJ-28)")
     try:
         ph = decode(pb) if isinstance(pb, bytes) else None
     except CborError as e:
         raise AnchorError("E_ANCHOR_FORMAT", str(e)) from None
     if not isinstance(ph, dict) or not isinstance(u, dict) or not isinstance(sig, bytes):
-        raise AnchorError("E_ANCHOR_FORMAT", "fejléc-szerkezet")
+        raise AnchorError("E_ANCHOR_FORMAT", "header structure")
     if not _is(ph.get(VDS), 1):
         raise AnchorError("E_ANCHOR_FORMAT", "vds ≠ 1 (RFC9162_SHA256)")
     claims = ph.get(CWT_CLAIMS)
     t = claims.get(6) if isinstance(claims, dict) else None
     if not (isinstance(t, int) and not isinstance(t, bool) and 0 <= t <= SAFE):
-        raise AnchorError("E_ANCHOR_FORMAT", "a horgony ideje (15 → 6) hiányzik")
+        raise AnchorError("E_ANCHOR_FORMAT", "the anchor time (15 → 6) is missing")
     vdp = u.get(VDP)
     proofs = vdp.get(-1) if isinstance(vdp, dict) else None
     if not isinstance(proofs, list) or not proofs:
-        raise AnchorError("E_ANCHOR_FORMAT", "az inclusion-proof (-1) legalább egyelemű tömb")
+        raise AnchorError("E_ANCHOR_FORMAT", "the inclusion-proof (-1) must be a non-empty array")
     return pb, ph, sig, t, vdp, proofs
 
 
@@ -74,9 +74,9 @@ def verify_anchor(data, receipt_signature_field, anchor_sources):
             raise AnchorError("E_ANCHOR_PROOF", "inclusion proof: [tree_size, leaf_index, inclusion_path]")
         r = root_from_inclusion(leaf, arr[1], arr[0], arr[2])
         if r is None:
-            raise AnchorError("E_ANCHOR_PROOF", "érvénytelen inclusion proof")
+            raise AnchorError("E_ANCHOR_PROOF", "invalid inclusion proof")
         if root is not None and root != r:
-            raise AnchorError("E_ANCHOR_PROOF", "a bizonyítékok gyökere eltér")
+            raise AnchorError("E_ANCHOR_PROOF", "the proofs yield different roots")
         root = r
         if tree_size is None:
             tree_size = arr[0]
@@ -89,7 +89,7 @@ def verify_anchor(data, receipt_signature_field, anchor_sources):
                 src = (s.get("name"), e)
                 break
     if src is None:
-        raise AnchorError("E_ANCHOR_SOURCE", "a horgonyt nem a policy anchor_sources listáján álló napló adta")
+        raise AnchorError("E_ANCHOR_SOURCE", "the anchor was not issued by a log on the policy anchor_sources list")
     key = src[1].key
     ok = False
     if _is(alg, -19) and isinstance(key, ed25519.Ed25519PublicKey):
@@ -97,5 +97,5 @@ def verify_anchor(data, receipt_signature_field, anchor_sources):
     elif _is(alg, -9) and isinstance(key, ec.EllipticCurvePublicKey):
         ok = raw_verify(-9, sig_structure(pb, root), key, sig)
     if not ok:
-        raise AnchorError("E_ANCHOR_SIGNATURE", "a napló aláírása a kiszámolt gyökéren érvénytelen")
+        raise AnchorError("E_ANCHOR_SIGNATURE", "the log signature over the computed root is invalid")
     return {"kind": "log", "time": t, "source": src[0], "vdp": vdp, "root": root, "tree_size": tree_size}

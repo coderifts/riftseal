@@ -1,5 +1,5 @@
-// P2b, kibocsátó: a MIP-PROTO-42 tartalék-visszavonása (a MIP 1.2an MIP-DEF-24 halasztása az 1.2ao-ban megszűnt; a CONF-sorok
-// MIP-CONF-806 és -807).
+// P2b, issuer: the fallback revocation of MIP-PROTO-42 (the MIP 1.2an MIP-DEF-24 deferral ended in 1.2ao; the CONF rows
+// MIP-CONF-806 and -807).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -17,27 +17,27 @@ function activateOnly(w, p) {
   assert.equal(r.get('activated'), true);
 }
 
-test('MIP-CONF-806: a fogyasztó aktiválással aktivált, de az aktiválást követő második horgonyzásig fej nélkül maradt jti visszavonva, riasztás; a levéllel horgonyzott jti nem', async () => {
+test('MIP-CONF-806: a jti activated by a consuming activation but still headless at the second anchoring after the activation is revoked, with an alert; a jti anchored with a leaf is not', async () => {
   const w = makeWorld();
   const headless = issue(w, seal(w));
-  activateOnly(w, headless); // aktivált, a tárba nem kerül levél (a fogyasztási pont nem írt)
+  activateOnly(w, headless); // activated, no leaf reaches the store (the consumption point did not write)
   const ok = issue(w, seal(w, { domain: 'github:o/ok' }));
   assert.equal((await consume(w, ok)).result.state, 'COMMITTED');
-  assert.equal(anchor(w, w.store).accepted, true); // első horgonyzás az aktiválás után
+  assert.equal(anchor(w, w.store).accepted, true); // first anchoring after the activation
   assert.equal(w.iss.revokedJtis.has(hex(headless.payload.get(7))), false);
   w.clock.t += 60;
-  assert.equal(anchor(w, w.store).accepted, true); // második horgonyzás: a tartalék lép
+  assert.equal(anchor(w, w.store).accepted, true); // second anchoring: the fallback applies
   assert.ok(w.iss.revokedJtis.has(hex(headless.payload.get(7))));
   assert.equal(w.iss.revokedJtis.has(hex(ok.payload.get(7))), false);
   assert.equal(w.iss.alerts.filter((a) => a.kind === 'fallback_revocation' && a.detail.jti === hex(headless.payload.get(7))).length, 1);
   const snap = decode(coseVerify(w.iss.revocationSnapshot(), w.K.issuer.publicKey).payload);
   assert.ok(snap.get('revoked_jtis').some((j) => hex(j) === hex(headless.payload.get(7))));
-  // a visszavont, fej nélküli jti kötésére (a lejárat után) új Permit kérhető
+  // for the binding of the revoked headless jti a new Permit can be requested (after expiry)
   w.clock.t = headless.payload.get(4) + w.iss.policy.payload.get('anchor_grace') + 1;
   assert.ok(issue(w, seal(w, { expiresAt: w.now() + 3600 })).payload);
 });
 
-test('MIP-CONF-807: az olvasó (pull_request) check aktiválása nem fogyaszt, és nem tárgya a tartaléknak', () => {
+test('MIP-CONF-807: the activation of the reading (pull_request) check does not consume and is not subject to the fallback', () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   const ev = activationEvidence({ jti: p.payload.get(7), aud: p.payload.get(3), iat: w.now(), packageDigest: p.payload.get('package_digest'), consumptionPointId: 'cp-broker-1', targetScopeHash: targetScopeHash(p.payload.get('target_scope')), nonce: new Uint8Array(randomBytes(16)) }, w.K.executor.privateKey);

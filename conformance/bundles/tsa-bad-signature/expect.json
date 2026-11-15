@@ -1,7 +1,7 @@
 {
   "bundle": "tsa-bad-signature",
   "conf": [],
-  "note": "RFC 5652 §5.4: a TSA aláírása érvénytelen",
+  "note": "RFC 5652 §5.4: the TSA signature is invalid",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

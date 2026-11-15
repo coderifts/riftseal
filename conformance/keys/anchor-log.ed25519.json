@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
-  "role": "RFC 9942 napló aláírókulcsa (MIP-OBJ-28 horgony)",
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "RFC 9942 log signing key (MIP-OBJ-28 anchor)",
   "alg": -19,
   "jwk": {
     "crv": "Ed25519",

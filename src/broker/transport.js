@@ -1,6 +1,6 @@
-// A broker saját kimenő HTTP-rétege (MIP-MCP-2, MIP-MCP-9): egyetlen TLS-kapcsolat a validált IP-re (névfeloldás nélkül, a
-// tanúsítványt a hoszt nevére ellenőrizve), egyetlen keret, újraküldés és átirányítás-követés nincs. A kapcsolatbontás a kimenetet
-// bizonytalanná teszi (`sent` jelzi, hogy a keret a socketre került-e), és a réteg nem próbálkozik újra.
+// The broker's own outgoing HTTP layer (MIP-MCP-2, MIP-MCP-9): one TLS connection to the validated IP (no name resolution, the
+// certificate verified against the host name), one frame, no resend and no redirect following. A dropped connection makes the
+// outcome uncertain (`sent` tells whether the frame reached the socket), and the layer does not retry.
 import { connect } from 'node:tls';
 import { parseResponse } from './wire.js';
 
@@ -18,10 +18,10 @@ export function sendOnce({ ip, port, servername, ca, bytes, timeoutMs = 5000, in
       });
     });
     sock.on('data', (c) => chunks.push(c));
-    sock.on('timeout', () => sock.destroy(new Error('időtúllépés')));
+    sock.on('timeout', () => sock.destroy(new Error('timeout')));
     sock.on('error', (e) => finish({ sent, lost: true, error: e.message }));
     sock.on('close', () => {
-      if (!chunks.length) return finish({ sent, lost: true, error: 'a kapcsolat válasz nélkül zárult' });
+      if (!chunks.length) return finish({ sent, lost: true, error: 'the connection closed without a response' });
       try { finish({ sent: true, lost: false, response: parseResponse(new Uint8Array(Buffer.concat(chunks))) }); } catch (e) { finish({ sent, lost: true, error: e.message }); }
     });
   });

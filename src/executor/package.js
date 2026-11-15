@@ -1,6 +1,6 @@
-// Az EffectPackage lezárása a végrehajtó-stubban (MIP-OBJ-7, MIP-OBJ-8): a 2.1 mezőkészlet, mezőnként friss 128 bites só
-// a sózott elkötelezésekben (só-ismétlésnél és 16 bájtnál rövidebb sónál a csomag nem SEALED), a pre-seal checker szerkezeti része
-// (src/sealer/structure.js), és a 2.2 `package-hash`.
+// Sealing the EffectPackage in the executor stub (MIP-OBJ-7, MIP-OBJ-8): the 2.1 field set, a fresh 128-bit salt per field in
+// the salted commitments (with a repeated salt or a salt shorter than 16 bytes the package is not SEALED), the structural part of
+// the pre-seal checker (src/sealer/structure.js), and the 2.2 `package-hash`.
 import { randomBytes } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
@@ -13,7 +13,7 @@ export { SealError };
 
 const M = (e) => new Map(e);
 
-/** HTTP-kötés (MIP-WIRE-2 nem-MCP tömb) a broker céljára. */
+/** HTTP binding (MIP-WIRE-2 non-MCP array) for a broker target. */
 export function httpBinding({ host, method, path, body, domain, effectClass = 'MUTATE', reversibility = 'none', precondition = 'atomic_on_write' }) {
   const request = ['https', host, method, path, [], 'application/json', digest('input', new TextEncoder().encode(body))];
   return M([
@@ -23,8 +23,8 @@ export function httpBinding({ host, method, path, body, domain, effectClass = 'M
 }
 
 /**
- * Hosztolt git-kötés (P3, MIP-GIT-9, MIP-GIT-11): az action_digest a ['git', repository_id, ref, parent_oid (20 bájt),
- * tree_sha256 (32 bájt)] tömb 2.2 `action-digest`-je; a hosztolt check a fát a merge-eredmény commiton újraszámolja.
+ * Hosted git binding (P3, MIP-GIT-9, MIP-GIT-11): the action_digest is the 2.2 `action-digest` of the array ['git', repository_id,
+ * ref, parent_oid (20 bytes), tree_sha256 (32 bytes)]; the hosted check recomputes the tree on the merge result commit.
  */
 export function gitBinding({ repositoryId, ref, parentOid, treeSha256, domain }) {
   return M([
@@ -36,15 +36,15 @@ export function gitBinding({ repositoryId, ref, parentOid, treeSha256, domain })
 export const gitActionDigest = ({ repositoryId, ref, parentOid, treeSha256 }) => digest('action-digest', encode(['git', repositoryId, ref, parentOid, treeSha256]));
 
 /**
- * MCP tools/call kötés: az action_digest a `JCS({method, name, arguments})` bájtján (MIP-WIRE-2; a JSON-RPC `jsonrpc` és `id` nem része).
- * A preimage csak egész számot hordoz: nem egész szám a lezárási bemenetben MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap javítás); a JCS
- * könyvtár saját E_NUMBER kódja (src/jcs.js) a lezárás határán nem jut ki. Az `adapters` a lezáró adapter-regisztere (MIP-SEAL-28).
+ * MCP tools/call binding: the action_digest over the bytes of `JCS({method, name, arguments})` (MIP-WIRE-2; the JSON-RPC `jsonrpc` and `id` are not part of it).
+ * The preimage carries only integers: a non-integer in the seal input is MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap fix); the JCS
+ * library's own E_NUMBER code (src/jcs.js) does not escape the seal boundary. `adapters` is the sealer's adapter register (MIP-SEAL-28).
  */
 export function mcpBinding({ call, domain, precondition = 'atomic_on_write', effectClass = 'MUTATE', adapters = DEFAULT_ADAPTERS }) {
-  adapters.require('mcp'); // MIP 1.2aq U-162 (MIP-SEAL-28): csak ellenőrzött útlevelű adapter kap kötést
+  adapters.require('mcp'); // MIP 1.2aq U-162 (MIP-SEAL-28): only an adapter with a verified passport gets a binding
   let preimage;
   try { preimage = canonicalBytes({ method: call.method, name: call.name, arguments: call.arguments }); } catch (e) {
-    if (e instanceof JcsError && e.code === 'E_NUMBER') throw new PreSealError('MIP-SEAL-7', '$.arguments', `nem egész szám az action_digest preimage-ében: ${e.message}`);
+    if (e instanceof JcsError && e.code === 'E_NUMBER') throw new PreSealError('MIP-SEAL-7', '$.arguments', `non-integer number in the action_digest preimage: ${e.message}`);
     throw e;
   }
   return M([
@@ -54,12 +54,12 @@ export function mcpBinding({ call, domain, precondition = 'atomic_on_write', eff
   ]);
 }
 
-/** A mezőnkénti só: 16 bájt a platform CSPRNG-jéből (MIP-OBJ-37, Node `crypto.randomBytes`). */
+/** The per-field salt: 16 bytes from the platform CSPRNG (MIP-OBJ-37, Node `crypto.randomBytes`). */
 export const freshSalt = () => new Uint8Array(randomBytes(16));
 
 /**
  * @param o { bindings, policyDigest, mandateDigest, workloadId, executorId, expiresAt, commitments: [{ path, value }], salt?: (i) => bytes,
- *   toolSchemaDigest?: a tools/list felület-pinje (P5a, src/adapter/mcp/surface.js), translators?: [{type, version, digest}] (P5b, src/xlt/) }
+ *   toolSchemaDigest?: the tools/list surface pin (P5a, src/adapter/mcp/surface.js), translators?: [{type, version, digest}] (P5b, src/xlt/) }
  */
 export function sealPackage(o) {
   const salts = o.commitments.map((_, i) => (o.salt ? o.salt(i) : freshSalt()));
@@ -74,7 +74,7 @@ export function sealPackage(o) {
     ['blast_radius', M([['files', 1], ['hunks', 1], ['tables', 0], ['hosts', 1]])], ['test_result', null], ['expires_at', o.expiresAt],
     ['commitments', o.commitments.map((c, i) => digest('salted-commitment', encode([salts[i], c.path, c.value])))],
   ]);
-  // a pre-seal checker szerkezeti része (MIP-SEAL-17, src/sealer/structure.js): minden lezárásnál fut
+  // the structural part of the pre-seal checker (MIP-SEAL-17, src/sealer/structure.js): runs on every seal
   checkPackage(pkg);
   return { pkg, digest: digest('package-hash', encode(pkg)) };
 }

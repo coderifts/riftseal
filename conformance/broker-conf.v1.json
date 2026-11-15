@@ -1,5 +1,5 @@
 {
-  "source": "MIP 1.2ao 12.9 (spec/mip/riftseal-mip-v1.2ao.md): a broker a MIP-WIRE-4…12 és a MIP-DIV-1 tesztjei, az mcp a MIP-MCP-1…21 tesztjei (a 12.9-ben ezek komponense consumption point; a broker/mcp bontás a P5a szabály-terület szerinti besorolása, U-35); a verifier_bundle a verifier-conf.v1.json része",
+  "source": "MIP 1.2ao 12.9 (spec/mip/riftseal-mip-v1.2ao.md): broker is the tests of MIP-WIRE-4…12 and MIP-DIV-1, mcp is the tests of MIP-MCP-1…21 (in 12.9 their component is consumption point; the broker/mcp split is the P5a classification by rule area, U-35); verifier_bundle is part of verifier-conf.v1.json",
   "mip_sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5",
   "rules": {
     "broker": [

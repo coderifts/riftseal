@@ -9,7 +9,7 @@ import { decode, CborError } from '../src/cbor.js';
 const bytes = (h) => new Uint8Array(Buffer.from(h.replace(/\s+/g, ''), 'hex'));
 const codeOf = (h) => { try { decode(bytes(h)); return null; } catch (e) { return e instanceof CborError ? e.code : `throw:${e.message}`; } };
 
-test('MIP-CONF-642: a kibocsátó elérhetetlen: nincs aktiválás, új receipt nem születik, és a tárba nem kerül fogyasztási rekord', async () => {
+test('MIP-CONF-642: the issuer is unreachable: no activation, no new receipt, and no consume record reaches the store', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   const cp = consumptionPoint(w, w.store, () => w.lease);
@@ -22,7 +22,7 @@ test('MIP-CONF-642: a kibocsátó elérhetetlen: nincs aktiválás, új receipt 
   assert.equal(cp.audit.at(-1).reason, 'issuer_unreachable');
 });
 
-test('MIP-CONF-792: nem determinisztikus CBOR kanonikus bájtként (nem legrövidebb egész vagy hossz, határozatlan hossz, nem bájtlexikografikus kulcsrend, duplikált kulcs): elutasítva', () => {
+test('MIP-CONF-792: non-deterministic CBOR as canonical bytes (non-shortest integer or length, indefinite length, non-bytewise-lexicographic key order, duplicate key): rejected', () => {
   const cases = {
     'non-shortest integer (24 encoded in two bytes)': '1900 18',
     'non-shortest length (text of 1 byte with a 1-byte length)': '78 01 61',

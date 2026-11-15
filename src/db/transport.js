@@ -1,9 +1,9 @@
-// A DB-adapter szállítási rétege (MIP-DB-15): a PostgreSQL-kliens a startup előtt egy `transport(host, port)` függvénytől kapja a
-// nyitott, kétirányú (Duplex) kapcsolatot. A production-út a pinelt TLS: SSLRequest (8 bájt, kód 80877103), a szerver `S`
-// válaszára `node:tls` a nyers socketen (`servername` = a hoszt, legalább TLS 1.2, renegotiation nélkül), a tanúsítvány-lánc
-// ellenőrzése a telepítési CA-ra (verify-full: lánc és hosztnév), és a szerver SPKI-jának SHA-256 pinje. Bármely eltérés, a
-// szerver `N` válasza (TLS nem támogatott) vagy más válasz E_DB_TRANSPORT, a startup előtt: a kliens a szervertől semmit nem olvas.
-// A pin telepítési adapter-konfiguráció, nem policy-mező: { dsn_hash, ca_pem?, spki_sha256 } (a policy-sor az 1.2aq döntése).
+// The transport layer of the DB adapter (MIP-DB-15): before startup the PostgreSQL client gets the open, bidirectional (Duplex)
+// connection from a `transport(host, port)` function. The production path is pinned TLS: SSLRequest (8 bytes, code 80877103), on the
+// server's `S` reply `node:tls` on the raw socket (`servername` = the host, at least TLS 1.2, without renegotiation), verification
+// of the certificate chain against the deployment CA (verify-full: chain and host name), and a SHA-256 pin of the server SPKI. Any
+// mismatch, the server's `N` reply (TLS not supported) or another reply is E_DB_TRANSPORT, before startup: the client reads nothing from the server.
+// The pin is deployment adapter configuration, not a policy field: { dsn_hash, ca_pem?, spki_sha256 } (the policy row is the 1.2aq decision).
 import { connect as netConnect } from 'node:net';
 import { connect as tlsConnect, checkServerIdentity } from 'node:tls';
 import { createHash, X509Certificate } from 'node:crypto';
@@ -13,7 +13,7 @@ const SSL_REQUEST = Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f]); // Int32 
 const fail = (message) => new PgClientError('E_DB_TRANSPORT', `${message} (MIP-DB-15)`);
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** A tanúsítvány SPKI-jának (DER SubjectPublicKeyInfo) SHA-256-ja. */
+/** The SHA-256 of the certificate SPKI (DER SubjectPublicKeyInfo). */
 export function spkiSha256(certDer) {
   const spki = new X509Certificate(certDer).publicKey.export({ type: 'spki', format: 'der' });
   return new Uint8Array(createHash('sha256').update(spki).digest());
@@ -22,19 +22,19 @@ export function spkiSha256(certDer) {
 function openTcp(host, port, timeoutMs) {
   return new Promise((ok, no) => {
     const s = netConnect({ host, port });
-    const t = setTimeout(() => { s.destroy(); no(fail(`időtúllépés: ${host}:${port}`)); }, timeoutMs);
+    const t = setTimeout(() => { s.destroy(); no(fail(`timeout: ${host}:${port}`)); }, timeoutMs);
     s.once('connect', () => { clearTimeout(t); ok(s); });
     s.once('error', (e) => { clearTimeout(t); no(fail(`TCP: ${e.message}`)); });
   });
 }
 
-/** Az SSLRequest egybájtos válasza (az első bájt; ha több jön, az a protokoll megsértése). */
+/** The one-byte SSLRequest reply (the first byte; more bytes are a protocol violation). */
 function sslAnswer(socket, timeoutMs) {
   return new Promise((ok, no) => {
-    const t = setTimeout(() => { socket.destroy(); no(fail('nincs válasz az SSLRequest-re')); }, timeoutMs);
+    const t = setTimeout(() => { socket.destroy(); no(fail('no reply to the SSLRequest')); }, timeoutMs);
     socket.once('data', (d) => {
       clearTimeout(t);
-      if (d.length !== 1) { socket.destroy(); no(fail('az SSLRequest válasza nem egy bájt (puffer-injektálás?)')); return; }
+      if (d.length !== 1) { socket.destroy(); no(fail('the SSLRequest reply is not one byte (buffer injection?)')); return; }
       ok(String.fromCharCode(d[0]));
     });
     socket.once('error', (e) => { clearTimeout(t); no(fail(`TCP: ${e.message}`)); });
@@ -43,15 +43,15 @@ function sslAnswer(socket, timeoutMs) {
 }
 
 /**
- * @param pin { dsn_hash, ca_pem?, spki_sha256 } vagy null
- * @returns (host, port, { connectTimeoutMs }) → Promise<TLSSocket> (a lánc, a hosztnév és az SPKI-pin ellenőrzése után)
+ * @param pin { dsn_hash, ca_pem?, spki_sha256 } or null
+ * @returns (host, port, { connectTimeoutMs }) → Promise<TLSSocket> (after verifying the chain, the host name and the SPKI pin)
  */
 export function tlsPinnedTransport(pin) {
   return async (host, port, { connectTimeoutMs = 10000 } = {}) => {
-    if (!pin || !(pin.spki_sha256 instanceof Uint8Array) || pin.spki_sha256.length !== 32) throw fail('nincs SPKI SHA-256 pin');
+    if (!pin || !(pin.spki_sha256 instanceof Uint8Array) || pin.spki_sha256.length !== 32) throw fail('no SPKI SHA-256 pin');
     const raw = await openTcp(host, port, connectTimeoutMs);
     const answer = await sslAnswer(raw, connectTimeoutMs);
-    if (answer !== 'S') { raw.destroy(); throw fail(answer === 'N' ? 'a szerver TLS-t nem támogat (SSLRequest → N)' : `váratlan SSLRequest-válasz: ${answer}`); }
+    if (answer !== 'S') { raw.destroy(); throw fail(answer === 'N' ? 'the server does not support TLS (SSLRequest → N)' : `unexpected SSLRequest reply: ${answer}`); }
     return new Promise((ok, no) => {
       const tls = tlsConnect({
         socket: raw, servername: host, minVersion: 'TLSv1.2', rejectUnauthorized: true, ...(pin.ca_pem ? { ca: pin.ca_pem } : {}),
@@ -59,10 +59,10 @@ export function tlsPinnedTransport(pin) {
           const err = checkServerIdentity(h, cert);
           if (err) return err;
           const got = spkiSha256(cert.raw);
-          return hex(got) === hex(pin.spki_sha256) ? undefined : new Error(`az SPKI SHA-256 nem a pinelt: ${hex(got)}`);
+          return hex(got) === hex(pin.spki_sha256) ? undefined : new Error(`the SPKI SHA-256 is not the pinned one: ${hex(got)}`);
         },
       });
-      const t = setTimeout(() => { tls.destroy(); no(fail('TLS-kézfogás időtúllépés')); }, connectTimeoutMs);
+      const t = setTimeout(() => { tls.destroy(); no(fail('TLS handshake timeout')); }, connectTimeoutMs);
       tls.once('secureConnect', () => {
         clearTimeout(t);
         tls.disableRenegotiation();

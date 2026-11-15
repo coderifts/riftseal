@@ -1,7 +1,7 @@
-"""A verifier 2.1 payload-sémája (riftseal_verifier/verifier/schema21.py) a MIP 1.2aq 2.1 mezőtáblájából.
+"""Generates the verifier 2.1 payload schema (riftseal_verifier/verifier/schema21.py) from the MIP 1.2aq 2.1 field table.
 
-Futtatás: python3 python/tools/gen_schema21.py (a repó gyökeréből vagy bárhonnan). A tests/test_schema21.py méri,
-hogy a generált fájl a MIP mostani tartalmával egyezik.
+Run: python3 python/tools/gen_schema21.py (from the repo root or anywhere). tests/test_schema21.py checks
+that the generated file matches the current content of the MIP.
 """
 import os
 import pprint
@@ -19,7 +19,7 @@ ROW = re.compile(r"^\| `([^`]+)` \| (.+?) \| (.+?) \| (.*) \|$")
 
 def parse_type(s):
     t = s.strip()
-    # MIP 1.2aq: az opcionális mező `, opcionális` utótagot visel; a zárt enum (`tstr ∈ {…}`) a verifier payload-sémájába nem kerül
+    # MIP 1.2aq: an optional field carries the `, opcionális` suffix; a closed enum (`tstr ∈ {…}`) does not go into the verifier payload schema
     optional = t.endswith(", opcionális")
     if optional:
         t = t[: -len(", opcionális")]
@@ -53,7 +53,7 @@ def _parse_base(s):
         return {"base": "map", "values": m.group(1), "nullable": nullable}
     if t in ("tstr", "uint", "bool", "map"):
         return {"base": t, "nullable": nullable}
-    raise ValueError(f"ismeretlen 2.1 típus: {s}")
+    raise ValueError(f"unknown 2.1 type: {s}")
 
 
 def parse_key(s):
@@ -63,7 +63,7 @@ def parse_key(s):
     m = re.fullmatch(r"`([^`]+)` \(tstr\)", s.strip())
     if m:
         return {"text": m.group(1)}
-    raise ValueError(f"ismeretlen 2.1 kulcs: {s}")
+    raise ValueError(f"unknown 2.1 key: {s}")
 
 
 def read_table21(path=MIP):
@@ -85,11 +85,11 @@ def read_table21(path=MIP):
 
 def render(t21):
     data = {slug: t21[slug] for slug in OBJECTS}
-    return ("# GENERÁLT FÁJL (python/tools/gen_schema21.py): a MIP 1.2aq 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.\n"
-            "# A 2.1 dönt (MIP-SEAL-24); a tests/test_schema21.py a MIP-fájlhoz méri.\n"
+    return ("# GENERATED FILE (python/tools/gen_schema21.py): the MIP 1.2aq 2.1 field table for the verifier payload check.\n"
+            "# Table 2.1 is authoritative (MIP-SEAL-24); tests/test_schema21.py checks it against the MIP file.\n"
             f"SCHEMA21 = {pprint.pformat(data, width=118, sort_dicts=False)}\n")
 
 
 if __name__ == "__main__":
     open(OUT, "w", encoding="utf-8").write(render(read_table21()))
-    print(f"{OUT} írva")
+    print(f"{OUT} written")

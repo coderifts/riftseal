@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-109"
   ],
-  "note": "MIP 1.2aq U-164: szóló profil a második hardverkulccsal és időzárral; a verdikt és a proves a valid-request.v1-ével azonos",
+  "note": "MIP 1.2aq U-164: solo profile with the second hardware key and timelock; verdict and proves equal those of valid-request.v1",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

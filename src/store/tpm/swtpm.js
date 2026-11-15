@@ -1,6 +1,6 @@
-// A swtpm (TPM 2.0 szoftveres emulátor, libtpms) indítása a tesztekhez: saját példány ideiglenes állapotkönyvtárral, TCP
-// parancs- és vezérlőporttal a 127.0.0.1-en, és leállítás. A swtpm csak tesztanyag: a „TPM” állapota az ideiglenes
-// könyvtárban él, a gép TPM-jét és rendszer-állapotát nem érinti.
+// Starts swtpm (TPM 2.0 software emulator, libtpms) for the tests: its own instance with a temporary state directory, TCP
+// command and control ports on 127.0.0.1, and shutdown. swtpm is test material only: the "TPM" state lives in the temporary
+// directory, it does not touch the machine's TPM or system state.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ export function swtpmVersion() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-/** A még futó példányok; a folyamat kilépésekor mind leáll (egyetlen exit-figyelő). */
+/** Instances still running; all stop when the process exits (a single exit listener). */
 const LIVE = new Set();
 process.once('exit', () => { for (const c of LIVE) c.kill('SIGKILL'); });
 
@@ -30,14 +30,14 @@ function waitOpen(port, ms = 5000) {
     const tryOnce = () => {
       const c = connect(port, '127.0.0.1');
       c.on('connect', () => { c.destroy(); resolve(); });
-      c.on('error', () => { if (Date.now() > until) reject(new Error('a swtpm nem indult el')); else setTimeout(tryOnce, 50); });
+      c.on('error', () => { if (Date.now() > until) reject(new Error('swtpm did not start')); else setTimeout(tryOnce, 50); });
     };
     tryOnce();
   });
 }
 
 /**
- * Új swtpm-példány. @param o { dir (meglévő állapotkönyvtár, a mentés-visszaállításhoz) }
+ * New swtpm instance. @param o { dir (existing state directory, for backup restore) }
  * @returns { port, ctrlPort, dir, stop(), snapshot(), }
  */
 export async function startSwtpm({ dir } = {}) {
@@ -48,20 +48,20 @@ export async function startSwtpm({ dir } = {}) {
     '--server', `type=tcp,port=${port},bindaddr=127.0.0.1`, '--ctrl', `type=tcp,port=${ctrlPort},bindaddr=127.0.0.1`,
     '--flags', 'not-need-init,startup-clear',
   ], { stdio: 'ignore' });
-  child.unref(); // a teszt-folyamat kilépését nem tartja vissza
+  child.unref(); // does not keep the test process from exiting
   LIVE.add(child);
   child.once('exit', () => LIVE.delete(child));
   await waitOpen(port);
   await waitOpen(ctrlPort);
   const stop = () => new Promise((resolve) => {
     if (child.exitCode !== null) { resolve(); return; }
-    child.ref(); // a leállás megvárásáig az eseményhurok él
+    child.ref(); // the event loop stays alive until shutdown completes
     child.once('exit', () => resolve());
     child.kill('SIGTERM');
   });
   return {
     port, ctrlPort, dir: stateDir, stop,
-    /** Az állapotkönyvtár másolata (a „TPM” mentése; a leállított példányról pontos). */
+    /** Copy of the state directory (a backup of the "TPM"; exact for a stopped instance). */
     snapshot: () => { const to = mkdtempSync(join(tmpdir(), 'riftseal-swtpm-snap-')); cpSync(stateDir, to, { recursive: true }); return to; },
     remove: () => rmSync(stateDir, { recursive: true, force: true }),
   };

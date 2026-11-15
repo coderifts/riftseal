@@ -1,5 +1,5 @@
-// Az összeomlás utáni automatikus feloldás feltételei (MIP-PROTO-19 (a)–(d), MIP-PROTO-44 (i)–(v)). A függvény csak dönt:
-// { ok, case, from } a folytatás lépésével, vagy { ok: false, reason } (a tár ekkor RECONCILING, emberi feloldásig).
+// Conditions of automatic resolution after a crash (MIP-PROTO-19 (a)–(d), MIP-PROTO-44 (i)–(v)). The function only decides:
+// { ok, case, from } with the step to continue from, or { ok: false, reason } (the store is then RECONCILING until human resolution).
 import { recordBytes, MUTATION_TYPES } from './record.js';
 import { mth } from './merkle.js';
 import { chainInput, extend } from './soft-tpm.js';
@@ -16,20 +16,20 @@ function wellFormedId(id) {
   return Array.isArray(id) && id.length === 3 && MUTATION_TYPES.includes(id[1]) && id[2] instanceof Uint8Array && id[2].length === 8;
 }
 
-/** (i)–(v) előfeltételek; hibánál az ok szövege, különben null. */
+/** Preconditions (i)–(v); on failure the reason text, otherwise null. */
 function preconditions(s, id, own, prev, lease) {
   const d = s.disk;
   const t = s.tpm.read();
-  if (!same(t.counterId, d.registered.counterId) || !same(t.chainId, d.registered.chainId)) return 'eltérő counter_id vagy chain_id';
+  if (!same(t.counterId, d.registered.counterId) || !same(t.chainId, d.registered.chainId)) return 'different counter_id or chain_id';
   const last = d.records.at(-1);
-  if (!wellFormedId(id) || !last || !sameId(last.get('id'), id)) return 'az in_flight mutáció-azonosítója hibás, vagy nem a tár utolsó rekordját nevezi (MIP-PROTO-44 (iv))';
-  if (last.get('writer_epoch') !== undefined && last.get('writer_epoch') !== d.epoch) return 'régi writer_epoch-ú fej feloldása (MIP-PROTO-44 (ii))';
-  if (lease && lease.epoch !== d.epoch) return 'a feloldást nem az aktuális epoch írója végzi (MIP-PROTO-44)';
-  if (prev.counter < d.lastAnchor.counter) return 'az utolsó tanúsított fej counter_value-ja kisebb az utolsó horgonyzott fejénél (MIP-PROTO-44 (v))';
-  if (s.now() - d.lastAnchor.time > s.anchorInterval) return 'a fej a horgonyzási intervallumon belül nincs horgonyozva (MIP-PROTO-44)';
-  if (d.records.length !== prev.size + 1) return 'az utolsó tanúsított fej és az új gyökér közti különbség nem pontosan az in_flight levél (MIP-PROTO-44 (iii))';
-  if (!same(mth(d.records.slice(0, prev.size).map(recordBytes)), prev.storeRoot)) return 'a tanúsított fej gyökere a tárból nem számolható újra (MIP-PROTO-44 (iii))';
-  if (!s.consistentWithAnchor()) return 'a konzisztencia-bizonyíték az utolsó horgonyzott gyökérhez bukik (MIP-PROTO-19)';
+  if (!wellFormedId(id) || !last || !sameId(last.get('id'), id)) return 'the in_flight mutation id is malformed or does not name the last record of the store (MIP-PROTO-44 (iv))';
+  if (last.get('writer_epoch') !== undefined && last.get('writer_epoch') !== d.epoch) return 'resolution of a head with an old writer_epoch (MIP-PROTO-44 (ii))';
+  if (lease && lease.epoch !== d.epoch) return 'the resolution is not done by the writer of the current epoch (MIP-PROTO-44)';
+  if (prev.counter < d.lastAnchor.counter) return 'the counter_value of the last certified head is lower than that of the last anchored head (MIP-PROTO-44 (v))';
+  if (s.now() - d.lastAnchor.time > s.anchorInterval) return 'the head is not anchored within the anchoring interval (MIP-PROTO-44)';
+  if (d.records.length !== prev.size + 1) return 'the difference between the last certified head and the new root is not exactly the in_flight leaf (MIP-PROTO-44 (iii))';
+  if (!same(mth(d.records.slice(0, prev.size).map(recordBytes)), prev.storeRoot)) return 'the root of the certified head cannot be recomputed from the store (MIP-PROTO-44 (iii))';
+  if (!s.consistentWithAnchor()) return 'the consistency proof to the last anchored root fails (MIP-PROTO-19)';
   return null;
 }
 
@@ -45,10 +45,10 @@ export function checkResolution(s, { lease } = {}) {
   const ek = extend(prev.chain, chainInput(root, d.epoch));
   if (own) {
     if (t.counter === own.counter && same(t.chain, own.chain) && same(own.storeRoot, root)) return { ok: true, case: 'd', from: 5 };
-    return fail('a (4) utáni fej nem egyezik a számlálóval, a fejlánccal vagy a gyökérrel');
+    return fail('the head after (4) does not match the counter, the head chain or the root');
   }
   if (t.counter === prev.counter && same(t.chain, prev.chain)) return { ok: true, case: 'c', from: 2 };
   if (t.counter === prev.counter && same(t.chain, ek)) return { ok: true, case: 'a', from: 3 };
   if (t.counter === prev.counter + 1 && same(t.chain, ek)) return { ok: true, case: 'b', from: 4 };
-  return fail('a számláló és a fejlánc nem a MIP-PROTO-19 (a)–(d) feloldható helyzete (a fejlánc a tárból újraszámolt gyökérrel nem magyarázható)');
+  return fail('the counter and the head chain are not a resolvable MIP-PROTO-19 (a)–(d) state (the head chain cannot be explained by the root recomputed from the store)');
 }

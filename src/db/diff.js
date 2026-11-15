@@ -1,13 +1,13 @@
-// A tranzakciós hatás mérése a DB-adapterben (MIP-DB-4, MIP-DB-11, MIP-DB-13, MIP-OBJ-40): a jóváhagyott táblák tartalma a
-// tranzakción belül visszaolvasva, a generált oszlopok (GENERATED és IDENTITY) nélkül, és a tényleges írások táblái a
-// `pg_stat_xact_user_tables` számlálóiból (a kaszkád belső triggerei által írt sorokkal együtt). A diff táblánként a törölt és
-// a beszúrt sorok rendezett multihalmaza; a módosítás törlés + beszúrás. A számlálók a tranzakción belüli növekményként (lent).
+// Measuring the transactional effect in the DB adapter (MIP-DB-4, MIP-DB-11, MIP-DB-13, MIP-OBJ-40): the contents of the approved
+// tables read back inside the transaction, without generated columns (GENERATED and IDENTITY), and the tables actually written from
+// the `pg_stat_xact_user_tables` counters (including rows written by internal cascade triggers). The diff is per table the sorted
+// multiset of deleted and inserted rows; an update is delete + insert. The counters are taken as increments inside the transaction (below).
 import { PgClient } from './pg-client.js';
 
 const quote = (id) => `"${id.replace(/"/g, '""')}"`;
 const splitTable = (t) => { const i = t.indexOf('.'); return i < 0 ? ['public', t] : [t.slice(0, i), t.slice(i + 1)]; };
 
-/** A tábla oszlopai: { name, generated } (a generált: attgenerated vagy attidentity nem üres). */
+/** The table columns: { name, generated } (generated: attgenerated or attidentity is non-empty). */
 export async function columnsOf(client, table) {
   const [schema, name] = splitTable(table);
   const r = await client.query(
@@ -17,7 +17,7 @@ export async function columnsOf(client, table) {
   return PgClient.objects(r).map((x) => ({ name: x.attname, generated: x.g !== '' || x.i !== '' }));
 }
 
-/** A táblák pillanatképe a generált oszlopok nélkül: { table: [sor-JSON, ...] } (rendezve). */
+/** Snapshot of the tables without generated columns: { table: [row JSON, ...] } (sorted). */
 export async function snapshot(client, tables) {
   const out = {};
   for (const t of tables) {
@@ -40,7 +40,7 @@ function minus(a, b) {
   return out.sort();
 }
 
-/** A két pillanatkép különbsége: { table: { deleted, inserted } } (csak a változott táblák). */
+/** The difference of two snapshots: { table: { deleted, inserted } } (changed tables only). */
 export function rowDiff(before, after) {
   const out = {};
   for (const t of Object.keys(after).sort()) {
@@ -51,26 +51,26 @@ export function rowDiff(before, after) {
   return out;
 }
 
-/** Két diff bájtra azonos-e (a JSON-alak determinisztikus: rendezett táblák és sorok). */
+/** Whether two diffs are byte-identical (the JSON form is deterministic: sorted tables and rows). */
 export const sameDiff = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Az írás-számlálók a tranzakció mostani pontján (`schema.table` → n_tup_ins + n_tup_upd + n_tup_del). */
+/** The write counters at the current point of the transaction (`schema.table` → n_tup_ins + n_tup_upd + n_tup_del). */
 export async function writeCounters(client) {
   const r = await client.query("select schemaname || '.' || relname as t, (n_tup_ins + n_tup_upd + n_tup_del)::text as n from pg_catalog.pg_stat_xact_user_tables");
   return Object.fromEntries(r.rows.map(([t, n]) => [t, Number(n)]));
 }
 
 /**
- * A tranzakcióban ténylegesen írt táblák (`schema.table`, rendezve): a számlálók növekménye a tranzakción belül felvett alaphoz
- * képest. A `pg_stat_xact_*` nézet a korábbi, még nem kiírt tranzakciók számait is mutathatja (PostgreSQL 15+ megosztott
- * statisztika, mérve 16.15-ön), ezért a mérés a BEGIN utáni alap és a hatás utáni állás különbsége; tranzakción belül nincs kiírás.
+ * The tables actually written in the transaction (`schema.table`, sorted): the counter increments relative to the baseline taken
+ * inside the transaction. The `pg_stat_xact_*` view can also show counts of earlier, not yet flushed transactions (PostgreSQL 15+
+ * shared statistics, measured on 16.15), so the measurement is the baseline after BEGIN versus the state after the effect; no flush in a transaction.
  */
 export async function touchedTables(client, baseline) {
   const now = await writeCounters(client);
   return Object.keys(now).filter((t) => now[t] > (baseline[t] ?? 0)).sort();
 }
 
-/** A szekvenciák állása (`schema.seq` → last_value vagy null). */
+/** The sequence state (`schema.seq` → last_value or null). */
 export async function sequenceState(client) {
   const r = await client.query("select schemaname || '.' || sequencename as s, coalesce(last_value::text, '') as v from pg_catalog.pg_sequences");
   return Object.fromEntries(r.rows.map(([s, v]) => [s, v]));

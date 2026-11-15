@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-789"
   ],
-  "note": "a WITHHELD_MANDATE_LINK_PROTECTED kód nincs a zárt enumban",
+  "note": "code WITHHELD_MANDATE_LINK_PROTECTED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

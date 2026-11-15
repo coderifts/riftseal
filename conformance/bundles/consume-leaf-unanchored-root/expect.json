@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-849"
   ],
-  "note": "MIP 1.2ap javítás: a consume-levél store_root-ja nem a bundle horgonyzott gyökere (a napló nem tartalmazza); a levél nem bizonyíték",
+  "note": "MIP 1.2ap fix: the store_root of the consume leaf is not the anchored root of the bundle (the log does not contain it); the leaf is not evidence",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

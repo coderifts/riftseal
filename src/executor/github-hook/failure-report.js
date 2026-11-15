@@ -1,12 +1,12 @@
-// A hosztolt check bukás-jelentése (MIP-GIT-17, P3b): a cél-ellenőrzés bukása után, a REJECTED `diff_mismatch` levél mellett,
-// COSE_Sign1 a fogyasztási pont regisztrált kulcsával, `typ` `application/vnd.riftseal.failure-report.v1+cwt`. A mezők: a MIP 2.1
-// sora: öt kötelező mező (jti 7, iat 6, `parent_oid`, `measured_head_oid`, `reason`) és a nem kötelezők (`package_digest`, `parents`,
-// `expected_tree_sha256`, `observed_tree_sha256`, `check_run_id`), a MIP 1.2ao 2.1 szerint.
+// The hosted check's failure report (MIP-GIT-17, P3b): after a failed target check, alongside the REJECTED `diff_mismatch` record,
+// a COSE_Sign1 with the consumption point's registered key, `typ` `application/vnd.riftseal.failure-report.v1+cwt`. The fields, per the
+// MIP 2.1 row: five required fields (jti 7, iat 6, `parent_oid`, `measured_head_oid`, `reason`) and the optional ones (`package_digest`,
+// `parents`, `expected_tree_sha256`, `observed_tree_sha256`, `check_run_id`), per MIP 1.2ao 2.1.
 import { sign as coseSign, ALG } from '../../cose.js';
 import { encode } from '../../cbor.js';
 
 export const FAILURE_REPORT_TYP = 'application/vnd.riftseal.failure-report.v1+cwt';
-/** A MIP 1.2ao 2.1 kötelező mezői; a verifier és a kibocsátó ezeket követeli meg. */
+/** The required fields of MIP 1.2ao 2.1; the verifier and the issuer require these. */
 export const FAILURE_REPORT_MIP_FIELDS = Object.freeze([7, 6, 'parent_oid', 'measured_head_oid', 'reason']);
 
 /**

@@ -5,7 +5,7 @@
     "MIP-CONF-761",
     "MIP-CONF-114"
   ],
-  "note": "VER-16 (7) sor; a CONF-761 nem atomi visszaolvasása a receiptben ugyanez az alak",
+  "note": "VER-16 row (7); the CONF-761 non-atomic read-back has the same form in the receipt",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

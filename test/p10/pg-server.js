@@ -1,8 +1,8 @@
-// A P10 DB-tesztjeinek PostgreSQL-szervere: a `RIFTSEAL_PG_URL` (a CI `services: postgres`-e) mellett az, különben egy saját,
-// friss `postgres:16-alpine` konténer (`docker run -d --rm -p 127.0.0.1:0:5432`), a kiosztott port a `docker port`-ból, a
-// várakozás a startup-válaszig (TCP-kapcsolat és sikeres hitelesítés, `pg_isready` nélkül), és a végén `docker stop`. Ha egyik
-// sem elérhető (vagy `RIFTSEAL_NO_DOCKER=1`), a DB-tesztek skip-pel futnak (a swtpm-minta, test/p2a/tpm-world.js). A futó
-// `demo-db-1` konténerhez a helper nem nyúl: csak a saját, név nélküli konténerét indítja és állítja le.
+// The PostgreSQL server of the P10 DB tests: with `RIFTSEAL_PG_URL` (the CI `services: postgres`) that one, otherwise an own,
+// fresh `postgres:16-alpine` container (`docker run -d --rm -p 127.0.0.1:0:5432`), the assigned port from `docker port`,
+// waiting for the startup response (TCP connection and successful authentication, without `pg_isready`), and `docker stop` at
+// the end. If neither is available (or `RIFTSEAL_NO_DOCKER=1`), the DB tests are skipped (the swtpm pattern, test/p2a/tpm-world.js).
+// The helper does not touch the running `demo-db-1` container: it only starts and stops its own unnamed container.
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { PgClient } from '../../src/db/pg-client.js';
@@ -16,7 +16,7 @@ export function dockerAvailable() {
   try { execFileSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore', timeout: 15000 }); return true; } catch { return false; }
 }
 
-export const PG_SKIP = URL_ENV ? false : dockerAvailable() ? false : `nincs PostgreSQL: sem RIFTSEAL_PG_URL, sem helyi ${IMAGE} image Dockerrel (a DB-tesztek skip-pel futnak)`;
+export const PG_SKIP = URL_ENV ? false : dockerAvailable() ? false : `no PostgreSQL: neither RIFTSEAL_PG_URL nor a local ${IMAGE} image with Docker (the DB tests are skipped)`;
 
 const sleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 
@@ -31,7 +31,7 @@ async function waitReady(conn, deadlineMs) {
       return Date.now() - start;
     } catch (e) { last = e; await sleep(200); }
   }
-  throw new Error(`a PostgreSQL nem válaszolt ${deadlineMs} ms alatt: ${last?.message}`);
+  throw new Error(`PostgreSQL did not respond within ${deadlineMs} ms: ${last?.message}`);
 }
 
 /** @returns { admin: { host, port, user, password, database }, startupMs, containerId, stop } */

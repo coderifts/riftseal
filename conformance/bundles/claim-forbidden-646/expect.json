@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-646"
   ],
-  "note": "a CANARY_UNDETECTABLE kód nincs a zárt enumban",
+  "note": "code CANARY_UNDETECTABLE is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

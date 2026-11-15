@@ -1,7 +1,8 @@
-// P3b, a hosztolt út Permit-szállítása és a bukás-jelentés a mock ellen: a `refs/coderifts/permits` lánc-ref a külön repóban
-// (MIP-GIT-7, MIP-GIT-8), a check a Permit-digest szerint a láncról olvas; a lánc force push-tiltása a leltár része; a check saját,
-// aktiválás előtti elutasításai `check_rejected` (az 1.2ao OBJ-42 enum-bővítése); a cél-ellenőrzés bukása után aláírt bukás-jelentés
-// (MIP-GIT-17), amelyet a kibocsátó a receipt-nyilvántartás mellé vesz, és a verifier a bundle-ben nem-verdikt mezőként nevez.
+// P3b, Permit delivery on the hosted path and the failure report against the mock: the `refs/coderifts/permits` chain ref in the
+// separate repo (MIP-GIT-7, MIP-GIT-8), the check reads from the chain by Permit digest; the force push ban on the chain is part of the
+// inventory; the check's own rejections before activation are `check_rejected` (the 1.2ao OBJ-42 enum extension); a signed failure
+// report after a failed target check (MIP-GIT-17), which the issuer files next to the receipt records and the verifier names in the
+// bundle as a non-verdict field.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -22,14 +23,14 @@ async function withGw(o, fn) {
 
 const chainCalls = (gw, appName) => gw.mock.log.filter((e) => e.installationId === gw.apps[appName].installationId && e.path.startsWith('/repos/o/r-permits/'));
 
-test('MIP-CONF-821: lánc-ref: a végrehajtó a Permitet és a csomagot a külön repó refs/coderifts/permits láncára fűzi; minden elem egy commit (permit.cose, package.cbor, previous), az elemek egymásra épülnek; a check a Permit-digest szerint a láncról olvas, és a fogyasztás ezzel COMMITTED', async () => {
+test('MIP-CONF-821: chain ref: the executor appends the Permit and the package to the refs/coderifts/permits chain of the separate repo; each element is a commit (permit.cose, package.cbor, previous), the elements build on each other; the check reads from the chain by Permit digest, and the consumption is COMMITTED with it', async () => {
   await withGw({}, async (gw) => {
     const pr1 = openPr(gw, { number: 1 });
     const pr2 = openPr(gw, { number: 2, domain: 'github:o/r#pr2' });
     await settled(gw);
     const head = gw.mock.ref(CHAIN_REF, gw.chainRepo);
     assert.ok(head);
-    assert.equal(gw.mock.repo.refs.has(CHAIN_REF), false); // a munkarepóban nincs refs/coderifts/* (MIP-GIT-8)
+    assert.equal(gw.mock.repo.refs.has(CHAIN_REF), false); // no refs/coderifts/* in the work repo (MIP-GIT-8)
     const e2 = gw.chainRepo.commits.get(head);
     const e1 = gw.chainRepo.commits.get(e2.parents[0]);
     assert.deepEqual([e2.parents.length, e1.parents.length], [1, 0]);
@@ -41,12 +42,12 @@ test('MIP-CONF-821: lánc-ref: a végrehajtó a Permitet és a csomagot a külö
     assert.deepEqual(digests.sort(), [hex(permitDigest(pr1.permit.bytes)), hex(permitDigest(pr2.permit.bytes))].sort());
     for (const c of [e1, e2]) {
       const pp = decode(decode(new Uint8Array(files(c)['permit.cose']))[2]);
-      assert.equal(hex(digest('package-hash', new Uint8Array(files(c)['package.cbor']))), hex(pp.get('package_digest'))); // a csomag a Permit csomagja
+      assert.equal(hex(digest('package-hash', new Uint8Array(files(c)['package.cbor']))), hex(pp.get('package_digest'))); // the package is the package of the Permit
     }
-    // a check a második (régebbi) elemet a láncon visszafelé találja meg
+    // the check finds the second (older) element by walking the chain backwards
     const found = await findPermit(gw.gh.check, CHAIN, hex(permitDigest(pr1.permit.bytes)));
     assert.equal(hex(found.permitBytes), hex(pr1.permit.bytes));
-    // a teljes út a láncról: olvasó check, fogyasztó check, merge
+    // the full path from the chain: reading check, consuming check, merge
     await deliverPr(gw, pr1);
     const h = mergeGroup(gw, pr1);
     await deliverMergeGroup(gw, h, pr1.parent);
@@ -58,7 +59,7 @@ test('MIP-CONF-821: lánc-ref: a végrehajtó a Permitet és a csomagot a külö
   });
 });
 
-test('MIP-CONF-822: lánc-ref: a végrehajtó publikáló Appja csak a lánc repóját írja (a munkarepóra 404), a check App a láncot csak olvassa (írás 403); két párhuzamos publikálás CAS-újrapróbával, mindkét elem a láncon', async () => {
+test('MIP-CONF-822: chain ref: the publishing App of the executor writes only the chain repo (404 on the work repo), the check App only reads the chain (write 403); two parallel publications with CAS retry, both elements on the chain', async () => {
   await withGw({}, async (gw) => {
     const blob = { content: Buffer.from('x').toString('base64'), encoding: 'base64' };
     assert.equal((await gw.gh.executor.call('POST', '/repos/o/r/git/blobs', { body: blob })).status, 404);
@@ -72,14 +73,14 @@ test('MIP-CONF-822: lánc-ref: a végrehajtó publikáló Appja csak a lánc rep
     ]);
     assert.ok(Math.max(ra.attempts, rb.attempts) >= 2, `attempts ${ra.attempts}/${rb.attempts}`);
     for (const p of [a, b]) assert.ok(await findPermit(gw.gh.check, CHAIN, hex(permitDigest(p.permit.bytes))));
-    // az üres láncon mindkettő létrehozná a refet (POST git/refs); a vesztes 422-t kap, és az új fejre építve újrapróbál
+    // on the empty chain both would create the ref (POST git/refs); the loser gets 422 and retries on top of the new head
     const refWrites = [...gw.mock.calls('POST', /^\/repos\/o\/r-permits\/git\/refs$/), ...gw.mock.calls('PATCH', /^\/repos\/o\/r-permits\/git\/refs\/coderifts\/permits$/)];
     assert.equal(refWrites.filter((e) => e.status === 422).length, 1);
     assert.equal(refWrites.filter((e) => e.status === 200 || e.status === 201).length, 2);
   });
 });
 
-test('MIP-CONF-823: lánc-ref: a lánc-ref force push- és törlés-tiltása a leltár része (nélküle a cél observe); a lánc-ref két leltár közti nem fast-forward lépése a leltárat tainted-dé teszi; refs/coderifts/* a munkarepóban observe', async () => {
+test('MIP-CONF-823: chain ref: the force push and deletion ban on the chain ref is part of the inventory (without it the target is observe); a non-fast-forward step of the chain ref between two inventories makes the inventory tainted; refs/coderifts/* in the work repo means observe', async () => {
   await withGw({ chainRuleset: false }, async (gw) => {
     assert.equal(gw.integ.inventory.current(), 'clean');
     assert.deepEqual([gw.integ.inventory.protections.chain_non_fast_forward, gw.integ.inventory.mode], [false, 'observe']);
@@ -90,22 +91,22 @@ test('MIP-CONF-823: lánc-ref: a lánc-ref force push- és törlés-tiltása a l
     await gw.integ.inventory.refresh();
     assert.equal(gw.integ.inventory.current(), 'clean');
     const orphan = gw.mock.addCommit({ files: [{ path: 'permit.cose', content: 'x' }, { path: 'package.cbor', content: 'y' }, { path: 'previous', content: '' }] }, gw.chainRepo);
-    gw.mock.setRef(CHAIN_REF, orphan, gw.chainRepo); // force push a lánc-refen (az admin a mockban)
+    gw.mock.setRef(CHAIN_REF, orphan, gw.chainRepo); // force push on the chain ref (the admin in the mock)
     await gw.integ.inventory.refresh();
     assert.equal(gw.integ.inventory.current(), 'tainted');
-    assert.match(gw.integ.inventory.tainted.reason, /a lánc-ref \(refs\/coderifts\/permits\) története nem fast-forward: [0-9a-f]{40} → [0-9a-f]{40} \(diverged\)/);
+    assert.match(gw.integ.inventory.tainted.reason, /the chain ref \(refs\/coderifts\/permits\) history is not fast-forward: [0-9a-f]{40} → [0-9a-f]{40} \(diverged\)/);
   });
   await withGw({}, async (gw) => {
     openPr(gw, { number: 1 });
     await settled(gw);
     await gw.integ.inventory.refresh();
     const head = gw.mock.ref(CHAIN_REF, gw.chainRepo);
-    // fast-forward, de hamis `previous` mezővel (a commit szülője a fej, a fájl mást nevez): az integritás-bejárás fogja
+    // fast-forward, but with a false `previous` field (the commit parent is the head, the file names another): the integrity walk catches it
     const bad = gw.mock.addCommit({ parents: [head], files: [{ path: 'permit.cose', content: 'x' }, { path: 'package.cbor', content: 'y' }, { path: 'previous', content: '0'.repeat(40) }] }, gw.chainRepo);
     gw.mock.setRef(CHAIN_REF, bad, gw.chainRepo);
     await gw.integ.inventory.refresh();
     assert.equal(gw.integ.inventory.current(), 'tainted');
-    assert.match(gw.integ.inventory.tainted.reason, /integritása hibás: a lánc eleme \([0-9a-f]{40}\) „previous” mezője nem a commit egyetlen szülője/);
+    assert.match(gw.integ.inventory.tainted.reason, /integrity is broken: the "previous" field of the chain element \([0-9a-f]{40}\) is not the commit's single parent/);
   });
   await withGw({}, async (gw) => {
     gw.mock.setRef('refs/coderifts/permits', gw.mock.ref('refs/heads/main'));
@@ -114,34 +115,34 @@ test('MIP-CONF-823: lánc-ref: a lánc-ref force push- és törlés-tiltása a l
   });
 });
 
-test('MIP-CONF-824, MIP-CONF-220: check_rejected: a három aktiválás előtti elutasítás (hiányzó trailer, idegen aud, a láncon nem található Permit) az OBJ-42 rekordban check_rejected; a kibocsátóhoz kérelem nem megy; a kibocsátó elutasítása activation_denied marad', async () => {
+test('MIP-CONF-824, MIP-CONF-220: check_rejected: the three rejections before activation (missing trailer, foreign aud, Permit not found on the chain) are check_rejected in the OBJ-42 record; no request goes to the issuer; a rejection by the issuer stays activation_denied', async () => {
   await withGw({}, async (gw) => {
     const P = gw.mock.ref('refs/heads/main');
     const bare = gw.mock.addCommit({ parents: [P], files: FILES, message: 'no trailers\n' });
     await deliverPr(gw, { number: 5, prHead: bare, parent: P });
-    const ghost = openPr(gw, { number: 6, publish: false }); // a Permit nem került a láncra
+    const ghost = openPr(gw, { number: 6, publish: false }); // the Permit did not reach the chain
     await deliverPr(gw, ghost);
     const foreign = openPr(gw, { number: 7, domain: 'github:o/r#7' });
     gw.hook.aud = '1:2';
     await deliverPr(gw, foreign);
     gw.hook.aud = `${gw.apps.check.appId}:${gw.apps.check.installationId}`;
     assert.deepEqual(gw.hook.audit.map((a) => a.reason), ['check_rejected', 'check_rejected', 'check_rejected']);
-    assert.deepEqual(gw.hook.audit.map((a) => a.detail), ['nincs Permit-Proof trailer (MIP-GIT-27)', 'a Permit a láncon nem található (CodeRifts-Permit-Digest, MIP-GIT-7)', `a Permit aud-ja nem e fogyasztó azonosítója (1:2, MIP-PROTO-24)`]);
+    assert.deepEqual(gw.hook.audit.map((a) => a.detail), ['no Permit-Proof trailer (MIP-GIT-27)', 'the Permit is not found on the chain (CodeRifts-Permit-Digest, MIP-GIT-7)', `the Permit aud is not this consumer's identifier (1:2, MIP-PROTO-24)`]);
     for (const p of [ghost, foreign]) assert.equal(gw.iss.audit.filter((a) => a.jti === p.jti).length, 0);
     const revoked = openPr(gw, { number: 8, domain: 'github:o/r#8' });
     gw.iss.revoke(revoked.jti);
     await deliverPr(gw, revoked);
-    assert.equal(gw.hook.audit.at(-1).reason, 'activation_denied'); // a kibocsátó tagadta meg, nem a check
-    // a teszt-világ hibainjektálása: a láncot megkerülő forrás más jti-jű Permitet ad → a check elutasít
+    assert.equal(gw.hook.audit.at(-1).reason, 'activation_denied'); // the issuer refused, not the check
+    // fault injection in the test world: a source bypassing the chain returns a Permit with another jti → the check rejects
     const other = openPr(gw, { number: 9, domain: 'github:o/r#9', publish: false });
     const target = openPr(gw, { number: 10, domain: 'github:o/r#10' });
     gw.hook.faults = { permitSource: () => other.permit, packageSource: () => other.sealed.pkg };
     await deliverPr(gw, target);
-    assert.deepEqual([gw.hook.audit.at(-1).reason, gw.hook.audit.at(-1).detail], ['check_rejected', 'a láncon talált Permit jti-je nem a CodeRifts-Permit trailer jti-je']);
+    assert.deepEqual([gw.hook.audit.at(-1).reason, gw.hook.audit.at(-1).detail], ['check_rejected', 'the jti of the Permit found on the chain is not the jti of the CodeRifts-Permit trailer']);
   });
 });
 
-test('MIP-CONF-825: bukás-jelentés: a cél-ellenőrzés bukása után a REJECTED diff_mismatch levél mellett aláírt failure-report (a 2.1 mezői és a P3b bővítése), a check-run outputjában a digestje; a kibocsátó a receipt-nyilvántartás mellé veszi és a jti-t visszavonja (MIP-CONF-690 mintája)', async () => {
+test('MIP-CONF-825: failure report: after a failed target check, a signed failure-report next to the REJECTED diff_mismatch leaf (the 2.1 fields and the P3b extension), its digest in the check-run output; the issuer files it next to the receipt records and revokes the jti (modelled on MIP-CONF-690)', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     const evil = [...FILES, { path: 'extra.js', content: 'evil\n' }];
@@ -173,7 +174,7 @@ test('MIP-CONF-825: bukás-jelentés: a cél-ellenőrzés bukása után a REJECT
   });
 });
 
-test('MIP-CONF-826, MIP-CONF-699: bukás-jelentés: más kulccsal aláírt jelentésnek nincs hatása, a jti nem vonódik vissza (MIP-CONF-699 mintája); a jelentés terminális: ugyanarra a jti-re a második jelentésnek nincs hatása', async () => {
+test('MIP-CONF-826, MIP-CONF-699: failure report: a report signed with another key has no effect, the jti is not revoked (modelled on MIP-CONF-699); the report is terminal: a second report for the same jti has no effect', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     await settled(gw);
@@ -189,7 +190,7 @@ test('MIP-CONF-826, MIP-CONF-699: bukás-jelentés: más kulccsal aláírt jelen
   });
 });
 
-test('MIP-CONF-827: bukás-jelentés: a verifier a bundle opcionális failure-report-ját felismeri és a kimenet failure_report mezőjében nevezi; a verdikt, a proves és a többi 5.1 mező a jelentés nélküli bundle-ével azonos; idegen kulccsal aláírt jelentés unknown_signer', () => {
+test('MIP-CONF-827: failure report: the verifier recognises the optional failure-report of the bundle and names it in the failure_report output field; the verdict, proves and the other 5.1 fields equal those of the bundle without the report; a report signed with a foreign key is unknown_signer', () => {
   const dir = new URL('../conformance/bundles/', import.meta.url);
   assert.ok(readdirSync(dir).includes('failure-report-present'));
   const withReport = loadBundleDir(new URL('failure-report-present/', dir).pathname);

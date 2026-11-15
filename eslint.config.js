@@ -1,5 +1,5 @@
-// Flat-config mása a CodeRifts gyökér .eslintrc.json szabályainak (ESM, Node). A Node-globálisok
-// kézzel, mert a devDependency csak az eslint.
+// Flat-config copy of the CodeRifts root .eslintrc.json rules (ESM, Node). The Node globals are listed
+// by hand, because the only devDependency is eslint.
 const nodeGlobals = Object.fromEntries([
   'Buffer', 'console', 'process', 'URL', 'TextEncoder', 'TextDecoder', 'setTimeout', 'clearTimeout',
   'setInterval', 'clearInterval', 'queueMicrotask', 'structuredClone', 'globalThis',

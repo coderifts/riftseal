@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-605"
   ],
-  "note": "a BACKDATING_PROTECTED kód nincs a zárt enumban",
+  "note": "code BACKDATING_PROTECTED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

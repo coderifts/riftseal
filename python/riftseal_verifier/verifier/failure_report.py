@@ -1,5 +1,5 @@
-"""A bundle opcionális bukás-jelentése (MIP-GIT-17, P3b): a verifier felismeri és a kimenet nem-verdikt `failure_report`
-mezőjében nevezi; a verdiktet, a `proves`-t és a többi 5.1 mezőt nem érinti (a JS src/verifier/failure-report.js párja)."""
+"""The optional failure report of the bundle (MIP-GIT-17, P3b): the verifier recognizes it and names it in the non-verdict
+`failure_report` output field; it does not affect the verdict, `proves` or the other 5.1 fields (counterpart of the JS src/verifier/failure-report.js)."""
 from ..cbor import decode, CborError
 from ..cose import verify, CoseError
 from ..keys import find_by_kid
@@ -21,7 +21,7 @@ def _decode_unverified(data):
     try:
         msg = decode(data)
         return decode(msg[2]) if isinstance(msg, list) and len(msg) == 4 and isinstance(msg[2], bytes) else None
-    except (CborError, Exception):  # noqa: BLE001 — a hibás bájtsor itt csak „malformed”
+    except (CborError, Exception):  # noqa: BLE001; an invalid byte sequence here is only "malformed"
         return None
 
 

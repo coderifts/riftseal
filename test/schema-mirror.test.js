@@ -1,7 +1,7 @@
 // Covers: MIP-CONF-192, MIP-CONF-795.
-// MIP-SEAL-24: a 2.1 mezőtábla dönt. A teszt a MIP-fájlból saját, a generátortól független olvasással veszi ki
-// objektumonként a mezőút + kulcs + típus listát, és a schemas/*.v1.cddl sorait ehhez méri; a JSON Schema
-// kulcsait a vetítési szabállyal (egész kulcs → decimális szöveg); a fájlok tartalmát a generátor kimenetével.
+// MIP-SEAL-24: the 2.1 field table is normative. The test extracts the field path + key + type list per object from the MIP file
+// with its own read, independent of the generator, and measures the schemas/*.v1.cddl rows against it; the JSON Schema
+// keys with the projection rule (integer key → decimal text); the file contents against the generator output.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter-útlevél (az adapter deklarációja, nem aláírt)': 'adapter-passport' };
-// MIP 1.2aq: a sémák forrása az 1.2aq 2.1 mezőtáblája (U-163: zárt enumok, opcionális mezők)
+// MIP 1.2aq: the source of the schemas is the 1.2aq 2.1 field table (U-163: closed enums, optional fields)
 const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS];
 
 function table21() {
@@ -73,23 +73,23 @@ function cddlRows(src) {
 
 const t21 = table21();
 
-test('a 2.1 tábla minden 2. pontbeli objektumot tartalmaz', () => {
+test('the 2.1 table contains every object of section 2', () => {
   for (const slug of OBJECTS) assert.ok(t21[slug]?.length > 0, slug);
 });
 
 for (const slug of OBJECTS) {
-  test(`${slug}.v1.cddl = a 2.1 mező+kulcs+típus listája`, () => {
+  test(`${slug}.v1.cddl = the 2.1 field+key+type list`, () => {
     const rows = t21[slug];
     const got = cddlRows(read(`schemas/${slug}.v1.cddl`));
-    assert.deepEqual(got.map((r) => r.path).sort(), rows.map((r) => r.path).sort(), 'mezőlista');
+    assert.deepEqual(got.map((r) => r.path).sort(), rows.map((r) => r.path).sort(), 'field list');
     for (const r of rows) {
       const c = got.find((g) => g.path === r.path);
-      assert.equal(c.key, r.key, `${r.path} kulcs`);
-      assert.equal(c.type, expectedCddl(slug, r, rows), `${r.path} típus`);
+      assert.equal(c.key, r.key, `${r.path} key`);
+      assert.equal(c.type, expectedCddl(slug, r, rows), `${r.path} type`);
     }
   });
 
-  test(`${slug}.v1.schema.json kulcsai = a 2.1 kulcsainak vetítése`, () => {
+  test(`${slug}.v1.schema.json keys = the projection of the 2.1 keys`, () => {
     const schema = JSON.parse(read(`schemas/${slug}.v1.schema.json`));
     const top = t21[slug].filter((r) => !r.path.includes('.')).map((r) => r.key.replace(/"/g, ''));
     assert.deepEqual(Object.keys(schema.properties).sort(), top.sort());
@@ -102,28 +102,28 @@ for (const slug of OBJECTS) {
   });
 }
 
-test('MIP-CONF-795: a schemas/ fájljai a generátor mostani kimenetével azonosak', () => {
+test('MIP-CONF-795: the schemas/ files equal the current generator output', () => {
   for (const [p, content] of Object.entries(generateSchemas())) assert.equal(read(p), content, p);
 });
 
-/** P11: a schemas/ generált párjai (a 2.1-ből, src/fixtures/schemas.js); a horgony és a verifier-kimenet külön alakú (schemas-special.js). */
+/** P11: the generated pairs of schemas/ (from 2.1, src/fixtures/schemas.js); the anchor and the verifier output have their own form (schemas-special.js). */
 function generatedPairs() {
   const dir = new URL('schemas/', ROOT);
   return readdirSync(dir).filter((f) => f.endsWith('.v1.cddl')).sort().map((f) => {
     const cddl = readFileSync(new URL(f, dir), 'utf8');
-    return { f, cddl, json: JSON.parse(readFileSync(new URL(f.replace('.cddl', '.schema.json'), dir), 'utf8')), generated: /mezőtáblájából generálva \(src\/fixtures\/schemas\.js\)/.test(cddl.split('\n')[0]) };
+    return { f, cddl, json: JSON.parse(readFileSync(new URL(f.replace('.cddl', '.schema.json'), dir), 'utf8')), generated: /field table \(src\/fixtures\/schemas\.js\)/.test(cddl.split('\n')[0]) };
   });
 }
 
-test('MIP-CONF-192: a JSON Schema nem a CDDL-objektum JSON-vetítésével egyezik (a MIP-SEAL-24 vetítési szabálya szerint) ugyanarra az objektumra; a CI elutasítja', () => {
+test('MIP-CONF-192: the JSON Schema does not match the JSON projection of the CDDL object (per the MIP-SEAL-24 projection rule) for the same object; CI rejects it', () => {
   const pairs = generatedPairs();
   assert.deepEqual(pairs.filter((p) => !p.generated).map((p) => p.f), ['anchor.v1.cddl', 'verifier-output.v1.cddl']);
   const generated = pairs.filter((p) => p.generated);
-  assert.equal(generated.length, 17, 'a 2.1-ből generált párok (1.2aq: az adapter-útlevél is)');
-  // a generátortól független vetítés (egész kulcs → decimális szöveg, bstr → base64url, .size n → ⌈4n/3⌉) minden párra egyezik
+  assert.equal(generated.length, 17, 'the pairs generated from 2.1 (1.2aq: the adapter passport too)');
+  // the projection independent of the generator (integer key → decimal text, bstr → base64url, .size n → ⌈4n/3⌉) matches for every pair
   const diffs = generated.filter((p) => !isDeepStrictEqual(normalize(projectCddl(p.cddl)), structural(p.json))).map((p) => p.f);
   assert.deepEqual(diffs, []);
-  // a mért eltérés-fajták mind elutasítva: más értéktípus, hiányzó mező, rossz base64url-hossz, egész kulcs szövegesítés nélkül
+  // the measured kinds of difference are all rejected: other value type, missing field, wrong base64url length, integer key without conversion to text
   const ep = generated.find((p) => p.f === 'effect-package.v1.cddl');
   const mutants = [
     (j) => { j.properties.base_versions.additionalProperties = { type: 'integer', minimum: 0 }; },
@@ -136,5 +136,5 @@ test('MIP-CONF-192: a JSON Schema nem a CDDL-objektum JSON-vetítésével egyezi
   }
   const permit = generated.find((p) => p.f === 'permit.v1.cddl');
   const j = structuredClone(permit.json); j.properties.jti7 = j.properties['7']; delete j.properties['7'];
-  assert.ok(!isDeepStrictEqual(normalize(projectCddl(permit.cddl)), structural(j)), 'az egész map-kulcs decimális szöveg-kulcs');
+  assert.ok(!isDeepStrictEqual(normalize(projectCddl(permit.cddl)), structural(j)), 'the integer map key is a decimal text key');
 });

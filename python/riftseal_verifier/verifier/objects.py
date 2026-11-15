@@ -1,5 +1,5 @@
-"""A bundle objektumainak megnyitása: boríték (MIP-WIRE-15/16/17), payload, 2.1 séma; az aláíró a kid szerint a
-megadott kulcskészletből. Az 5.1 `inputs` minden megnyitott bemenetet rögzít {typ, input-digest} alakban."""
+"""Opens the bundle objects: envelope (MIP-WIRE-15/16/17), payload, 2.1 schema; the signer is selected by kid from the
+given key set. The 5.1 `inputs` records every opened input as {typ, input digest}."""
 import base64
 
 from ..cbor import decode, CborError
@@ -38,13 +38,13 @@ def peek(data):
     except CborError as e:
         raise EnvelopeError("E_CBOR", str(e)) from None
     if not isinstance(msg, list) or len(msg) != 4 or not isinstance(msg[0], bytes):
-        raise EnvelopeError("E_STRUCTURE", "nem COSE_Sign1")
+        raise EnvelopeError("E_STRUCTURE", "not a COSE_Sign1")
     try:
         ph = decode(msg[0])
     except CborError as e:
         raise EnvelopeError("E_CBOR", f"protected: {e}") from None
     if not isinstance(ph, dict):
-        raise EnvelopeError("E_STRUCTURE", "a protected fejléc map")
+        raise EnvelopeError("E_STRUCTURE", "the protected header must be a map")
     return {"kid": ph.get(HEADER_KID), "alg": ph.get(HEADER_ALG), "unprotected": msg[1], "signature_field": msg[3]}
 
 
@@ -69,22 +69,22 @@ def open_verified(data, slug, key):
 
 
 def open_structure(data, slug):
-    """A boríték minden szerkezeti feltétele aláírás és kulcs nélkül (ismeretlen vagy hibás aláírásnál)."""
+    """Every structural condition of the envelope, without signature or key (for an unknown or bad signature)."""
     try:
         msg = decode(data)
     except CborError as e:
         raise EnvelopeError("E_CBOR", str(e)) from None
     if not isinstance(msg, list) or len(msg) != 4:
-        raise EnvelopeError("E_STRUCTURE", "a COSE_Sign1 négy elemű tömb")
+        raise EnvelopeError("E_STRUCTURE", "COSE_Sign1 must be a four-element array")
     protected, unprotected, payload, signature = msg
     if not isinstance(protected, bytes) or not protected:
-        raise EnvelopeError("E_STRUCTURE", "a protected fejléc nem üres bstr")
+        raise EnvelopeError("E_STRUCTURE", "the protected header must be a non-empty bstr")
     if payload is None:
-        raise EnvelopeError("E_DETACHED", "leválasztott payload nem engedett")
+        raise EnvelopeError("E_DETACHED", "detached payload not allowed")
     if not isinstance(payload, bytes):
-        raise EnvelopeError("E_PAYLOAD", "a payload bstr")
+        raise EnvelopeError("E_PAYLOAD", "the payload must be a bstr")
     if not isinstance(signature, bytes):
-        raise EnvelopeError("E_STRUCTURE", "az aláírás bstr")
+        raise EnvelopeError("E_STRUCTURE", "the signature must be a bstr")
     try:
         _check_unprotected(unprotected)
         ph = decode(protected)
@@ -93,21 +93,21 @@ def open_structure(data, slug):
     except CborError as e:
         raise EnvelopeError("E_CBOR", f"protected: {e}") from None
     if not isinstance(ph, dict):
-        raise EnvelopeError("E_STRUCTURE", "a protected fejléc map")
+        raise EnvelopeError("E_STRUCTURE", "the protected header must be a map")
     if any(not (isinstance(k, int) and not isinstance(k, bool) and k in (HEADER_ALG, HEADER_KID, HEADER_TYP)) for k in ph):
-        raise EnvelopeError("E_PROTECTED", "nem engedett protected kulcs")
+        raise EnvelopeError("E_PROTECTED", "protected key not allowed")
     alg, kid, typ = ph.get(HEADER_ALG), ph.get(HEADER_KID), ph.get(HEADER_TYP)
     if not (isinstance(alg, int) and not isinstance(alg, bool) and alg in ALLOWED_ALGS):
-        raise EnvelopeError("E_ALG", "nem engedett alg")
+        raise EnvelopeError("E_ALG", "alg not allowed")
     if not isinstance(kid, bytes) or len(kid) != KID_LENGTH:
-        raise EnvelopeError("E_KID", "a kid 32 bájtos bstr")
+        raise EnvelopeError("E_KID", "kid must be a 32-byte bstr")
     if not isinstance(typ, str) or not typ or typ != typ_of(slug):
-        raise EnvelopeError("E_TYP", "hiányzó vagy váratlan typ")
+        raise EnvelopeError("E_TYP", "missing or unexpected typ")
     return {"payload": _payload(slug, payload), "payload_bytes": payload}
 
 
 class Opened:
-    """Egy aláírt bemenet megnyitásának eredménye (a JS openSigned mezőivel)."""
+    """The result of opening a signed input (with the fields of the JS openSigned)."""
 
     def __init__(self, **kw):
         self.ok = kw.get("ok", False)
@@ -133,7 +133,7 @@ def open_signed(st, slug, data, candidates, obj=None, unknown_code="E_SIGNER_UNK
     entry = find_by_kid(candidates, head["kid"])
     base = {"kid": head["kid"], "entry": entry, "signature_field": head["signature_field"], "unprotected": head["unprotected"]}
     if entry is None:
-        st.reason(obj, unknown_code, "az aláíró kid-je nincs a pinelt / regisztrált kulcsok között")
+        st.reason(obj, unknown_code, "the signer kid is not among the pinned / registered keys")
         try:
             s = open_structure(data, slug)
             return Opened(**base, unknown_signer=True, **s)

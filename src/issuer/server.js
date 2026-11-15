@@ -1,8 +1,8 @@
-// A kibocsátói végpontok hálózati alakja (MIP-WIRE-18, MIP 1.2ao 2.3): HTTPS, mTLS (`requestCert`, `rejectUnauthorized`),
-// a workload-identitás a kliens-tanúsítvány SPIFFE URI SAN-ja (MIP-PROTO-7), a kérés- és a válasz-törzs determinisztikus
-// CBOR, `Content-Type: application/cbor`. A COSE-objektumot hordozó válasz {objektum-név: bstr, mip_version} map (a P2a
-// döntése: minden válasz hordozza a `mip_version`-t). Hibás vagy nem-CBOR törzs: HTTP 400, törzs nélkül. MIP 1.2aq U-164
-// (MIP-SOLO-8): szóló profilban a Permit-válasz az aláírt Permiten kívül az informatív `solo` leírót is hordozza.
+// Network shape of the issuer endpoints (MIP-WIRE-18, MIP 1.2ao 2.3): HTTPS, mTLS (`requestCert`, `rejectUnauthorized`), the
+// workload identity is the client certificate's SPIFFE URI SAN (MIP-PROTO-7), request and response bodies are deterministic
+// CBOR, `Content-Type: application/cbor`. A response carrying a COSE object is a {object name: bstr, mip_version} map (the P2a
+// decision: every response carries `mip_version`). Malformed or non-CBOR body: HTTP 400, no body. MIP 1.2aq U-164
+// (MIP-SOLO-8): in the solo profile the Permit response also carries the informative `solo` descriptor besides the signed Permit.
 import { createServer } from 'node:https';
 import { encode, decode } from '../cbor.js';
 import { CONTENT_TYPE, MIP_VERSION } from './constants.js';
@@ -14,7 +14,7 @@ export const MAX_BODY = 1 << 20;
 export const REJECTION_STATUS = 422;
 const SNAPSHOTS = ['key-status', 'revocation', 'register'];
 
-/** A kliens-tanúsítvány SPIFFE URI SAN-ja; pontosan egy `spiffe://` URI, különben null. */
+/** The client certificate's SPIFFE URI SAN; exactly one `spiffe://` URI, otherwise null. */
 export function workloadIdOf(socket) {
   const cert = socket.getPeerCertificate?.();
   const san = cert?.subjectaltname ?? '';
@@ -24,7 +24,7 @@ export function workloadIdOf(socket) {
 
 const wrap = (name, bytes) => encode(new Map([[name, bytes], ['mip_version', MIP_VERSION]]));
 
-/** A Permit-válasz (MIP-WIRE-18, 2.3): {permit, mip_version [, solo]}; a `solo` nem része az aláírt Permitnek, és nem verdikt-alap. */
+/** The Permit response (MIP-WIRE-18, 2.3): {permit, mip_version [, solo]}; `solo` is not part of the signed Permit and is not a verdict basis. */
 function permitResponse(iss, bytes) {
   const out = new Map([['permit', bytes], ['mip_version', MIP_VERSION]]);
   const solo = iss.soloDescriptor(decode(decode(bytes)[2]).get(7));
@@ -38,7 +38,7 @@ function readBody(req) {
     let n = 0;
     req.on('data', (c) => {
       n += c.length;
-      if (n > MAX_BODY) { reject(new BadRequest('túl nagy törzs')); req.destroy(); return; }
+      if (n > MAX_BODY) { reject(new BadRequest('body too large')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
@@ -47,17 +47,17 @@ function readBody(req) {
 }
 
 async function cborBody(req) {
-  if ((req.headers['content-type'] ?? '').split(';')[0].trim() !== CONTENT_TYPE) throw new BadRequest('a Content-Type application/cbor');
+  if ((req.headers['content-type'] ?? '').split(';')[0].trim() !== CONTENT_TYPE) throw new BadRequest('the Content-Type must be application/cbor');
   const bytes = await readBody(req);
-  try { return decode(bytes); } catch { throw new BadRequest('nem determinisztikus CBOR törzs'); }
+  try { return decode(bytes); } catch { throw new BadRequest('body is not deterministic CBOR'); }
 }
 
 function anchor(iss, body) {
-  const req = checkBody(body, ANCHOR_REQUEST, 'fej-benyújtás');
+  const req = checkBody(body, ANCHOR_REQUEST, 'head submission');
   if (req.get('kind') === 'nonce') return encode(new Map([['nonce', iss.anchorNonce(req.get('store_id'))], ['mip_version', MIP_VERSION]]));
   if (req.get('kind') !== 'submit' || !(req.get('submission') instanceof Map)) throw new BadRequest('kind: nonce | submit');
   let sub;
-  try { sub = submissionFromWire(req.get('submission')); } catch { throw new BadRequest('a benyújtás alakja'); }
+  try { sub = submissionFromWire(req.get('submission')); } catch { throw new BadRequest('malformed submission'); }
   const r = iss.submitAnchor(sub);
   const out = new Map([['accepted', r.accepted], ['compromised', Boolean(r.compromised)], ['reconciling', r.reconciling ?? false], ['mip_version', MIP_VERSION]]);
   if (r.reason) out.set('reason', r.reason);
@@ -69,10 +69,10 @@ async function route(iss, req) {
   const p = url.pathname;
   if (req.method === 'GET' && p.startsWith('/v1/snapshots/')) {
     const kind = p.slice('/v1/snapshots/'.length);
-    if (!SNAPSHOTS.includes(kind)) throw new NotFound('ismeretlen pillanatkép');
+    if (!SNAPSHOTS.includes(kind)) throw new NotFound('unknown snapshot');
     return wrap('object', iss.snapshot(kind));
   }
-  if (req.method !== 'POST') throw new NotFound('ismeretlen végpont');
+  if (req.method !== 'POST') throw new NotFound('unknown endpoint');
   const handlers = {
     '/v1/permit': async () => permitResponse(iss, iss.requestPermit(await cborBody(req), { workloadId: workloadIdOf(req.socket) })),
     '/v1/activate': async () => encode(iss.activate(await cborBody(req))),
@@ -80,7 +80,7 @@ async function route(iss, req) {
     '/v1/anchor': async () => anchor(iss, await cborBody(req)),
     '/v1/owner': async () => encode(iss.ownerObject(await cborBody(req))),
   };
-  if (!handlers[p]) throw new NotFound('ismeretlen végpont');
+  if (!handlers[p]) throw new NotFound('unknown endpoint');
   return handlers[p]();
 }
 
@@ -91,7 +91,7 @@ function send(res, status, body) {
 }
 
 /**
- * @param tls { key, cert, ca } PEM; a kliens-tanúsítvány kötelező (TLS-szintű elutasítás nélküle, MIP-PROTO-7)
+ * @param tls { key, cert, ca } PEM; the client certificate is mandatory (TLS-level rejection without it, MIP-PROTO-7)
  */
 export function createIssuerServer(iss, tls) {
   return createServer({ key: tls.key, cert: tls.cert, ca: tls.ca, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3' }, (req, res) => {

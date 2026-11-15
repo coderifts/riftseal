@@ -1,4 +1,4 @@
-"""RFC 9679 COSE Key Thumbprint (MIP-WIRE-16 kid): SHA-256 a kötelező paraméterek determinisztikus CBOR-ján
+"""RFC 9679 COSE Key Thumbprint (MIP-WIRE-16 kid): SHA-256 over the deterministic CBOR of the required parameters
 (OKP: kty, crv, x; EC2: kty, crv, x, y)."""
 import hashlib
 
@@ -12,13 +12,13 @@ CRV_P256, CRV_ED25519 = 1, 6
 
 
 def _is(v, n):
-    """Szigorú egész-egyenlőség (a bool nem egész: a JSON/JS `===` megfelelője)."""
+    """Strict integer equality (bool is not an integer: the equivalent of JSON/JS `===`)."""
     return isinstance(v, int) and not isinstance(v, bool) and v == n
 
 
 def _bstr(v, name):
     if not isinstance(v, bytes):
-        raise CborError("E_KEY", f"a(z) {name} paraméter bstr")
+        raise CborError("E_KEY", f"the {name} parameter must be a bstr")
     return v
 
 
@@ -30,9 +30,9 @@ def required_params(cose_key):
     if _is(kty, KTY_EC2):
         y = get(-3)
         if isinstance(y, bool):
-            raise CborError("E_KEY", "tömörített EC-pont: az RFC 9679 §4.2 a tömörítetlen alakot kéri")
+            raise CborError("E_KEY", "compressed EC point: RFC 9679 §4.2 requires the uncompressed form")
         return {1: 2, -1: get(-1), -2: _bstr(get(-2), "x"), -3: _bstr(y, "y")}
-    raise CborError("E_KEY", f"nem támogatott kty: {kty}")
+    raise CborError("E_KEY", f"unsupported kty: {kty}")
 
 
 def thumbprint(cose_key):
@@ -40,18 +40,18 @@ def thumbprint(cose_key):
 
 
 def cose_key_from_public(key):
-    """Nyilvános kulcs (cryptography) → COSE_Key dict."""
+    """Public key (cryptography) to COSE_Key dict."""
     if isinstance(key, ed25519.Ed25519PublicKey):
         x = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         return {1: KTY_OKP, -1: CRV_ED25519, -2: x}
     if isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP256R1):
         n = key.public_numbers()
         return {1: KTY_EC2, -1: CRV_P256, -2: n.x.to_bytes(32, "big"), -3: n.y.to_bytes(32, "big")}
-    raise CborError("E_KEY", "nem támogatott kulcs")
+    raise CborError("E_KEY", "unsupported key")
 
 
 def public_key_from_cose(cose_key):
-    """COSE_Key dict → nyilvános kulcs (Ed25519 vagy P-256), vagy None."""
+    """COSE_Key dict to public key (Ed25519 or P-256), or None."""
     if not isinstance(cose_key, dict):
         return None
     kty, crv, x, y = cose_key.get(1), cose_key.get(-1), cose_key.get(-2), cose_key.get(-3)

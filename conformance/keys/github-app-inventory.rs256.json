@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — teszt-GitHub-App kulcs (P3 mock); éles rendszerben nem használható, a privát rész nyilvános és a címkéből származik.",
-  "role": "a leltár-App (MIP-GIT-19)",
+  "warning": "TEST ONLY: test GitHub App key (P3 mock); not for production use, the private part is public and derived from the label.",
+  "role": "the inventory App (MIP-GIT-19)",
   "alg": "RS256",
   "app_id": 910003,
   "installation_id": 920003,

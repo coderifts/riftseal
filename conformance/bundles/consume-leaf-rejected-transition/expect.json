@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-838"
   ],
-  "note": "MIP 1.2ap U-116: REJECTED consume-levél mellett TRANSITION_OBSERVED",
+  "note": "MIP 1.2ap U-116: TRANSITION_OBSERVED with a REJECTED consume leaf",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

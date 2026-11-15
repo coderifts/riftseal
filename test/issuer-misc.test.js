@@ -1,5 +1,5 @@
-// P2a, kibocsátó: a CAID-vetület (MIP-OBJ-30–32), a Cedar-betöltő (MIP-SEAL-30), a kanári-konfiguráció és -lista
-// (MIP-PROTO-15–18) és a kulcsregiszter (MIP-PROTO-25, -26). A tesztnevek a 12.2 CONF-azonosítói.
+// P2a, issuer: the CAID projection (MIP-OBJ-30–32), the Cedar loader (MIP-SEAL-30), the canary configuration and list
+// (MIP-PROTO-15–18) and the key register (MIP-PROTO-25, -26). The test names are the 12.2 CONF ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld, seal, issue, consume } from './p2a/world.js';
@@ -12,7 +12,7 @@ import { IssuerError } from '../src/issuer/issuer.js';
 const FRAME = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'create_issue', arguments: { repo: 'o/r', title: 'x' } } };
 const PROFILE = { actionType: 'issue.create', target: 'github:o/r', targetSource: 'governing_profile' };
 
-test('MIP-CONF-105: CAID-vetület a rögzített mapping profile-lal: tool, args, action_type, target, a method az omitted_source_fields-ben; az action_digest bájtra változatlan', () => {
+test('MIP-CONF-105: CAID projection with the fixed mapping profile: tool, args, action_type, target, the method in omitted_source_fields; the action_digest is byte-identical', () => {
   const before = actionDigest(FRAME);
   const { projection, actionDigest: after } = caidProjection(FRAME, PROFILE);
   assert.equal(projection.tool, 'create_issue');
@@ -24,28 +24,28 @@ test('MIP-CONF-105: CAID-vetület a rögzített mapping profile-lal: tool, args,
   assert.deepEqual(after, before);
 });
 
-test('MIP-CONF-135: a CAID-vetület képzése megváltoztatja a saját action_digestet: hiba', () => {
+test('MIP-CONF-135: building the CAID projection changes its own action_digest: error', () => {
   const frame = structuredClone(FRAME);
   const mutating = (f) => { f.params.arguments.title = 'changed'; return {}; };
   assert.throws(() => caidProjection(frame, PROFILE, mutating), (e) => e instanceof CaidError && e.code === 'E_ACTION_DIGEST_CHANGED');
 });
 
-test('MIP-CONF-136: a target az útválasztási metaadatból származtatva: a vetület elutasítva', () => {
+test('MIP-CONF-136: the target derived from routing metadata: the projection is rejected', () => {
   for (const src of ['routing_metadata', 'host', '_meta']) {
     assert.throws(() => caidProjection(FRAME, { ...PROFILE, targetSource: src }), (e) => e.code === 'E_TARGET_ROUTING');
   }
 });
 
-test('MIP-CONF-197: policy a MIP-SEAL-30 (a) zárt listájának időmezőjével: a betöltő a JSON-AST-on elutasítja', () => {
+test('MIP-CONF-197: policy with a time field from the closed list of MIP-SEAL-30 (a): the loader rejects it on the JSON AST', () => {
   for (const f of ['time', 'now', 'timestamp', 'current_time', 'request_time']) {
     assert.throws(() => loadPolicySet(`permit(principal, action, resource) when { context.${f} > 0 };`), (e) => e instanceof PolicyLoadError && e.code === 'E_SEAL30_NONDETERMINISTIC', f);
   }
   assert.throws(() => loadPolicySet('permit(principal, action, resource) when { context has time };'), (e) => e.code === 'E_SEAL30_NONDETERMINISTIC');
-  // a szöveg nem dönt: a kommentben vagy szövegliterálban álló „context.time” nem tiltott
+  // the text does not decide: "context.time" in a comment or a string literal is not forbidden
   assert.ok(loadPolicySet('// context.time\npermit(principal, action, resource) when { context.size < 10 && context.note == "context.time" };'));
 });
 
-test('MIP-CONF-371: policy a kérés entity-listáján kívüli entity-hivatkozással, illetve template slottal: a betöltő a JSON-AST-on elutasítja', () => {
+test('MIP-CONF-371: policy with an entity reference outside the request entity list, or with a template slot: the loader rejects it on the JSON AST', () => {
   assert.throws(() => loadPolicySet('permit(principal == User::"alice", action, resource);'), (e) => e.code === 'E_SEAL30_EXTERNAL_ENTITY');
   assert.throws(() => loadPolicySet('permit(principal, action, resource) when { resource in Org::"x" };'), (e) => e.code === 'E_SEAL30_EXTERNAL_ENTITY');
   assert.throws(() => loadPolicySet('permit(principal == ?principal, action, resource);'), (e) => e.code === 'E_SEAL30_EXTERNAL_ENTITY');
@@ -53,20 +53,20 @@ test('MIP-CONF-371: policy a kérés entity-listáján kívüli entity-hivatkoz�
   assert.ok(loadPolicySet('permit(principal == Workload::"spiffe://riftseal.test/workload/wl-test-1", action, resource in Target::"github:o/r");'));
 });
 
-test('MIP-CONF-372: policy-set szintű hivatkozás más policyra vagy önmagára (template, template-link): a betöltő elutasítja', () => {
+test('MIP-CONF-372: policy-set level reference to another policy or to itself (template, template link): the loader rejects it', () => {
   const tpl = 'permit(principal == ?principal, action, resource);';
   assert.throws(() => loadPolicySet({ staticPolicies: 'permit(principal, action, resource);', templates: { t0: tpl }, templateLinks: [] }), (e) => e.code === 'E_SEAL30_REFERENCE');
   assert.throws(() => loadPolicySet({ staticPolicies: '', templates: { t0: tpl }, templateLinks: [{ templateId: 't0', newId: 'l0', values: { '?principal': { type: 'Workload', id: 'w' } } }] }), (e) => e.code === 'E_SEAL30_REFERENCE');
   assert.ok(loadPolicySet({ staticPolicies: 'permit(principal, action, resource);' }));
 });
 
-test('MIP-CONF-373: policy permit-tel, amely egy forbid-dal azonos hatókört enged: a betöltő szándék-hibaként elutasítja', () => {
+test('MIP-CONF-373: policy with a permit that allows the same scope as a forbid: the loader rejects it as an intent error', () => {
   const scope = '(principal, action == Action::"MUTATE", resource in Target::"github:o/r")';
   assert.throws(() => loadPolicySet(`forbid${scope};\npermit${scope};`), (e) => e.code === 'E_SEAL30_PERMIT_OVERRIDE');
   assert.ok(loadPolicySet(`forbid${scope};\npermit(principal, action == Action::"READ", resource in Target::"github:o/r");`));
 });
 
-test('MIP-CONF-157: a kanári-hash a fogyasztónál külön listában vagy jelöléssel érkezik: a konfiguráció elutasítva', () => {
+test('MIP-CONF-157: the canary hash reaches the consumer in a separate list or with a marker: the configuration is rejected', () => {
   const stores = [{ id: 's1', invariant: 'jti', writable: true, backend: 'soft', mode: 'observe' }];
   assert.equal(validateAdapterConfig({ adapter: 'broker', stores, consumptionPoint: { targetScope: {} } }), true);
   for (const k of ['canary_list', 'canary_marker', 'hmac_key', 'blocklist']) {
@@ -74,7 +74,7 @@ test('MIP-CONF-157: a kanári-hash a fogyasztónál külön listában vagy jelö
   }
 });
 
-test('MIP-CONF-158: kanári-blokklista már elfogyasztott jti-vel: elutasítva', async () => {
+test('MIP-CONF-158: canary blocklist with an already consumed jti: rejected', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
@@ -86,7 +86,7 @@ test('MIP-CONF-158: kanári-blokklista már elfogyasztott jti-vel: elutasítva',
   assert.equal(out.listHash.length, 32);
 });
 
-test('MIP-CONF-164: kompromittált kulcs retire-rel lezárva revoke helyett: a kulcsregiszter-ellenőrzés elutasítja', () => {
+test('MIP-CONF-164: compromised key closed with retire instead of revoke: the key register check rejects it', () => {
   const reg = new KeyRegister();
   const kid = new Uint8Array(32).fill(1);
   reg.add(kid, new Map());

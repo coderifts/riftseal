@@ -1,4 +1,4 @@
-// Megfigyelő módú receipt és a verifier bundle-je a tár-tesztekhez (a receipt-mag mezőinek módosításához újraaláírva).
+// Observe-mode receipt and its verifier bundle for the store tests (re-signed to allow changing receipt core fields).
 import { makeWorld, seal, issue, consume, M, DISPLAY, SPIFFE } from './world.js';
 import { writeReceipt, assembleBundle } from '../../src/executor/stub.js';
 import { signReceipt } from '../../src/executor/receipt.js';

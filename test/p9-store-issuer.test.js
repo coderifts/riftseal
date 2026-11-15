@@ -24,8 +24,8 @@ import { bindingBlocker } from '../src/issuer/bindings.js';
 const hex = (b) => Buffer.from(b).toString('hex');
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
 
-test('MIP-CONF-159: a consume store fej-assertionja régebbi a számlálónál, in_flight nélkül, vagy a MIP-PROTO-19 (a)–(d) helyzetén kívül; fogyasztás nincs (a hatás nem fut, új levél nincs)', async () => {
-  // (1) a számláló a fej után lépett, in_flight nélkül
+test('MIP-CONF-159: the head assertion of the consume store is older than the counter, without in_flight, or outside the MIP-PROTO-19 (a)–(d) situations; no consumption (the effect does not run, no new leaf)', async () => {
+  // (1) the counter stepped after the head, without in_flight
   let w = makeWorld();
   let p = issue(w, seal(w));
   w.tpm.increment();
@@ -33,7 +33,7 @@ test('MIP-CONF-159: a consume store fej-assertionja régebbi a számlálónál, 
   const before = w.store.disk.records.length;
   await assert.rejects(consume(w, p, { effect: async () => { ran += 1; return { outcome: 'REQUEST_DISPATCHED' }; } }), (e) => e.code === 'E_RECONCILING');
   assert.deepEqual([ran, w.store.disk.records.length, w.store.disk.status], [0, before, 'RECONCILING']);
-  // (2) in_flight áll, de a fejlánc a (a)–(d) egyikével sem magyarázható (a fejlánc kétszer lépett)
+  // (2) in_flight is set, but none of (a)–(d) explains the head chain (the head chain stepped twice)
   w = makeWorld();
   p = issue(w, seal(w));
   assert.throws(() => attempt(w, { jti: jti(9), pkg: pkg(9), crashAt: 'after-extend' }), (e) => e.name === 'CrashError');
@@ -43,20 +43,20 @@ test('MIP-CONF-159: a consume store fej-assertionja régebbi a számlálónál, 
   assert.equal(w.store.recordOf(p.payload.get(7)), null);
 });
 
-test('MIP-CONF-525: a kanári-import előtti pillanatkép visszaállítva, miután az import a számlálót léptette; számláló-eltérés, `state: RECONCILING`', () => {
+test('MIP-CONF-525: the snapshot from before the canary import is restored after the import stepped the counter; counter mismatch, `state: RECONCILING`', () => {
   const w = makeWorld();
   attempt(w, { jti: jti(1) });
   const snap = w.store.backup();
   const counter = w.tpm.read().counter;
   w.store.importCanary(new Uint8Array(32).fill(0xab), w.lease);
-  assert.equal(w.tpm.read().counter, counter + 1, 'az import léptette a számlálót');
+  assert.equal(w.tpm.read().counter, counter + 1, 'the import stepped the counter');
   w.store.restore(snap);
   expectReconciling(assert, () => w.store.check(w.lease));
   assert.equal(w.store.disk.status, 'RECONCILING');
   assert.throws(() => attempt(w, { jti: jti(2), pkg: pkg(2) }), (e) => e.code === 'E_RECONCILING');
 });
 
-/** Két független kibocsátó azonos bemenettel: determinisztikus jti és nonce (a kibocsátó saját injektálási pontjai). */
+/** Two independent issuers with the same input: deterministic jti and nonce (the issuer's own injection points). */
 function replayWorld() {
   let j = 0; let n = 0;
   const w = makeWorld({ config: { newJti: () => new Uint8Array(16).fill(++j) } });
@@ -64,17 +64,17 @@ function replayWorld() {
   return w;
 }
 
-test('MIP-CONF-278: determinisztikus döntés-visszajátszás: ugyanaz a policy, mandátum és csomag két kibocsátón bájtra azonos Permitet, illetve elutasításnál bájtra azonos hibakódot és elutasítás-mapet ad', () => {
+test('MIP-CONF-278: deterministic decision replay: the same policy, mandate and package give a byte-identical Permit on two issuers, and on rejection a byte-identical error code and rejection map', () => {
   const a = replayWorld(); const b = replayWorld();
   assert.equal(hex(a.iss.policy.digest), hex(b.iss.policy.digest));
   assert.equal(hex(a.iss.mandate.digest), hex(b.iss.mandate.digest));
   const sealed = seal(a);
   const req = request(a, sealed, { taskId: 'task-replay', approvals: approvals(a, sealed.digest) });
-  approvals(b, sealed.digest); // ugyanazok a (determinisztikus) nonce-ok b-ben is kiadva
+  approvals(b, sealed.digest); // the same (deterministic) nonces are issued in b too
   const pa = a.iss.requestPermit(req, { workloadId: 'spiffe://riftseal.test/workload/wl-test-1' });
   const pb = b.iss.requestPermit(req, { workloadId: 'spiffe://riftseal.test/workload/wl-test-1' });
-  assert.equal(hex(pa), hex(pb), 'bájtra azonos Permit');
-  // elutasítás: kanárira szóló kérés mindkét kibocsátón
+  assert.equal(hex(pa), hex(pb), 'byte-identical Permit');
+  // rejection: a request for a canary on both issuers
   const decoy = seal(a, { domain: 'github:o/r-decoy' });
   a.iss.updateCanary([decoy.digest]); b.iss.updateCanary([decoy.digest]);
   const reqD = request(a, decoy, { taskId: 'task-decoy', approvals: approvals(a, decoy.digest) });
@@ -82,74 +82,74 @@ test('MIP-CONF-278: determinisztikus döntés-visszajátszás: ugyanaz a policy,
   const deny = (w) => { try { w.iss.requestPermit(reqD, { workloadId: 'spiffe://riftseal.test/workload/wl-test-1' }); return null; } catch (e) { assert.ok(e instanceof Rejection); return e; } };
   const [ra, rb] = [deny(a), deny(b)];
   assert.equal(ra.code, rb.code);
-  assert.equal(hex(encode(ra.toMap())), hex(encode(rb.toMap())), 'bájtra azonos elutasítás-map');
+  assert.equal(hex(encode(ra.toMap())), hex(encode(rb.toMap())), 'byte-identical rejection map');
 });
 
-test('MIP-CONF-419: idegen RP-domainről érkező WebAuthn-assertion (az rpIdHash más domainé); nincs assertion (E_RP_ID), és a Permit-kérés elutasítva', () => {
+test('MIP-CONF-419: WebAuthn assertion from a foreign RP domain (the rpIdHash is of another domain); no assertion (E_RP_ID), and the Permit request is rejected', () => {
   const w = makeWorld();
   const s = seal(w);
   const good = approvals(w, s.digest);
   const cred = w.K.approver2;
   const nonce = w.iss.nonces.issue('approval');
   const rec = assertionRecord(cred, ['approve', s.digest, good[0].get('content')[2]], { nonce, iat: w.now() });
-  // ugyanez a rekord idegen RP-domain rpIdHash-ével, a hitelesítővel újraaláírva
+  // the same record with the rpIdHash of a foreign RP domain, re-signed with the authenticator
   const a = rec.get('assertion');
   const ad = new Uint8Array([...sha256(new TextEncoder().encode('approver.evil.example')), ...a.get('authenticatorData').subarray(32)]);
   const sig = p1363ToDer(cred.signRaw(new Uint8Array([...ad, ...sha256(a.get('clientDataJSON'))])));
   const foreign = new Map([...rec, ['assertion', new Map([...a, ['authenticatorData', ad], ['signature', sig]])]]);
   assert.throws(() => verifyAssertionRecord(foreign, { mandate: w.iss.mandate.payload, role: 'approver', nonces: null, purpose: 'approval', rpIdHash: w.iss.rpIdHash }), (e) => e.code === 'E_RP_ID');
   const r = issue(w, s, { approvals: [good[0], foreign] });
-  assert.ok(r.rejection, 'nincs Permit');
+  assert.ok(r.rejection, 'no Permit');
   assert.equal(r.payload, undefined);
 });
 
 const blob = (path, content, mode = '100644') => ({ path, mode, content: new TextEncoder().encode(content) });
 
-test('MIP-CONF-429: csak fájlmód-változás (100644 → 100755); a kanonikus fakódolás más tree_sha256-ot ad', () => {
+test('MIP-CONF-429: file mode change only (100644 → 100755); the canonical tree encoding gives another tree_sha256', () => {
   const base = [blob('README.md', 'x\n'), blob('run.sh', 'echo\n')];
   const exec = [blob('README.md', 'x\n'), blob('run.sh', 'echo\n', '100755')];
   assert.notEqual(hex(treeSha256(base)), hex(treeSha256(exec)));
-  assert.equal(hex(treeSha256(base)), hex(treeSha256([...base].reverse())), 'a sorrend nem számít (útvonal szerint rendezett)');
-  assert.throws(() => treeSha256([blob('a', 'x', '100664')]), /nem fakódolható git-mód/);
+  assert.equal(hex(treeSha256(base)), hex(treeSha256([...base].reverse())), 'the order does not matter (sorted by path)');
+  assert.throws(() => treeSha256([blob('a', 'x', '100664')]), /git mode not encodable in a tree/);
 });
 
-test('MIP-CONF-430: csak symlink-cél-változás; a kanonikus fakódolás más tree_sha256-ot ad', () => {
+test('MIP-CONF-430: symlink target change only; the canonical tree encoding gives another tree_sha256', () => {
   const link = (target) => [blob('README.md', 'x\n'), { path: 'current', mode: '120000', target }];
   assert.notEqual(hex(treeSha256(link('releases/v1'))), hex(treeSha256(link('releases/v2'))));
-  // a symlink nem azonos a célja szövegét tartalmazó bloból
+  // the symlink differs from a blob containing the text of its target
   assert.notEqual(hex(treeSha256(link('releases/v1'))), hex(treeSha256([blob('README.md', 'x\n'), blob('current', 'releases/v1')])));
 });
 
-test('MIP-CONF-612: friss rekord a következő horgonyzás előtt: a receipt horgonyozatlan, a verifier legfeljebb `proves: request`-et ad, és sem a tár, sem a kibocsátó nem RECONCILING', async () => {
+test('MIP-CONF-612: fresh record before the next anchoring: the receipt is unanchored, the verifier gives at most `proves: request`, and neither the store nor the issuer is RECONCILING', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
   assert.equal((await consume(w, p)).result.state, 'COMMITTED');
   assert.equal(w.store.disk.status === 'RECONCILING', false);
-  assert.equal(w.store.check(w.lease).resolved, null, 'a horgonyzás előtt a tár ellenőrzése rendben');
+  assert.equal(w.store.check(w.lease).resolved, null, 'before anchoring the store check is fine');
   const b = bindingBlocker(w.iss, s.digest, 0);
-  assert.ok(!/RECONCILING/.test(b ?? ''), 'a kibocsátó nem RECONCILING');
-  // a verifier a meglévő viselkedése szerint (memóriabeli bundle, a conformance-készlet változatlan)
+  assert.ok(!/RECONCILING/.test(b ?? ''), 'the issuer is not RECONCILING');
+  // the verifier per its existing behavior (in-memory bundle, the conformance suite is unchanged)
   const keys = loadKeys();
   const built = buildBundle(keys, { anchor: null, asOf: { value: T0 + 200, source: 'nts' } });
   const v = verifyBundle(toBundle(built.files ?? built));
   assert.deepEqual([v.exitCode, v.output.proves, v.output.proves_ceiling], [0, 'request', 'request_row']);
   const r = anchor(w, w.store);
-  assert.deepEqual([r.accepted, r.reconciling ?? []], [true, []], 'a következő horgonyzás elfogadja, RECONCILING nélkül');
+  assert.deepEqual([r.accepted, r.reconciling ?? []], [true, []], 'the next anchoring accepts it, without RECONCILING');
 });
 
-test('MIP-CONF-710: a REJECTED levél wire_evidence_hash-e a végrehajtó által összeállított célállapotra mutat (nem a MIP-DEF-18 szerver aláírt állítása és nem kibocsátói lekérés); a kötés nem szabadul', async () => {
+test('MIP-CONF-710: the wire_evidence_hash of the REJECTED leaf points to a target state composed by the executor (not the signed MIP-DEF-18 server statement and not an issuer fetch); the binding is not released', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
-  // a végrehajtó saját kulcsával aláírt, szerver-állítás alakú „célállapot”
+  // a "target state" in server statement form, signed with the executor's own key
   const composed = signAs(w.K.executor, 'server-statement', M([[1, 'riftseal-test-server'], [6, w.now() + 600], ['package_digest', s.digest], ['binding_index', 0], ['transition_observed', false]]));
   const rec = new Map([['state', 'REJECTED'], ['reason', 'wire_mismatch'], ['package_digest', s.digest], ['binding_index', 0], ['attempted_at', w.now()], ['wire_evidence_hash', digest('input', composed)]]);
   assert.equal(w.iss.verifyEvidence({ evidence: composed, reason: 'wire_mismatch', record: rec, targetKind: 'provider' }), false);
   const r = await consume(w, p, { effect: async () => ({ rejected: true, reason: 'wire_mismatch', evidence: composed }) });
   assert.equal(r.result.state, 'REJECTED');
   const att = w.store.attempt({ jti: new Uint8Array(16).fill(0x71), packageDigest: s.digest, bindingIndex: 0, attemptedAt: w.now(), timeErrorBound: 120, heldUntil: w.now() + 60 }, w.lease);
-  assert.deepEqual([att.state, att.reason], ['REJECTED', 'store_conflict'], 'a tár kötése foglalt marad');
+  assert.deepEqual([att.state, att.reason], ['REJECTED', 'store_conflict'], 'the store binding stays held');
   assert.equal(anchor(w, w.store).accepted, true);
-  assert.match(bindingBlocker(w.iss, s.digest, 0), /bizonyíték nélküli REJECTED/, 'a kibocsátónál is foglalt');
+  assert.match(bindingBlocker(w.iss, s.digest, 0), /REJECTED without evidence/, 'held at the issuer too');
 });

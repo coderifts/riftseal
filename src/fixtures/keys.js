@@ -1,4 +1,4 @@
-// A tesztkulcsok betöltése a conformance/keys/ alól (TEST ONLY). A generátor nem állít elő kulcsot futásonként.
+// Loads the test keys from conformance/keys/ (TEST ONLY). The generator does not create keys per run.
 import { readFileSync } from 'node:fs';
 import { createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
@@ -26,9 +26,9 @@ function load(name) {
   const privateKey = createPrivateKey({ key: doc.jwk, format: 'jwk' });
   const publicKey = createPublicKey(privateKey);
   const kid = thumbprint(coseKeyFromKeyObject(publicKey));
-  if (Buffer.from(kid).toString('hex') !== doc.kid_hex) throw new Error(`${file}: a kid_hex nem a kulcs RFC 9679 thumbprintje`);
+  if (Buffer.from(kid).toString('hex') !== doc.kid_hex) throw new Error(`${file}: kid_hex is not the RFC 9679 thumbprint of the key`);
   const isP256 = doc.jwk.kty === 'EC';
-  // determinisztikus aláírás: Ed25519 (a node:crypto is determinisztikus), P-256 RFC 6979-cel (r ‖ s)
+  // deterministic signing: Ed25519 (node:crypto is deterministic too), P-256 with RFC 6979 (r ‖ s)
   const signRaw = isP256
     ? (msg) => signP256(scalarFromJwk(doc.jwk), msg)
     : (msg) => new Uint8Array(cryptoSign(null, msg, privateKey));

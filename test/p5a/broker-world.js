@@ -1,7 +1,7 @@
-// A P5a broker-tesztjeinek világa: a P2a-világ (kibocsátó, szoftveres tár, fogyasztási pont), a broker a teszt-transzformációval
-// és a teszt-titokkal, és egy mock cél-szerver a teszt-CA alatt, amely a beérkezett bájtot naplózza. A cél logikai hosztja
-// api.github.com (a P2a kötésének hosztja); a kapcsolat a validált 127.0.0.1-re megy, a tanúsítványt a teszt-CA `localhost`
-// nevére ellenőrizzük (`tlsName`).
+// World for the P5a broker tests: the P2a world (issuer, software store, consumption point), the broker with the test transform
+// and the test secret, and a mock target server under the test CA that logs the received bytes. The logical target host is
+// api.github.com (the host of the P2a binding); the connection goes to the validated 127.0.0.1, the certificate is checked
+// against the test CA name `localhost` (`tlsName`).
 import { randomBytes } from 'node:crypto';
 import { makeWorld, seal, issue, signAs, M } from '../p2a/world.js';
 import { pem } from '../p2a/net.js';
@@ -22,20 +22,20 @@ export const transformMap = (o = {}) => M([
   ['hosts', o.hosts ?? [HOST]],
 ]);
 
-/** A P2a első kötésének kérése strukturált mezőkben (a httpBinding preimage-ével egyezik). */
+/** The request of the first P2a binding in structured fields (matches the httpBinding preimage). */
 export const bindingRequest = (i = 0) => ({ kind: 'http', scheme: 'https', host: HOST, method: 'PATCH', path: `/repos/o/r/git/refs/heads/b${i}`, query: [], contentType: 'application/json', body: { sha: String(i) } });
 
-/** A megbízható szerver (MIP-DEF-18) aláírt állítása a kötésről. */
+/** The signed statement of the trusted server (MIP-DEF-18) about the binding. */
 export function statement(w, packageDigest, { bindingIndex = 0, iat = w.now() + 60, observed = false, signer = 'def18', name = 'def18-test' } = {}) {
   return signAs(w.K[signer], 'server-statement', M([[1, name], [6, iat], ['package_digest', packageDigest], ['binding_index', bindingIndex], ['transition_observed', observed]]));
 }
 
 /**
- * @param o { world: makeWorld-opciók, kind, idempotency, transform, routes: (req, bw) => válasz | undefined, statement: (req, bw) => COSE | null,
- *   broker: Broker-opciók felülírása, targets: további célok }
+ * @param o { world: makeWorld options, kind, idempotency, transform, routes: (req, bw) => response | undefined, statement: (req, bw) => COSE | null,
+ *   broker: Broker option overrides, targets: additional targets }
  */
 export async function brokerWorld(o = {}) {
-  const w = o.worldInstance ?? makeWorld(o.world ?? {}); // a TPM-világ (tpmWorld) is átadható
+  const w = o.worldInstance ?? makeWorld(o.world ?? {}); // the TPM world (tpmWorld) can also be passed
   const bw = { w, resolveCalls: 0, vaultReads: 0, executed: [] };
   bw.mock = await startMock((req) => {
     const custom = o.routes?.(req, bw);
@@ -64,7 +64,7 @@ export async function brokerWorld(o = {}) {
   return bw;
 }
 
-/** Aktiválási bizonyíték a végrehajtói kulccsal (vagy a megadottal) a világ fogyasztási pontjára. */
+/** Activation evidence with the executor key (or the given one) for the world consumption point. */
 export function evidenceFor(w, permit, { key = w.K.executor.privateKey, cp = w.cp } = {}) {
   return activationEvidence({
     jti: permit.payload.get(7), aud: permit.payload.get(3), iat: w.now(), packageDigest: permit.payload.get('package_digest'),
@@ -72,7 +72,7 @@ export function evidenceFor(w, permit, { key = w.K.executor.privateKey, cp = w.c
   }, key);
 }
 
-/** Permit → broker-előkészítés → fogyasztás a brokerrel mint hatással. */
+/** Permit → broker prepare → consumption with the broker as the effect. */
 export async function dispatch(bw, { sealed, permit, request = bindingRequest(), cp = bw.w.cp, prepare = {}, targetKind } = {}) {
   const w = bw.w;
   const s = sealed ?? seal(w);

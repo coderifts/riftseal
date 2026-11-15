@@ -1,7 +1,7 @@
-// Az önüzemeltetett git-cél `target_scope`-ja (MIP-OBJ-40): `repo_url_hash` = SHA-256 a repó-URL kanonikus alakjának UTF-8
-// bájtjain (séma, kisbetűs hoszt, betűhű útvonal, `.git` utótag és záró `/` nélkül); `server_identity_hash` = SHA-256 a szerver
-// ed25519 SSH host-kulcsán, ha van, különben a host-kulcsok algoritmusnév szerint rendezett összefűzésén, illetve a pinelt
-// TLS-kulcson (a DR-replika más identitás). A `repository_full_name` tájékoztató, nem része a hashnek.
+// The `target_scope` of a self-hosted git target (MIP-OBJ-40): `repo_url_hash` = SHA-256 over the UTF-8 bytes of the canonical
+// repo URL form (scheme, lowercase host, verbatim path, without a `.git` suffix and trailing `/`); `server_identity_hash` = SHA-256
+// over the server's ed25519 SSH host key if present, otherwise over the concatenation of the host keys sorted by algorithm name, or
+// over the pinned TLS key (a DR replica is a different identity). `repository_full_name` is informational, not part of the hash.
 import { createHash } from 'node:crypto';
 
 export class ScopeError extends Error {
@@ -10,13 +10,13 @@ export class ScopeError extends Error {
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
 
-/** A kanonikus alak; az scp-szerű (`user@host:path`) és a séma nélküli alak hiba (1.2ap). */
+/** The canonical form; the scp-like (`user@host:path`) form and the form without a scheme are errors (1.2ap). */
 export function canonicalRepoUrl(url) {
   let u;
-  try { u = new URL(url); } catch { throw new ScopeError(`nem URL: ${JSON.stringify(url)}`); }
-  if (!u.host && u.protocol !== 'file:') throw new ScopeError('a repó-URL hoszt nélküli');
-  if (u.search || u.hash) throw new ScopeError('a repó-URL query vagy fragment nélküli');
-  // betűhű útvonal: a WHATWG URL szerializált (százalék-kódolt) alakja, dekódolás nélkül (a %2F nem útvonal-elválasztó)
+  try { u = new URL(url); } catch { throw new ScopeError(`not a URL: ${JSON.stringify(url)}`); }
+  if (!u.host && u.protocol !== 'file:') throw new ScopeError('the repo URL has no host');
+  if (u.search || u.hash) throw new ScopeError('the repo URL must have no query or fragment');
+  // verbatim path: the serialized (percent-encoded) WHATWG URL form, without decoding (%2F is not a path separator)
   let path = u.pathname.replace(/\/+$/, '');
   if (path.endsWith('.git')) path = path.slice(0, -4).replace(/\/+$/, '');
   return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${path}`;
@@ -25,7 +25,7 @@ export function canonicalRepoUrl(url) {
 export const repoUrlHash = (url) => sha256(Buffer.from(canonicalRepoUrl(url), 'utf8'));
 
 /**
- * @param o { hostKeys: [{ alg (pl. ssh-ed25519), key (bájt) }] } vagy { tlsKey (a pinelt kulcs bájtjai) }
+ * @param o { hostKeys: [{ alg (e.g. ssh-ed25519), key (bytes) }] } or { tlsKey (the bytes of the pinned key) }
  */
 export function serverIdentityHash({ hostKeys, tlsKey } = {}) {
   if (hostKeys?.length) {
@@ -35,11 +35,11 @@ export function serverIdentityHash({ hostKeys, tlsKey } = {}) {
     return sha256(Buffer.concat(sorted.map((k) => Buffer.from(k.key))));
   }
   if (tlsKey) return sha256(Buffer.from(tlsKey));
-  throw new ScopeError('a szerver-identitáshoz SSH host-kulcs vagy pinelt TLS-kulcs kell (MIP-OBJ-40)');
+  throw new ScopeError('the server identity requires an SSH host key or a pinned TLS key (MIP-OBJ-40)');
 }
 
-/** Az önüzemeltetett git-cél target_scope-ja. */
+/** The target_scope of a self-hosted git target. */
 export function selfHostedScope({ repoUrl, identity, ref, fullName = null }) {
-  if (!/^refs\/heads\/\S+$/.test(ref ?? '')) throw new ScopeError('a ref teljes alakú (refs/heads/<név>)');
+  if (!/^refs\/heads\/\S+$/.test(ref ?? '')) throw new ScopeError('the ref must be in full form (refs/heads/<name>)');
   return new Map([['repo_url_hash', repoUrlHash(repoUrl)], ['server_identity_hash', serverIdentityHash(identity)], ['ref', ref], ...(fullName ? [['repository_full_name', fullName]] : [])]);
 }

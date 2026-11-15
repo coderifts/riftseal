@@ -1,4 +1,4 @@
-"""Kulcsbejegyzések: COSE_Key → nyilvános kulcs és RFC 9679 kid; a pin-fájl kulcslistái."""
+"""Key entries: COSE_Key to public key and RFC 9679 kid; the key lists of the pin file."""
 from .cbor import decode
 from .thumbprint import thumbprint, public_key_from_cose
 
@@ -19,14 +19,14 @@ def key_entry(cose_key, extra=None):
 
 def pinned_keys(items, label):
     if not isinstance(items, list):
-        raise ValueError(f"pin: a(z) {label} lista hiányzik")
+        raise ValueError(f"pin: the {label} list is missing")
     out = []
     for i, e in enumerate(items):
         entry = key_entry(decode(bytes.fromhex(e["cose_key"])))
         if entry is None:
-            raise ValueError(f"pin: {label}[{i}] nem támogatott COSE_Key")
+            raise ValueError(f"pin: {label}[{i}] is not a supported COSE_Key")
         if entry.kid.hex() != e["kid"]:
-            raise ValueError(f"pin: {label}[{i}] a kid nem a kulcs RFC 9679 thumbprintje")
+            raise ValueError(f"pin: {label}[{i}] kid is not the RFC 9679 thumbprint of the key")
         out.append(entry)
     return out
 

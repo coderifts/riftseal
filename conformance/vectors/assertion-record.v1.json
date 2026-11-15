@@ -28,5 +28,5 @@
     "MIP-CONF-745",
     "MIP-CONF-788"
   ],
-  "note": "Az assertion-rekord érvénytelen esetei a Permit `approvals` elemeként állnak a permit.v1.json-ban (MIP-CONF-746, -745, -132)."
+  "note": "The invalid cases of the assertion record are in permit.v1.json as elements of the Permit `approvals` (MIP-CONF-746, -745, -132)."
 }

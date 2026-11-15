@@ -1,13 +1,13 @@
-// A renderelés kanonikus anyaga és a kötéshez kötése (MIP-XLT-10): a csomag kötése csak digestet hordoz (2.1 ActionBinding), ezért a
-// fordító az anyagot kapja, és az anyag a kötés `action_digest`-jével egyeztetett. Kérés-kötésen a MIP-WIRE-2 tömbje, git-kötésen a
-// MIP-GIT-9 tömbje; diff-, függőség- és SQL-anyagra a WIRE-2 preimage-t nem rögzít (U-53), ezért a tömb [forma, anyag
-// determinisztikus CBOR-ja] 2.2 `action-digest`-je.
+// The canonical rendering material and its tie to the binding (MIP-XLT-10): the package binding carries only a digest (2.1
+// ActionBinding), so the translator receives the material, and the material is matched to the binding `action_digest`. On a request
+// binding the MIP-WIRE-2 array, on a git binding the MIP-GIT-9 array; for diff, dependency and SQL material WIRE-2 fixes no preimage
+// (U-53), so it is the 2.2 `action-digest` of the array [form, deterministic CBOR of the material].
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { requestActionDigest } from '../broker/canonical.js';
 import { gitActionDigest } from '../executor/package.js';
 
-/** JSON-szerű érték → CBOR-kódolható (objektum → Map; a kulcsok sorrendjét a determinisztikus kódolás rögzíti). */
+/** JSON-like value → CBOR-encodable (object → Map; the key order is fixed by the deterministic encoding). */
 export function toCbor(v) {
   if (Array.isArray(v)) return v.map(toCbor);
   if (v instanceof Uint8Array || v === null || typeof v !== 'object') return v;
@@ -16,7 +16,7 @@ export function toCbor(v) {
 
 const hexBytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
-/** Az anyag action_digest-je fordító-fajtánként. */
+/** The action_digest of the material per translator kind. */
 export function materialDigest(kind, m) {
   if (kind === 'http-api') {
     const body = m.request.body?.binary !== undefined ? new Uint8Array(Buffer.from(m.request.body.binary, 'base64')) : m.request.body;
@@ -26,7 +26,7 @@ export function materialDigest(kind, m) {
   return digest('action-digest', encode([kind, toCbor(m)]));
 }
 
-/** A kötés a renderelhető anyagból (MIP-OBJ-10): az action_digest az anyag digestje; a wire_digest lezáráskor null. */
+/** The binding from the renderable material (MIP-OBJ-10): the action_digest is the material digest; the wire_digest is null at sealing. */
 export function bindingFor(kind, body, { form, domain, effectClass = 'MUTATE', reversibility = 'none', precondition = 'atomic_on_write' }) {
   return new Map([
     ['form', form], ['atomicity_domain', domain], ['effect_class', effectClass], ['reversibility', reversibility], ['precondition', precondition],

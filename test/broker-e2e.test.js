@@ -1,6 +1,6 @@
-// P5a végponttól végpontig: a végrehajtó-stub MCP tools/call hatást kér → Permit → broker → mock MCP-szerver (teszt-CA) → receipt
-// (szoftveres tár observe, TPM-tár enforce) → verifier exit 0; a kérés-kötés receiptje a TPM-tárral `proves: request`, a
-// `wire_digest` a végrehajtó aláírt állítása (MIP-WIRE-10), titok-érték nélkül (MIP-WIRE-12).
+// P5a end to end: the executor stub requests an MCP tools/call effect → Permit → broker → mock MCP server (test CA) → receipt
+// (software store observe, TPM store enforce) → verifier exit 0; with the TPM store the request-binding receipt is
+// `proves: request`, the `wire_digest` is a signed executor statement (MIP-WIRE-10), without secret values (MIP-WIRE-12).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mcpWorld, sealMcp, issueMcp, frame, MCP_SCOPE, MCP_HOST } from './p5a/mcp-world.js';
@@ -34,11 +34,11 @@ async function callCreate(bw) {
   const r = await bw.adapter.callTool({ rawFrame: frame('create_issue', { title: 'e2e' }), permit: p, pkg: s.pkg });
   assert.equal(r.result.state, 'COMMITTED');
   const sent = bw.mock.log.filter((e) => e.req.target === '/mcp').at(-1).raw;
-  assert.ok(same(r.result.detail.wireDigest, wireDigest(sent)), 'a wire_digest a vezetéken lévő bájté');
+  assert.ok(same(r.result.detail.wireDigest, wireDigest(sent)), 'the wire_digest is that of the bytes on the wire');
   return { s, p, r };
 }
 
-test('P5a e2e (szoftveres tár, observe): stub → Permit → broker → mock MCP → receipt a wire_digest-tel → verifier exit 0, proves: decision', async () => {
+test('P5a e2e (software store, observe): stub → Permit → broker → mock MCP → receipt with the wire_digest → verifier exit 0, proves: decision', async () => {
   const bw = await mcpWorld();
   try {
     const { p, r } = await callCreate(bw);
@@ -58,8 +58,8 @@ test('P5a e2e (szoftveres tár, observe): stub → Permit → broker → mock MC
   } finally { await bw.close(); }
 });
 
-test('P5a e2e (TPM-tár, enforce): stub → Permit → broker → mock MCP → horgonyzott receipt → verifier exit 0, a kérés-kötés receiptje proves: request', T, async () => {
-  // MIP 1.2ap U-115: a TPM-világ mandátumának scope.hosts-a az MCP-hosztot is tartalmazza (az mcpWorld saját világának mintájára)
+test('P5a e2e (TPM store, enforce): stub → Permit → broker → mock MCP → anchored receipt → verifier exit 0, the request-binding receipt proves: request', T, async () => {
+  // MIP 1.2ap U-115: the scope.hosts of the TPM world mandate also contains the MCP host (following the mcpWorld own world)
   const tw = await tpmWorld({ world: { mandate: scopeMandate({ hosts: ['api.github.com', MCP_HOST] }) } });
   let bw;
   try {

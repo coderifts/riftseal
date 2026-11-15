@@ -1,6 +1,6 @@
 {
-  "warning": "TEST ONLY — tesztkulcs a MIP-fixture-ökhöz; éles rendszerben nem használható, a privát rész nyilvános.",
-  "role": "a mandátumban nem szereplő WebAuthn-credential (MIP-CONF-753, -757, -788)",
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "WebAuthn credential not listed in the mandate (MIP-CONF-753, -757, -788)",
   "alg": -7,
   "jwk": {
     "kty": "EC",

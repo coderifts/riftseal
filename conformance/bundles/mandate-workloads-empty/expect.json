@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-808"
   ],
-  "note": "MIP-PROTO-7, MIP-DEF-21: üres scope.workloads",
+  "note": "MIP-PROTO-7, MIP-DEF-21: empty scope.workloads",
   "expect": {
     "exit": 1,
     "executor": "SIGNATURE_OR_PERMIT_INVALID",

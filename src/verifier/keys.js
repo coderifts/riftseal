@@ -1,11 +1,11 @@
-// COSE_Key → node:crypto nyilvános KeyObject (Ed25519 OKP, P-256 EC2), és a pin-fájl kulcsainak betöltése.
+// COSE_Key → node:crypto public KeyObject (Ed25519 OKP, P-256 EC2), and loading of the pin-file keys.
 import { createPublicKey } from 'node:crypto';
 import { decode } from '../cbor.js';
 import { thumbprint, KTY, CRV } from '../thumbprint.js';
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 
-/** COSE_Key (Map) → nyilvános KeyObject; ismeretlen alaknál null. */
+/** COSE_Key (Map) → public KeyObject; null for an unknown shape. */
 export function keyFromCose(coseKey) {
   if (!(coseKey instanceof Map)) return null;
   try {
@@ -22,20 +22,20 @@ export function keyFromCose(coseKey) {
   return null;
 }
 
-/** Kulcsbejegyzés {kid, coseKey, key}; a kid a COSE_Key RFC 9679 thumbprintje (MIP-WIRE-16). */
+/** Key entry {kid, coseKey, key}; the kid is the RFC 9679 thumbprint of the COSE_Key (MIP-WIRE-16). */
 export function keyEntry(coseKey) {
   const key = keyFromCose(coseKey);
   if (!key) return null;
   return { kid: thumbprint(coseKey), coseKey, key };
 }
 
-/** A pin-fájl kulcslistája ([{ kid, cose_key }] hexben) → kulcsbejegyzések; a kid a thumbprinttel egyezik, különben hiba. */
+/** The pin-file key list ([{ kid, cose_key }] in hex) → key entries; the kid must equal the thumbprint, otherwise an error. */
 export function pinnedKeys(list, label) {
-  if (!Array.isArray(list)) throw new Error(`pin: a(z) ${label} lista hiányzik`);
+  if (!Array.isArray(list)) throw new Error(`pin: the ${label} list is missing`);
   return list.map((e, i) => {
     const entry = keyEntry(decode(new Uint8Array(Buffer.from(e.cose_key, 'hex'))));
-    if (!entry) throw new Error(`pin: ${label}[${i}] nem támogatott COSE_Key`);
-    if (Buffer.from(entry.kid).toString('hex') !== e.kid) throw new Error(`pin: ${label}[${i}] a kid nem a kulcs RFC 9679 thumbprintje`);
+    if (!entry) throw new Error(`pin: ${label}[${i}] is not a supported COSE_Key`);
+    if (Buffer.from(entry.kid).toString('hex') !== e.kid) throw new Error(`pin: ${label}[${i}] kid is not the RFC 9679 thumbprint of the key`);
     return entry;
   });
 }

@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         node: [20, 24]
-    # P10: a DB-adapter tesztjei (test/db-*.test.js) a valódi PostgreSQL-szolgáltatás ellen; RIFTSEAL_PG_URL mellett a teszt-helper
-    # nem indít saját konténert (test/p10/pg-server.js); a jelszó futásonként más
+    # P10: the DB adapter tests (test/db-*.test.js) run against the real PostgreSQL service; with RIFTSEAL_PG_URL set the test helper
+    # does not start its own container (test/p10/pg-server.js); the password differs per run
     services:
       postgres:
         image: postgres:16-alpine
@@ -38,7 +38,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      # P2b: a TPM-tár tesztjeinek emulátora (swtpm, libtpms); ha a csomag nem telepíthető, a TPM-tesztek skip-pel futnak
+      # P2b: the emulator for the TPM store tests (swtpm, libtpms); if the package cannot be installed, the TPM tests are skipped
       - name: swtpm
         continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends swtpm && swtpm --version
@@ -46,12 +46,12 @@ jobs:
       - run: npm test
 
   python:
-    # MIP-VER-25: a Python referencia-verifier (python/) bájtra azonos kimenete minden bundle-re
+    # MIP-VER-25: byte-identical output of the Python reference verifier (python/) on every bundle
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # a 3.9-es setup-python build az ubuntu-latest (Ubuntu 26.04) képhez nem elérhető (5f45065 futás); 3.10 a padló
+        # the 3.9 setup-python build is not available for the ubuntu-latest (Ubuntu 26.04) image (run 5f45065); 3.10 is the floor
         python: ['3.10', '3.12']
     steps:
       - uses: actions/checkout@v4

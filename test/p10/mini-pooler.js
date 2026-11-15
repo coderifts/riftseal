@@ -1,7 +1,7 @@
-// Tranzakció-módú mini pooler a MIP-CONF-344-hez (a pgbouncer `pool_mode = transaction` viselkedése): a kliensnek saját
-// startup-választ ad (AuthenticationOk, ParameterStatus, BackendKeyData az első backend pid-jével, ReadyForQuery), a szerver felé
-// két előre hitelesített backend-kapcsolatot tart, és minden üresjárati ReadyForQuery (`I`) után a következő kérés-köteget a
-// másik backendre küldi. Csak teszt.
+// Transaction-mode mini pooler for MIP-CONF-344 (the pgbouncer `pool_mode = transaction` behavior): it gives the client its own
+// startup response (AuthenticationOk, ParameterStatus, BackendKeyData with the pid of the first backend, ReadyForQuery), holds
+// two pre-authenticated backend connections to the server, and after every idle ReadyForQuery (`I`) it sends the next request
+// batch to the other backend. Test only.
 import { createServer } from 'node:net';
 import { PgClient } from '../../src/db/pg-client.js';
 
@@ -26,7 +26,7 @@ export async function miniPooler(target) {
           const m = bbufs[i].subarray(0, len);
           bbufs[i] = bbufs[i].subarray(len);
           client.write(m);
-          if (m[0] === 0x5a && m[5] === 0x49) cur = 1 - cur; // ReadyForQuery 'I': a következő köteg a másik backendé
+          if (m[0] === 0x5a && m[5] === 0x49) cur = 1 - cur; // ReadyForQuery 'I': the next batch goes to the other backend
         }
       });
     });
@@ -43,7 +43,7 @@ export async function miniPooler(target) {
         const len = cbuf.readInt32BE(1) + 1;
         const m = cbuf.subarray(0, len);
         cbuf = cbuf.subarray(len);
-        if (m[0] === 0x58) { client.end(); return; } // Terminate: a backendek a poolé maradnak
+        if (m[0] === 0x58) { client.end(); return; } // Terminate: the backends stay with the pool
         backends[cur].socket.write(m);
       }
     });

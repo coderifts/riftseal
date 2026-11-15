@@ -1,6 +1,6 @@
-// A receipt-mag tartalmi ellenőrzése (MIP-OBJ-23 enumok és kötések, MIP-OBJ-41 claims, MIP-OBJ-34) és a
-// proves–outcome tábla sor-plafonja (MIP-VER-16, MIP-VER-18). Minden itt talált hiba séma-hiba: a receipt
-// nem bírálható (MALFORMED); az ismeretlen MIP- vagy vetület-verzió UNKNOWN_PROFILE_VERSION (MIP-VER-21).
+// Content check of the receipt core (MIP-OBJ-23 enums and bindings, MIP-OBJ-41 claims, MIP-OBJ-34) and the
+// row ceiling of the proves–outcome table (MIP-VER-16, MIP-VER-18). Every issue found here is a schema error: the receipt
+// is unjudgeable (MALFORMED); an unknown MIP or projection version is UNKNOWN_PROFILE_VERSION (MIP-VER-21).
 import {
   MIP_VERSIONS, PROJECTION_VERSIONS, PROVES, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY,
   ATTESTATION_STATUS, CLAIMS, PRECONDITIONS, SOLO_SUBSTITUTES, provesAbove,
@@ -8,26 +8,26 @@ import {
 
 const issue = (code, message) => ({ object: 'receipt', code, message });
 
-/** UNKNOWN_PROFILE_VERSION-hiba vagy null (MIP-VER-21). */
+/** UNKNOWN_PROFILE_VERSION issue or null (MIP-VER-21). */
 export function versionIssue(payload, object, registered = MIP_VERSIONS) {
-  if (!registered.includes(payload.get('mip_version'))) return { object, code: 'E_UNKNOWN_MIP_VERSION', message: `ismeretlen mip_version: ${payload.get('mip_version')}` };
+  if (!registered.includes(payload.get('mip_version'))) return { object, code: 'E_UNKNOWN_MIP_VERSION', message: `unknown mip_version: ${payload.get('mip_version')}` };
   if (object === 'receipt' && !PROJECTION_VERSIONS.includes(payload.get('projection_version'))) {
-    return { object, code: 'E_UNKNOWN_PROJECTION_VERSION', message: `ismeretlen projection_version: ${payload.get('projection_version')}` };
+    return { object, code: 'E_UNKNOWN_PROJECTION_VERSION', message: `unknown projection_version: ${payload.get('projection_version')}` };
   }
   return null;
 }
 
 function enumIssues(r) {
   const out = [];
-  const inEnum = (field, list) => { if (!list.includes(r.get(field))) out.push(issue('E_RECEIPT_ENUM', `${field} ∉ zárt enum (${r.get(field)})`)); };
+  const inEnum = (field, list) => { if (!list.includes(r.get(field))) out.push(issue('E_RECEIPT_ENUM', `${field} ∉ closed enum (${r.get(field)})`)); };
   inEnum('decision', DECISIONS); inEnum('outcome', OUTCOMES); inEnum('proves', PROVES); inEnum('enforcement', ENFORCEMENT);
   inEnum('inventory_state_at_issuance', INVENTORY); inEnum('inventory_state_at_consumption', INVENTORY);
   inEnum('precondition', PRECONDITIONS);
   if (r.get('clock_source') !== 'nts') out.push(issue('E_RECEIPT_ENUM', 'clock_source ≠ nts (MIP-OBJ-23)'));
-  // MIP 1.2aq U-164: az opcionális `solo` mező zárt enumjai (MIP-SOLO-8)
+  // MIP 1.2aq U-164: the closed enums of the optional `solo` field (MIP-SOLO-8)
   const solo = r.get('solo');
   if (solo !== undefined && (solo.get('profile') !== 'solo' || !solo.get('substitutes').every((x) => SOLO_SUBSTITUTES.includes(x)))) {
-    out.push(issue('E_RECEIPT_ENUM', 'solo.profile ∉ {solo} vagy solo.substitutes ∉ zárt enum (MIP-SOLO-8)'));
+    out.push(issue('E_RECEIPT_ENUM', 'solo.profile ∉ {solo} or solo.substitutes ∉ closed enum (MIP-SOLO-8)'));
   }
   const ar = r.get('attestation_result');
   if (ar.size !== 2 || !ATTESTATION_STATUS.includes(ar.get('status')) || !(ar.get('evidence_digest') === null || (ar.get('evidence_digest') instanceof Uint8Array && ar.get('evidence_digest').length === 32))) {
@@ -44,32 +44,32 @@ function enumIssues(r) {
 function bindingIssues(r, permit) {
   const out = [];
   const iss = r.get('inventory_state_at_issuance'); const con = r.get('inventory_state_at_consumption');
-  if (permit && iss !== permit.get('inventory_state')) out.push(issue('E_INVENTORY_ISSUANCE', 'inventory_state_at_issuance ≠ a Permit inventory_state-je (MIP-OBJ-23)'));
-  if (INVENTORY.indexOf(con) < INVENTORY.indexOf(iss)) out.push(issue('E_INVENTORY_IMPROVED', 'a fogyasztáskori leltár jobb a kiadáskorinál (MIP-OBJ-23)'));
-  if (con !== 'clean' && r.get('enforcement') !== 'observe') out.push(issue('E_INVENTORY_ENFORCEMENT', 'nem-clean fogyasztáskori leltár mellett enforcement: observe (MIP-OBJ-23)'));
-  if (permit && ![permit.get('enforcement'), 'observe'].includes(r.get('enforcement'))) out.push(issue('E_ENFORCEMENT_ESCALATED', 'az enforcement több a Permitben aláírtnál (MIP-OBJ-23)'));
+  if (permit && iss !== permit.get('inventory_state')) out.push(issue('E_INVENTORY_ISSUANCE', 'inventory_state_at_issuance ≠ the Permit inventory_state (MIP-OBJ-23)'));
+  if (INVENTORY.indexOf(con) < INVENTORY.indexOf(iss)) out.push(issue('E_INVENTORY_IMPROVED', 'the inventory at consumption is better than at issuance (MIP-OBJ-23)'));
+  if (con !== 'clean' && r.get('enforcement') !== 'observe') out.push(issue('E_INVENTORY_ENFORCEMENT', 'a non-clean inventory at consumption requires enforcement: observe (MIP-OBJ-23)'));
+  if (permit && ![permit.get('enforcement'), 'observe'].includes(r.get('enforcement'))) out.push(issue('E_ENFORCEMENT_ESCALATED', 'the enforcement exceeds the one signed in the Permit (MIP-OBJ-23)'));
   const tip = r.get('new_tip_oid');
   if (GIT_ENFORCEMENT.includes(r.get('enforcement')) ? !(tip instanceof Uint8Array && [20, 32].includes(tip.length)) : tip !== null) {
-    out.push(issue('E_NEW_TIP_OID', 'git-receiptben a new_tip_oid kötelező, máshol null (MIP-OBJ-23)'));
+    out.push(issue('E_NEW_TIP_OID', 'new_tip_oid is required in a git receipt and null elsewhere (MIP-OBJ-23)'));
   }
-  // MIP 1.2ao DIV-8: a hosztolt merge group PR-száma; required_check_post mellett pontosan 1
+  // MIP 1.2ao DIV-8: the PR count of the hosted merge group; exactly 1 with required_check_post
   const mg = r.get('merge_group_size');
   if ((mg !== null && !(Number.isSafeInteger(mg) && mg >= 1)) || (r.get('enforcement') === 'required_check_post' && mg !== 1)) {
-    out.push(issue('E_MERGE_GROUP_SIZE', 'required_check_post csak egy-PR-es merge groupra (merge_group_size 1; MIP-DIV-8, MIP-GIT-17)'));
+    out.push(issue('E_MERGE_GROUP_SIZE', 'required_check_post only for a single-PR merge group (merge_group_size 1; MIP-DIV-8, MIP-GIT-17)'));
   }
-  // MIP 1.2ao OBJ-43: nem állíthat erősebb assurance_level-t vagy enforcement-et, mint a tár mért (attesztált) szintje
+  // MIP 1.2ao OBJ-43: may not claim a stronger assurance_level or enforcement than the measured (attested) level of the store
   const attested = r.get('attestation_result').get('status') === 'pass';
-  if (r.get('assurance_level') !== 'observe' && !attested) out.push(issue('E_ASSURANCE_ABOVE_STORE', 'nem-observe assurance_level attesztált tár (attestation_result: pass) nélkül (MIP-OBJ-43)'));
-  if (r.get('enforcement') !== 'observe' && !attested) out.push(issue('E_ENFORCEMENT_ABOVE_STORE', 'nem-observe enforcement attesztált tár (attestation_result: pass) nélkül (MIP-OBJ-43)'));
+  if (r.get('assurance_level') !== 'observe' && !attested) out.push(issue('E_ASSURANCE_ABOVE_STORE', 'non-observe assurance_level without an attested store (attestation_result: pass) (MIP-OBJ-43)'));
+  if (r.get('enforcement') !== 'observe' && !attested) out.push(issue('E_ENFORCEMENT_ABOVE_STORE', 'non-observe enforcement without an attested store (attestation_result: pass) (MIP-OBJ-43)'));
   const seq = r.get('receipt_seq'); const prev = r.get('previous_receipt_core_digest');
   if ((seq === 0) !== (prev === null)) out.push(issue('E_RECEIPT_CHAIN', 'receipt_seq 0 ↔ previous_receipt_core_digest null (MIP-OBJ-23)'));
   return out;
 }
 
 /**
- * A claims alapjai (MIP-OBJ-41). `ctx`: { anchored, countersignaturePresent, policy }.
- * A NO_DISPATCH_PROVEN (MIP-WIRE-8 (b)) és a STORE_ROOT_ANCHORED (MIP-PROTO-44) bizonyítéka nem a verifier
- * bemenete ebben a fázisban: e kódok alap nélküliek.
+ * The basis of the claims (MIP-OBJ-41). `ctx`: { anchored, countersignaturePresent, policy }.
+ * The evidence for NO_DISPATCH_PROVEN (MIP-WIRE-8 (b)) and STORE_ROOT_ANCHORED (MIP-PROTO-44) is not a verifier
+ * input in this phase: these codes have no basis.
  */
 function claimIssues(r, ctx) {
   const out = [];
@@ -82,7 +82,7 @@ function claimIssues(r, ctx) {
     ANCHORED: () => ctx.anchored,
     COUNTERSIGNED: () => ctx.countersignaturePresent,
     STORE_ROOT_ANCHORED: () => false,
-    // policy-tartalom nélkül a kód nem ítélhető meg: nem séma-hiba (a policy hiánya a proves-plafonban hat)
+    // without policy content the code cannot be judged: not a schema error (a missing policy acts through the proves ceiling)
     DELAY_BOUNDED: () => !ctx.policy || r.get('time_error_bound') <= ctx.policy.get('max_time_error_bound'),
     INVENTORY_CLEAN: () => r.get('inventory_state_at_issuance') === 'clean' && r.get('inventory_state_at_consumption') === 'clean',
     ENFORCE_ACTIVE: () => r.get('enforcement') !== 'observe' && r.get('inventory_state_at_issuance') === 'clean'
@@ -90,34 +90,34 @@ function claimIssues(r, ctx) {
     OBSERVE_ONLY: () => r.get('enforcement') === 'observe',
   };
   for (const c of claims) {
-    if (!CLAIMS.includes(c)) { out.push(issue('E_CLAIM_UNKNOWN', `ismeretlen claims-kód: ${c} (MIP-OBJ-41)`)); continue; }
-    if (!basis[c]()) out.push(issue('E_CLAIM_BASIS', `alap nélküli claims-kód: ${c} (MIP-OBJ-41)`));
+    if (!CLAIMS.includes(c)) { out.push(issue('E_CLAIM_UNKNOWN', `unknown claims code: ${c} (MIP-OBJ-41)`)); continue; }
+    if (!basis[c]()) out.push(issue('E_CLAIM_BASIS', `claims code without basis: ${c} (MIP-OBJ-41)`));
   }
-  if (new Set(claims).size !== claims.length) out.push(issue('E_CLAIM_DUPLICATE', 'ismétlődő claims-kód'));
+  if (new Set(claims).size !== claims.length) out.push(issue('E_CLAIM_DUPLICATE', 'duplicate claims code'));
   if (claims.filter((c) => c === 'ENFORCE_ACTIVE' || c === 'OBSERVE_ONLY').length !== 1) {
-    out.push(issue('E_CLAIM_ENFORCE_PAIR', 'pontosan egy az ENFORCE_ACTIVE és az OBSERVE_ONLY közül (MIP-OBJ-41)'));
+    out.push(issue('E_CLAIM_ENFORCE_PAIR', 'exactly one of ENFORCE_ACTIVE and OBSERVE_ONLY (MIP-OBJ-41)'));
   }
   return out;
 }
 
 /**
- * A proves–outcome tábla sor-plafonja a receipt mezőiből és a bizonyítékból (MIP-VER-16, MIP-VER-17, MIP-VER-18):
- * (1) observe → decision; (6) TRANSITION_OBSERVED atomi írással (`precondition: atomic_on_write`) és megbízható
- * erőforrás-szerver (MIP-DEF-18) aláírt állításával → resource_transition; (9) ehhez `propagation_modeled`,
- * `egress_closed` és érvényes horgony → complete_effect; minden más sor ((2)–(5), (7), (8)) → request.
+ * The row ceiling of the proves–outcome table from the receipt fields and the evidence (MIP-VER-16, MIP-VER-17, MIP-VER-18):
+ * (1) observe → decision; (6) TRANSITION_OBSERVED with an atomic write (`precondition: atomic_on_write`) and a signed
+ * statement of a trusted resource server (MIP-DEF-18) → resource_transition; (9) that plus `propagation_modeled`,
+ * `egress_closed` and a valid anchor → complete_effect; every other row ((2)–(5), (7), (8)) → request.
  * @returns {{ value: string, code: string }}
  */
 export function rowCeiling(r, { trustedTransition, anchored }) {
   if (r.get('assurance_level') === 'observe' || r.get('enforcement') === 'observe') return { value: 'decision', code: 'decision_observe' };
   const atomicTransition = r.get('outcome') === 'TRANSITION_OBSERVED' && r.get('precondition') === 'atomic_on_write' && trustedTransition;
   if (atomicTransition && r.get('propagation_modeled') === true && r.get('egress_closed') === true && anchored) return { value: 'complete_effect', code: 'complete_effect' };
-  // MIP 1.2ap U-117 (MIP-VER-16 (6), MIP-OBJ-26): horgony nélkül a (6) sor plafonja `request`
+  // MIP 1.2ap U-117 (MIP-VER-16 (6), MIP-OBJ-26): without an anchor the row (6) ceiling is `request`
   if (atomicTransition && !anchored) return { value: 'request', code: 'request_row' };
   if (atomicTransition) return { value: 'resource_transition', code: 'resource_transition_row' };
   return { value: 'request', code: 'request_row' };
 }
 
-/** A receipt összes séma-hibája (üres lista: bírálható). */
+/** All schema errors of the receipt (empty list: judgeable). */
 export function receiptIssues(r, permit, ctx) {
   const out = [...enumIssues(r)];
   if (out.length) return out;
@@ -126,11 +126,11 @@ export function receiptIssues(r, permit, ctx) {
 }
 
 /**
- * A sor-plafon fölötti saját `proves` (MIP-OBJ-38). MIP 1.2ao VER-29 elsőbbsége: csak elfogadó végrehajtói verdikt
- * mellett MALFORMED; a hívó ezért a verdikt után kérdezi.
+ * The receipt's own `proves` above the row ceiling (MIP-OBJ-38). MIP 1.2ao VER-29 precedence: MALFORMED only with an
+ * accepting executor verdict, so the caller asks after the verdict.
  */
 export function overclaimIssue(r, ctx) {
   const ceiling = rowCeiling(r, ctx);
   if (!provesAbove(r.get('proves'), ceiling.value)) return null;
-  return issue('E_PROVES_CEILING', `proves: ${r.get('proves')} a sor plafonja (${ceiling.value}) fölött (MIP-VER-16, MIP-VER-18, MIP-OBJ-38)`);
+  return issue('E_PROVES_CEILING', `proves: ${r.get('proves')} is above the row ceiling (${ceiling.value}) (MIP-VER-16, MIP-VER-18, MIP-OBJ-38)`);
 }

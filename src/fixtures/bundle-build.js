@@ -1,6 +1,6 @@
-// A verifier-bundle determinisztikus összeállítása: a build.js payloadjaiból, opcionális átalakításokkal, a
-// függőségi sorrendben (policy → mandátum → csomag → approvals → Permit → receipt → horgony → ellenjegyzés →
-// pillanatképek → regiszter → visszavonás → mandátum-történet → DEF-18 állítás), minden aláírással újra.
+// Deterministic assembly of a verifier bundle: from the build.js payloads, with optional transforms, in
+// dependency order (policy → mandate → package → approvals → Permit → receipt → anchor → countersignature →
+// snapshots → register → revocation → mandate history → DEF-18 statement), re-signing everything.
 import { encode, decode } from '../cbor.js';
 import { signWith, sigStructure } from '../cose.js';
 import { digest } from '../digest.js';
@@ -38,7 +38,7 @@ function kssPayload(keys, s) {
   return M([[1, 'issuer.riftseal.test'], [6, s.iat], ['snapshot_id', s.id], ['previous_snapshot_id', s.previous], ['key_states', (s.states ?? allActive)(keys)]]);
 }
 
-/** RFC 9942 Receipt_For_Inclusion a receipt signature mezőjére; négylevelű fa, a receipt a 2-es indexen (`storeRootLeaf`: a 3-as levél a tár-gyökér napló-levele, MIP-VER-30). */
+/** RFC 9942 Receipt_For_Inclusion over the receipt signature field; four-leaf tree, the receipt at index 2 (`storeRootLeaf`: leaf 3 is the store root log leaf, MIP-VER-30). */
 export function buildAnchor(keys, receiptBytes, a) {
   const sigField = decode(receiptBytes)[3];
   const leaves = [fixed('log-leaf-0', 32), fixed('log-leaf-1', 32), anchorLeafData(sigField), fixed('log-leaf-3', 32)];
@@ -69,7 +69,7 @@ function historyElements(keys, list, d) {
   ])));
 }
 
-/** A teljes bundle: { files: { név: bájtok | JSON }, asOf, digests }. */
+/** The full bundle: { files: { name: bytes | JSON }, asOf, digests }. */
 export function buildBundle(keys, o = {}) {
   const d = {};
   const policy = (o.policy ?? id)(policyPayload(keys));
@@ -83,7 +83,7 @@ export function buildBundle(keys, o = {}) {
   const permit = (o.permit ?? id)(permitPayload(keys, d, approvalsFor(keys, o, d)), { keys, d });
   const receipt = (o.receipt ?? id)(receiptPayload(keys, d), { keys, d, permit });
   let receiptBytes = signObject(keys[o.receiptSigner ?? 'executor'], 'receipt', receipt);
-  // RFC 3161 horgony a receipt 270-es (3161-ctt) védetlen fejlécében; az aláírás ettől változatlan (MIP-OBJ-28)
+  // RFC 3161 anchor in the receipt's unprotected header 270 (3161-ctt); the signature is unchanged by it (MIP-OBJ-28)
   const tsa = o.tsa ? { genTime: T0 + 200, ...o.tsa } : null;
   const tsaToken = tsa ? buildTsaToken(keys, decode(receiptBytes)[3], tsa) : null;
   if (tsaToken) {
@@ -129,7 +129,7 @@ export function buildBundle(keys, o = {}) {
     key_status_snapshots: ownKss.map(hex),
   };
   if (o.logConsistency && anchor) {
-    // MIP-VER-20: a verifier korábban horgonyzott gyökere (2 levél) és a consistency proof a mostani (4 levél) gyökérig
+    // MIP-VER-20: the verifier's previously anchored root (2 leaves) and the consistency proof up to the current root (4 leaves)
     const c = o.logConsistency;
     const prev = anchor.leaves.slice(0, 2);
     files['pin.json'].log_checkpoints = c.unpinned ? [] : [{ log: 'log-test', tree_size: prev.length, root: hex(mth(prev)) }];

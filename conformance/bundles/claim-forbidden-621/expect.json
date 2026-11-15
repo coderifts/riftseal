@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-621"
   ],
-  "note": "a STORE_COMPROMISE_PREVENTED kód nincs a zárt enumban",
+  "note": "code STORE_COMPROMISE_PREVENTED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

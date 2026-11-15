@@ -1,7 +1,7 @@
-// Determinisztikus RSA-kulcspár címkéből (TEST ONLY): a GitHub App-azonosság RS256 JWT-jéhez (P3) a teszt-App kulcsai. A
-// prímek a címke SHA-256 számláló-folyamából indulnak (a felső két bit és a legalsó bit beállítva), és a következő
-// valószínű prímig lépnek (kis prímekkel szűrés, majd Miller–Rabin az első 24 prím bázisával); e = 65537. Két futás
-// bájtra azonos kulcsot ad. Éles kulcs így nem készülhet: a címke nyilvános.
+// Deterministic RSA key pair from a label (TEST ONLY): the test App keys for the RS256 JWT of the GitHub App identity (P3). The
+// primes start from the SHA-256 counter stream of the label (top two bits and lowest bit set) and step to the next
+// probable prime (small-prime sieve, then Miller–Rabin with the first 24 primes as bases); e = 65537. Two runs give a
+// byte-identical key. No production key can be made this way: the label is public.
 import { createHash } from 'node:crypto';
 
 const E = 65537n;
@@ -72,7 +72,7 @@ function b64u(n, len) {
   return Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex').toString('base64url');
 }
 
-/** RSA-kulcspár JWK-ja (RFC 7518 §6.3) a címkéből. @param bits a modulus mérete (2048) */
+/** JWK of the RSA key pair (RFC 7518 §6.3) from the label. @param bits the modulus size (2048) */
 export function rsaJwkFromLabel(label, bits = 2048) {
   const p = primeFrom(`${label}/p`, bits / 2);
   const q = primeFrom(`${label}/q`, bits / 2);

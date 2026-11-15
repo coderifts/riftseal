@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-809"
   ],
-  "note": "MIP 1.2ao 2.1: a scope.workloads kötelező mező",
+  "note": "MIP 1.2ao 2.1: scope.workloads is a required field",
   "expect": {
     "exit": 1,
     "executor": "SIGNATURE_OR_PERMIT_INVALID",

@@ -1,7 +1,7 @@
-// A kanonikus fakódolás (MIP-GIT-9): determinisztikus CBOR-tömb, bejegyzésenként [path tstr, mode uint, kind tstr, érték], a
-// bejegyzések a path bájtlexikografikus sorrendjében; blob: a bájtok 2.2 `input`-digestje bstr, symlink: a cél tstr,
-// submodule: az OID bstr; a `tree_sha256` = SHA-256 a 2.2 `tree` prefixén. A git tree-objektum formája nem fakódolás: a hosztolt
-// check a fát a REST API-ból (git/trees, git/blobs) olvassa és újraszámolja; a git OID csak CAS-lokátor.
+// The canonical tree encoding (MIP-GIT-9): a deterministic CBOR array, per entry [path tstr, mode uint, kind tstr, value], the
+// entries in byte-lexicographic order of path; blob: the 2.2 `input` digest of the bytes as bstr, symlink: the target as tstr,
+// submodule: the OID as bstr; `tree_sha256` = SHA-256 over the 2.2 `tree` prefix. The git tree object format is not the tree
+// encoding: the hosted check reads the tree from the REST API (git/trees, git/blobs) and recomputes it; the git OID is only a CAS locator.
 import { encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
 
@@ -12,11 +12,11 @@ export class TreeError extends Error {
   constructor(message) { super(message); this.name = 'TreeError'; }
 }
 
-/** @param entries [{ path, mode ('100644' …), content (bytes) | target (tstr) | oid (20 bájt) }] */
+/** @param entries [{ path, mode ('100644' …), content (bytes) | target (tstr) | oid (20 bytes) }] */
 export function treeEncoding(entries) {
   const rows = entries.map((e) => {
     const mode = GIT_MODES[e.mode];
-    if (!mode) throw new TreeError(`nem fakódolható git-mód: ${e.mode} (MIP-GIT-9)`);
+    if (!mode) throw new TreeError(`git mode not encodable in a tree: ${e.mode} (MIP-GIT-9)`);
     const kind = KIND[mode];
     const value = kind === 'blob' ? digest('input', e.content) : kind === 'symlink' ? e.target : e.oid;
     return [e.path, mode, kind, value];
@@ -26,10 +26,10 @@ export function treeEncoding(entries) {
 
 export const treeSha256 = (entries) => digest('tree', treeEncoding(entries));
 
-/** A fa a REST API-ból (rekurzív lista, könyvtár-bejegyzés nélkül) és a blobok bájtjai. */
+/** The tree from the REST API (recursive list, without directory entries) and the blob bytes. */
 export async function fetchTree(app, { owner, repo }, treeOid) {
   const t = await app.call('GET', `/repos/${owner}/${repo}/git/trees/${treeOid}`, { query: { recursive: 1 } });
-  if (t.status !== 200 || t.body.truncated) throw new TreeError(`a fa nem olvasható teljesen (HTTP ${t.status})`);
+  if (t.status !== 200 || t.body.truncated) throw new TreeError(`the tree cannot be read completely (HTTP ${t.status})`);
   const out = [];
   for (const e of t.body.tree.filter((x) => x.type !== 'tree')) {
     if (e.mode === '160000') { out.push({ path: e.path, mode: e.mode, oid: new Uint8Array(Buffer.from(e.sha, 'hex')) }); continue; }

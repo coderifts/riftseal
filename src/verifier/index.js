@@ -1,7 +1,7 @@
-// Offline verifier (MIP 1.2ao 5. szakasz). Bemenet: egy bundle (bájtok), kimenet: az 5.1 mezői JCS-ben (köztük a
-// `proves`, a `proves_ceiling` és a `signers.countersigner`) és az exit kód; a `detail` a plafonokat és az indokokat adja.
-// Lépések a MIP sorrendjében: pin; boríték és payload; aláírók és kulcsállapot; mandátum; policy; visszavonás;
-// receipt-mag; ellenjegyzés; proves-plafon; horgony; kimenet.
+// Offline verifier (MIP 1.2ao section 5). Input: a bundle (bytes); output: the 5.1 fields in JCS (including
+// `proves`, `proves_ceiling` and `signers.countersigner`) and the exit code; `detail` gives the ceilings and the reasons.
+// Steps in MIP order: pin; envelope and payload; signers and key status; mandate; policy; revocation;
+// receipt core; countersignature; proves ceiling; anchor; output.
 import { canonicalize } from '../jcs.js';
 import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP, MIP_VERSIONS } from './constants.js';
 import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
@@ -19,7 +19,7 @@ import { verifyTsaToken } from '../anchor-tsa.js';
 import { logCompleteness } from './log.js';
 import { failureReportField } from './failure-report.js';
 
-const RFC3161_CTT = 270; // RFC 9921 §3.1: a 3161-ctt védetlen fejléc
+const RFC3161_CTT = 270; // RFC 9921 §3.1: the 3161-ctt unprotected header
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const fromHex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
@@ -50,7 +50,7 @@ function registerKeys(st, reg) {
   for (const k of reg.payload.get('keys')) {
     const e = keyEntry(k.get('public_key'));
     if (e && sameBytes(e.kid, k.get('kid'))) out.push({ ...e, register: k });
-    else reason(st, 'key-register', 'E_REGISTER_KID', 'a bejegyzés kid-je nem a kulcs RFC 9679 thumbprintje');
+    else reason(st, 'key-register', 'E_REGISTER_KID', 'the entry kid is not the RFC 9679 thumbprint of the key');
   }
   return out;
 }
@@ -64,7 +64,7 @@ function chainElements(st, list, slug, keys, own, toElement) {
   return out;
 }
 
-/** A kulcsállapot-értékelés módja és az állapot-lekérdező (MIP-VER-19). */
+/** The key-status evaluation mode and the status lookup (MIP-VER-19). */
 function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
   if (mode === 'none') return { evaluation: 'not_evaluated', stateOf: () => 'not_evaluated' };
   const { newest, byId } = newestOfChain(snapshots);
@@ -76,13 +76,13 @@ function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
   };
   if (mode === 'nts') {
     if (!newest || T - newest.iat > ttl) {
-      reason(st, 'key-status-snapshot', 'E_SNAPSHOT_STALE', 'nts as_of mellett nincs a Permit TTL-jénél frissebb pillanatkép (MIP-VER-19, MIP-PROTO-21)');
+      reason(st, 'key-status-snapshot', 'E_SNAPSHOT_STALE', 'with an nts as_of there is no snapshot fresher than the Permit TTL (MIP-VER-19, MIP-PROTO-21)');
       return { evaluation: 'evaluated', stateOf: () => null };
     }
     return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
   }
   if (!newest || !isAncestorOrSelf(byId, newest, named)) {
-    reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', 'a használt pillanatkép a láncban korábbi az ellenjegyzésben nevezettnél (MIP-VER-19)');
+    reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', 'the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)');
     return { evaluation: 'not_evaluated', stateOf: () => 'not_evaluated' };
   }
   return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
@@ -90,7 +90,7 @@ function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
 
 const unjudgeable = (verdict, receiptPayload) => ({ verdict, receiptPayload });
 
-/** Az aláírt bemenetek megnyitása; a receipt-hibák a „nem bírálható” ágat adják. */
+/** Opens the signed inputs; receipt errors lead to the "unjudgeable" branch. */
 function openAll(st, b, pin) {
   const o = {};
   o.policy = b.policy ? openSigned(st, 'policy', b.policy, pin.owners, { unknownCode: 'E_POLICY_SIGNER' }) : null;
@@ -118,7 +118,7 @@ const historyElement = (p) => ({
   validFrom: p.get('valid_from'), version: p.get('mandate_version'),
 });
 
-/** A receipt érvényes horgonyai (MIP-OBJ-28): az RFC 9942 bundle-horgony és a receipt 270-es fejlécének RFC 3161 tokenje. */
+/** The valid anchors of the receipt (MIP-OBJ-28): the RFC 9942 bundle anchor and the RFC 3161 token in receipt header 270. */
 function anchorsOf(st, b, o) {
   const sources = o.policy?.ok ? o.policy.payload.get('anchor_sources') : [];
   const sig = o.receipt.signatureField;
@@ -136,14 +136,14 @@ function anchorsOf(st, b, o) {
   const token = o.receipt.unprotected instanceof Map ? o.receipt.unprotected.get(RFC3161_CTT) : undefined;
   if (token !== undefined && sig) {
     attempt('anchor-tsa', () => {
-      if (!(token instanceof Uint8Array)) throw new AnchorError('E_ANCHOR_FORMAT', 'a 3161-ctt (270) érték bstr');
+      if (!(token instanceof Uint8Array)) throw new AnchorError('E_ANCHOR_FORMAT', 'the 3161-ctt (270) value must be a bstr');
       return verifyTsaToken(token, sig, sources);
     });
   }
   return found;
 }
 
-/** A bírálat horgonya: anchored as_of mellett az as_of idejű, különben a legkorábbi (a napló az egyenlőségnél előbb). */
+/** The anchor of the evaluation: with an anchored as_of the one at the as_of time, otherwise the earliest (the log first on a tie). */
 function chooseAnchor(anchors, asOf) {
   if (asOf.source === 'anchored') {
     const hit = anchors.find((a) => a.time === asOf.value);
@@ -156,7 +156,7 @@ function evaluationMode(st, asOf, anchor) {
   if (asOf.source === 'self_asserted') return { mode: 'none', T: asOf.value };
   if (asOf.source === 'nts') return { mode: 'nts', T: asOf.value };
   if (anchor && anchor.time === asOf.value) return { mode: 'anchored', T: anchor.time };
-  reason(st, 'as_of', 'E_ASOF_ANCHOR', 'anchored as_of érvényes, egyező idejű horgony nélkül');
+  reason(st, 'as_of', 'E_ASOF_ANCHOR', 'anchored as_of without a valid anchor of the same time');
   return { mode: 'none', T: asOf.value };
 }
 
@@ -170,36 +170,36 @@ function trustedTransition(st, b, o, receipt) {
     const p = s.payload;
     const bound = p.get(1) === s.entry.name && sameBytes(p.get('package_digest'), receipt.get('package_digest')) && p.get('binding_index') === receipt.get('binding_index');
     if (bound && p.get('transition_observed') === true) ok = true;
-    else reason(st, 'server-statement', 'E_SERVER_STATEMENT', 'a DEF-18 állítás nem erre a kötésre szól, vagy nem állít átmenetet');
+    else reason(st, 'server-statement', 'E_SERVER_STATEMENT', 'the DEF-18 statement is not for this binding, or does not assert a transition');
   }
   return ok;
 }
 
-/** A Permit tartalmi hibái (mandátum, approvals, visszavonás, kötések). */
+/** The content issues of the Permit (mandate, approvals, revocation, bindings). */
 function permitContentIssues(o, ctx) {
   const permit = o.permit?.payload && !o.permit.structural ? o.permit.payload : null;
-  if (!permit) return [{ object: 'permit', code: o.permit ? 'E_PERMIT_STRUCTURE' : 'E_PERMIT_MISSING', message: 'nincs bírálható Permit' }];
+  if (!permit) return [{ object: 'permit', code: o.permit ? 'E_PERMIT_STRUCTURE' : 'E_PERMIT_MISSING', message: 'no judgeable Permit' }];
   const out = [...permitBindingIssues(permit, ctx.receipt, o.receipt.kid)];
   out.push(...revocationIssues(permit, o.revocation?.ok ? o.revocation.payload : null));
   if (!o.mandate?.ok) {
-    out.push({ object: 'mandate', code: o.mandate ? 'E_MANDATE_SIGNER' : 'E_MANDATE_MISSING', message: 'nincs a pinelt tulajdonosi kulccsal érvényesen aláírt mandátum (MIP-DEF-21)' });
+    out.push({ object: 'mandate', code: o.mandate ? 'E_MANDATE_SIGNER' : 'E_MANDATE_MISSING', message: 'no mandate validly signed with the pinned owner key (MIP-DEF-21)' });
     return out;
   }
   const mandate = o.mandate.payload;
-  // MIP 1.2ao OBJ-44: a mandátumot nem írhatja alá a kibocsátó-operátor kulcsa (pinelt kibocsátói vagy regisztrált kulcs), pinben sem
+  // MIP 1.2ao OBJ-44: the mandate may not be signed by an issuer-operator key (pinned issuer or registered key), not even in the pin
   if ([...ctx.issuerKeys, ...o.regKeys].some((k) => sameBytes(k.kid, o.mandate.kid))) {
-    out.push({ object: 'mandate', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandátumot a kibocsátó-operátor kulcsa írta alá (MIP-OBJ-44)' });
+    out.push({ object: 'mandate', code: 'E_MANDATE_ISSUER_SIGNED', message: 'the mandate was signed by an issuer-operator key (MIP-OBJ-44)' });
     return out;
   }
-  // P5a K-9 (MIP-OBJ-44): a mandátum-történet láncelemét (pinelt vagy bemutatott) sem írhatja alá a kibocsátó-operátor kulcsa
+  // P5a K-9 (MIP-OBJ-44): a mandate history chain element (pinned or presented) may not be signed by an issuer-operator key either
   if (o.history.some((h) => [...ctx.issuerKeys, ...o.regKeys].some((k) => sameBytes(k.kid, h.kid)))) {
-    out.push({ object: 'mandate-history', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandátum-történet láncelemét a kibocsátó-operátor kulcsa írta alá (MIP-OBJ-44)' });
+    out.push({ object: 'mandate-history', code: 'E_MANDATE_ISSUER_SIGNED', message: 'a mandate history chain element was signed by an issuer-operator key (MIP-OBJ-44)' });
     return out;
   }
-  // MIP 1.2ap U-51 (MIP-OBJ-44): a tulajdonosi pinben aláírt objektum nélkül álló kibocsátói kulcs-bejegyzés nem fogadható
+  // MIP 1.2ap U-51 (MIP-OBJ-44): an issuer key entry in the owner pin without a signed object is not acceptable
   const signedByOwnerKey = (k) => sameBytes(k.kid, o.mandate.kid) || o.history.some((h) => sameBytes(k.kid, h.kid));
   if ((ctx.ownerKeys ?? []).some((k) => [...ctx.issuerKeys, ...o.regKeys].some((i) => sameBytes(i.kid, k.kid)) && !signedByOwnerKey(k))) {
-    out.push({ object: 'pin', code: 'E_PIN_UNSIGNED_KEY', message: 'a tulajdonosi pinben aláírt objektum nélküli kibocsátói kulcs-bejegyzés (MIP-OBJ-44)' });
+    out.push({ object: 'pin', code: 'E_PIN_UNSIGNED_KEY', message: 'issuer key entry without a signed object in the owner pin (MIP-OBJ-44)' });
     return out;
   }
   out.push(...checkMandateStatic({ mandate, mandateBytes: o.mandate.payloadBytes, permit, policy: ctx.policy }));
@@ -210,7 +210,7 @@ function permitContentIssues(o, ctx) {
 
 function evaluate(st, b, pin) {
   const o = openAll(st, b, pin);
-  // P3b: az opcionális bukás-jelentés a verdikttől függetlenül (nem-verdikt kimeneti mező)
+  // P3b: the optional failure report, independent of the verdict (a non-verdict output field)
   if (b.failureReport) st.failureReport = failureReportField(st, b.failureReport, o.regKeys, o.receipt.structural ? null : o.receipt.payload);
   if (o.receipt.structural) return unjudgeable(V.MALFORMED, null);
   const receipt = o.receipt.payload;
@@ -225,8 +225,8 @@ function evaluate(st, b, pin) {
   if (log.issue) st.reasons.push(log.issue);
   const { mode, T } = evaluationMode(st, st.asOf, anchor);
   const trusted = trustedTransition(st, b, o, receipt);
-  // a claims alapjához a policy tartalma kell (DELAY_BOUNDED); a bizalmi mezők (anchor_sources, trusted_servers)
-  // csak a pinelt tulajdonosi aláírással érvényes policyból jönnek
+  // the claims basis needs the policy content (DELAY_BOUNDED); the trust fields (anchor_sources, trusted_servers)
+  // come only from a policy valid under the pinned owner signature
   const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
   const rctx = { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted };
   const rIssues = [...receiptIssues(receipt, permit, rctx), ...(b.consumeLeaf ? consumeLeafIssues(st, b.consumeLeaf, receipt, anchors.find((x) => x.kind === 'log') ?? null) : [])];
@@ -235,7 +235,7 @@ function evaluate(st, b, pin) {
   const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers, ownerKeys: pin.owners });
   st.reasons.push(...pIssues);
   const permitValid = pIssues.length === 0;
-  const polIssues = policy ? policyIssues(policy, o.policy.payloadBytes, permit) : [{ object: 'policy', code: 'E_POLICY_MISSING', message: 'nincs a tulajdonosi pinnel érvényes policy' }];
+  const polIssues = policy ? policyIssues(policy, o.policy.payloadBytes, permit) : [{ object: 'policy', code: 'E_POLICY_MISSING', message: 'no policy valid under the owner pin' }];
   st.reasons.push(...polIssues);
 
   const csPayload = o.countersignature?.payload && !o.countersignature.structural ? o.countersignature.payload : null;
@@ -243,12 +243,12 @@ function evaluate(st, b, pin) {
   const ks = keyStatusMode(st, { snapshots: o.snapshots, mode, T, ttl: permit ? permitTtl(permit) : 0, named, regKeys: o.regKeys });
   const stateOf = (signed) => (signed.unknownSigner || !signed.kid ? null : ks.stateOf(signed.kid));
   const anchorTime = anchor ? anchor.time : null;
-  // MIP-PROTO-20: a receipt (store_id, writer_epoch) párja a visszavont írói epochok között → a receipt nem fogadható
+  // MIP-PROTO-20: the receipt (store_id, writer_epoch) pair is among the revoked writer epochs → the receipt is not acceptable
   const wIssues = writerEpochIssues(receipt, o.revocation?.ok ? o.revocation.payload : null);
   st.reasons.push(...wIssues);
   const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid && wIssues.length === 0);
   const issuer = permit ? verdictRow(stateOf(o.permit), permit.get(6), anchorTime, o.permit.sigValid && permitValid) : V.SIGNATURE_OR_PERMIT_INVALID;
-  // MIP 1.2ao VER-29 elsőbbsége: a sor-plafon fölötti saját proves csak elfogadó végrehajtói verdikt mellett MALFORMED
+  // MIP 1.2ao VER-29 precedence: an own proves above the row ceiling is MALFORMED only with an accepting executor verdict
   const overclaim = accepting(executor) ? overclaimIssue(receipt, rctx) : null;
   if (overclaim) { st.reasons.push(overclaim); return unjudgeable(V.MALFORMED, receipt); }
   const cs = countersignStatus({ cs: o.countersignature, stateOf: ks.stateOf, receipt, receiptPayloadBytes: o.receipt.payloadBytes, anchor, policy, checkTime: st.asOf.value });
@@ -266,8 +266,8 @@ function evaluate(st, b, pin) {
 }
 
 
-/** Az 5.1 kimenet (JSON-érték) és az exit kód. */
-/** MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): a receipt `solo` mezőjének JSON-vetítése (a bstr base64url, kitöltés nélkül). */
+/** The 5.1 output (JSON value) and the exit code. */
+/** MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): the JSON projection of the receipt `solo` field (bstr as base64url, unpadded). */
 function soloField(s) {
   const id = s.get('credential_id');
   return { profile: s.get('profile'), substitutes: [...s.get('substitutes')], credential_id: id === null ? null : Buffer.from(id).toString('base64url') };
@@ -303,20 +303,20 @@ function output(st, r) {
 }
 
 /**
- * A bundle ellenőrzése. A bundle: { receipt, permit, mandate, policy, keyRegister, keyStatusSnapshots[],
- * revocationSnapshot, countersignature?, anchor?, serverStatements[], mandateHistory[] } (Uint8Array-ek),
- * pin (a pin.json tartalma) és asOf {value, source}.
+ * Verifies a bundle. The bundle: { receipt, permit, mandate, policy, keyRegister, keyStatusSnapshots[],
+ * revocationSnapshot, countersignature?, anchor?, serverStatements[], mandateHistory[] } (Uint8Arrays),
+ * pin (the pin.json content) and asOf {value, source}.
  * @returns {{ exitCode: number, output: object|null, json: string|null, detail: object }}
  */
 export function verifyBundle(bundle, { mipVersions = MIP_VERSIONS } = {}) {
   const asOf = normalizeAsOf(bundle.asOf);
-  if (!asOf) return { exitCode: EXIT.NO_AS_OF, output: null, json: null, detail: { reasons: [{ object: 'as_of', code: 'E_NO_AS_OF', message: 'az as_of hiányzik' }] } };
+  if (!asOf) return { exitCode: EXIT.NO_AS_OF, output: null, json: null, detail: { reasons: [{ object: 'as_of', code: 'E_NO_AS_OF', message: 'as_of is missing' }] } };
   const st = createState(asOf);
-  st.mipVersions = mipVersions; // MIP-VER-22: a regisztrált verziók listája (alapból a MIP_VERSIONS)
+  st.mipVersions = mipVersions; // MIP-VER-22: the list of registered versions (MIP_VERSIONS by default)
   const pin = loadPin(st, bundle.pin);
   let r;
   if (!pin || !bundle.receipt) {
-    if (!bundle.receipt) reason(st, 'receipt', 'E_RECEIPT_MISSING', 'nincs receipt');
+    if (!bundle.receipt) reason(st, 'receipt', 'E_RECEIPT_MISSING', 'no receipt');
     r = { verdict: V.MALFORMED, receiptPayload: null };
   } else {
     r = evaluate(st, bundle, pin);

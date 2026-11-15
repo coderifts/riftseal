@@ -9,7 +9,7 @@ import { auditWindow } from '../src/issuer/github/audit-window.js';
 
 const scope = { org: 'o', owner: 'o', repo: 'r' };
 
-test('MIP-CONF-229: a `protected_branch.policy_override` és a `git.push` audit-eseményekből számolt ablak-mérés a megfigyelő összesítőben', async () => {
+test('MIP-CONF-229: the window measurement computed from the `protected_branch.policy_override` and `git.push` audit events in the observer summary', async () => {
   for (const ghec of [true, false]) {
     const gw = await githubWorld({ ghec });
     try {
@@ -18,11 +18,11 @@ test('MIP-CONF-229: a `protected_branch.policy_override` és a `git.push` audit-
       ev('protected_branch.policy_override', 10, { branch: 'main' });
       ev('git.push', 20, { before: 'a'.repeat(40), after: 'b'.repeat(40) });
       ev('git.push', 30, { before: 'b'.repeat(40), after: 'c'.repeat(40) });
-      ev('protected_branch.policy_override', 100); // az ablakon kívül
-      ev('git.push', 40, { repo: 'o/other', after: 'd'.repeat(40) }); // más repó
+      ev('protected_branch.policy_override', 100); // outside the window
+      ev('git.push', 40, { repo: 'o/other', after: 'd'.repeat(40) }); // another repo
       const s = await auditWindow(gw.integ.inventory.inventoryApp, { scope, since: t, until: t + 60, receipted: new Set(['b'.repeat(40)]) });
       if (!ghec) {
-        assert.deepEqual([s.available, s.status, s.sufficient, s.policy_override], [false, 404, false, null], 'audit log nélkül az ablak nem mérhető');
+        assert.deepEqual([s.available, s.status, s.sufficient, s.policy_override], [false, 404, false, null], 'without an audit log the window cannot be measured');
         continue;
       }
       assert.deepEqual([s.available, s.policy_override, s.git_push, s.push_without_receipt, s.sufficient], [true, 1, 2, 1, false]);

@@ -1,7 +1,7 @@
 {
   "bundle": "receipt-other-writer-epoch-revoked",
   "conf": [],
-  "note": "MIP-PROTO-20: csak a receipt saját párja számít",
+  "note": "MIP-PROTO-20: only the receipt's own pair counts",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

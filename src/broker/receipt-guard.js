@@ -1,6 +1,6 @@
-// A broker receipt-írója (MIP-WIRE-10, MIP-WIRE-12): a `wire_digest` a végrehajtó aláírt receipt-magjában, a végrehajtó
-// állításaként áll; a nyílt receiptbe titok-érték nem kerülhet (a receipt-mag minden szöveges és bájt-értéke a broker titkaival
-// összevetve, és egyezés vagy tartalmazás esetén az írás elutasítva).
+// The broker's receipt writer (MIP-WIRE-10, MIP-WIRE-12): `wire_digest` sits in the executor's signed receipt core, as the
+// executor's claim; no secret value may enter the open receipt (every text and byte value of the receipt core is compared with
+// the broker's secrets, and on a match or containment the write is rejected).
 import { encode } from '../cbor.js';
 
 export class ReceiptGuardError extends Error {
@@ -13,20 +13,20 @@ function* leaves(v) {
   else yield v;
 }
 
-/** @param payload a receipt-mag (Map) @param secretValues a broker titok-értékei */
+/** @param payload the receipt core (Map) @param secretValues the broker's secret values */
 export function assertNoSecrets(payload, secretValues) {
   const bytes = Buffer.from(encode(payload));
   for (const s of secretValues.filter(Boolean)) {
-    if (bytes.includes(Buffer.from(s, 'utf8'))) throw new ReceiptGuardError('E_SECRET_IN_RECEIPT', 'titok-érték a nyílt receiptben (MIP-WIRE-12)');
+    if (bytes.includes(Buffer.from(s, 'utf8'))) throw new ReceiptGuardError('E_SECRET_IN_RECEIPT', 'secret value in the open receipt (MIP-WIRE-12)');
   }
   for (const x of leaves(payload)) {
-    if (typeof x === 'string' && secretValues.some((s) => s && x.includes(s))) throw new ReceiptGuardError('E_SECRET_IN_RECEIPT', 'titok-érték a nyílt receiptben (MIP-WIRE-12)');
+    if (typeof x === 'string' && secretValues.some((s) => s && x.includes(s))) throw new ReceiptGuardError('E_SECRET_IN_RECEIPT', 'secret value in the open receipt (MIP-WIRE-12)');
   }
   return payload;
 }
 
-/** A kérés-kötés receipt-magja: `wire_digest` 32 bájt a végrehajtó aláírt állításai közt (MIP-WIRE-10). */
+/** The receipt core of a request binding: a 32-byte `wire_digest` among the executor's signed claims (MIP-WIRE-10). */
 export function brokerReceiptPayload(base, { wireDigest, secretValues }) {
-  if (!(wireDigest instanceof Uint8Array) || wireDigest.length !== 32) throw new ReceiptGuardError('E_WIRE_DIGEST', 'a kérés-kötés receiptje a 32 bájtos wire_digest-et hordozza (MIP-WIRE-10)');
+  if (!(wireDigest instanceof Uint8Array) || wireDigest.length !== 32) throw new ReceiptGuardError('E_WIRE_DIGEST', 'the request binding receipt carries the 32-byte wire_digest (MIP-WIRE-10)');
   return assertNoSecrets(new Map([...base, ['wire_digest', wireDigest]]), secretValues);
 }

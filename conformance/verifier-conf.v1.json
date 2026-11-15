@@ -1,5 +1,5 @@
 {
-  "source": "MIP 1.2ao 12.9 „Komponens” oszlop: a teszt komponense a rá hivatkozó szabályok komponenseinek többsége, döntetlennél integration (a test/verifier.test.js származtatja és egyezteti)",
+  "source": "MIP 1.2ao 12.9 component column: a test's component is the majority of the components of the rules referencing it, integration on a tie (test/verifier.test.js derives and checks it)",
   "mip_sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5",
   "count": 147,
   "ids": [

@@ -1,6 +1,6 @@
-// A két nem CWT-claims alakú séma a 4.1 szerint: a horgony (2.1 `anchor`, RFC 9942 Receipt_For_Inclusion) és a
-// verifier-kimenet (5.1). A horgony a 2.1 fejléc-táblájából, a verifier-kimenet az 5.1 mezőiből és a
-// `proves_ceiling` zárt listájából áll; a névkészletek a verifier konstansai, amelyeket a schema-mirror a MIP-hez mér.
+// The two schemas not in CWT-claims form, per 4.1: the anchor (2.1 `anchor`, RFC 9942 Receipt_For_Inclusion) and the
+// verifier output (5.1). The anchor is built from the 2.1 header table, the verifier output from the 5.1 fields and the
+// closed list of `proves_ceiling`; the name sets are the verifier's constants, which schema-mirror measures against the MIP.
 import { readTable21, readTable51 } from './mip21.js';
 import { V, PROVES, PROVES_CEILINGS, AS_OF_SOURCES } from '../verifier/constants.js';
 
@@ -10,19 +10,19 @@ export function anchorCddl() {
   const { header, typ } = readTable21().anchor;
   const label = (n) => header.find((h) => h.name === n).label;
   return [
-    `; anchor.v1.cddl — a MIP 1.2ao 2.1 horgony-sorából (${typ}), RFC 9942 §5.2.1; generálva (src/fixtures/schemas-special.js).`,
+    `; anchor.v1.cddl: from the MIP 1.2ao 2.1 anchor row (${typ}), RFC 9942 §5.2.1; generated (src/fixtures/schemas-special.js).`,
     '',
     'anchor = #6.18([',
     '  protected: bstr .cbor anchor-protected,',
     '  unprotected: anchor-unprotected,',
-    '  payload: nil,  ; leválasztott: a verifier a levélből és az inclusion proofból számolt Merkle-gyökeret ellenőrzi',
+    '  payload: nil,  ; detached: the verifier checks the Merkle root computed from the leaf and the inclusion proof',
     '  signature: bstr,',
     '])',
     '',
     'anchor-protected = {',
     `  ${label('alg')}: -19 / -9,  ; alg`,
     `  ${label('kid')}: bstr .size 32,  ; kid (RFC 9679)`,
-    `  ${label('CWT-claims')}: { 6: uint },  ; CWT-claims: iat, a horgony ideje`,
+    `  ${label('CWT-claims')}: { 6: uint },  ; CWT-claims: iat, the anchor time`,
     `  ${label('vds')}: 1,  ; vds: RFC9162_SHA256`,
     '}',
     '',
@@ -40,8 +40,8 @@ export function anchorJsonSchema() {
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'schemas/anchor.v1.schema.json',
-    title: 'anchor (JSON-vetítés)',
-    description: 'A MIP 1.2ao 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.',
+    title: 'anchor (JSON projection)',
+    description: 'JSON projection of the MIP 1.2ao 2.1 anchor row: the COSE_Sign1 array without the #6.18 tag; integer key → decimal text key, bstr → base64url. The CDDL is normative for the CBOR object.',
     type: 'array',
     prefixItems: [
       { type: 'object', properties: { 1: { enum: [-19, -9] }, 4: b64(32), 15: { type: 'object', properties: { 6: { type: 'integer', minimum: 0 } }, required: ['6'], additionalProperties: false }, 395: { const: 1 } }, required: ['1', '4', '15', '395'], additionalProperties: false },
@@ -57,7 +57,7 @@ export function anchorJsonSchema() {
 const VERDICTS = Object.values(V);
 const EVAL = ['evaluated', 'not_evaluated'];
 
-/** A verifier-kimenet mezői (5.1) → CDDL-típus és JSON Schema; a mezőlista a MIP 5.1 táblájából. */
+/** Verifier output fields (5.1) → CDDL type and JSON Schema; the field list comes from the MIP 5.1 table. */
 function outputFields() {
   return {
     mip_version: ['tstr / null', { type: ['string', 'null'] }],
@@ -76,8 +76,8 @@ function outputFields() {
 }
 
 /**
- * A bundle opcionális bukás-jelentésének nem-verdikt kimeneti mezője (MIP-GIT-17): a MIP 1.2ao 5.1 opcionális sora (MIP-VER-29);
- * csak akkor áll a kimenetben, ha a bundle failure-report.cbor-t hordoz.
+ * The non-verdict output field for the bundle's optional failure report (MIP-GIT-17): the optional row of MIP 1.2ao 5.1 (MIP-VER-29);
+ * present in the output only when the bundle carries failure-report.cbor.
  */
 const FAILURE_REPORT_SIGNATURE = ['valid', 'invalid', 'unknown_signer', 'malformed'];
 const failureReportJson = {
@@ -90,7 +90,7 @@ const failureReportJson = {
   additionalProperties: false,
 };
 
-// MIP 1.2aq (U-164, MIP-SOLO-8): az opcionális `solo` mező, kizárólag `solo` mezőt hordozó receiptnél
+// MIP 1.2aq (U-164, MIP-SOLO-8): the optional `solo` field, only for a receipt that carries a `solo` field
 const SOLO_SUBSTITUTES = ['second_hardware_key', 'timelock', 'sampling'];
 const soloJson = {
   type: 'object',
@@ -106,14 +106,14 @@ export function verifierOutputCddl() {
   const { fields } = readTable51();
   const f = outputFields();
   return [
-    '; verifier-output.v1.cddl — a MIP 1.2ao 5.1 táblájából (MIP-VER-29); a kimenet JCS-ben sorosított JSON, a bstr base64url',
-    '; szövegként áll (4.1 JSON-vetítés). Generálva (src/fixtures/schemas-special.js).',
+    '; verifier-output.v1.cddl: from the MIP 1.2ao 5.1 table (MIP-VER-29); the output is JCS-serialized JSON, bstr appears as',
+    '; base64url text (4.1 JSON projection). Generated (src/fixtures/schemas-special.js).',
     '',
     'verifier-output = {',
     ...fields.map((n) => `  "${n}": ${f[n][0]},`),
-    '  ; a MIP 1.2ao 5.1 opcionális sora: csak failure-report.cbor-t hordozó bundle-nél',
+    '  ; optional row of MIP 1.2ao 5.1: only for a bundle that carries failure-report.cbor',
     '  ? "failure_report": failure-report-summary,',
-    '  ; a MIP 1.2aq 5.1 opcionális sora: csak `solo` mezőt hordozó receiptnél (MIP-SOLO-8)',
+    '  ; optional row of MIP 1.2aq 5.1: only for a receipt that carries a `solo` field (MIP-SOLO-8)',
     '  ? "solo": solo-summary,',
     '}',
     '',
@@ -135,7 +135,7 @@ export function verifierOutputJsonSchema() {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'schemas/verifier-output.v1.schema.json',
     title: 'verifier-output (MIP-VER-29)',
-    description: 'A MIP 1.2ao 5.1 verifier-kimenete; a dokumentum JCS (RFC 8785) szerint sorosított JSON.',
+    description: 'The MIP 1.2ao 5.1 verifier output; the document is JSON serialized per JCS (RFC 8785).',
     type: 'object',
     properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson },
     required: fields,

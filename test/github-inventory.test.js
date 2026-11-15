@@ -1,6 +1,6 @@
-// P3, az író-leltár a mock ellen (MIP-GIT-18, MIP-GIT-19, MIP-GIT-20, MIP-GIT-28): a leltár-App és a kibocsátó-App egymás ellenőrei;
-// `tainted` (a két App ruleset-mutációja, be nem jelentett eltérés), `unknown` (kiesés, hiányzó jog, újraolvasás nélküli
-// ruleset-esemény), és a `tainted` csak a tulajdonos aláírt újraattesztálásával áll vissza.
+// P3, the writer inventory against the mock (MIP-GIT-18, MIP-GIT-19, MIP-GIT-20, MIP-GIT-28): the inventory App and the issuer App
+// check each other; `tainted` (ruleset mutation by either App, unreported difference), `unknown` (outage, missing permission,
+// ruleset event without re-read), and `tainted` is cleared only by a signed reattestation of the owner.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { githubWorld, openPr } from './p3/github-world.js';
@@ -17,10 +17,10 @@ const actorOf = (gw, name) => ({ id: gw.apps[name].appId, type: 'Integration' })
 const owner = { id: 1, type: 'User' };
 const ruleset = (gw, o = {}) => ({ ...protectedRuleset({ checkAppId: gw.apps.check.appId }), ...o });
 const rulesetEvent = (gw, senderLogin, action = 'edited') => gw.mock.deliver('repository_ruleset', { action, repository_ruleset: { id: 1 }, repository: { id: 424242 }, sender: { login: senderLogin, type: senderLogin.endsWith('[bot]') ? 'Bot' : 'User' } });
-/** A leltár-App jelentésének hibája: a megadott rész az előző jelentés szerinti marad (a módosítást kihagyja). */
+/** Fault in the inventory App report: the given part stays as in the previous report (the change is omitted). */
 const omitting = (gw, part) => { const prev = structuredClone(inv(gw).prevReport[part]); inv(gw).faults = { omit: (s) => ({ ...s, [part]: prev }) }; };
 
-test('MIP-CONF-478: a leltár-identitás által írt ruleset (repository_ruleset.* actor = leltár-App): tainted, nincs enforce, a célra új Permit nincs, és újraattesztálás nélkül nem áll vissza', async () => {
+test('MIP-CONF-478: ruleset written by the inventory identity (repository_ruleset.* actor = inventory App): tainted, no enforce, no new Permit for the target, and no recovery without reattestation', async () => {
   await withGw({}, async (gw) => {
     assert.equal(inv(gw).current(), 'clean');
     gw.mock.putRuleset(ruleset(gw, { name: 'by-inventory' }), actorOf(gw, 'inventory'));
@@ -35,7 +35,7 @@ test('MIP-CONF-478: a leltár-identitás által írt ruleset (repository_ruleset
     assert.throws(() => inv(gw).clearTaint(null), /E_REATTESTATION/);
     assert.equal(inv(gw).current(), 'tainted');
     inv(gw).clearTaint(reattestation(gw.K.owner, { counterId: new Uint8Array(32), chainId: new Uint8Array(32) }));
-    assert.equal(inv(gw).current(), 'unknown'); // az újraattesztálás után újraolvasás kell
+    assert.equal(inv(gw).current(), 'unknown'); // after reattestation a re-read is needed
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'clean');
     assert.ok(openPr(gw).permit);
@@ -43,7 +43,7 @@ test('MIP-CONF-478: a leltár-identitás által írt ruleset (repository_ruleset
   });
 });
 
-test('MIP-CONF-479: ruleset-esemény az utolsó leltár óta, újraolvasás nélkül: a leltár unknown (az újraolvasás után clean)', async () => {
+test('MIP-CONF-479: ruleset event since the last inventory, without re-read: the inventory is unknown (clean after the re-read)', async () => {
   await withGw({}, async (gw) => {
     gw.mock.putRuleset(ruleset(gw, { name: 'renamed' }), owner);
     await rulesetEvent(gw, 'owner-admin');
@@ -54,40 +54,40 @@ test('MIP-CONF-479: ruleset-esemény az utolsó leltár óta, újraolvasás nél
   });
 });
 
-test('MIP-CONF-521: örökölt szervezeti ruleset, a leltár-Appnak nincs Administration (organization, write) joga: a leltár unknown', async () => {
+test('MIP-CONF-521: inherited organization ruleset, the inventory App has no Administration (organization, write) permission: the inventory is unknown', async () => {
   await withGw({
     permissions: { inventory: { organization_administration: 'read' } },
     setup: (mock, apps) => mock.putRuleset({ ...protectedRuleset({ id: 7, checkAppId: apps.check.appId, sourceType: 'Organization', source: 'o' }) }, owner),
   }, async (gw) => {
     assert.equal(inv(gw).current(), 'unknown');
-    assert.match(inv(gw).reason, /leltár-App: ruleset 7 history \(örökölt szervezeti; Administration \(organization, write\)\): HTTP 403/);
+    assert.match(inv(gw).reason, /inventory App: ruleset 7 history \(inherited from organization; Administration \(organization, write\)\): HTTP 403/);
     assert.equal(gw.mock.calls('GET', /^\/orgs\/o\/rulesets\/7\/history$/).filter((e) => e.status === 403).length, 1);
   });
 });
 
-test('MIP-CONF-546: elveszett webhook, a ruleset history-ban látható a leltár-identitás módosítása: tainted', async () => {
+test('MIP-CONF-546: lost webhook, the ruleset history shows the change by the inventory identity: tainted', async () => {
   await withGw({}, async (gw) => {
     gw.mock.putRuleset(ruleset(gw, { name: 'silent' }), actorOf(gw, 'inventory'));
     assert.deepEqual(await gw.mock.deliver('repository_ruleset', {}, { lose: true }), { lost: true });
-    assert.equal(inv(gw).current(), 'clean'); // a webhook nem jött meg
+    assert.equal(inv(gw).current(), 'clean'); // the webhook did not arrive
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'tainted');
-    assert.match(inv(gw).tainted.reason, /leltár-App telepítése ruleset-mutációt végzett \(a kibocsátó-App history-diffje: 1:2\)/);
+    assert.match(inv(gw).tainted.reason, /inventory App installation performed a ruleset mutation \(issuer App history diff: 1:2\)/);
   });
 });
 
-test('MIP-CONF-574: a leltár-App egy ruleset-módosítást kihagy a jelentéséből; a kibocsátó-App pillanatkép-diffje látja, a leltár tainted', async () => {
+test('MIP-CONF-574: the inventory App omits a ruleset change from its report; the issuer App snapshot diff sees it, the inventory is tainted', async () => {
   await withGw({}, async (gw) => {
     omitting(gw, 'rulesets');
     const s = ruleset(gw); s.rules = s.rules.filter((r) => r.type !== 'deletion');
     gw.mock.putRuleset(s, owner);
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'tainted');
-    assert.match(inv(gw).tainted.reason, /be nem jelentett eltérés: ruleset:1/);
+    assert.match(inv(gw).tainted.reason, /unreported difference: ruleset:1/);
   });
 });
 
-test('MIP-CONF-592: a leltár-App egy bypass_actors-módosítást kihagy; a kibocsátó-App (Administration write) pillanatkép-diffje fogja, tainted', async () => {
+test('MIP-CONF-592: the inventory App omits a bypass_actors change; the issuer App (Administration write) snapshot diff catches it, tainted', async () => {
   await withGw({}, async (gw) => {
     omitting(gw, 'rulesets');
     gw.mock.putRuleset(ruleset(gw, { bypass_actors: [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'exempt' }] }), owner);
@@ -99,18 +99,18 @@ test('MIP-CONF-592: a leltár-App egy bypass_actors-módosítást kihagy; a kibo
   });
 });
 
-test('MIP-CONF-593: a leltár-App és a kibocsátó-App is kiesik (nincs olvasás): a leltár unknown', async () => {
+test('MIP-CONF-593: both the inventory App and the issuer App are down (no read): the inventory is unknown', async () => {
   await withGw({}, async (gw) => {
     for (const n of ['inventory', 'issuer']) gw.mock.installations.get(gw.apps[n].installationId).down = true;
     for (const n of ['inventory', 'issuer']) gw.gh[n].lease = null;
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'unknown');
-    assert.match(inv(gw).reason, /leltár-App: .*; kibocsátó-App: /);
+    assert.match(inv(gw).reason, /inventory App: .*; issuer App: /);
     assert.equal(gw.mock.calls('POST', /access_tokens$/).filter((e) => e.status === 503).length, 2);
   });
 });
 
-test('MIP-CONF-596: a leltár-Appnak vagy a kibocsátó-Appnak nincs Contents (read) joga, a compare API nem olvasható: a leltár unknown', async () => {
+test('MIP-CONF-596: the inventory App or the issuer App has no Contents (read) permission, the compare API is not readable: the inventory is unknown', async () => {
   for (const n of ['inventory', 'issuer']) {
     await withGw({}, async (gw) => {
       gw.mock.installations.get(gw.apps[n].installationId).permissions.contents = 'none';
@@ -121,26 +121,26 @@ test('MIP-CONF-596: a leltár-Appnak vagy a kibocsátó-Appnak nincs Contents (r
   }
 });
 
-test('MIP-CONF-597: a kibocsátó-App telepítése actor-ként bypass_actors-mutációt végez; a leltár-App history-diffje látja, a leltár tainted', async () => {
+test('MIP-CONF-597: the issuer App installation as actor performs a bypass_actors mutation; the inventory App history diff sees it, the inventory is tainted', async () => {
   await withGw({}, async (gw) => {
     gw.mock.putRuleset(ruleset(gw, { bypass_actors: [{ actor_id: gw.apps.issuer.appId, actor_type: 'Integration', bypass_mode: 'always' }] }), actorOf(gw, 'issuer'));
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'tainted');
-    assert.match(inv(gw).tainted.reason, /kibocsátó-App telepítése ruleset-mutációt végzett \(a leltár-App history-diffje: 1:2\)/);
+    assert.match(inv(gw).tainted.reason, /issuer App installation performed a ruleset mutation \(inventory App history diff: 1:2\)/);
   });
 });
 
-test('MIP-CONF-598: a leltár-App telepítése actor-ként ruleset-mutációt végez; a kibocsátó-App diffje látja, a leltár tainted', async () => {
+test('MIP-CONF-598: the inventory App installation as actor performs a ruleset mutation; the issuer App diff sees it, the inventory is tainted', async () => {
   await withGw({}, async (gw) => {
     const s = ruleset(gw); s.conditions = { ref_name: { include: ['refs/heads/main', 'refs/heads/dev'], exclude: [] } };
     gw.mock.putRuleset(s, actorOf(gw, 'inventory'));
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'tainted');
-    assert.match(inv(gw).tainted.reason, /leltár-App telepítése ruleset-mutációt végzett/);
+    assert.match(inv(gw).tainted.reason, /inventory App installation performed a ruleset mutation/);
   });
 });
 
-test('MIP-CONF-608: a leltár-App deploy keyt vesz fel, és a jelentéséből kihagyja; a kibocsátó-App írólista-diffje látja, a leltár tainted', async () => {
+test('MIP-CONF-608: the inventory App adds a deploy key and omits it from its report; the issuer App writer-list diff sees it, the inventory is tainted', async () => {
   await withGw({}, async (gw) => {
     omitting(gw, 'keys');
     gw.mock.repo.keys.push({ id: 31, title: 'added-by-inventory', read_only: false });
@@ -150,7 +150,7 @@ test('MIP-CONF-608: a leltár-App deploy keyt vesz fel, és a jelentéséből ki
   });
 });
 
-test('MIP-CONF-627: egy csapat írási jogát a leltár-App kihagyja a jelentéséből; a kibocsátó-App csapat-diffje látja, a leltár tainted', async () => {
+test('MIP-CONF-627: the inventory App omits a team write permission from its report; the issuer App team diff sees it, the inventory is tainted', async () => {
   await withGw({}, async (gw) => {
     omitting(gw, 'teams');
     gw.mock.repo.teams.push({ slug: 'platform', permission: 'push' });
@@ -160,7 +160,7 @@ test('MIP-CONF-627: egy csapat írási jogát a leltár-App kihagyja a jelentés
   });
 });
 
-test('P3 leltár: a két App egyező jelentése mellett clean, az enforce-feltételek (force push- és törlés-tiltás, merge queue 1/1/MERGE, required check, nulla bypass) teljesülnek; minden olvasás a mockon naplózott', async () => {
+test('P3 inventory: clean when the two App reports match, the enforce conditions (force push and deletion ban, merge queue 1/1/MERGE, required check, zero bypass) hold; every read is logged on the mock', async () => {
   await withGw({}, async (gw) => {
     assert.equal(inv(gw).current(), 'clean');
     assert.deepEqual(inv(gw).protections, { non_fast_forward: true, deletion: true, merge_queue: true, required_check: true, bypass_actors: 0, chain_non_fast_forward: true, chain_deletion: true, work_repo_coderifts_refs: 0, mode: 'enforce' });
@@ -172,6 +172,6 @@ test('P3 leltár: a két App egyező jelentése mellett clean, az enforce-felté
     gw.mock.putRuleset(s, owner);
     await inv(gw).refresh();
     assert.equal(inv(gw).current(), 'clean');
-    assert.equal(inv(gw).mode, 'observe'); // több PR-t engedő merge queue: a cél observe (MIP-GIT-18)
+    assert.equal(inv(gw).mode, 'observe'); // merge queue allowing several PRs: the target is observe (MIP-GIT-18)
   });
 });

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/anchor.v1.schema.json",
-  "title": "anchor (JSON-vetítés)",
-  "description": "A MIP 1.2ao 2.1 horgony-sorának JSON-vetítése: a #6.18 címke nélküli COSE_Sign1 tömb; egész kulcs → decimális szöveg-kulcs, bstr → base64url. A CBOR-objektumra a CDDL a normatív.",
+  "title": "anchor (JSON projection)",
+  "description": "JSON projection of the MIP 1.2ao 2.1 anchor row: the COSE_Sign1 array without the #6.18 tag; integer key → decimal text key, bstr → base64url. The CDDL is normative for the CBOR object.",
   "type": "array",
   "prefixItems": [
     {

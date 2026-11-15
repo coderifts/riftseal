@@ -1,8 +1,8 @@
-// A P5a mock szerverei a teszt-CA alatt (conformance/keys/ca/, a kulcsot csak a teszt olvassa programból): nyers TLS fölötti
-// HTTP/1.1, amely minden beérkező kérés bájtját változatlanul naplózza (a broker kimenő kereteinek mérése, MIP-CONF-230), és
-// útvonalanként válaszol. A hibainjektálás: a válasz elhagyása a végrehajtás után (MIP-MCP-5), átirányítás (MIP-MCP-9),
-// `Set-Cookie` (MIP-MCP-10), a beérkezett bájt szolgáltatói normalizálása (MIP-WIRE-9), DEF-18 állítás a válaszban vagy a
-// nem-kiküldés lekérdezésére.
+// The P5a mock servers under the test CA (conformance/keys/ca/, the key is read only by the test code): HTTP/1.1 over raw
+// TLS that logs the bytes of every incoming request unchanged (measuring the broker's outgoing frames, MIP-CONF-230) and
+// answers per route. Fault injection: dropping the response after execution (MIP-MCP-5), redirect (MIP-MCP-9),
+// `Set-Cookie` (MIP-MCP-10), provider-side normalization of the received bytes (MIP-WIRE-9), a DEF-18 statement in the
+// response or for the non-dispatch query.
 import { createServer } from 'node:tls';
 import { pem } from '../p2a/net.js';
 import { parseRequest } from '../../src/broker/wire.js';
@@ -10,7 +10,7 @@ import { parseRequest } from '../../src/broker/wire.js';
 const STATUS = { 200: 'OK', 202: 'Accepted', 302: 'Found', 404: 'Not Found', 500: 'Internal Server Error' };
 
 /**
- * @param handler (req, ctx) => { status, headers: [[n, v]], body: bájt | string, drop?: bool } | null
+ * @param handler (req, ctx) => { status, headers: [[n, v]], body: bytes | string, drop?: bool } | null
  * @returns { port, log: [{ raw, req }], close }
  */
 export async function startMock(handler) {
@@ -38,7 +38,7 @@ export async function startMock(handler) {
 export const json = (status, value, headers = []) => ({ status, headers: [['content-type', 'application/json'], ...headers], body: JSON.stringify(value) });
 
 /**
- * Streamable HTTP MCP-szerver (MCP-specifikáció 2026-07-28): POST a végponton, JSON-RPC; `initialize`, `tools/list`, `tools/call`.
+ * Streamable HTTP MCP server (MCP specification 2026-07-28): POST on the endpoint, JSON-RPC; `initialize`, `tools/list`, `tools/call`.
  * @param o { path, tools, call: (params, req) => result, sse: bool, drop: (req) => bool, statement: (req) => base64url | null }
  */
 export function mcpHandler(o) {

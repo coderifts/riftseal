@@ -1,8 +1,8 @@
-// A kötés-felszabadító bizonyíték kibocsátói ellenőrzése (MIP-OBJ-26, MIP-WIRE-8, MIP-DEF-18): a REJECTED levél
-// `wire_evidence_hash`-ének preimage-e a tárolt bizonyíték változatlan COSE-bájtja. Szolgáltatói ágon a policy
-// `trusted_servers` szerveréjének aláírt állítása arról, hogy a kötésre kérést nem ismer (`transition_observed: false`),
-// a dedup-ablakon belül, legalább az első `attempted_at` + `delivery_bound` időben. DB-célon bizonyítékos felszabadítás
-// nincs (MIP-DIV-19); a végrehajtó vagy a fogyasztási pont által összeállított állapot nem bizonyíték.
+// Issuer check of binding-release evidence (MIP-OBJ-26, MIP-WIRE-8, MIP-DEF-18): the preimage of the REJECTED leaf's
+// `wire_evidence_hash` is the unchanged COSE bytes of the stored evidence. On the provider branch it is a signed statement by a
+// policy `trusted_servers` server that it knows no request for the binding (`transition_observed: false`), within the dedup
+// window, at least at the first `attempted_at` + `delivery_bound`. A DB target has no evidence-based release (MIP-DIV-19); state
+// assembled by the executor or the consumption point is not evidence.
 import { verify as coseVerify } from '../cose.js';
 import { decode } from '../cbor.js';
 import { digest } from '../digest.js';
@@ -11,7 +11,7 @@ import { TYP } from './constants.js';
 
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 
-/** Kizárólag szolgáltatói / atomi célon, wire_mismatch-re; a cas_conflict kibocsátói saját lekérést kér (git), az itt nincs. */
+/** Only on a provider / atomic target, for wire_mismatch; cas_conflict needs the issuer's own fetch (git), which is not here. */
 export function verifyEvidence(iss, { evidence, reason, record, targetKind, firstAttemptedAt }) {
   if (targetKind === 'db') return false;
   if (reason !== 'wire_mismatch') return false;

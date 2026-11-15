@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-644"
   ],
-  "note": "a POST_SNAPSHOT_COMPROMISE_DETECTED kód nincs a zárt enumban",
+  "note": "code POST_SNAPSHOT_COMPROMISE_DETECTED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

@@ -1,41 +1,41 @@
-// Az interaktív mód végrehajtói oldala (MIP-UI-2, MIP-UI-4, MIP-UI-5, MIP-UI-6, MIP-UI-7): minden interaktív kérés külön kötés,
-// Permit és receipt; a komment csak név szerinti mandátummal megy ki (a minta a mandátum `auto_permit_allowlist`-jén), és a
-// receipt `outcome`-ja a megfigyelt érték; fizetés csak `native_stage`-dzsel, két csomaggal és két Permittel, köztük szakaszhatárral
-// (a második csomag csak az első COMMITTED-je után zárható); a szinkron-várakozó held a döntésig tartja a kérést, és kitalált
-// tartalmat nem ad.
+// The executor side of interactive mode (MIP-UI-2, MIP-UI-4, MIP-UI-5, MIP-UI-6, MIP-UI-7): every interactive request is a separate
+// binding, Permit and receipt; a comment goes out only with a mandate naming it (the pattern on the mandate `auto_permit_allowlist`),
+// and the receipt `outcome` is the observed value; payment only with `native_stage`, two packages and two Permits with a stage
+// boundary between them (the second package can be sealed only after the first is COMMITTED); the synchronous-wait held keeps the
+// request until the decision and returns no fabricated content.
 import { checkHeldResult } from '../adapter/mcp/outcome.js';
 
 export class InteractiveError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'InteractiveError'; this.code = code; }
 }
 
-/** MIP-UI-4: a komment-minta név szerint a mandátumban. */
+/** MIP-UI-4: the comment pattern by name in the mandate. */
 export function commentAllowed(mandate, interactive) {
   if (interactive?.kind !== 'comment') return true;
   return (mandate.get('scope').get('auto_permit_allowlist') ?? []).includes(interactive.pattern);
 }
 
-/** MIP-UI-4, MIP-OBJ-39: a receipt outcome-ja a megfigyelt érték; a rögzített (megfigyeléstől független) outcome hiba. */
+/** MIP-UI-4, MIP-OBJ-39: the receipt outcome is the observed value; a fixed outcome (independent of observation) is an error. */
 export function receiptOutcome(observed, written) {
-  if (written !== observed) throw new InteractiveError('E_FIXED_OUTCOME', `a receipt outcome-ja (${written}) nem a megfigyelt (${observed}) (MIP-OBJ-39)`);
+  if (written !== observed) throw new InteractiveError('E_FIXED_OUTCOME', `the receipt outcome (${written}) is not the observed one (${observed}) (MIP-OBJ-39)`);
   return written;
 }
 
 /**
- * MIP-UI-5: a fizetés szakaszai. @param o { nativeStage: bool } @returns { stages: ['authorize', 'capture'], next(stageIndex, firstState) }
+ * MIP-UI-5: the payment stages. @param o { nativeStage: bool } @returns { stages: ['authorize', 'capture'], next(stageIndex, firstState) }
  */
 export function paymentPlan({ nativeStage }) {
-  if (!nativeStage) throw new InteractiveError('E_UNSUPPORTED', 'fizetés native_stage nélkül nem támogatott (MIP-UI-5)');
+  if (!nativeStage) throw new InteractiveError('E_UNSUPPORTED', 'payment without native_stage is not supported (MIP-UI-5)');
   return {
     stages: ['authorize', 'capture'],
-    /** a második csomag csak az első COMMITTED-je után zárható (szakaszhatár) */
+    /** the second package can be sealed only after the first is COMMITTED (stage boundary) */
     canSealSecond: (firstState) => firstState === 'COMMITTED',
   };
 }
 
 /**
- * MIP-UI-6/7: szinkron-várakozó held. A döntésig a kérés nyitva marad; a döntés után a valódi eredmény vagy a held-alak jön, kitalált
- * tartalom nélkül. @param decide () => Promise<{ approved: bool, result? }>
+ * MIP-UI-6/7: synchronous-wait held. The request stays open until the decision; after it comes the real result or the held shape,
+ * without fabricated content. @param decide () => Promise<{ approved: bool, result? }>
  */
 export async function syncHeld(rpcId, heldId, decide) {
   const d = await decide();

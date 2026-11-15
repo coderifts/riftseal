@@ -1,7 +1,7 @@
-// A MIP 1.2ap két új objektumának arany fájlja (MIP-SEAL-24, 4.1): conformance/vectors/seal-request.v1.json (U-85, nem aláírt
-// SealRequest) és conformance/vectors/hook-config.v1.json (U-105, a tulajdonos aláírt hook-config objektuma). A bemenetek
-// rögzítettek (determinisztikus CBOR, Ed25519 / ESP256 tesztkulcsok); a forrás a MIP 1.2ap pin (MIP_NEXT_FILE). A meglévő vektorok
-// és a 152 + 3 bundle ettől függetlenek. `node src/fixtures/vectors-12ap.js` kiírja őket.
+// Golden files of the two new MIP 1.2ap objects (MIP-SEAL-24, 4.1): conformance/vectors/seal-request.v1.json (U-85, unsigned
+// SealRequest) and conformance/vectors/hook-config.v1.json (U-105, the owner-signed hook-config object). The inputs are
+// fixed (deterministic CBOR, Ed25519 / ESP256 test keys); the source is the MIP 1.2ap pin (MIP_NEXT_FILE). The existing vectors
+// and the 152 + 3 bundles do not depend on this. `node src/fixtures/vectors-12ap.js` writes them.
 import { writeFileSync } from 'node:fs';
 import { encode } from '../cbor.js';
 import { signWith } from '../cose.js';
@@ -18,7 +18,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const D32 = (n) => new Uint8Array(32).fill(n);
 const source = () => ({ mip: MIP_NEXT_FILE, sha256: MIP_NEXT_SHA256 });
 
-/** Az érvényes SealRequest (a 2.1 nyolc mezője) rögzített bemenetekkel. */
+/** The valid SealRequest (the eight 2.1 fields) with fixed inputs. */
 export function sealRequestValid() {
   return M([
     ['package', M([
@@ -55,11 +55,11 @@ const signAs = (k, payload) => signWith({ alg: k.doc.jwk.kty === 'EC' ? -9 : -19
 function hookConfigVector(K) {
   const valid = cfg();
   const inv = [
-    ['hook-config-executor-signed', signAs(K.executor, valid), 'a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető'],
-    ['hook-config-unsigned', encode(valid), 'a módváltás aláírása nem tulajdonosi kulccsal ellenőrizhető'],
-    ['hook-config-unknown-mode', signAs(K.owner, cfg({ mode: 'audit' })), 'ismeretlen mód'],
-    ['hook-config-other-ref', signAs(K.owner, cfg({ ref: 'refs/heads/release' })), 'más refre szól'],
-    ['hook-config-version-zero', signAs(K.owner, cfg({ version: 0 })), 'a config_version nem nő'],
+    ['hook-config-executor-signed', signAs(K.executor, valid), 'the mode change signature does not verify with an owner key'],
+    ['hook-config-unsigned', encode(valid), 'the mode change signature does not verify with an owner key'],
+    ['hook-config-unknown-mode', signAs(K.owner, cfg({ mode: 'audit' })), 'unknown mode'],
+    ['hook-config-other-ref', signAs(K.owner, cfg({ ref: 'refs/heads/release' })), 'the mode change is for another ref'],
+    ['hook-config-version-zero', signAs(K.owner, cfg({ version: 0 })), 'the config_version does not increase'],
   ];
   return {
     vector: 'hook-config', version: 1, source: source(), typ: HOOK_CONFIG_TYP, signer: { key_file: 'conformance/keys/owner-signing.ed25519.json', alg: -19, role: 'owner' }, signed: true,
@@ -77,5 +77,5 @@ export function generateVectors12ap() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const files = generateVectors12ap();
   for (const [p, v] of Object.entries(files)) writeFileSync(new URL(p, ROOT), `${JSON.stringify(v, null, 2)}\n`);
-  console.log(`${Object.keys(files).length} 1.2ap-vektor írva`);
+  console.log(`${Object.keys(files).length} 1.2ap vectors written`);
 }

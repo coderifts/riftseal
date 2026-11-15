@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/assertion-record.v1.schema.json",
-  "title": "assertion-record (JSON-vetítés)",
-  "description": "A MIP 1.2ao DEF-20 mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.",
+  "title": "assertion-record (JSON projection)",
+  "description": "Generated from the MIP 1.2ao DEF-20 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
   "type": "object",
   "properties": {
     "assertion": {

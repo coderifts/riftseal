@@ -1,6 +1,6 @@
-// A bundle objektumainak megnyitása: aláíró kiválasztása a kid szerint a megadott kulcskészletből, boríték,
-// payload, séma; a hibák indokként (reason) gyűlnek. Az 5.1 `inputs` listája minden bemeneti COSE-objektumot
-// rögzít {typ, digest} alakban (typ a bemenet helyének typ-ja, digest a 2.2 `input`-digest base64url-ben).
+// Opens the bundle objects: selects the signer by kid from the given key set, then envelope, payload, schema;
+// errors are collected as reasons. The 5.1 `inputs` list records every input COSE object as {typ, digest}
+// (typ is the typ of the input slot, digest is the 2.2 `input` digest in base64url).
 import { digest } from '../digest.js';
 import { peek, open, openStructure, EnvelopeError } from './envelope.js';
 import { SCHEMA_OF } from './schema.js';
@@ -14,7 +14,7 @@ export function reason(st, object, code, message = '') {
   st.reasons.push({ object, code, message });
 }
 
-/** Bemeneti objektum az 5.1 `inputs`-ba: typ és a 2.2 `input`-digest (a JSON-vetítésben base64url, 4.1). */
+/** Adds an input object to the 5.1 `inputs`: typ and the 2.2 `input` digest (base64url in the JSON projection, 4.1). */
 export function recordInputTyp(st, typ, bytes) {
   const d = digest('input', bytes);
   st.inputs.push({ typ, digest: Buffer.from(d).toString('base64url'), raw: d });
@@ -25,8 +25,8 @@ export function recordInput(st, slug, bytes) {
 }
 
 /**
- * Aláírt objektum megnyitása. Eredmény: { ok, payload?, payloadBytes?, kid?, entry?, unprotected?, signatureField?,
- * sigValid, unknownSigner, structural }. `structural`: a boríték vagy a séma hibás (a payload nem használható).
+ * Opens a signed object. Result: { ok, payload?, payloadBytes?, kid?, entry?, unprotected?, signatureField?,
+ * sigValid, unknownSigner, structural }. `structural`: the envelope or the schema is invalid (the payload is unusable).
  */
 export function openSigned(st, slug, bytes, candidates, { object = slug, unknownCode = 'E_SIGNER_UNKNOWN' } = {}) {
   recordInput(st, slug, bytes);
@@ -39,7 +39,7 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
   const entry = findByKid(candidates, head.kid);
   const base = { kid: head.kid, entry, signatureField: head.signatureField };
   if (!entry) {
-    reason(st, object, unknownCode, 'az aláíró kid-je nincs a pinelt / regisztrált kulcsok között');
+    reason(st, object, unknownCode, 'the signer kid is not among the pinned / registered keys');
     try {
       const s = openStructure(bytes, slug);
       return { ...base, ok: false, structural: false, sigValid: false, unknownSigner: true, payload: s.payload, payloadBytes: s.payloadBytes, unprotected: head.unprotected };
@@ -56,7 +56,7 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
     if (!(e instanceof EnvelopeError)) throw e;
     reason(st, object, e.code, e.message);
     if (!e.signature) return { ...base, ok: false, structural: true, sigValid: false, unknownSigner: false };
-    // a hibás aláírású objektum payloadja is lehet séma-hibás: ekkor szerkezeti hiba (P1b: a Python-paritás fogta meg)
+    // an object with a bad signature may also have a schema-invalid payload: then it is a structural error (P1b: caught by Python parity)
     let s;
     try { s = openStructure(bytes, slug); } catch (e2) {
       if (!(e2 instanceof EnvelopeError)) throw e2;

@@ -1,5 +1,5 @@
-// Minimális DER-író kizárólag a fixture-generátornak (az RFC 3161 tesztkorong összeállításához). A verifier nem
-// használja; a verifier oldala a src/der.js olvasója.
+// Minimal DER writer for the fixture generator only (to build the RFC 3161 test material). The verifier does not
+// use it; the verifier side is the src/der.js reader.
 
 const cat = (parts) => new Uint8Array(Buffer.concat(parts.map((p) => Buffer.from(p))));
 
@@ -12,7 +12,7 @@ function length(n) {
 
 export const tlv = (tagByte, content) => cat([Uint8Array.of(tagByte), length(content.length), content]);
 export const seq = (...items) => tlv(0x30, cat(items));
-/** DER SET OF: az elemek kódolt bájtjaik szerint rendezve (X.690 §11.6). */
+/** DER SET OF: elements sorted by their encoded bytes (X.690 §11.6). */
 export const setOf = (...items) => tlv(0x31, cat([...items].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))));
 export const octet = (b) => tlv(0x04, b);
 export const nul = () => Uint8Array.of(0x05, 0x00);
@@ -20,7 +20,7 @@ export const ctx = (n, content, constructed = true) => tlv((constructed ? 0xa0 :
 
 export function int(v) {
   let x = BigInt(v);
-  if (x < 0n) throw new Error('negatív INTEGER nem kell a fixture-höz');
+  if (x < 0n) throw new Error('negative INTEGER is not needed for the fixture');
   const bytes = [];
   do { bytes.unshift(Number(x & 0xffn)); x >>= 8n; } while (x > 0n);
   if (bytes[0] & 0x80) bytes.unshift(0);
@@ -40,7 +40,7 @@ export function oid(dotted) {
   return tlv(0x06, Uint8Array.from(out));
 }
 
-/** GeneralizedTime egész másodpercre: YYYYMMDDHHMMSSZ. */
+/** GeneralizedTime in whole seconds: YYYYMMDDHHMMSSZ. */
 export function genTime(seconds) {
   const d = new Date(seconds * 1000);
   const p = (n, w = 2) => String(n).padStart(w, '0');
@@ -52,7 +52,7 @@ export const bitString = (b) => tlv(0x03, cat([Uint8Array.of(0), b]));
 export const utf8 = (str) => tlv(0x0c, new Uint8Array(Buffer.from(str, 'utf8')));
 export const bool = (v) => Uint8Array.of(0x01, 0x01, v ? 0xff : 0x00);
 
-/** UTCTime egész másodpercre (YYMMDDHHMMSSZ; RFC 5280 §4.1.2.5: 2049-ig UTCTime). */
+/** UTCTime in whole seconds (YYMMDDHHMMSSZ; RFC 5280 §4.1.2.5: UTCTime up to 2049). */
 export function utcTime(seconds) {
   const d = new Date(seconds * 1000);
   const p = (n) => String(n).padStart(2, '0');

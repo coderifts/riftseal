@@ -1,6 +1,6 @@
-// P2a, kibocsátó: a hálózati alak (MIP-WIRE-18, MIP 1.2ao 2.3) és a workload-identitás (MIP-PROTO-7): HTTPS, mTLS, a
-// SPIFFE URI SAN, determinisztikus CBOR application/cbor törzsek, a nyolc végpont, és a P2a döntései (minden válasz
-// hordozza a mip_version-t; hibás vagy nem-CBOR törzs → HTTP 400, PROTO-8 map nélkül, jti és lease nélkül).
+// P2a, issuer: the network form (MIP-WIRE-18, MIP 1.2ao 2.3) and the workload identity (MIP-PROTO-7): HTTPS, mTLS, the
+// SPIFFE URI SAN, deterministic CBOR application/cbor bodies, the eight endpoints, and the P2a decisions (every response
+// carries mip_version; a malformed or non-CBOR body → HTTP 400, without a PROTO-8 map, without jti and lease).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld, seal, request, M } from './p2a/world.js';
@@ -13,7 +13,7 @@ after(async () => { await net.close(); });
 
 const counts = () => ({ jti: w.iss.permits.size, leases: [...w.iss.leases.queues.values()].reduce((n, q) => n + q.length, 0) });
 
-test('MIP-CONF-153: hitelesítetlen Permit-kérés két szinten: tanúsítvány nélkül TLS-szintű elutasítás; hatókörön kívüli SPIFFE ID mellett E_MANDATE_SCOPE; jti és lease egyik szinten sincs', async () => {
+test('MIP-CONF-153: unauthenticated Permit request at two levels: without certificate a TLS-level rejection; with an out-of-scope SPIFFE ID E_MANDATE_SCOPE; no jti and no lease at either level', async () => {
   const c0 = counts();
   await assert.rejects(client(net.port, null).call('POST', '/v1/permit', request(w, seal(w))), (e) => /CERTIFICATE_REQUIRED|ECONNRESET|socket hang up/.test(e.code ?? e.message));
   assert.deepEqual(counts(), c0);
@@ -30,7 +30,7 @@ test('MIP-CONF-153: hitelesítetlen Permit-kérés két szinten: tanúsítvány 
   assert.equal(counts().jti, c0.jti + 1);
 });
 
-test('MIP-WIRE-18: a Permit-válasz {permit: COSE_Sign1 bstr, mip_version}, application/cbor; a PROTO-8 elutasítás CBOR-map a zárt kódok egyikével', async () => {
+test('MIP-WIRE-18: the Permit response is {permit: COSE_Sign1 bstr, mip_version}, application/cbor; the PROTO-8 rejection is a CBOR map with one of the closed codes', async () => {
   const r = await client(net.port).call('POST', '/v1/permit', request(w, seal(w, { domain: 'github:o/net-wire' })));
   assert.equal(r.status, 200);
   assert.deepEqual([...r.body.keys()].sort(), ['mip_version', 'permit']);
@@ -42,7 +42,7 @@ test('MIP-WIRE-18: a Permit-válasz {permit: COSE_Sign1 bstr, mip_version}, appl
   assert.equal(rej.body.get('retryable'), true);
 });
 
-test('MIP-CONF-800: hibás vagy nem-CBOR (köztük nem determinisztikus kulcssorrendű) törzs, hiányzó vagy ismeretlen mező: HTTP 400 törzs nélkül, PROTO-8 map nélkül; jti és lease nem keletkezik', async () => {
+test('MIP-CONF-800: malformed or non-CBOR body (including non-deterministic key order), missing or unknown field: HTTP 400 without body, without PROTO-8 map; no jti and no lease created', async () => {
   const c0 = counts();
   for (const raw of [new Uint8Array([0xff]), new Uint8Array(Buffer.from('{"a":1}')), new Uint8Array([0xa2, 0x61, 0x62, 0x01, 0x61, 0x61, 0x01])]) {
     const r = await client(net.port).call('POST', '/v1/permit', null, { raw });
@@ -58,7 +58,7 @@ test('MIP-CONF-800: hibás vagy nem-CBOR (köztük nem determinisztikus kulcssor
   assert.deepEqual(counts(), c0);
 });
 
-test('MIP-CONF-801: a kibocsátói végpont kérése nem application/cbor Content-Type-pal: HTTP 400 törzs nélkül; jti és lease nem keletkezik', async () => {
+test('MIP-CONF-801: an issuer endpoint request with a Content-Type other than application/cbor: HTTP 400 without body; no jti and no lease created', async () => {
   const c0 = counts();
   for (const ct of ['application/json', 'text/plain', 'application/cose']) {
     const r = await client(net.port).call('POST', '/v1/permit', request(w, seal(w)), { contentType: ct });
@@ -69,7 +69,7 @@ test('MIP-CONF-801: a kibocsátói végpont kérése nem application/cbor Conten
   assert.deepEqual(counts(), c0);
 });
 
-test('MIP-CONF-803 (hálózati alak): régebbi vagy ismeretlen mip_version: HTTP 422 E_UNSUPPORTED_VERSION, jti nincs', async () => {
+test('MIP-CONF-803 (network form): older or unknown mip_version: HTTP 422 E_UNSUPPORTED_VERSION, no jti', async () => {
   const c0 = counts();
   const r = await client(net.port).call('POST', '/v1/permit', request(w, seal(w), { mipVersion: 'riftseal-mip/0.9' }));
   assert.equal(r.status, 422);
@@ -78,7 +78,7 @@ test('MIP-CONF-803 (hálózati alak): régebbi vagy ismeretlen mip_version: HTTP
   assert.equal(counts().jti, c0.jti);
 });
 
-test('MIP-WIRE-18: GET /v1/snapshots/{key-status, revocation, register} a legfrissebb aláírt objektum; ismeretlen végpont 404', async () => {
+test('MIP-WIRE-18: GET /v1/snapshots/{key-status, revocation, register} is the latest signed object; unknown endpoint 404', async () => {
   for (const k of ['key-status', 'revocation', 'register']) {
     const r = await client(net.port).call('GET', `/v1/snapshots/${k}`);
     assert.equal(r.status, 200, k);
@@ -88,7 +88,7 @@ test('MIP-WIRE-18: GET /v1/snapshots/{key-status, revocation, register} a legfri
   assert.equal((await client(net.port).call('POST', '/v2/permit', M([]))).status, 404);
 });
 
-test('MIP-WIRE-18: POST /v1/owner (nonce) és POST /v1/anchor (nonce) CBOR-map válasza hordozza a mip_version-t', async () => {
+test('MIP-WIRE-18: the CBOR map response of POST /v1/owner (nonce) and POST /v1/anchor (nonce) carries mip_version', async () => {
   const o = await client(net.port).call('POST', '/v1/owner', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
   assert.equal(o.status, 200);
   assert.equal(o.body.get('nonce').length, 16);

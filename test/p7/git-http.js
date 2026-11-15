@@ -1,11 +1,11 @@
-// Az önüzemeltetett git-szerver HTTP-oldala a P7 izolációs méréseihez (MIP-GIT-8): a `git http-backend` CGI-ként (argv, shell
-// nélkül), repónként hitelesítéssel. A munkarepó nyilvános olvasású; a Permit-repó és a végrehajtói tükör csak a végrehajtó
-// identitásának (Basic auth) érhető el: hitelesítés nélkül 401, más identitással 403 (MIP-CONF-221, MIP-CONF-393, MIP-CONF-447).
+// HTTP side of the self-hosted git server for the P7 isolation measurements (MIP-GIT-8): `git http-backend` as CGI (argv, no
+// shell), with per-repo authentication. The work repo is publicly readable; the Permit repo and the executor mirror are reachable
+// only with the executor identity (Basic auth): 401 without authentication, 403 with another identity (MIP-CONF-221, MIP-CONF-393, MIP-CONF-447).
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 
 /**
- * @param o { root (a GIT_PROJECT_ROOT), repos: { név: { auth: null | 'user:pass' } }, mirror: { auth } }
+ * @param o { root (the GIT_PROJECT_ROOT), repos: { name: { auth: null | 'user:pass' } }, mirror: { auth } }
  * @returns { url(name), close() }
  */
 export async function gitHttpServer({ root, repos, mirror }) {

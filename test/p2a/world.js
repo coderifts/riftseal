@@ -1,5 +1,5 @@
-// A P2a-tesztek közös világa: a conformance/keys tesztkulcsai, a fixture policy és mandátum (a tulajdonosi kulccsal
-// aláírva), a kibocsátó, a szoftveres tár a vezérlővel, és a fogyasztási pont. Az idő a `clock.t` (egész másodperc).
+// The shared world of the P2a tests: the test keys of conformance/keys, the fixture policy and mandate (signed with the owner
+// key), the issuer, the software store with the controller, and the consumption point. Time is `clock.t` (whole seconds).
 import { randomBytes } from 'node:crypto';
 import { encode } from '../../src/cbor.js';
 import { signWith } from '../../src/cose.js';
@@ -32,7 +32,7 @@ export function signer(k) {
   return { alg: k.doc.jwk.kty === 'EC' ? -9 : -19, kid: k.kid, signRaw: k.signRaw, publicKey: k.publicKey, coseKey: k.coseKey };
 }
 
-/** Aláírt objektum a 2.1 typ-jával (a tesztkulcsok determinisztikus aláírásával). */
+/** A signed object with the 2.1 typ (with the deterministic signature of the test keys). */
 export function signAs(k, slug, payload) {
   return signWith({ alg: k.doc.jwk.kty === 'EC' ? -9 : -19, kid: k.kid, typ: TYP[slug], payload: encode(payload) }, k.signRaw);
 }
@@ -45,8 +45,8 @@ export function reattestation(k, { counterId, chainId, predecessorChainId = null
  * @param o { config, policy: (p) => p, mandate: (m) => m, storeId, leaseSeconds }
  */
 /**
- * MIP 1.2ap U-115 (MIP-PROTO-46): a mandátum hatókörének (`scope.repo`, `scope.branch`, `scope.hosts`) felülírása a tesztvilágban;
- * a kibocsátó a Permit-kérés `target_scope`-ját ehhez méri. @returns a `makeWorld({ mandate })` transzformációja
+ * MIP 1.2ap U-115 (MIP-PROTO-46): overriding the mandate scope (`scope.repo`, `scope.branch`, `scope.hosts`) in the test world;
+ * the issuer measures the `target_scope` of the Permit request against it. @returns the `makeWorld({ mandate })` transform
  */
 export function scopeMandate({ repo, branch, hosts } = {}, then = (m) => m) {
   return (m) => {
@@ -62,11 +62,11 @@ export function makeWorld(o = {}) {
   const K = keys();
   const clock = { t: o.t ?? T0 };
   const now = () => clock.t;
-  // MIP 1.2aq-c (MIP-SOLO-9): szóló profilban az approval_origin kötelező; a tesztvilág alapértéke a fixture-assertionök originje
+  // MIP 1.2aq-c (MIP-SOLO-9): in the solo profile approval_origin is required; the test world default is the origin of the fixture assertions
   const config = o.config?.profile === 'solo' && !('approvalOrigin' in o.config) ? { ...o.config, approvalOrigin: ORIGIN } : (o.config ?? {});
   const iss = new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config, canaryCheck: o.canaryCheck, def17Log: o.def17Log ?? null });
   const policy = (o.policy ?? ((p) => p))(policyPayload(K));
-  // MIP 1.2an (MIP-PROTO-1–3): az időzítési paraméterek a tulajdonos által aláírt policy mezői
+  // MIP 1.2an (MIP-PROTO-1–3): the timing parameters are fields of the owner-signed policy
   for (const [k, f] of [['vetoWindow', 'veto_window'], ['leaseQueueMax', 'lease_queue_max'], ['margin', 'margin']]) {
     if (o.config?.[k] !== undefined) policy.set(f, o.config[k]);
   }
@@ -81,7 +81,7 @@ export function makeWorld(o = {}) {
   return w;
 }
 
-/** Új szoftveres tár a világban, provisionálva, regisztrálva és lease-szel. */
+/** A new software store in the world, provisioned, registered and with a lease. */
 export function makeStore(w, storeId, seed, { holder = `writer-${storeId}`, register = true, faults = {} } = {}) {
   const tpm = new SoftTpm(new Uint8Array(32).fill(seed));
   const store = new SoftStore({
@@ -122,9 +122,9 @@ export function seal(w, { bindings, domain = 'github:o/r', expiresAt, n = 1, wor
 }
 
 /**
- * Csak teszt: a lezáró ellenőrzését megkerülő csomag a kibocsátó saját elutasításainak méréséhez (MIP-CONF-405, MIP-CONF-129).
- * Egy érvényes, lezárt csomag kötéseit kézzel cseréli a megadottakra, és a 2.2 `package-hash`-t újraszámolja; a production
- * sealPackage-nek nincs ellenőrzés nélküli útja.
+ * Test only: a package that bypasses the sealer checks, to measure the issuer's own rejections (MIP-CONF-405, MIP-CONF-129).
+ * It replaces the bindings of a valid sealed package by hand with the given ones and recomputes the 2.2 `package-hash`; the production
+ * sealPackage has no path without checks.
  */
 export function __buildUncheckedPackageForTests(w, { bindings, ...o }) {
   const valid = seal(w, { ...o, n: bindings.length });
@@ -145,7 +145,7 @@ export function request(w, sealed, o = {}) {
   });
 }
 
-/** A Permit kiadása közvetlenül (hálózat nélkül): { bytes, payload } vagy { rejection }. */
+/** Issuing the Permit directly (without network): { bytes, payload } or { rejection }. */
 export function issue(w, sealed, o = {}) {
   try {
     const bytes = w.iss.requestPermit(request(w, sealed, o), { workloadId: 'workloadId' in o ? o.workloadId : SPIFFE });
@@ -156,12 +156,12 @@ export function issue(w, sealed, o = {}) {
   }
 }
 
-/** Fogyasztás a világ fogyasztási pontján, a hatás egy kimenettel. */
+/** Consumption at the consumption point of the world, the effect with one outcome. */
 export function consume(w, permit, { outcome = 'REQUEST_DISPATCHED', cp = w.cp, effect, ...rest } = {}) {
   return consumeWithEvidence(cp, permit, { executorKey: w.K.executor.privateKey, now: w.now, effect: effect ?? (async () => ({ outcome })), ...rest });
 }
 
-/** Horgonyzás: friss kibocsátói nonce, benyújtás, és elfogadásnál a tár horgonyzott állapota (MIP-PROTO-44). */
+/** Anchoring: fresh issuer nonce, submission, and on acceptance the anchored state of the store (MIP-PROTO-44). */
 export function anchor(w, store, { receipts = new Map(), evidence = [], mutate } = {}) {
   const nonce = w.iss.anchorNonce(store.storeId);
   const sub = { ...store.anchorSubmission(nonce), receipts, evidence };

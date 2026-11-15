@@ -1,6 +1,6 @@
-// A src/der.js DER-olvasó saját vektorokkal (az RFC 3161 és az RFC 5652 csak ASN.1-et ad, bájt-példát nem; mérve a
-// P1-4 riportban): elemtípusok, explicit és implicit tag, a nem DER alakok elutasítása, és egy RFC 3161 §2.4.2
-// TSTInfo-szerkezet (a fixture DER-írójával kódolva) visszaolvasása.
+// The src/der.js DER reader with own vectors (RFC 3161 and RFC 5652 give only ASN.1, no byte examples; measured in the
+// P1-4 report): element types, explicit and implicit tags, rejection of non-DER forms, and reading back an RFC 3161 §2.4.2
+// TSTInfo structure (encoded with the fixture DER writer).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse, sequence, set, explicit, expect, integer, oid, octets, bitString, boolean, nul, time, DerError, TAG } from '../src/der.js';
@@ -9,7 +9,7 @@ import { seq, setOf, octet, ctx, int, oid as woid, genTime } from '../src/fixtur
 const h = (s) => new Uint8Array(Buffer.from(s.replace(/\s/g, ''), 'hex'));
 const code = (fn) => { try { fn(); } catch (e) { if (e instanceof DerError) return e.code; throw e; } return null; };
 
-test('INTEGER: 0, 127, 128, 256, −1, −129 és egy 160 bites érték', () => {
+test('INTEGER: 0, 127, 128, 256, −1, −129 and a 160-bit value', () => {
   assert.equal(integer(parse(h('020100'))), 0n);
   assert.equal(integer(parse(h('02017f'))), 127n);
   assert.equal(integer(parse(h('02020080'))), 128n);
@@ -25,7 +25,7 @@ test('OID: 1.2.840.113549.1.7.2, 2.16.840.1.101.3.4.2.1, 1.3.101.112, 2.999.1', 
   for (const o of ['2.16.840.1.101.3.4.2.1', '1.3.101.112', '2.999.1', '1.2.840.10045.4.3.2']) assert.equal(oid(parse(woid(o))), o);
 });
 
-test('OCTET STRING, BIT STRING, BOOLEAN, NULL, hosszú hossz-mező', () => {
+test('OCTET STRING, BIT STRING, BOOLEAN, NULL, long length field', () => {
   assert.deepEqual([...octets(parse(h('0403010203')))], [1, 2, 3]);
   assert.deepEqual(bitString(parse(h('030300ff00'))), { unused: 0, bytes: h('ff00') });
   assert.equal(boolean(parse(h('0101ff'))), true);
@@ -36,14 +36,14 @@ test('OCTET STRING, BIT STRING, BOOLEAN, NULL, hosszú hossz-mező', () => {
   assert.equal(parse(octet(long)).bytes[1], 0x81);
 });
 
-test('GeneralizedTime és UTCTime → Unix másodperc', () => {
+test('GeneralizedTime and UTCTime → Unix seconds', () => {
   assert.equal(time(parse(genTime(1794355200))), 1794355200);
   assert.equal(time(parse(new Uint8Array([0x18, 15, ...Buffer.from('20261111000000Z')]))), 1794355200);
   assert.equal(time(parse(new Uint8Array([0x17, 13, ...Buffer.from('261111000000Z')]))), 1794355200);
   assert.equal(time(parse(new Uint8Array([0x18, 17, ...Buffer.from('20261111000000.5Z')]))), 1794355200);
 });
 
-test('SEQUENCE, SET, explicit [0] és implicit [0]', () => {
+test('SEQUENCE, SET, explicit [0] and implicit [0]', () => {
   const tree = parse(seq(int(1), setOf(int(2)), ctx(0, int(3)), ctx(0, h('aa'), false)));
   const [a, b, c, d] = sequence(tree);
   assert.equal(integer(a), 1n);
@@ -52,7 +52,7 @@ test('SEQUENCE, SET, explicit [0] és implicit [0]', () => {
   assert.deepEqual([...expect(d, 0, { cls: 'context', constructed: false }).value], [0xaa]);
 });
 
-test('a nem DER alak elutasítva: határozatlan, nem minimális hossz, nem minimális INTEGER, rossz BOOLEAN, maradék bájt, túlnyúlás', () => {
+test('non-DER form rejected: indefinite, non-minimal length, non-minimal INTEGER, bad BOOLEAN, trailing bytes, overrun', () => {
   assert.equal(code(() => parse(h('3080020100 0000'))), 'E_DER_INDEFINITE');
   assert.equal(code(() => parse(h('04810101'))), 'E_DER_LENGTH');
   assert.equal(code(() => parse(h('0482000101'))), 'E_DER_LENGTH');
@@ -70,7 +70,7 @@ test('a nem DER alak elutasítva: határozatlan, nem minimális hossz, nem minim
   assert.equal(code(() => expect(parse(h('020100')), TAG.SEQUENCE)), 'E_DER_UNEXPECTED');
 });
 
-test('RFC 3161 §2.4.2 TSTInfo-szerkezet: version, policy, messageImprint, serialNumber, genTime visszaolvasva', () => {
+test('RFC 3161 §2.4.2 TSTInfo structure: version, policy, messageImprint, serialNumber, genTime read back', () => {
   const imprint = new Uint8Array(32).fill(0x11);
   const der = seq(int(1), woid('2.999.1'), seq(seq(woid('2.16.840.1.101.3.4.2.1')), octet(imprint)), int(42), genTime(1794355400));
   const [v, policy, mi, serial, gt] = sequence(parse(der));

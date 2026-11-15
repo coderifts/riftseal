@@ -1,5 +1,5 @@
-// A bundle betöltése fájlokból: könyvtárból (rögzített fájlnevekkel) vagy egyenként megadott útvonalakból.
-// A könyvtárban az ismeretlen fájlokat (például expect.json) a verifier nem olvassa.
+// Loads a bundle from files: from a directory (fixed file names) or from individually given paths.
+// The verifier does not read unknown files in the directory (for example expect.json).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -13,12 +13,12 @@ export const BUNDLE_FILES = Object.freeze({
   countersignature: 'countersignature.cbor',
   anchor: 'anchor.cbor',
   logConsistency: 'log-consistency.cbor',
-  failureReport: 'failure-report.cbor', // P3b: opcionális bukás-jelentés (MIP-GIT-17); nem-verdikt kimeneti mező
-  consumeLeaf: 'consume-leaf.cbor', // MIP 1.2ap U-116 (MIP-VER-30): opcionális horgonyzott consume-levél
+  failureReport: 'failure-report.cbor', // P3b: optional failure report (MIP-GIT-17); a non-verdict output field
+  consumeLeaf: 'consume-leaf.cbor', // MIP 1.2ap U-116 (MIP-VER-30): optional anchored consume leaf
   pin: 'pin.json',
   asOf: 'as-of.json',
 });
-/** Ismételhető bemenetek: <előtag>.<n>.cbor, n szerint rendezve. */
+/** Repeatable inputs: <prefix>.<n>.cbor, sorted by n. */
 export const BUNDLE_LISTS = Object.freeze({
   keyStatusSnapshots: 'key-status-snapshot',
   serverStatements: 'server-statement',
@@ -28,7 +28,7 @@ export const BUNDLE_LISTS = Object.freeze({
 const bytes = (p) => new Uint8Array(readFileSync(p));
 const json = (p) => JSON.parse(readFileSync(p, 'utf8'));
 
-/** Könyvtárból: a BUNDLE_FILES nevei és a BUNDLE_LISTS <előtag>.<n>.cbor fájljai. */
+/** From a directory: the BUNDLE_FILES names and the BUNDLE_LISTS <prefix>.<n>.cbor files. */
 export function loadBundleDir(dir) {
   const b = {};
   for (const [k, f] of Object.entries(BUNDLE_FILES)) {
@@ -44,7 +44,7 @@ export function loadBundleDir(dir) {
   return b;
 }
 
-/** Egyenkénti útvonalakból: { receipt: 'a.cbor', keyStatusSnapshots: ['k1.cbor'], pin: 'pin.json', … }. */
+/** From individual paths: { receipt: 'a.cbor', keyStatusSnapshots: ['k1.cbor'], pin: 'pin.json', … }. */
 export function loadBundlePaths(paths) {
   const b = {};
   for (const [k, v] of Object.entries(paths)) {

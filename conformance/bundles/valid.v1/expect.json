@@ -9,7 +9,7 @@
     "MIP-CONF-769",
     "MIP-CONF-114"
   ],
-  "note": "VER-16 (9) sor: atomic_on_write + propagation_modeled + egress_closed + horgony + DEF-18 állítás; horgonyzott ellenjegyzés, anchored as_of",
+  "note": "VER-16 row (9): atomic_on_write + propagation_modeled + egress_closed + anchor + DEF-18 statement; anchored countersignature, anchored as_of",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

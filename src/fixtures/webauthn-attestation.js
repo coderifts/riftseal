@@ -1,6 +1,6 @@
-// Szintetikus WebAuthn-regisztráció a MIP-SOLO-1 attesztációs engedőlistájának tesztjeihez: packed formátum x5c-lánccal
-// (teszt-gyökér → attesztációs levél az id-fido-gen-ce-aaguid kiterjesztéssel), az authenticatorData attested credential
-// datával. A kulcsok címkéből, az aláírás RFC 6979; futásonként bájtra azonos. TEST ONLY, hálózat nélkül.
+// Synthetic WebAuthn registration for the tests of the MIP-SOLO-1 attestation allowlist: packed format with an x5c chain
+// (test root → attestation leaf with the id-fido-gen-ce-aaguid extension), authenticatorData with attested credential
+// data. Keys from labels, RFC 6979 signatures; byte-identical per run. TEST ONLY, no network.
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { octet } from './der-write.js';
@@ -31,7 +31,7 @@ function authData(aaguid, credKey) {
 }
 
 /**
- * @param o { label, aaguid (16 bájt), fmt = 'packed', self = false (x5c nélküli self-attestation), ecdaa = false,
+ * @param o { label, aaguid (16 bytes), fmt = 'packed', self = false (self-attestation without x5c), ecdaa = false,
  *   conveyance = 'direct', attestationTypes = ['basic_full'], hardware = true }
  * @returns { reg, mds }
  */

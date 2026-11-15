@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-614"
   ],
-  "note": "a DUAL_NTS_COMPROMISE_PROTECTED kód nincs a zárt enumban",
+  "note": "code DUAL_NTS_COMPROMISE_PROTECTED is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

@@ -25,7 +25,7 @@ async function consumeWith(w, cp, p) {
 
 const ttl = (p) => p.payload.get(4) - p.payload.get(5);
 
-test('MIP-CONF-162: a Permit TTL-jénél régebbi visszavonási pillanatkép: nincs élesítés; a MIP-PROTO-21 teljes esetlistája a fogyasztási ponton', async () => {
+test('MIP-CONF-162: a revocation snapshot older than the Permit TTL: no activation; the full MIP-PROTO-21 case list at the consumption point', async () => {
   // (1) fresh snapshot: activation and consumption
   let w = makeWorld();
   let p = issue(w, seal(w));
@@ -70,7 +70,7 @@ test('MIP-CONF-162: a Permit TTL-jénél régebbi visszavonási pillanatkép: ni
   assert.equal((await consume(w, p)).result.state, 'COMMITTED');
 });
 
-test('MIP-CONF-161: elavult policy- vagy mandátum-epoch: a kibocsátói aktiválás és a fogyasztási pont pillanatképe is elutasítja', async () => {
+test('MIP-CONF-161: stale policy or mandate epoch: both the issuer activation and the consumption point snapshot reject it', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
@@ -98,7 +98,7 @@ test('MIP-CONF-161: elavult policy- vagy mandátum-epoch: a kibocsátói aktivá
   assert.equal(decode(coseVerify(oldSnapshot, w.K.issuer.publicKey).payload).get('mandate_epoch'), p.payload.get('mandate_epoch'));
 });
 
-test('MIP-CONF-771: a credential-lista módosítása után a régi mandátummal lezárt csomagra a kiadás elutasítva (E_DIGEST_MISMATCH, reseal); a MIP-PROTO-45 teljes esetlistája', () => {
+test('MIP-CONF-771: after the credential list changes, issuance for a package sealed with the old mandate is rejected (E_DIGEST_MISMATCH, reseal); the full MIP-PROTO-45 case list', () => {
   const w = makeWorld();
   const old = seal(w);
   // the owner changes the credential list (here: the order of the entries) and installs the new mandate version

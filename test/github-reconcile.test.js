@@ -1,7 +1,7 @@
-// P3, a post-merge egyeztetés a mock ellen (MIP-GIT-29): a receipt nélküli commit riaszt és felfüggeszt (feloldás csak utólagos
-// emberi jóváhagyású receipttel vagy visszavonással), a compare API teljes lapozással, a Commit List API a 250 fölött, a
-// policy-korlát fölött `unknown`, a ruleset-history szerint megszakított tiltás nem igazolt intervallum, a GHEC audit log
-// kiegészítő forrás, és a MERGE-ág PR-commitjai a receiptes merge második szülőjének ősei.
+// P3, post-merge reconciliation against the mock (MIP-GIT-29): a receiptless commit alerts and suspends (resolved only by a later
+// human-approved receipt or a revocation), the compare API with full paging, the Commit List API above 250, `unknown` above the
+// policy limit, a prohibition interrupted per the ruleset history is an unverified interval, the GHEC audit log is a
+// supplementary source, and the PR commits of a MERGE branch are ancestors of the second parent of the receipted merge.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { githubWorld, openPr, deliverPush } from './p3/github-world.js';
@@ -14,7 +14,7 @@ async function withGw(o, fn) {
 }
 
 const owner = { id: 1, type: 'User' };
-/** n lineáris commit a main tipjére (az admin `exempt` bypassa: receipt nélkül), a tip a végére lép. @returns a commitok */
+/** n linear commits on the main tip (the admin `exempt` bypass: no receipt), the tip moves to the end. @returns the commits */
 function pushLinear(gw, n, { tag = 'c' } = {}) {
   const out = [];
   let parent = gw.mock.ref('refs/heads/main');
@@ -27,7 +27,7 @@ function pushLinear(gw, n, { tag = 'c' } = {}) {
 }
 const alerts = (gw, kind) => gw.iss.alerts.filter((a) => a.kind === kind);
 
-test('MIP-CONF-520: receipt nélküli commit a védett ágon (az admin ideiglenes exempt-bypassa): riasztás, a cél enforce-a felfüggesztve, új Permit nincs', async () => {
+test('MIP-CONF-520: receiptless commit on the protected branch (the temporary admin exempt bypass): alert, enforce of the target suspended, no new Permit', async () => {
   await withGw({}, async (gw) => {
     const s = protectedRuleset({ checkAppId: gw.apps.check.appId }); s.bypass_actors = [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'exempt' }];
     gw.mock.putRuleset(s, owner);
@@ -40,17 +40,17 @@ test('MIP-CONF-520: receipt nélküli commit a védett ágon (az admin ideiglene
     assert.deepEqual(r.receiptless, [c]);
     assert.equal(alerts(gw, 'receiptless_commit').length, 1);
     assert.equal(gw.integ.enforceAllowed(), false);
-    assert.match(openPr(gw).rejection.hint, /receipt nélküli commit/);
+    assert.match(openPr(gw).rejection.hint, /receiptless commit/);
   });
 });
 
-test('MIP-CONF-543: késleltetett vagy elmaradt push webhook: a receipt nélküli commitot a teljes lapozású compare API találja meg, riasztás', async () => {
+test('MIP-CONF-543: delayed or lost push webhook: the receiptless commit is found by the fully paged compare API, alert', async () => {
   await withGw({}, async (gw) => {
     const base = gw.mock.ref('refs/heads/main');
     const [c] = pushLinear(gw, 1);
     assert.deepEqual(await deliverPush(gw, base, c, { lose: true }), { lost: true });
     assert.equal(alerts(gw, 'receiptless_commit').length, 0);
-    const r = await gw.integ.reconcile(); // az időszakos egyeztetés, webhook nélkül
+    const r = await gw.integ.reconcile(); // the periodic reconciliation, without a webhook
     assert.deepEqual(r.receiptless, [c]);
     assert.equal(alerts(gw, 'receiptless_commit').length, 1);
     const cmp = gw.mock.calls('GET', new RegExp(`^/repos/o/r/compare/${base}\\.\\.\\.${c}$`));
@@ -58,7 +58,7 @@ test('MIP-CONF-543: késleltetett vagy elmaradt push webhook: a receipt nélkül
   });
 });
 
-test('MIP-CONF-544: a GIT-29 felfüggesztés feloldása utólagos receipt vagy visszavonás nélkül: elutasítva, a cél felfüggesztett marad', async () => {
+test('MIP-CONF-544: lifting the GIT-29 suspension without a later receipt or revocation: rejected, the target stays suspended', async () => {
   await withGw({}, async (gw) => {
     const [c] = pushLinear(gw, 1);
     await gw.integ.reconcile();
@@ -69,7 +69,7 @@ test('MIP-CONF-544: a GIT-29 felfüggesztés feloldása utólagos receipt vagy v
   });
 });
 
-test('MIP-CONF-558: hosztolt giten két egyeztetés között receipt nélküli commit került a védett ágra; a teljes lapozású compare API (base…head) alapján riasztás', async () => {
+test('MIP-CONF-558: on hosted git a receiptless commit reached the protected branch between two reconciliations; alert based on the fully paged compare API (base…head)', async () => {
   await withGw({}, async (gw) => {
     const first = await gw.integ.reconcile();
     assert.equal(first.state, 'verified');
@@ -83,17 +83,17 @@ test('MIP-CONF-558: hosztolt giten két egyeztetés között receipt nélküli c
   });
 });
 
-test('MIP-CONF-572: hibainjektálás: a compare API csak az első oldalt olvassa, a további oldalon lévő receipt nélküli commit kimarad; hiba (E_COMPARE_INCOMPLETE), a cél nem igazolt', async () => {
+test('MIP-CONF-572: fault injection: the compare API reads only the first page, the receiptless commit on a later page is missed; error (E_COMPARE_INCOMPLETE), the target is not verified', async () => {
   for (const fault of [true, false]) {
     await withGw({ faults: { reconcile: { firstPageOnly: fault } } }, async (gw) => {
       const cs = pushLinear(gw, 130);
-      for (const s of cs.slice(0, 129)) gw.integ.receipted.set(s, 'x'); // csak a 130. (a 2. oldalon) receipt nélküli
+      for (const s of cs.slice(0, 129)) gw.integ.receipted.set(s, 'x'); // only the 130th (on page 2) is receiptless
       const r = await gw.integ.reconcile();
       if (fault) {
         assert.equal(r.state, 'error');
-        assert.match(r.reason, /^E_COMPARE_INCOMPLETE: 100 commit beolvasva a 130 közül/);
+        assert.match(r.reason, /^E_COMPARE_INCOMPLETE: 100 of 130 commits read/);
         assert.equal(alerts(gw, 'reconcile_incomplete').length, 1);
-        assert.ok(openPr(gw).rejection); // nem igazolt intervallum
+        assert.ok(openPr(gw).rejection); // unverified interval
       } else {
         assert.equal(completenessError(r), null);
         assert.deepEqual(r.receiptless, [cs[129]]);
@@ -103,7 +103,7 @@ test('MIP-CONF-572: hibainjektálás: a compare API csak az első oldalt olvassa
   }
 });
 
-test('MIP-CONF-589: GitHub Enterprise Cloud szervezet: a leltár-App installation access tokennel olvassa az audit logot (include=git), a force-pushsal eltüntetett, receipt nélküli commit git.push eseménye riasztást ad', async () => {
+test('MIP-CONF-589: GitHub Enterprise Cloud organization: the inventory App reads the audit log with an installation access token (include=git), the git.push event of a receiptless commit removed by force push gives an alert', async () => {
   for (const ghec of [true, false]) {
     await withGw({ ghec }, async (gw) => {
       const base = gw.mock.ref('refs/heads/main');
@@ -111,17 +111,17 @@ test('MIP-CONF-589: GitHub Enterprise Cloud szervezet: a leltár-App installatio
       gw.mock.audit.push({ action: 'git.push', repo: 'o/r', before: base, after: gone, actor: 'owner-admin', created_at: gw.now() * 1000 + 1000 });
       gw.clock.t += 2;
       const r = await gw.integ.reconcile();
-      assert.equal(r.state, 'verified'); // a tip nem mozdult: a compare nem látja
+      assert.equal(r.state, 'verified'); // the tip did not move: compare does not see it
       const audit = gw.mock.calls('GET', /^\/orgs\/o\/audit-log$/);
       assert.equal(alerts(gw, 'audit_push_without_receipt').length, ghec ? 1 : 0, `ghec=${ghec}`);
-      if (!ghec) { assert.equal(audit.length, 0); return; } // más szervezeten audit log nincs: a forrás a compare és a ruleset-tiltás
+      if (!ghec) { assert.equal(audit.length, 0); return; } // other organizations have no audit log: the sources are compare and the ruleset prohibition
       assert.equal(audit.length, 1);
       assert.deepEqual([audit[0].query.include, audit[0].auth, audit[0].status, audit[0].installationId], ['git', 'token', 200, gw.apps.inventory.installationId]);
     });
   }
 });
 
-test('MIP-CONF-607: a tulajdonos kikapcsolja a tiltást (vagy disabled-re állítja a rulesetet), force-pushol, visszaállítja a tipet, visszakapcsolja; a history-ban látszó kikapcsolt állapot miatt az intervallum nem igazolt, riasztás, a cél observe', async () => {
+test('MIP-CONF-607: the owner turns off the prohibition (or sets the ruleset to disabled), force-pushes, restores the tip, turns it back on; because of the off state visible in the history the interval is unverified, alert, the target is observe', async () => {
   for (const variant of ['rules', 'disabled']) {
     await withGw({}, async (gw) => {
       gw.clock.t += 1;
@@ -130,20 +130,20 @@ test('MIP-CONF-607: a tulajdonos kikapcsolja a tiltást (vagy disabled-re állí
       const off = variant === 'disabled' ? { ...on, enforcement: 'disabled' } : { ...on, rules: on.rules.filter((x) => !['non_fast_forward', 'deletion'].includes(x.type)) };
       gw.mock.putRuleset(off, owner);
       const other = gw.mock.addCommit({ parents: [], files: [{ path: 'evil', content: 'x\n' }], message: 'force' });
-      gw.mock.setRef('refs/heads/main', other); // force push (a tiltás kikapcsolva)
-      gw.mock.setRef('refs/heads/main', tip); // a tip visszaállítva
+      gw.mock.setRef('refs/heads/main', other); // force push (the prohibition turned off)
+      gw.mock.setRef('refs/heads/main', tip); // the tip restored
       gw.mock.putRuleset(on, owner);
       const r = await gw.integ.reconcile();
       assert.equal(r.state, 'unverified', variant);
-      assert.match(r.reason, variant === 'disabled' ? /ruleset disabled/ : /non_fast_forward vagy deletion tiltás kikapcsolva/);
+      assert.match(r.reason, variant === 'disabled' ? /ruleset disabled/ : /non_fast_forward or deletion prohibition turned off/);
       assert.equal(alerts(gw, 'reconcile_unverified').length, 1);
       assert.equal(gw.integ.enforceAllowed(), false);
-      assert.match(openPr(gw).rejection.hint, /nem igazolt intervallum/);
+      assert.match(openPr(gw).rejection.hint, /unverified interval/);
     });
   }
 });
 
-test('MIP-CONF-609: MERGE merge-method mellett a PR commitjai egy receiptes merge második szülőjének ősei: nem jelzettek receipt nélküliként', async () => {
+test('MIP-CONF-609: with the MERGE merge method the PR commits are ancestors of the second parent of a receipted merge: not flagged as receiptless', async () => {
   await withGw({}, async (gw) => {
     const base = gw.mock.ref('refs/heads/main');
     const p1 = gw.mock.addCommit({ parents: [base], files: [{ path: 'a', content: '1\n' }], message: 'pr commit 1' });
@@ -156,24 +156,24 @@ test('MIP-CONF-609: MERGE merge-method mellett a PR commitjai egy receiptes merg
     assert.deepEqual(r.receiptless, []);
     assert.equal(r.total, 3);
     gw.integ.receipted.delete(merge); gw.integ.lastHead = base;
-    assert.deepEqual((await gw.integ.reconcile()).receiptless.sort(), [merge, p1, p2].sort()); // a merge receipt nélkül: mind receipt nélküli
+    assert.deepEqual((await gw.integ.reconcile()).receiptless.sort(), [merge, p1, p2].sort()); // the merge without a receipt: all are receiptless
   });
 });
 
-test('MIP-CONF-610: a tartomány nagyobb a policy korlátjánál (a total_commits meghaladja a Commit List API-val bejárható részt): unknown, az intervallum nem igazolt, riasztás, a cél observe', async () => {
+test('MIP-CONF-610: the range is larger than the policy limit (total_commits exceeds the part the Commit List API can walk): unknown, the interval is unverified, alert, the target is observe', async () => {
   await withGw({ limit: 50 }, async (gw) => {
     gw.mock.compareCap = 30;
     pushLinear(gw, 60);
     const r = await gw.integ.reconcile();
     assert.equal(r.state, 'unknown');
-    assert.match(r.reason, /total_commits \(60\) a policy korlátja \(50\) fölött/);
+    assert.match(r.reason, /total_commits \(60\) is above the policy limit \(50\)/);
     assert.equal(alerts(gw, 'reconcile_unknown').length, 1);
     assert.equal(gw.integ.enforceAllowed(), false);
     assert.match(openPr(gw).rejection.hint, /unknown/);
   });
 });
 
-test('MIP-CONF-628: a korlát alatti tartományban a total_commits nagyobb a visszaadottnál, és a receipt nélküli commit a 250. fölött áll; a Commit List API bejárása megtalálja, receipt nélküli commit, riasztás', async () => {
+test('MIP-CONF-628: in a range below the limit total_commits is larger than the returned count, and the receiptless commit is above the 250th; walking the Commit List API finds it, receiptless commit, alert', async () => {
   await withGw({}, async (gw) => {
     gw.mock.compareCap = 250;
     const cs = pushLinear(gw, 300);

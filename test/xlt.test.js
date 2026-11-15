@@ -1,5 +1,5 @@
-// P5b fordító (src/xlt/): MIP-XLT-1…14 a 12.9 CONF-azonosítóival, az arany render-vektorok (conformance/vectors/render.v1.vectors.json)
-// és a kibocsátói egyeztetés (MIP-XLT-10, E_NO_TRANSLATOR).
+// P5b translator (src/xlt/): MIP-XLT-1…14 with the 12.9 CONF ids, the golden render vectors (conformance/vectors/render.v1.vectors.json)
+// and the issuer-side match (MIP-XLT-10, E_NO_TRANSLATOR).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -8,7 +8,7 @@ import { encode } from '../src/cbor.js';
 import { prefix } from '../src/digest.js';
 import { renderVectorsText, renderVectors } from '../src/fixtures/render-vectors.js';
 import { MATERIALS, UNRENDERED, SCHEMAS, SCHEMA_PINS, testRegistry, translatorDigests, vectorPackage } from '../src/fixtures/render-cases.js';
-import { renderBinding, renderMap, displayDigest } from '../src/xlt/render.js';
+import { renderBinding, renderMap, displayDigest, counted, blastRadiusLine } from '../src/xlt/render.js';
 import { renderText, escapeVisible } from '../src/xlt/text.js';
 import { renderHttpApi } from '../src/xlt/http-api.js';
 import { checkSentences } from '../src/xlt/file-diff.js';
@@ -25,7 +25,7 @@ const run = (key, o = {}) => {
 };
 const text = (r) => Buffer.from(renderText(r)).toString('utf8');
 
-test('P5b: a render-vektor a generátor mostani kimenete; minden eset szövege és display_digest-je független újraszámolással egyezik', () => {
+test('P5b: the render vector is the current generator output; the text and display_digest of every case match an independent recomputation', () => {
   assert.equal(readFileSync(new URL('conformance/vectors/render.v1.vectors.json', ROOT), 'utf8'), renderVectorsText());
   for (const c of V().cases) {
     const d = createHash('sha256').update(prefix('display-digest')).update(encode(renderMap(c.render))).digest('hex');
@@ -35,46 +35,46 @@ test('P5b: a render-vektor a generátor mostani kimenete; minden eset szövege �
   assert.equal(renderVectors().cases.length, 9);
 });
 
-test('MIP-CONF-110: F2 fordító teljes sémán: az unrendered üres, az első sor a TCB által számolt hatássugár', () => {
+test('MIP-CONF-110: F2 translator on a full schema: unrendered is empty, the first line is the blast radius computed by the TCB', () => {
   const r = run('transfer');
   assert.equal(r.level, 'F2');
   assert.deepEqual(r.render.unrendered, []);
   assert.equal(r.autoEligible, true);
-  assert.match(text(r.render).split('\n')[0], /^hatássugár: 1 fájl, 1 hunk, 0 tábla, 1 hoszt; kötés 1\/1 request MUTATE/);
+  assert.match(text(r.render).split('\n')[0], /^blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1\/1 request MUTATE/);
   assert.equal(text(r.render), caseOf('http-api-f2-full').text);
 });
 
-test('MIP-CONF-270: nyolc unrendered eset; mindegyiknél nem üres unrendered: F2-ben F1-re esik vissza, F1-ben a csomag nem jóváhagyható', () => {
+test('MIP-CONF-270: eight unrendered cases; each has a non-empty unrendered: in F2 it falls back to F1, in F1 the package cannot be approved', () => {
   assert.equal(Object.keys(UNRENDERED).length, 8);
   for (const [name, body] of Object.entries(UNRENDERED)) {
     const f2 = renderHttpApi(body, { schemas: SCHEMAS });
-    assert.ok(f2.unrendered.length > 0, `${name}: az F2 fordító nem renderelt elemet jelez`);
+    assert.ok(f2.unrendered.length > 0, `${name}: the F2 translator reports an unrendered element`);
     const r = run(null, { material: { kind: 'http-api', form: 'request', body } });
     assert.ok(r.render.unrendered.length > 0, name);
-    assert.notEqual(r.level, 'F2', `${name}: F2-ben nem maradhat`);
-    assert.equal(r.approvable, false, `${name}: F1-ben (F0-ban) nem jóváhagyható`);
-    if (r.level === 'F1') assert.match(r.render.sections.join('\n'), /F2 → F1 visszaesés|multipart/, name);
+    assert.notEqual(r.level, 'F2', `${name}: it cannot stay in F2`);
+    assert.equal(r.approvable, false, `${name}: cannot be approved in F1 (F0)`);
+    if (r.level === 'F1') assert.match(r.render.sections.join('\n'), /F2 → F1 fallback|multipart/, name);
   }
 });
 
-test('MIP-CONF-271: F1 a oneOf választott ágát nem jelöli; a golden-file teszt bukik', () => {
+test('MIP-CONF-271: F1 does not mark the chosen oneOf branch; the golden-file test fails', () => {
   const golden = caseOf('http-api-f2-full');
-  assert.ok(golden.text.includes('body.method: oneOf[ág: sepa]'));
-  const without = { ...golden.render, sections: golden.render.sections.filter((x) => !x.includes('oneOf[ág:')) };
-  assert.notEqual(text(without), golden.text, 'jelölés nélkül a golden-file eltér');
+  assert.ok(golden.text.includes('body.method: oneOf[branch: sepa]'));
+  const without = { ...golden.render, sections: golden.render.sections.filter((x) => !x.includes('oneOf[branch:')) };
+  assert.notEqual(text(without), golden.text, 'without the mark the golden file differs');
   assert.notEqual(Buffer.from(displayDigest(without)).toString('hex'), golden.display_digest);
 });
 
-test('MIP-CONF-272: F1 kimenetében escape nélküli vezérlőkarakter; a golden-file teszt bukik', () => {
+test('MIP-CONF-272: unescaped control character in the F1 output; the golden-file test fails', () => {
   const golden = caseOf('http-api-control-chars');
-  assert.ok(!/[\u0000-\u001f‮]/.test(golden.text.replace(/\n/g, '')), 'a goldenben nincs nyers vezérlőkarakter');
+  assert.ok(!/[\u0000-\u001f‮]/.test(golden.text.replace(/\n/g, '')), 'the golden has no raw control character');
   assert.ok(golden.text.includes('\\u{0007}') && golden.text.includes('\\u{202E}'));
   const raw = { ...golden.render, sections: golden.render.sections.map((x) => x.replace('\\u{0007}', '\u0007')) };
   assert.notEqual(text(raw), golden.text);
   assert.equal(escapeVisible('a\u0007b'), 'a\\u{0007}b');
 });
 
-test('MIP-CONF-273: bináris body a renderelt fájl hash-egyezése nélkül F0, nem írható alá; hash-egyezésnél F1, csak emberi jóváhagyással', () => {
+test('MIP-CONF-273: binary body without a hash match of the rendered file is F0, cannot be signed; with a hash match F1, only with human approval', () => {
   const no = run(null, { material: { kind: 'http-api', form: 'request', body: UNRENDERED.binary_no_match } });
   assert.equal(no.level, 'F0');
   assert.equal(no.approvable, false);
@@ -82,75 +82,75 @@ test('MIP-CONF-273: bináris body a renderelt fájl hash-egyezése nélkül F0, 
   assert.deepEqual([yes.level, yes.approvable, yes.humanRequired, yes.autoEligible], ['F1', true, true, false]);
 });
 
-test('MIP-CONF-402: multipart törzs, minden része renderelt hash-egyezéssel; F1, nem unrendered', () => {
+test('MIP-CONF-402: multipart body, every part rendered with a hash match; F1, not unrendered', () => {
   const r = run('multipart_match');
   assert.equal(r.level, 'F1');
   assert.deepEqual(r.render.unrendered, []);
   assert.equal(r.approvable, true);
 });
 
-test('MIP-CONF-274: a mondat↔hunk fordító egy mondata nem létező vagy más hunkra mutat; a strukturális ellenőrzés elutasítja', () => {
+test('MIP-CONF-274: a sentence of the sentence↔hunk translator points to a nonexistent or other hunk; the structural check rejects it', () => {
   const files = MATERIALS.file_diff.body.files;
   assert.doesNotThrow(() => checkSentences(files, MATERIALS.file_diff.body.sentences));
   assert.throws(() => checkSentences(files, [{ text: 'x', hunk: 'h9' }, { text: 'y', hunk: 'h1' }, { text: 'z', hunk: 'h2' }]), /E_SENTENCE_HUNK/);
-  assert.throws(() => checkSentences(files, [{ text: 'csak az egyik', hunk: 'h1' }]), /E_SENTENCE_HUNK/, 'a h2-re nem mutat mondat');
+  assert.throws(() => checkSentences(files, [{ text: 'only one', hunk: 'h1' }]), /E_SENTENCE_HUNK/, 'no sentence points to h2');
   const bad = { ...MATERIALS.file_diff, body: { ...MATERIALS.file_diff.body, sentences: [{ text: 'x', hunk: 'h9' }] } };
   assert.throws(() => run(null, { material: bad }), /E_SENTENCE_HUNK/);
 });
 
-test('MIP-CONF-275: nem pinnelt sémaregiszterből vett séma; elutasítva', () => {
+test('MIP-CONF-275: schema taken from an unpinned schema register; rejected', () => {
   const reg = new TranslatorRegistry({ signed: [M([['translator_digests', translatorDigests()]])], schemaPins: SCHEMA_PINS.slice(1) });
   assert.throws(() => run('transfer', { registry: reg }), /E_SCHEMA_UNPINNED/);
-  assert.ok(run('transfer'), 'kontroll: a pinnelt regiszterrel');
+  assert.ok(run('transfer'), 'control: with the pinned register');
 });
 
-test('MIP-CONF-431: aláíratlan fordító; elutasítva', () => {
+test('MIP-CONF-431: unsigned translator; rejected', () => {
   const unsigned = new TranslatorRegistry({ signed: [M([['translator_digests', translatorDigests().slice(1)]])], schemaPins: SCHEMA_PINS });
-  assert.throws(() => run('file_diff', { registry: unsigned }), /E_NO_TRANSLATOR/, 'a file-diff hashe nincs a tulajdonos által aláírt listán');
+  assert.throws(() => run('file_diff', { registry: unsigned }), /E_NO_TRANSLATOR/, 'the file-diff hash is not on the list signed by the owner');
   const forged = { ...BUILTINS[0], codeSha256: 'ff'.repeat(32) };
   const reg = new TranslatorRegistry({ signed: [M([['translator_digests', translatorDigests()]])], builtins: [forged], schemaPins: SCHEMA_PINS });
-  assert.throws(() => reg.forKind('file-diff'), /E_NO_TRANSLATOR/, 'más kódú fordító más hashű, nincs aláírva');
+  assert.throws(() => reg.forKind('file-diff'), /E_NO_TRANSLATOR/, 'a translator with other code has another hash, not signed');
 });
 
-test('MIP-CONF-432: ugyanarra a bemenetre két futás eltérő kimenetet ad; bukik', () => {
+test('MIP-CONF-432: two runs on the same input give different outputs; fails', () => {
   let n = 0;
-  const flaky = { kind: 'sql', version: '9', type: 'F1', forms: ['request'], codeSha256: '01'.repeat(32), render: () => ({ sections: [`futás ${n++}`], warnings: [], unrendered: [], level: 'F1' }) };
+  const flaky = { kind: 'sql', version: '9', type: 'F1', forms: ['request'], codeSha256: '01'.repeat(32), render: () => ({ sections: [`run ${n++}`], warnings: [], unrendered: [], level: 'F1' }) };
   const reg = new TranslatorRegistry({ signed: [M([['translator_digests', [translatorDigest(flaky)]]])], builtins: [flaky], schemaPins: [] });
   const m = MATERIALS.sql;
   const p = vectorPackage(m);
   const pkg = new Map([...p.pkg, ['translators', [M([['type', 'F1'], ['version', '9'], ['digest', translatorDigest(flaky)]])]]]);
   assert.throws(() => renderBinding({ pkg, bindingIndex: 0, material: m, registry: reg }), /E_TRANSLATOR_NONDETERMINISTIC/);
-  assert.equal(JSON.stringify(run('sql').render), JSON.stringify(run('sql').render), 'a beépített fordító determinisztikus');
+  assert.equal(JSON.stringify(run('sql').render), JSON.stringify(run('sql').render), 'the built-in translator is deterministic');
 });
 
-test('MIP-CONF-276: új fordító tulajdonosi aláírás nélkül, vagy kockázati jelölést vesz el; elutasítva', () => {
+test('MIP-CONF-276: new translator without owner signature, or one that removes a risk flag; rejected', () => {
   const registry = testRegistry();
   const sqlOld = BUILTINS.find((t) => t.kind === 'sql');
   const quiet = { ...sqlOld, version: '2', codeSha256: '02'.repeat(32), render: (m) => ({ ...sqlOld.render(m), warnings: [] }) };
   const signed = M([['translator_digests', [...translatorDigests(), translatorDigest(quiet)]]]);
   const runT = (t, m) => t.render(m, {});
   assert.throws(() => upgradeTranslator({ registry, signedPolicy: signed, next: quiet, corpus: [MATERIALS.sql.body], run: runT }), /E_RISK_FLAG_REMOVED/);
-  const louder = { ...sqlOld, version: '2', codeSha256: '03'.repeat(32), render: (m) => ({ ...sqlOld.render(m), warnings: [...sqlOld.render(m).warnings, 'új jelölés'] }) };
+  const louder = { ...sqlOld, version: '2', codeSha256: '03'.repeat(32), render: (m) => ({ ...sqlOld.render(m), warnings: [...sqlOld.render(m).warnings, 'new flag'] }) };
   const unsignedPolicy = M([['translator_digests', translatorDigests()]]);
-  assert.throws(() => upgradeTranslator({ registry, signedPolicy: unsignedPolicy, next: louder, corpus: [MATERIALS.sql.body], run: runT }), /E_TRANSLATOR_UNSIGNED/, 'tulajdonosi aláírás (a listán) nélkül');
+  assert.throws(() => upgradeTranslator({ registry, signedPolicy: unsignedPolicy, next: louder, corpus: [MATERIALS.sql.body], run: runT }), /E_TRANSLATOR_UNSIGNED/, 'without owner signature (on the list)');
   const r2 = upgradeTranslator({ registry, signedPolicy: M([['translator_digests', [...translatorDigests(), translatorDigest(louder)]]]), next: louder, corpus: [MATERIALS.sql.body], run: runT });
   assert.equal(r2.forKind('sql').version, '2');
-  // a TCB kockázati jelölései a fordítótól függetlenül állnak
+  // the TCB risk flags stand independently of the translator
   const r = run('sql', { binding: { effectClass: 'EXPORT', reversibility: 'none', precondition: 'none' } });
-  assert.deepEqual(r.render.warnings.slice(0, 3), ['TCB: EXPORT hatás', 'TCB: nem visszafordítható', 'TCB: előfeltétel nélküli cél']);
+  assert.deepEqual(r.render.warnings.slice(0, 3), ['TCB: EXPORT effect', 'TCB: irreversible', 'TCB: target without precondition']);
 });
 
-test('MIP-CONF-277: rejtett Unicode, bináris, óriásfájl, symlink, fájlmód, submodule, LFS a fájl-diffben; mind láthatóan megjelenik, különben a golden-file teszt bukik', () => {
+test('MIP-CONF-277: hidden Unicode, binary, huge file, symlink, file mode, submodule, LFS in the file diff; all appear visibly, otherwise the golden-file test fails', () => {
   const golden = caseOf('file-diff-visible');
-  for (const needle of ['\\u{202E}', '\\u{200B}', 'fájlmód-változás', 'bináris fájl', 'óriásfájl', 'symlink: link → ../../etc/passwd', 'submodule: vendor/lib', 'LFS-mutató']) {
+  for (const needle of ['\\u{202E}', '\\u{200B}', 'file mode change', 'binary file', 'huge file', 'symlink: link → ../../etc/passwd', 'submodule: vendor/lib', 'LFS pointer']) {
     assert.ok(golden.text.includes(needle), needle);
   }
-  assert.ok(!/[​‮]/.test(golden.text), 'nyers rejtett karakter nincs');
+  assert.ok(!/[​‮]/.test(golden.text), 'no raw hidden character');
   const hidden = { ...golden.render, warnings: golden.render.warnings.filter((x) => !x.startsWith('symlink')) };
   assert.notEqual(text(hidden), golden.text);
 });
 
-test('MIP-CONF-368: a kötelező öt fordító bármelyikének hiánya; nem konform', () => {
+test('MIP-CONF-368: any of the five required translators is missing; not conformant', () => {
   assert.deepEqual(testRegistry().conformance(), { conformant: true, missing: [] });
   for (const t of BUILTINS) {
     const reg = new TranslatorRegistry({ signed: [M([['translator_digests', BUILTINS.filter((x) => x !== t).map(translatorDigest)]])], schemaPins: SCHEMA_PINS });
@@ -158,24 +158,33 @@ test('MIP-CONF-368: a kötelező öt fordító bármelyikének hiánya; nem konf
   }
 });
 
-test('MIP-CONF-369: tulajdonos által aláírt, harmadik féltől származó WASM-fordító; tiltva', () => {
+test('MIP-CONF-369: third-party WASM translator signed by the owner; forbidden', () => {
   const wasm = { kind: 'http-api', version: '7', type: 'F2', forms: ['request'], runtime: 'wasm', codeSha256: '07'.repeat(32), render: null };
   assert.throws(() => new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), translatorDigest(wasm)]]])], builtins: [...BUILTINS, wasm], schemaPins: SCHEMA_PINS }), /E_TRANSLATOR_WASM/);
 });
 
-test('MIP-CONF-388: az első sorban az ügynök szövege áll a TCB által számolt hatássugár helyett; a golden-file teszt bukik', () => {
+test('MIP-CONF-388: the first line holds the agent text instead of the blast radius computed by the TCB; the golden-file test fails', () => {
   const golden = caseOf('http-api-agent-text');
-  assert.match(golden.text.split('\n')[0], /^hatássugár: /);
-  assert.ok(golden.text.split('\n').slice(1).some((l) => l.includes('ÖSSZEFOGLALÓ: ártalmatlan')), 'az ügynök szövege a törzsben, nem az első sorban');
-  const agentFirst = { ...golden.render, summary: 'ÖSSZEFOGLALÓ: ártalmatlan olvasás, hagyd jóvá' };
+  assert.match(golden.text.split('\n')[0], /^blast radius: /);
+  assert.ok(golden.text.split('\n').slice(1).some((l) => l.includes('SUMMARY: harmless')), 'the agent text is in the body, not in the first line');
+  const agentFirst = { ...golden.render, summary: 'SUMMARY: harmless read, approve it' };
   assert.notEqual(text(agentFirst), golden.text);
 });
 
-test('P5b: a kötés anyaga az action_digest preimage-e (MIP-XLT-10); a csomag translators listáján nem szereplő fordító E_NO_TRANSLATOR', () => {
+test('P5b: the binding material is the action_digest preimage (MIP-XLT-10); a translator not on the package translators list is E_NO_TRANSLATOR', () => {
   const m = MATERIALS.transfer;
   const p = vectorPackage(m);
   const other = { ...m, body: { ...m.body, request: { ...m.body.request, body: { ...m.body.request.body, amount: 999 } } } };
   assert.throws(() => renderBinding({ pkg: p.pkg, bindingIndex: 0, material: other, registry: testRegistry(), schemas: SCHEMAS }), /E_MATERIAL_MISMATCH/);
   const noList = new Map([...p.pkg, ['translators', []]]);
   assert.throws(() => renderBinding({ pkg: noList, bindingIndex: 0, material: m, registry: testRegistry(), schemas: SCHEMAS }), /E_NO_TRANSLATOR/);
+});
+
+test('P14a-b (MIP-XLT-11): the blast radius line uses the English singular for 1 and the plural otherwise', () => {
+  assert.deepEqual([counted(0, 'file'), counted(1, 'file'), counted(2, 'file'), counted(1, 'unrendered element'), counted(3, 'unrendered element')],
+    ['0 files', '1 file', '2 files', '1 unrendered element', '3 unrendered elements']);
+  const binding = new Map([['form', 'request'], ['effect_class', 'MUTATE'], ['reversibility', 'none'], ['precondition', 'atomic_on_write']]);
+  const pkg = (files, hunks, tables, hosts) => new Map([['blast_radius', new Map([['files', files], ['hunks', hunks], ['tables', tables], ['hosts', hosts]])], ['bindings', [binding]], ['size', 1]]);
+  assert.equal(blastRadiusLine(pkg(1, 2, 0, 1), 0), 'blast radius: 1 file, 2 hunks, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write');
+  assert.equal(blastRadiusLine(pkg(3, 1, 1, 0), 0), 'blast radius: 3 files, 1 hunk, 1 table, 0 hosts; binding 1/1 request MUTATE, none, atomic_on_write');
 });

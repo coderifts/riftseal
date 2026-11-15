@@ -1,5 +1,5 @@
-// A P5a MCP-tesztjeinek világa: a broker-világ egy második logikai hoszttal (mcp.riftseal.test), amelyen a mock streamable HTTP
-// MCP-szerver fut (ugyanaz a naplózó mock a teszt-CA alatt), az MCP-célra szóló target_scope-pal kiadott Permit, és az adapter.
+// World for the P5a MCP tests: the broker world with a second logical host (mcp.riftseal.test) running the mock streamable HTTP
+// MCP server (the same logging mock under the test CA), the Permit issued with a target_scope for the MCP target, and the adapter.
 import { brokerWorld, transformMap, HOST } from './broker-world.js';
 import { mcpHandler } from './mock-server.js';
 import { consumptionPoint, approvals, issue, M, scopeMandate } from '../p2a/world.js';
@@ -12,15 +12,15 @@ export const MCP_PATH = '/mcp';
 export const MCP_SCOPE = M([['provider', 'mcp'], ['host', MCP_HOST], ['route_template', '/mcp#tools/call/{name}']]);
 
 export const TOOLS = Object.freeze([
-  { name: 'create_issue', description: 'Issue létrehozása', inputSchema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] }, annotations: { readOnlyHint: false } },
-  { name: 'search_issues', description: 'Keresés', inputSchema: { type: 'object', properties: { q: { type: 'string' } } }, annotations: { readOnlyHint: true } },
-  { name: 'get_issue', description: 'Olvasás', inputSchema: { type: 'object', properties: { number: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+  { name: 'create_issue', description: 'Create an issue', inputSchema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] }, annotations: { readOnlyHint: false } },
+  { name: 'search_issues', description: 'Search', inputSchema: { type: 'object', properties: { q: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+  { name: 'get_issue', description: 'Read', inputSchema: { type: 'object', properties: { number: { type: 'string' } } }, annotations: { readOnlyHint: true } },
 ]);
 
 export const frame = (name, args, id = 7) => new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }));
 
 /**
- * @param o { mcp: mcpHandler-opciók, policy, kind, broker, world, targets, routes }
+ * @param o { mcp: mcpHandler options, policy, kind, broker, world, targets, routes }
  */
 export async function mcpWorld(o = {}) {
   const executed = [];
@@ -42,7 +42,7 @@ export async function mcpWorld(o = {}) {
   return bw;
 }
 
-/** Az MCP-csomag: tools/call kötések és a tools/list felület-pinje (`tool_schema_digest`). */
+/** The MCP package: tools/call bindings and the tools/list surface pin (`tool_schema_digest`). */
 export function sealMcp(w, calls, { tools = TOOLS, expiresAt, domain = `mcp:${MCP_HOST}` } = {}) {
   return sealPackage({
     bindings: calls.map((c) => mcpBinding({ call: { method: 'tools/call', ...c }, domain })), policyDigest: w.iss.policy.digest,

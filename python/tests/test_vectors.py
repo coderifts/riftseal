@@ -1,5 +1,5 @@
-"""(a) A test/vectors (RFC 8949 A függelék, RFC 8785) és az RFC 9679 §6 példa, valamint a conformance/vectors arany
-fájljai bájtra: a Python-réteg ugyanazt dekódolja, kódolja, ellenőrzi és utasítja el, mint a JS."""
+"""(a) The test/vectors (RFC 8949 Appendix A, RFC 8785), the RFC 9679 §6 example and the conformance/vectors golden
+files, byte-for-byte: the Python layer decodes, encodes, verifies and rejects the same as the JS."""
 import hashlib
 import json
 import os
@@ -63,7 +63,7 @@ def test_jcs_strict_mode():
 
 
 def test_rfc9679_section6_example():
-    # RFC 9679 §6 (https://www.rfc-editor.org/rfc/rfc9679.txt): a kötelező paraméterek CBOR-ja és a thumbprint
+    # RFC 9679 §6 (https://www.rfc-editor.org/rfc/rfc9679.txt): the CBOR of the required parameters and the thumbprint
     x = bytes.fromhex("65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d")
     y = bytes.fromhex("1e52ed75701163f7f9e40ddf9f341b3dc9ba860af7e0ca7ca7e9eecd0084d19c")
     key = {1: 2, -1: 1, -2: x, -3: y, 2: bytes.fromhex("496bd8afadf307e5b08c64b0421bf9dc01528a344a43bda88fadd1669da253ec")}
@@ -119,7 +119,7 @@ def test_conformance_vector(doc):
         data = bytes.fromhex(c["hex"])
         k = _public(_key_file(e["verifyKey"])) if e.get("verifyKey") else key
         if e["layer"] == "hook":
-            continue  # MIP 1.2ap U-105: a hook-config módváltási szabályai a hook rétegéé (test/mip12ap-sealer-hook.test.js méri)
+            continue  # MIP 1.2ap U-105: the hook-config mode-switch rules belong to the hook layer (measured by test/mip12ap-sealer-hook.test.js)
         if e["layer"] == "cose":
             with pytest.raises(CoseError) as ex:
                 verify(data, k, expected_typ=e.get("expectedTyp"))

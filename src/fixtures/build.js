@@ -1,5 +1,5 @@
-// Determinisztikus fixture-generátor a verifier bemeneteihez (MIP 1.2ao 2.1, 2.2, DEF-20, DEF-21).
-// Minden érték rögzített (idők, nonce-ok, sók, azonosítók); véletlen csak a kulcsok egyszeri előállításakor volt.
+// Deterministic fixture generator for the verifier inputs (MIP 1.2ao 2.1, 2.2, DEF-20, DEF-21).
+// Every value is fixed (times, nonces, salts, ids); randomness was used only for the one-time key generation.
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { signWith, sigStructure, ALG } from '../cose.js';
@@ -26,13 +26,13 @@ const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
 export const fixed = (label, n) => sha256(new TextEncoder().encode(`riftseal-fixture/${label}`)).subarray(0, n);
 const hex = (b) => Buffer.from(b).toString('hex');
 export const M = (entries) => new Map(entries);
-export const MIP_VERSION = 'riftseal-mip/1.0'; // a 0. szakasz azonosító-karakterlánca, nem a dokumentum-revízió
+export const MIP_VERSION = 'riftseal-mip/1.0'; // the section 0 identifier string, not the document revision
 
 function cose(key, alg, slug, payload, unprotected) {
   return signWith({ alg, kid: key.kid, typ: TYP[slug], payload, unprotected }, key.signRaw);
 }
 
-// ---- nem aláírt objektumok ----
+// ---- unsigned objects ----
 
 function brokerTransform() {
   return M([
@@ -45,7 +45,7 @@ function brokerTransform() {
 
 function actionBinding() {
   const body = new TextEncoder().encode('{"sha":"aa"}');
-  // MIP-WIRE-2 nem-MCP tömb: [scheme, host, metódus, path, query, content-type, a törzs input-digestje]
+  // MIP-WIRE-2 non-MCP array: [scheme, host, method, path, query, content-type, input digest of the body]
   const request = ['https', 'api.github.com', 'PATCH', '/repos/o/r/git/refs/heads/main', [], 'application/json', digest('input', body)];
   return M([
     ['form', 'request'], ['atomicity_domain', 'github:o/r'], ['effect_class', 'MUTATE'], ['reversibility', 'none'],
@@ -76,7 +76,7 @@ export function effectPackage({ policyDigest, mandateDigest }) {
 
 export const RENDER = M([['summary', 'PATCH refs/heads/main on o/r'], ['sections', ['ref: main → aa']], ['warnings', []], ['unrendered', []]]);
 
-// ---- DEF-20 assertion-rekord (szintetikus WebAuthn) ----
+// ---- DEF-20 assertion record (synthetic WebAuthn) ----
 
 export function assertionRecord(cred, content, { nonce, uv = true, signCount = 1, iat = T0 }) {
   const challenge = sha256(new Uint8Array(Buffer.concat([nonce, encode(content)])));
@@ -95,7 +95,7 @@ export function assertionRecord(cred, content, { nonce, uv = true, signCount = 1
   ]);
 }
 
-// ---- az aláírt objektumok payloadja ----
+// ---- payloads of the signed objects ----
 
 export function policyPayload(keys) {
   return M([
@@ -186,9 +186,9 @@ export function receiptPayload(keys, d) {
   ]);
 }
 
-// ---- összeállítás ----
+// ---- assembly ----
 
-/** Az összes érvényes bemenet: payloadok, COSE-bájtok és digestek. */
+/** All valid inputs: payloads, COSE bytes and digests. */
 export function buildValid(keys) {
   const policy = policyPayload(keys);
   const policyBytes = encode(policy);
@@ -238,7 +238,7 @@ export function buildValid(keys) {
   return { signed, unsigned, digests: d, render: RENDER, approvals, content };
 }
 
-// ---- mutációk (érvénytelen esetek) ----
+// ---- mutations (invalid cases) ----
 
 function resignProtected(key, protectedMap, payloadBytes, unprotected = new Map()) {
   const protectedBytes = encode(protectedMap);
@@ -248,19 +248,19 @@ function resignProtected(key, protectedMap, payloadBytes, unprotected = new Map(
 
 function withField(map, k, v) { const m = new Map(map); m.set(k, v); return m; }
 
-// A verifier-rétegű esetek: az objektum a valid-request.v1 bundle-ben a helyére kerül, és a verifier az `object` objektumra
-// a `code` indokot adja, a folyamat exit kódja `exit` (5.1).
+// Verifier-layer cases: the object replaces its counterpart in the valid-request.v1 bundle, and the verifier gives the `code`
+// reason for the `object` object; the process exit code is `exit` (5.1).
 const verifierExpect = (object, code, exit) => ({ layer: 'verifier', object, code, exit });
-// A 2.1 szerinti séma-hiba (MIP-CONF-793) hatása objektumonként a valid-request.v1 bundle-ben: a receipt nem bírálható (2);
-// a Permit, a mandátum, a kulcsregiszter és a visszavonási pillanatkép hibája elutasító verdiktet ad (1); a policy-,
-// a pillanatkép- és az ellenjegyzés-hiba csak a proves-plafonban hat (0).
+// Effect of a 2.1 schema error (MIP-CONF-793) per object in the valid-request.v1 bundle: the receipt cannot be judged (2);
+// an error in the Permit, mandate, key register or revocation snapshot gives a rejecting verdict (1); a policy,
+// snapshot or countersignature error affects only the proves ceiling (0).
 const SCHEMA_EXIT = { receipt: 2, permit: 1, mandate: 1, 'key-register': 1, 'revocation-snapshot': 1, policy: 0, 'key-status-snapshot': 0, countersignature: 0 };
 
 /**
- * Érvénytelen esetek objektumonként. Az `expect.layer`:
- *  - `cose`: a P1-1 COSE-réteg (src/cose.js verify) a `code`-dal utasítja el;
- *  - `cbor`: a payload CBOR-dekódolása (src/cbor.js) a `code`-dal utasítja el;
- *  - `verifier`: a P1-3 verifier a valid-request.v1 bundle-be helyezve az `object`-re a `code` indokot és az `exit` kódot adja.
+ * Invalid cases per object. `expect.layer`:
+ *  - `cose`: the P1-1 COSE layer (src/cose.js verify) rejects with `code`;
+ *  - `cbor`: CBOR decoding of the payload (src/cbor.js) rejects with `code`;
+ *  - `verifier`: placed in the valid-request.v1 bundle, the P1-3 verifier gives the `code` reason and the `exit` code for `object`.
  */
 export function buildInvalid(keys, v) {
   const out = {};
@@ -271,56 +271,56 @@ export function buildInvalid(keys, v) {
   for (const slug of Object.keys(S)) {
     const s = S[slug]; const key = sigFor(slug); const typ = TYP[slug];
     const base = new Map([[1, s.alg], [4, key.kid], [16, typ]]);
-    // MIP-CONF-328: tiltott alg (a −7 és a −8; a kulcs ugyanaz, az aláírás érvényes, csak az alg-címke tiltott)
-    add(slug, { conf: 'MIP-CONF-328', mutation: 'alg −7 (ES256) a protected fejlécben', bytes: resignProtected(key, withField(base, 1, -7), s.payloadBytes), expect: { layer: 'cose', code: 'E_ALG' } });
-    add(slug, { conf: 'MIP-CONF-328', mutation: 'alg −8 (EdDSA) a protected fejlécben', bytes: resignProtected(key, withField(base, 1, -8), s.payloadBytes), expect: { layer: 'cose', code: 'E_ALG' } });
-    // MIP-CONF-794: hiányzó typ, más objektum typ-ja, idegen unprotected kulcs, rossz kid
+    // MIP-CONF-328: forbidden alg (−7 and −8; same key, valid signature, only the alg label is forbidden)
+    add(slug, { conf: 'MIP-CONF-328', mutation: 'alg −7 (ES256) in the protected header', bytes: resignProtected(key, withField(base, 1, -7), s.payloadBytes), expect: { layer: 'cose', code: 'E_ALG' } });
+    add(slug, { conf: 'MIP-CONF-328', mutation: 'alg −8 (EdDSA) in the protected header', bytes: resignProtected(key, withField(base, 1, -8), s.payloadBytes), expect: { layer: 'cose', code: 'E_ALG' } });
+    // MIP-CONF-794: missing typ, typ of another object, foreign unprotected key, wrong kid
     const noTyp = new Map(base); noTyp.delete(16);
-    add(slug, { conf: 'MIP-CONF-794', mutation: 'typ nélkül', bytes: resignProtected(key, noTyp, s.payloadBytes), expect: { layer: 'cose', code: 'E_TYP' } });
+    add(slug, { conf: 'MIP-CONF-794', mutation: 'without typ', bytes: resignProtected(key, noTyp, s.payloadBytes), expect: { layer: 'cose', code: 'E_TYP' } });
     const otherTyp = slug === 'receipt' ? TYP.permit : TYP.receipt;
-    add(slug, { conf: 'MIP-CONF-794', mutation: `más objektumtípus typ-ja (${otherTyp})`, bytes: resignProtected(key, withField(base, 16, otherTyp), s.payloadBytes), expect: { layer: 'cose', code: 'E_TYP', expectedTyp: typ } });
-    add(slug, { conf: 'MIP-CONF-794', mutation: 'idegen unprotected kulcs (4)', bytes: resignProtected(key, base, s.payloadBytes, new Map([[4, key.kid]])), expect: { layer: 'cose', code: 'E_UNPROTECTED' } });
+    add(slug, { conf: 'MIP-CONF-794', mutation: `typ of another object type (${otherTyp})`, bytes: resignProtected(key, withField(base, 16, otherTyp), s.payloadBytes), expect: { layer: 'cose', code: 'E_TYP', expectedTyp: typ } });
+    add(slug, { conf: 'MIP-CONF-794', mutation: 'foreign unprotected key (4)', bytes: resignProtected(key, base, s.payloadBytes, new Map([[4, key.kid]])), expect: { layer: 'cose', code: 'E_UNPROTECTED' } });
     const other = slug === 'receipt' ? keys.issuer : keys.def18;
-    add(slug, { conf: 'MIP-CONF-794', mutation: `a kid más kulcs thumbprintje (${other.name})`, bytes: resignProtected(key, withField(base, 4, other.kid), s.payloadBytes), expect: { layer: 'cose', code: 'E_KID' } });
-    // MIP-CONF-798: 18-as tag, leválasztott payload, módosított payload (nem a Signature1 Sig_structure-on érvényes)
-    add(slug, { conf: 'MIP-CONF-798', mutation: '18-as COSE_Sign1-tag a boríték előtt', bytes: new Uint8Array([0xd2, ...s.bytes]), expect: { layer: 'cose', code: 'E_CBOR' } });
-    add(slug, { conf: 'MIP-CONF-798', mutation: '61-es CWT-tag a boríték előtt', bytes: new Uint8Array([0xd8, 0x3d, ...s.bytes]), expect: { layer: 'cose', code: 'E_CBOR' } });
+    add(slug, { conf: 'MIP-CONF-794', mutation: `the kid is the thumbprint of another key (${other.name})`, bytes: resignProtected(key, withField(base, 4, other.kid), s.payloadBytes), expect: { layer: 'cose', code: 'E_KID' } });
+    // MIP-CONF-798: tag 18, detached payload, modified payload (not valid over the Signature1 Sig_structure)
+    add(slug, { conf: 'MIP-CONF-798', mutation: 'COSE_Sign1 tag 18 before the envelope', bytes: new Uint8Array([0xd2, ...s.bytes]), expect: { layer: 'cose', code: 'E_CBOR' } });
+    add(slug, { conf: 'MIP-CONF-798', mutation: 'CWT tag 61 before the envelope', bytes: new Uint8Array([0xd8, 0x3d, ...s.bytes]), expect: { layer: 'cose', code: 'E_CBOR' } });
     const pb = encode(base);
     const sigOk = key.signRaw(sigStructure(pb, s.payloadBytes));
-    add(slug, { conf: 'MIP-CONF-798', mutation: 'leválasztott payload (null)', bytes: encode([pb, new Map(), null, sigOk]), expect: { layer: 'cose', code: 'E_DETACHED' } });
+    add(slug, { conf: 'MIP-CONF-798', mutation: 'detached payload (null)', bytes: encode([pb, new Map(), null, sigOk]), expect: { layer: 'cose', code: 'E_DETACHED' } });
     const tampered = Uint8Array.from(s.payloadBytes); tampered[tampered.length - 1] ^= 0x01;
-    add(slug, { conf: 'MIP-CONF-798', mutation: 'a payload utolsó bájtja módosítva, az aláírás a régi', bytes: encode([pb, new Map(), tampered, sigOk]), expect: { layer: 'cose', code: 'E_SIGNATURE' } });
-    // MIP-CONF-792: nem determinisztikus payload (fordított kulcssorrend), érvényes aláírással
+    add(slug, { conf: 'MIP-CONF-798', mutation: 'last payload byte modified, signature unchanged', bytes: encode([pb, new Map(), tampered, sigOk]), expect: { layer: 'cose', code: 'E_SIGNATURE' } });
+    // MIP-CONF-792: non-deterministic payload (reversed key order), with a valid signature
     const unsorted = encodeMapUnsorted([...s.payload.entries()].reverse());
-    add(slug, { conf: 'MIP-CONF-792', mutation: 'a payload map-kulcsai fordított sorrendben (érvényes aláírással)', bytes: resignProtected(key, base, unsorted), expect: { layer: 'cbor', code: 'E_KEY_ORDER' } });
-    // MIP-CONF-793: szabványos claim szöveg-kulccsal vagy MIP-mező egész kulccsal (séma-hiba)
+    add(slug, { conf: 'MIP-CONF-792', mutation: 'payload map keys in reversed order (with a valid signature)', bytes: resignProtected(key, base, unsorted), expect: { layer: 'cbor', code: 'E_KEY_ORDER' } });
+    // MIP-CONF-793: standard claim with a text key or MIP field with an integer key (schema error)
     const firstInt = [...s.payload.keys()].find((k) => typeof k === 'number');
     const keyType = firstInt !== undefined
       ? new Map([...s.payload.entries()].map(([k, x]) => [k === firstInt ? ({ 1: 'iss', 3: 'aud', 4: 'exp', 5: 'nbf', 6: 'iat', 7: 'cti', 8: 'cnf' })[k] : k, x]))
       : null;
-    if (keyType) add(slug, { conf: 'MIP-CONF-793', mutation: `a ${firstInt}-es claim szöveg-kulccsal`, bytes: resignProtected(key, base, encode(keyType)), expect: verifierExpect(slug, 'E_SCHEMA', SCHEMA_EXIT[slug]) });
+    if (keyType) add(slug, { conf: 'MIP-CONF-793', mutation: `claim ${firstInt} with a text key`, bytes: resignProtected(key, base, encode(keyType)), expect: verifierExpect(slug, 'E_SCHEMA', SCHEMA_EXIT[slug]) });
   }
 
-  // Permit és mandátum: a verifier-logika esetei (P1-3)
+  // Permit and mandate: verifier logic cases (P1-3)
   const P = S.permit; const issuer = keys.issuer;
   const permitWith = (k, x) => cose(issuer, ALG.Ed25519, 'permit', encode(withField(P.payload, k, x)));
-  add('permit', { conf: 'MIP-CONF-765', mutation: 'a mandate_digest nem a bemutatott mandátum digestje', bytes: permitWith('mandate_digest', new Uint8Array(32)), expect: verifierExpect('mandate', 'E_MANDATE_DIGEST', 1) });
-  add('permit', { conf: 'MIP-CONF-117', mutation: '1 jóváhagyás a 2-of-2 küszöb mellett', bytes: permitWith('approvals', [v.approvals[0]]), expect: verifierExpect('permit', 'E_APPROVALS_THRESHOLD', 1) });
+  add('permit', { conf: 'MIP-CONF-765', mutation: 'mandate_digest is not the digest of the presented mandate', bytes: permitWith('mandate_digest', new Uint8Array(32)), expect: verifierExpect('mandate', 'E_MANDATE_DIGEST', 1) });
+  add('permit', { conf: 'MIP-CONF-117', mutation: '1 approval with a 2-of-2 threshold', bytes: permitWith('approvals', [v.approvals[0]]), expect: verifierExpect('permit', 'E_APPROVALS_THRESHOLD', 1) });
   const shortNonce = assertionRecord(keys.approver2, v.content, { nonce: fixed('nonce/short', 15) });
-  add('permit', { conf: 'MIP-CONF-746', mutation: '15 bájtos nonce az egyik approvals-elemben', bytes: permitWith('approvals', [v.approvals[0], shortNonce]), expect: verifierExpect('permit', 'E_APPROVAL_NONCE', 1) });
+  add('permit', { conf: 'MIP-CONF-746', mutation: '15-byte nonce in one approvals element', bytes: permitWith('approvals', [v.approvals[0], shortNonce]), expect: verifierExpect('permit', 'E_APPROVAL_NONCE', 1) });
   const otherPkg = assertionRecord(keys.approver2, ['approve', new Uint8Array(32), v.digests.display], { nonce: fixed('nonce/other-package', 16) });
-  add('permit', { conf: 'MIP-CONF-745', mutation: 'az egyik approvals-elem content package_digest-je eltér', bytes: permitWith('approvals', [v.approvals[0], otherPkg]), expect: verifierExpect('permit', 'E_APPROVAL_PACKAGE', 1) });
+  add('permit', { conf: 'MIP-CONF-745', mutation: 'the content package_digest of one approvals element differs', bytes: permitWith('approvals', [v.approvals[0], otherPkg]), expect: verifierExpect('permit', 'E_APPROVAL_PACKAGE', 1) });
   const noUv = assertionRecord(keys.approver2, v.content, { nonce: fixed('nonce/no-uv', 16), uv: false });
-  add('permit', { conf: 'MIP-CONF-132', mutation: 'UV-bit nélküli WebAuthn-assertion', bytes: permitWith('approvals', [v.approvals[0], noUv]), expect: verifierExpect('permit', 'E_APPROVAL_UV', 1) });
-  add('permit', { conf: 'MIP-CONF-123', mutation: 'rossz aud', bytes: permitWith(3, 'executor:other'), expect: verifierExpect('permit', 'E_PERMIT_REF', 1) });
-  add('permit', { conf: 'MIP-CONF-441', mutation: 'cnf azonosítóként (workload-név) kulcs helyett', bytes: permitWith(8, 'wl-test-1'), expect: verifierExpect('permit', 'E_SCHEMA', 1) });
+  add('permit', { conf: 'MIP-CONF-132', mutation: 'WebAuthn assertion without the UV bit', bytes: permitWith('approvals', [v.approvals[0], noUv]), expect: verifierExpect('permit', 'E_APPROVAL_UV', 1) });
+  add('permit', { conf: 'MIP-CONF-123', mutation: 'wrong aud', bytes: permitWith(3, 'executor:other'), expect: verifierExpect('permit', 'E_PERMIT_REF', 1) });
+  add('permit', { conf: 'MIP-CONF-441', mutation: 'cnf as an identifier (workload name) instead of a key', bytes: permitWith(8, 'wl-test-1'), expect: verifierExpect('permit', 'E_SCHEMA', 1) });
   const M2 = S.mandate;
   const staleMandate = cose(keys.owner, ALG.Ed25519, 'mandate', encode(mandatePayload(keys, v.digests.policy, { validFrom: T0 - 90 * 86400, exp: T0 - 86400 })));
-  add('mandate', { conf: 'MIP-CONF-780', mutation: 'lejárt mandátum (exp a receipt as_of-ja előtt)', bytes: staleMandate, expect: verifierExpect('mandate', 'E_MANDATE_EXPIRED', 1) });
-  add('mandate', { conf: 'MIP-CONF-764', mutation: 'a mandátumot nem a tulajdonosi pinelt kulcs írta alá (a kibocsátó kulcsa)', bytes: cose(keys.issuer, ALG.Ed25519, 'mandate', M2.payloadBytes), expect: { layer: 'cose', code: 'E_KID', verifyKey: 'owner' } });
-  add('policy', { conf: 'MIP-CONF-797', mutation: 'a policy-t nem a tulajdonosi pinelt kulcs írta alá (a kibocsátó kulcsa)', bytes: cose(keys.issuer, ALG.Ed25519, 'policy', S.policy.payloadBytes), expect: { layer: 'cose', code: 'E_KID', verifyKey: 'owner' } });
-  add('policy', { conf: 'MIP-CONF-532', mutation: 'anchor_grace (600) nagyobb a Permit TTL-jénél (300)', bytes: cose(keys.owner, ALG.Ed25519, 'policy', encode(withField(S.policy.payload, 'anchor_grace', 600))), expect: verifierExpect('policy', 'E_POLICY_ANCHOR_GRACE', 0) });
-  add('countersignature', { conf: 'MIP-CONF-134', mutation: 'az ellenjegyzés más receipt-core-digestre szól', bytes: cose(keys.issuer, ALG.Ed25519, 'countersignature', encode(withField(S.countersignature.payload, 'receipt_core_digest', new Uint8Array(32)))), expect: verifierExpect('countersignature', 'E_COUNTERSIGN_DIGEST', 0) });
+  add('mandate', { conf: 'MIP-CONF-780', mutation: 'expired mandate (exp before the receipt as_of)', bytes: staleMandate, expect: verifierExpect('mandate', 'E_MANDATE_EXPIRED', 1) });
+  add('mandate', { conf: 'MIP-CONF-764', mutation: 'mandate not signed by the pinned owner key (the issuer key)', bytes: cose(keys.issuer, ALG.Ed25519, 'mandate', M2.payloadBytes), expect: { layer: 'cose', code: 'E_KID', verifyKey: 'owner' } });
+  add('policy', { conf: 'MIP-CONF-797', mutation: 'policy not signed by the pinned owner key (the issuer key)', bytes: cose(keys.issuer, ALG.Ed25519, 'policy', S.policy.payloadBytes), expect: { layer: 'cose', code: 'E_KID', verifyKey: 'owner' } });
+  add('policy', { conf: 'MIP-CONF-532', mutation: 'anchor_grace (600) greater than the Permit TTL (300)', bytes: cose(keys.owner, ALG.Ed25519, 'policy', encode(withField(S.policy.payload, 'anchor_grace', 600))), expect: verifierExpect('policy', 'E_POLICY_ANCHOR_GRACE', 0) });
+  add('countersignature', { conf: 'MIP-CONF-134', mutation: 'the countersignature is for another receipt core digest', bytes: cose(keys.issuer, ALG.Ed25519, 'countersignature', encode(withField(S.countersignature.payload, 'receipt_core_digest', new Uint8Array(32)))), expect: verifierExpect('countersignature', 'E_COUNTERSIGN_DIGEST', 0) });
   return out;
 }
 

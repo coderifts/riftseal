@@ -1,14 +1,14 @@
-// A közvetítő egress-szabályai: a besorolás a policy három táblájából (`read_operations`, `inference_allowlist`,
-// `interactive_patterns`, MIP-MCP-4, MIP-MCP-8, MIP-SEAL-18), a tool-séma annotációi (`readOnlyHint`) csak bemenetek; olvasásnál
-// rögzített útvonal-sablon és sémaszerinti paraméter-ellenőrzés (MIP-MCP-15); inference csak az allowlist szolgáltatójára,
-// régiójára, modelljére, metódusára és útvonal-sablonjára, a bájtkereten belül (MIP-MCP-20), állapottartó végpont és `store: true`
-// nélkül (MIP-MCP-11), minden hívás bájtszáma és hashe naplózva, a receiptbe összesítve (MIP-MCP-12).
+// The broker's egress rules: classification from the policy's three tables (`read_operations`, `inference_allowlist`,
+// `interactive_patterns`, MIP-MCP-4, MIP-MCP-8, MIP-SEAL-18); tool schema annotations (`readOnlyHint`) are inputs only; for reads
+// a fixed route template and schema-based parameter check (MIP-MCP-15); inference only to the allowlisted provider, region,
+// model, method and route template, within the byte budget (MIP-MCP-20), without stateful endpoints or `store: true`
+// (MIP-MCP-11); each call's byte count and hash are logged and summarized in the receipt (MIP-MCP-12).
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** Útvonal-sablon illesztése: `{név}` egy szegmens; találatnál a paraméterek, különben null. */
+/** Route template matching: `{name}` is one segment; the parameters on a match, otherwise null. */
 export function matchTemplate(template, path) {
   const t = template.split('/');
   const p = path.split('?')[0].split('/');
@@ -25,13 +25,13 @@ export function matchTemplate(template, path) {
 }
 
 const rowOf = (x) => (x instanceof Map ? x : new Map([['host', x[0]], ['method', x[1]], ['route_template', x[2]]]));
-/** A besorolás útvonala: `route` (MCP-nél `/<tool név>`), különben a `path`. */
+/** The classification route: `route` (for MCP `/<tool name>`), otherwise the `path`. */
 const routeOf = (req) => req.route ?? req.path;
 const rowMatches = (row, req) => row.get('host') === req.host && row.get('method') === req.method && matchTemplate(row.get('route_template'), routeOf(req)) !== null;
 
 /**
- * Besorolás a három táblából; null, ha egyikben sincs (MIP-MCP-8: metódustól függetlenül visszatartva). Az annotációk
- * (`hints`) szándékosan nem vesznek részt (MIP-MCP-4).
+ * Classification from the three tables; null if in none (MIP-MCP-8: held regardless of method). Annotations
+ * (`hints`) deliberately take no part (MIP-MCP-4).
  */
 export function classify(policy, req) {
   if ((policy.get('read_operations') ?? []).map(rowOf).some((r) => rowMatches(r, req))) return 'read';
@@ -47,42 +47,42 @@ const STRICT = {
 };
 
 /**
- * Olvasás paraméter-ellenőrzése (MIP-MCP-15): minden útvonal- és query-paraméter a sor `params` sémájában; szabad szöveg csak
- * `open: true` mezőben, a `max_length` hosszkorláttal. @returns null, ha rendben, különben az ok
+ * Read parameter check (MIP-MCP-15): every route and query parameter is in the row's `params` schema; free text only
+ * in an `open: true` field, within the `max_length` limit. @returns null if valid, otherwise the reason
  */
 export function checkReadParams(policy, req) {
   const row = (policy.get('read_operations') ?? []).map(rowOf).find((r) => rowMatches(r, req));
-  if (!row) return 'nem rögzített útvonal-sablon';
+  if (!row) return 'not a fixed route template';
   const schema = row.get('params') ?? new Map();
   const values = [...Object.entries(matchTemplate(row.get('route_template'), routeOf(req))), ...(req.query ?? [])];
   for (const [name, v] of values) {
     const s = schema.get(name);
-    if (!s) return `nem deklarált paraméter: ${name}`;
+    if (!s) return `undeclared parameter: ${name}`;
     const type = s.get('type');
     if (type === 'text') {
-      if (s.get('open') !== true) return `szabad szöveg nem megnyitott mezőben: ${name}`;
-      if (v.length > (s.get('max_length') ?? 0)) return `a(z) ${name} a hosszkorlát fölött`;
-    } else if (!STRICT[type]?.(v, s)) return `a(z) ${name} nem a séma ${type} típusa`;
+      if (s.get('open') !== true) return `free text in a field that is not open: ${name}`;
+      if (v.length > (s.get('max_length') ?? 0)) return `${name} exceeds the length limit`;
+    } else if (!STRICT[type]?.(v, s)) return `${name} is not of the schema type ${type}`;
   }
   return null;
 }
 
 const STATEFUL = /\/(files|uploads|vector_stores|batches|fine_tuning|fine-tunes)(\/|$)/;
 
-/** Az inference-hívás engedélyezése (MIP-MCP-11, MIP-MCP-20); @returns { allowed, reason } */
+/** Inference call authorization (MIP-MCP-11, MIP-MCP-20); @returns { allowed, reason } */
 export function inferenceDecision(policy, req, { region }) {
-  if (STATEFUL.test(req.path)) return { allowed: false, reason: 'állapottartó végpont az inference_allowlist hosztján (MIP-MCP-11)' };
-  if (req.json && typeof req.json === 'object' && req.json.store === true) return { allowed: false, reason: 'store: true az inference_allowlist hosztján (MIP-MCP-11)' };
+  if (STATEFUL.test(req.path)) return { allowed: false, reason: 'stateful endpoint on an inference_allowlist host (MIP-MCP-11)' };
+  if (req.json && typeof req.json === 'object' && req.json.store === true) return { allowed: false, reason: 'store: true on an inference_allowlist host (MIP-MCP-11)' };
   const rows = (policy.get('inference_allowlist') ?? []).filter((r) => r.get('host') === req.host);
-  if (!rows.length) return { allowed: false, reason: 'a hoszt nincs az inference_allowlist-en (MIP-MCP-20)' };
+  if (!rows.length) return { allowed: false, reason: 'the host is not on the inference_allowlist (MIP-MCP-20)' };
   const model = req.json?.model;
   const row = rows.find((r) => r.get('method') === req.method && matchTemplate(r.get('route_template'), req.path) && r.get('model') === model && r.get('region') === region);
-  if (!row) return { allowed: false, reason: 'a szolgáltató, régió, modell, metódus vagy útvonal-sablon nincs az allowlisten (MIP-MCP-20)' };
-  if (req.body.length > row.get('max_bytes')) return { allowed: false, reason: 'a deklarált bájtkeret fölött (MIP-MCP-20)' };
+  if (!row) return { allowed: false, reason: 'the provider, region, model, method or route template is not on the allowlist (MIP-MCP-20)' };
+  if (req.body.length > row.get('max_bytes')) return { allowed: false, reason: 'above the declared byte budget (MIP-MCP-20)' };
   return { allowed: true, reason: null };
 }
 
-/** Az inference-napló (MIP-MCP-12): hívásonként bájtszám és hash; a receipt `inference_egress_summary`-je az összesítés. */
+/** The inference log (MIP-MCP-12): byte count and hash per call; the receipt `inference_egress_summary` is the summary. */
 export class EgressLog {
   constructor() { this.entries = []; }
 

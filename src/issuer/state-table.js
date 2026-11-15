@@ -1,8 +1,8 @@
-// A MIP 1.2ao állapotátmenetei egyetlen adattáblában: a csomag állapotgépe (MIP-OBJ-33), az új Permit szabályai ugyanarra a
-// csomagra (MIP-PROTO-13) és a fogyasztási rekord állapotai (MIP-OBJ-26, MIP-OBJ-34). Minden sor megengedett vagy tiltott; a
-// tiltott sor a kibocsátó (MIP-PROTO-8) vagy a tár meglévő elutasító kódját nevezi. Új kód nincs: a tábla azt a viselkedést írja
-// le, amelyet a test/state-machine.test.js a kibocsátón és a táron végighajt. A MIP 1.2ap MIP-OBJ-45 átmenet-táblája ebből a
-// fájlból generálódik (spec/mip/generator/statetable.py); a test/state-machine.test.js a MIP táblájához is méri (azonosság).
+// The MIP 1.2ao state transitions in a single data table: the package state machine (MIP-OBJ-33), the rules for a new Permit on
+// the same package (MIP-PROTO-13) and the consume record states (MIP-OBJ-26, MIP-OBJ-34). Each row is allowed or forbidden; a
+// forbidden row names an existing rejection code of the issuer (MIP-PROTO-8) or of the store. No new code: the table describes the
+// behaviour that test/state-machine.test.js drives through the issuer and the store. The MIP 1.2ap MIP-OBJ-45 transition table is
+// generated from this file (spec/mip/generator/statetable.py); test/state-machine.test.js also compares it to the MIP table (identity).
 
 /** @typedef {{ id: string, machine: 'package' | 'binding' | 'record', from: string, event: string, to: string | null, allowed: boolean, code: string | null, rules: string[] }} Transition */
 
@@ -37,5 +37,5 @@ export const TRANSITIONS = Object.freeze([
   { id: 'R8', machine: 'record', from: 'a jti bármely állapota', event: 'ugyanazon jti második ATTEMPTED-je', to: null, allowed: false, code: 'E_REPLAY', rules: ['MIP-OBJ-26', 'MIP-PROTO-11'] },
 ]);
 
-/** Az egyetlen visszafelé csomag-átmenet (MIP-OBJ-33): PREPARED → SEALED, kizárólag bizonyított wire_mismatch-re. */
+/** The only backward package transition (MIP-OBJ-33): PREPARED → SEALED, only on a proven wire_mismatch. */
 export const BACKWARD = Object.freeze(TRANSITIONS.filter((t) => t.machine === 'package' && t.allowed && t.from === 'PREPARED' && t.to === 'SEALED'));

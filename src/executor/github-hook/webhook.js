@@ -1,10 +1,10 @@
-// A webhook-fogadó (GitHub „Validating webhook deliveries”): a törzs nyers bájtjain HMAC-SHA256 a megosztott titokkal, a
-// fejléc `X-Hub-Signature-256: sha256=<64 hex>`, az összevetés állandó idejű (timingSafeEqual). Rossz vagy hiányzó aláírás:
-// HTTP 401, a törzs feldolgozása nélkül. Az esemény neve az `X-GitHub-Event`, a kézbesítés azonosítója az `X-GitHub-Delivery`.
+// The webhook receiver (GitHub "Validating webhook deliveries"): HMAC-SHA256 over the raw body bytes with the shared secret, the
+// header is `X-Hub-Signature-256: sha256=<64 hex>`, the comparison is constant-time (timingSafeEqual). Wrong or missing signature:
+// HTTP 401, without processing the body. The event name is `X-GitHub-Event`, the delivery id is `X-GitHub-Delivery`.
 import { createServer } from 'node:https';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-export const MAX_WEBHOOK_BODY = 25 * 1024 * 1024; // a GitHub legfeljebb 25 MB-os payloadot küld
+export const MAX_WEBHOOK_BODY = 25 * 1024 * 1024; // GitHub sends payloads of at most 25 MB
 
 export function signatureOf(secret, body) {
   return `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
@@ -26,10 +26,10 @@ export function createWebhookServer({ key, cert, secret, onEvent }) {
     req.on('data', (c) => { n += c.length; if (n <= MAX_WEBHOOK_BODY) chunks.push(c); });
     req.on('end', async () => {
       const body = Buffer.concat(chunks);
-      if (n > MAX_WEBHOOK_BODY) { reply(413, { error: 'túl nagy törzs' }); return; }
-      if (!verifySignature(secret, body, req.headers['x-hub-signature-256'])) { reply(401, { error: 'érvénytelen X-Hub-Signature-256' }); return; }
+      if (n > MAX_WEBHOOK_BODY) { reply(413, { error: 'body too large' }); return; }
+      if (!verifySignature(secret, body, req.headers['x-hub-signature-256'])) { reply(401, { error: 'invalid X-Hub-Signature-256' }); return; }
       let payload;
-      try { payload = JSON.parse(body.toString('utf8')); } catch { reply(400, { error: 'nem JSON' }); return; }
+      try { payload = JSON.parse(body.toString('utf8')); } catch { reply(400, { error: 'not JSON' }); return; }
       try {
         const result = await onEvent(req.headers['x-github-event'], payload, req.headers['x-github-delivery']);
         reply(200, { ok: true, result: result ?? null });

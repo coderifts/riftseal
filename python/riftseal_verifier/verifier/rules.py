@@ -1,7 +1,7 @@
-"""A tartalmi szabályok: mandátum (MIP-DEF-21), approvals (MIP-VER-28, MIP-DEF-20, MIP-OBJ-17/18/19), Permit-kötések
-(MIP-OBJ-3/4/6), visszavonás (MIP-PROTO-20, MIP-OBJ-27), policy (MIP-VER-27), receipt-mag (MIP-OBJ-23/34/41),
-sor-plafon (MIP-VER-16/17/18) és a `proves` minimum-összeállítása (MIP-OBJ-38, 5.1 `proves_ceiling`).
-Minden függvény indok-kódok listáját adja (üres: rendben)."""
+"""The content rules: mandate (MIP-DEF-21), approvals (MIP-VER-28, MIP-DEF-20, MIP-OBJ-17/18/19), Permit bindings
+(MIP-OBJ-3/4/6), revocation (MIP-PROTO-20, MIP-OBJ-27), policy (MIP-VER-27), receipt core (MIP-OBJ-23/34/41),
+row ceiling (MIP-VER-16/17/18) and the minimum composition of `proves` (MIP-OBJ-38, 5.1 `proves_ceiling`).
+Every function returns a list of reason codes (empty: OK)."""
 import base64
 import hashlib
 import json
@@ -28,7 +28,7 @@ def _safe_int(v):
     return is_int(v) and -SAFE <= v <= SAFE
 
 
-# ---- mandátum ----
+# ---- mandate ----
 
 def mandate_static(mandate, mandate_bytes, permit, policy):
     out = []
@@ -53,7 +53,7 @@ def mandate_static(mandate, mandate_bytes, permit, policy):
     n = mofn.get("n") if isinstance(mofn, dict) else None
     if not isinstance(mofn, dict) or len(mofn) != 2 or not _safe_int(m) or not _safe_int(n) or m < 1 or m > n or n != approvers:
         out.append("E_MANDATE_M_OF_N")
-    if len(mandate["scope"]["workloads"]) == 0:  # MIP-PROTO-7, MIP-DEF-21: legalább egy SPIFFE ID
+    if len(mandate["scope"]["workloads"]) == 0:  # MIP-PROTO-7, MIP-DEF-21: at least one SPIFFE ID
         out.append("E_MANDATE_WORKLOADS")
     return out
 
@@ -90,7 +90,7 @@ _ASSERTION_KEYS = {"authenticatorData", "clientDataJSON", "credential_id", "sign
 
 
 def _record(rec, mandate, permit, receipt):
-    """(indok-kód vagy None, a credential azonosítója)."""
+    """(reason code or None, the credential identifier)."""
     if not (isinstance(rec, dict) and set(rec) == _RECORD_KEYS and isinstance(rec["assertion"], dict) and set(rec["assertion"]) == _ASSERTION_KEYS):
         return "E_APPROVAL_FORMAT", None
     a, nonce, content = rec["assertion"], rec["nonce"], rec["content"]
@@ -158,7 +158,7 @@ def approvals(mandate, permit, receipt, decision):
     return issues
 
 
-# ---- Permit, visszavonás, policy ----
+# ---- Permit, revocation, policy ----
 
 def permit_ttl(permit):
     return permit[4] - permit[6]
@@ -205,7 +205,7 @@ def permit_binding(permit, receipt, receipt_kid):
 
 
 def _eq(a, b):
-    """A JS `===` megfelelője egész-értékekre (a bool nem egész)."""
+    """The equivalent of JS `===` for integer values (a bool is not an integer)."""
     return is_int(a) and is_int(b) and a == b
 
 
@@ -242,7 +242,7 @@ def policy_issues(policy, policy_bytes, permit):
     return out
 
 
-# ---- receipt-mag ----
+# ---- receipt core ----
 
 def version_issue(payload, obj, registered):
     if payload.get("mip_version") not in registered:
@@ -261,7 +261,7 @@ def _enum_issues(r):
             out.append("E_RECEIPT_ENUM")
     if r["clock_source"] != "nts":
         out.append("E_RECEIPT_ENUM")
-    # MIP 1.2aq U-164: az opcionális `solo` mező zárt enumjai (MIP-SOLO-8)
+    # MIP 1.2aq U-164: the closed enums of the optional `solo` field (MIP-SOLO-8)
     solo = r.get("solo")
     if solo is not None and (solo.get("profile") != "solo" or not all(x in SOLO_SUBSTITUTES for x in solo.get("substitutes", []))):
         out.append("E_RECEIPT_ENUM")
@@ -291,11 +291,11 @@ def _binding_issues(r, permit):
     bad_tip = not (isinstance(tip, bytes) and len(tip) in (20, 32)) if r["enforcement"] in GIT_ENFORCEMENT else tip is not None
     if bad_tip:
         out.append("E_NEW_TIP_OID")
-    # MIP 1.2ao DIV-8: required_check_post csak egy-PR-es merge groupra
+    # MIP 1.2ao DIV-8: required_check_post only for a single-PR merge group
     mg = r["merge_group_size"]
     if (mg is not None and not (is_safe_uint(mg) and mg >= 1)) or (r["enforcement"] == "required_check_post" and mg != 1):
         out.append("E_MERGE_GROUP_SIZE")
-    # MIP 1.2ao OBJ-43: a tár mért (attesztált) szintjénél erősebb assurance_level / enforcement
+    # MIP 1.2ao OBJ-43: assurance_level / enforcement stronger than the measured (attested) level of the store
     attested = r["attestation_result"]["status"] == "pass"
     if r["assurance_level"] != "observe" and not attested:
         out.append("E_ASSURANCE_ABOVE_STORE")
@@ -337,13 +337,13 @@ def _claim_issues(r, ctx):
 
 
 def row_ceiling(r, ctx):
-    """(plafon, okkód) a MIP-VER-16 sorai szerint; a (9) sor a MIP-VER-17 mezőivel és horgonnyal."""
+    """(ceiling, reason code) per the rows of MIP-VER-16; row (9) with the MIP-VER-17 fields and an anchor."""
     if r["assurance_level"] == "observe" or r["enforcement"] == "observe":
         return "decision", "decision_observe"
     atomic = r["outcome"] == "TRANSITION_OBSERVED" and r["precondition"] == "atomic_on_write" and ctx["trusted_transition"]
     if atomic and r["propagation_modeled"] is True and r["egress_closed"] is True and ctx["anchored"]:
         return "complete_effect", "complete_effect"
-    # MIP 1.2ap U-117 (MIP-VER-16 (6), MIP-OBJ-26): horgony nélkül a (6) sor plafonja `request`
+    # MIP 1.2ap U-117 (MIP-VER-16 (6), MIP-OBJ-26): without an anchor the row (6) ceiling is `request`
     if atomic and not ctx["anchored"]:
         return "request", "request_row"
     if atomic:
@@ -359,14 +359,14 @@ def receipt_issues(r, permit, ctx):
 
 
 def overclaim(r, ctx):
-    """A sor-plafon fölötti saját proves (MIP-OBJ-38); MIP 1.2ao VER-29: csak elfogadó végrehajtói verdikt mellett számít."""
+    """The receipt's own proves above the row ceiling (MIP-OBJ-38); MIP 1.2ao VER-29: counts only with an accepting executor verdict."""
     return proves_above(r["proves"], row_ceiling(r, ctx)[0])
 
 
 # ---- proves (MIP-OBJ-38, 5.1) ----
 
 def effective_proves(x):
-    """(hatályos proves, proves_ceiling okkód)."""
+    """(effective proves, proves_ceiling reason code)."""
     caps = []
     if not accepting(x["executor"]):
         caps.append(("none", "none_invalid_receipt"))

@@ -1,7 +1,7 @@
-// A Permit-lánc (MIP-GIT-7, MIP-GIT-8) olvasása az önüzemeltetett szerveren: a lánc a munkarepótól külön bare repóban él, és a
-// hook a hosztolt check lánc-kódját (src/executor/github-hook/permit-chain.js: elem-ellenőrzés, bejárás, csomag-digest) változatlanul
-// használja egy helyi adapteren át, amely a négy olvasott REST-végpontot (git/ref, git/commits, git/trees, git/blobs) a bare repó
-// git-objektumaiból adja. A keresés a CodeRifts-Permit trailer jti-je szerint (MIP-GIT-12; a Permit-Digest trailer hosztolt).
+// Reading the Permit chain (MIP-GIT-7, MIP-GIT-8) on the self-hosted server: the chain lives in a bare repo separate from the work
+// repo, and the hook reuses the chain code of the hosted check (src/executor/github-hook/permit-chain.js: element check, walk, package
+// digest) unchanged through a local adapter that serves the four read REST endpoints (git/ref, git/commits, git/trees, git/blobs) from
+// the git objects of the bare repo. The lookup is by the jti of the CodeRifts-Permit trailer (MIP-GIT-12; the Permit-Digest trailer is hosted).
 import { decode } from '../cbor.js';
 import { CHAIN_REF, findPermitBy } from '../executor/github-hook/permit-chain.js';
 import { runGit, OID, GitError } from './git.js';
@@ -10,7 +10,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const ok = (body) => ({ status: 200, body });
 const missing = { status: 404, body: null };
 
-/** A permit-chain.js `app.call` felülete a bare repón (csak GET). */
+/** The `app.call` interface of permit-chain.js on the bare repo (GET only). */
 export function localChainApp(gitDir) {
   const git = (args) => runGit(args, { gitDir });
   const routes = [
@@ -36,7 +36,7 @@ export function localChainApp(gitDir) {
   };
 }
 
-/** @returns { permitBytes, permitPayload, packagePayload, oid, depth } vagy null */
+/** @returns { permitBytes, permitPayload, packagePayload, oid, depth } or null */
 export async function findPermitByJti(gitDir, jtiHex) {
   if (!/^[0-9a-f]{32}$/.test(jtiHex)) return null;
   return findPermitBy(localChainApp(gitDir), {}, (bytes) => {

@@ -1,16 +1,16 @@
-// A kibocsátó rögzített értékei. A wire-verzió a `/v1` (MIP-WIRE-18); a MIP azonosító-karakterlánca a 0. szakaszé.
+// Fixed issuer values. The wire version is `/v1` (MIP-WIRE-18); the MIP identifier string is the one in section 0.
 export const MIP_VERSION = 'riftseal-mip/1.0';
-/** Az elfogadott MIP-verziók (MIP-PROTO-34: az aktuális vagy újabb); az ismert régebbiek név szerint elutasítva. */
+/** Accepted MIP versions (MIP-PROTO-34: the current one or newer); known older ones are rejected by name. */
 export const ACCEPTED_MIP_VERSIONS = Object.freeze(['riftseal-mip/1.0']);
 export const ISSUER_NAME = 'issuer.riftseal.test';
 export const CONTENT_TYPE = 'application/cbor';
 export const LEEWAY = 30; // MIP-OBJ-4
 export const PERMIT_MAX_TTL = 3600; // MIP-OBJ-4
 export const BREAK_GLASS_MAX_SECONDS = 15 * 60; // MIP-PROTO-35
-export const MIN_NONCE = 16; // MIP-DEF-20, MIP-PROTO-42: legalább 128 bit
-/** MIP-PROTO-35 (MIP 1.2an): a break-glass indok-kódjainak zárt listája. */
+export const MIN_NONCE = 16; // MIP-DEF-20, MIP-PROTO-42: at least 128 bits
+/** MIP-PROTO-35 (MIP 1.2an): the closed list of break-glass reason codes. */
 export const BREAK_GLASS_REASONS = Object.freeze(['incident', 'outage', 'security_fix']);
-/** MIP-GIT-2, MIP-GIT-27 (MIP 1.2an 2.2 kivételei): a git-nonce a két nyers 20 bájtos OID összefűzése. */
+/** MIP-GIT-2, MIP-GIT-27 (MIP 1.2an 2.2 exceptions): the git nonce is the concatenation of two raw 20-byte OIDs. */
 export const GIT_OID_LENGTH = 20;
 
 export const TYP = Object.freeze({

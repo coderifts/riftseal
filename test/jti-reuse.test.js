@@ -14,7 +14,7 @@ import { githubWorld, openPr, mergeGroup, deliverMergeGroup, lastResult } from '
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-test('MIP-CONF-834: ugyanaz a jti kétszer: a cél egyszer érintett; a fogyasztási pont a tárolt rekordot adja, a kibocsátó a második aktiválást elutasítja, a tár a második ATTEMPTED-et (E_REPLAY)', async () => {
+test('MIP-CONF-834: the same jti twice: the target is touched once; the consumption point returns the stored record, the issuer rejects the second activation, the store rejects the second ATTEMPTED (E_REPLAY)', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   let effects = 0;
@@ -30,7 +30,7 @@ test('MIP-CONF-834: ugyanaz a jti kétszer: a cél egyszer érintett; a fogyaszt
   assert.throws(() => w.store.attempt({ jti: p.payload.get(7), packageDigest: p.payload.get('package_digest'), bindingIndex: 0, attemptedAt: w.now(), timeErrorBound: 120, heldUntil: w.now() + 60 }, w.lease), (e) => e.code === 'E_REPLAY');
 });
 
-test('MIP-CONF-832: ugyanaz a jti más kibocsátói kulccsal (a második pinelt kibocsátói kulcs, nem e kibocsátó aláírója): nincs aktiválás, nincs tárrekord', async () => {
+test('MIP-CONF-832: the same jti under another issuer key (the second pinned issuer key, not the signer of this issuer): no activation, no store record', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   const other = signer(w.K.issuer2);
@@ -44,17 +44,17 @@ test('MIP-CONF-832: ugyanaz a jti más kibocsátói kulccsal (a második pinelt 
   assert.equal((await consume(w, p)).result.state, 'COMMITTED');
 });
 
-test('MIP-CONF-833: jti a lejárat után a végrehajtói fogyasztási ponton (not_after + leeway): nincs aktiválás, nincs tárrekord', async () => {
+test('MIP-CONF-833: jti after expiry at the executor consumption point (not_after + leeway): no activation, no store record', async () => {
   const w = makeWorld();
   const p = issue(w, seal(w));
   w.clock.t = p.payload.get(4) + LEEWAY + 1;
   const r = await consume(w, p);
   assert.deepEqual([r.result.activated, r.result.reason], [false, 'activation_denied']);
   assert.equal(w.store.recordOf(p.payload.get(7)), null);
-  assert.match(w.iss.audit.at(-1).detail, /lejárt/);
+  assert.match(w.iss.audit.at(-1).detail, /expired/);
 });
 
-test('MIP-CONF-438: más jti-re készült aktiválási bizonyíték a hosztolt fogyasztó checken: elutasítva, nincs tárrekord, nincs merge', async () => {
+test('MIP-CONF-438: activation evidence made for another jti on the hosted consuming check: rejected, no store record, no merge', async () => {
   const gw = await githubWorld({});
   try {
     const other = openPr(gw, { number: 2, domain: 'github:o/r#pr2' });

@@ -1,6 +1,6 @@
-// A P2b TPM-tesztjeinek világa: saját swtpm-példány ideiglenes állapotkönyvtárral, a TPM-backend (src/store/tpm/), a
-// teszt-TPM-gyártó EK-tanúsítványa, az attesztáló regisztráció (kihívás → ActivateCredential → két NV_Certify), és a
-// teszt-TSA. A swtpm hiányában a tesztek skip-pel futnak (a CI-ben az apt-get install swtpm lépés adja).
+// World for the P2b TPM tests: an own swtpm instance with a temporary state directory, the TPM backend (src/store/tpm/), the
+// EK certificate of the test TPM vendor, the attesting registration (challenge → ActivateCredential → two NV_Certify), and the
+// test TSA. Without swtpm the tests are skipped (in CI the apt-get install swtpm step provides it).
 import { createHash } from 'node:crypto';
 import { makeWorld, reattestation, consumptionPoint, M } from './world.js';
 import { startSwtpm, swtpmVersion } from '../../src/store/tpm/swtpm.js';
@@ -12,10 +12,10 @@ import { tpmVendor } from '../../src/fixtures/tpm-vendor.js';
 import { testTsa } from '../../src/fixtures/test-tsa.js';
 
 export const SWTPM = swtpmVersion();
-export const SKIP = SWTPM ? false : 'a swtpm nincs telepítve (a TPM-tesztek skip-pel futnak)';
+export const SKIP = SWTPM ? false : 'swtpm is not installed (the TPM tests are skipped)';
 const sha256 = (...p) => new Uint8Array(createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest());
 
-/** Egy swtpm-példány és rajta a TPM-backend (indexek definiálva, provisioning nélkül). */
+/** An swtpm instance with the TPM backend on it (indexes defined, no provisioning). */
 export async function tpmBackend({ dir, define = {}, akHierarchy, akTemplate } = {}) {
   const sw = await startSwtpm({ dir });
   const transport = new SyncTransport({ port: sw.port, ctrlPort: sw.ctrlPort });
@@ -25,14 +25,14 @@ export async function tpmBackend({ dir, define = {}, akHierarchy, akTemplate } =
     if (define !== null) backend.define(define);
     return { sw, transport, backend, close };
   } catch (e) {
-    await close(); // a konstrukció hibájánál is leáll (különben a swtpm-gyerek nyitva tartja a folyamatot)
+    await close(); // also stops on a construction error (otherwise the swtpm child keeps the process open)
     throw e;
   }
 }
 
 /**
- * A teljes TPM-világ: a P2a-világ (kibocsátó, mandátum, policy a gyártó gyökerével és a teszt-TSA pinjével), egy regisztrált
- * attesztáló TPM-tár és a fogyasztási pontja. @param o { define, provision, register: false, ekCert: 'none' | 'revoked', … }
+ * The full TPM world: the P2a world (issuer, mandate, policy with the vendor root and the test TSA pin), a registered
+ * attesting TPM store and its consumption point. @param o { define, provision, register: false, ekCert: 'none' | 'revoked', … }
  */
 export async function tpmWorld(o = {}) {
   const vendor = tpmVendor();
@@ -42,7 +42,7 @@ export async function tpmWorld(o = {}) {
     config: { enforcement: 'broker', ...(o.world?.config ?? {}) },
     policy: (p) => {
       p.set('tpm_vendor_roots', [vendor.rootDer]);
-      if (o.revokedEkSerials) p.set('tpm_ek_revoked_serials', o.revokedEkSerials); // MIP 1.2ao: a policy a forrás
+      if (o.revokedEkSerials) p.set('tpm_ek_revoked_serials', o.revokedEkSerials); // MIP 1.2ao: the policy is the source
       p.set('anchor_sources', [...p.get('anchor_sources'), M([['kind', 'tsa'], ['name', 'tsa-p2b'], ['public_key', tsa.coseKey]])]);
       return o.world?.policy ? o.world.policy(p) : p;
     },
@@ -70,7 +70,7 @@ function finishWorld(w, t, vendor, tsa, o) {
   return tw;
 }
 
-/** Az attesztáló regisztráció (kihívás, ActivateCredential, a két NV_Certify a regisztrációs nonce-ra). */
+/** The attesting registration (challenge, ActivateCredential, the two NV_Certify over the registration nonce). */
 export function registerTpm(tw, o = {}) {
   const id = tw.backend.identity();
   const ekCert = o.ekCert === 'none' ? null : tw.vendor.issueEkCert(id.ekPoint);

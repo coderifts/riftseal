@@ -1,7 +1,7 @@
 {
   "bundle": "tsa-wrong-message-imprint",
   "conf": [],
-  "note": "MIP-OBJ-28: a messageImprint nem a receipt signature-mezőjének SHA-256-ja",
+  "note": "MIP-OBJ-28: the messageImprint is not the SHA-256 of the receipt signature field",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

@@ -1,6 +1,6 @@
-// A receipt-mag (MIP-OBJ-23) a végrehajtó-stubban, szoftveres tárból (MIP-PROTO-19 utolsó mondata): `assurance_level:
-// observe`, `enforcement: observe`, `proves: decision` (MIP-VER-16 (1)), `OBSERVE_ONLY`, `ENFORCE_ACTIVE` soha; az
-// `outcome` a végrehajtó megfigyelése (MIP-OBJ-39). Aláíró: a végrehajtói kulcs (ESP256).
+// The receipt core (MIP-OBJ-23) in the executor stub, from a software store (last sentence of MIP-PROTO-19): `assurance_level:
+// observe`, `enforcement: observe`, `proves: decision` (MIP-VER-16 (1)), `OBSERVE_ONLY`, never `ENFORCE_ACTIVE`; the
+// `outcome` is the executor's observation (MIP-OBJ-39). Signer: the executor key (ESP256).
 import { sign as coseSign, ALG } from '../cose.js';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
@@ -10,7 +10,7 @@ export const ACTIVATION_EVIDENCE_TYP = 'application/vnd.riftseal.activation-evid
 
 const CLAIM_FOR = { REQUEST_DISPATCHED: 'REQUEST_DISPATCHED', TRANSITION_OBSERVED: 'TRANSITION_OBSERVED' };
 
-/** Az aktiválási bizonyíték (MIP-PROTO-42, 2.1 `activation-evidence`) a `cnf`-kulccsal. */
+/** The activation evidence (MIP-PROTO-42, 2.1 `activation-evidence`) with the `cnf` key. */
 export function activationEvidence({ jti, aud, iat, packageDigest, consumptionPointId, targetScopeHash, nonce }, privateKey) {
   const payload = new Map([[7, jti], [3, aud], [6, iat], ['package_digest', packageDigest], ['consumption_point_id', consumptionPointId], ['target_scope_hash', targetScopeHash], ['nonce', nonce]]);
   return coseSign({ alg: ALG.ESP256, typ: ACTIVATION_EVIDENCE_TYP, payload: encode(payload) }, privateKey);
@@ -18,8 +18,8 @@ export function activationEvidence({ jti, aud, iat, packageDigest, consumptionPo
 
 /**
  * @param o { permit (payload), outcome, iat, displayDigest, workloadId, keyStatusSnapshotId, storeId, writerEpoch,
- *   timeErrorBound, inventoryAtConsumption, receiptSeq, previousCoreDigest, decision, wireDigest (P5a, MIP-WIRE-10: a végrehajtó
- *   aláírt állítása a kérés-kötésen), inferenceEgressSummary (MIP-MCP-12), precondition }
+ *   timeErrorBound, inventoryAtConsumption, receiptSeq, previousCoreDigest, decision, wireDigest (P5a, MIP-WIRE-10: the executor's
+ *   signed claim on the request binding), inferenceEgressSummary (MIP-MCP-12), precondition }
  */
 export function observeReceiptPayload(o) {
   const p = o.permit;
@@ -42,15 +42,15 @@ export function observeReceiptPayload(o) {
     ['claims', claims], ['wire_digest', o.wireDigest ?? null], ['receipt_seq', o.receiptSeq], ['previous_receipt_core_digest', o.previousCoreDigest],
     ['precondition', o.precondition ?? 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', o.storeId], ['writer_epoch', o.writerEpoch],
   ]);
-  // MIP 1.2aq U-164 (MIP-SOLO-8): szóló profilban a kibocsátó `solo`-leírója (opcionális mező; más profilban a mező nem áll)
+  // MIP 1.2aq U-164 (MIP-SOLO-8): in the solo profile the issuer's `solo` descriptor (optional field; absent in other profiles)
   if (o.solo) payload.set('solo', o.solo);
   return payload;
 }
 
 /**
- * Végrehajtó módú receipt attesztáló (TPM) tárból (P2b): `enforcement` a Permit szerinti (nem observe), `assurance_level: L1`,
- * az `attestation_result` a fej-attesztáció digestjével `pass`, a `proves` a sor szerinti `request` (MIP-VER-16), és az
- * `ENFORCE_ACTIVE` csak clean/clean leltár mellett (MIP-OBJ-41).
+ * Enforcing-mode receipt from an attesting (TPM) store (P2b): `enforcement` per the Permit (not observe), `assurance_level: L1`,
+ * `attestation_result` is `pass` with the head attestation digest, `proves` is `request` per the row (MIP-VER-16), and
+ * `ENFORCE_ACTIVE` only with a clean/clean inventory (MIP-OBJ-41).
  */
 export function enforcedReceiptPayload(o) {
   const p = observeReceiptPayload(o);

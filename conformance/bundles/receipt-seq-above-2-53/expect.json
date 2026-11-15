@@ -1,7 +1,7 @@
 {
   "bundle": "receipt-seq-above-2-53",
   "conf": [],
-  "note": "MIP 1.2ao 2.1: a uint felső határa 2^53 − 1; a 2^53 séma-hiba",
+  "note": "MIP 1.2ao 2.1: the uint upper bound is 2^53 − 1; 2^53 is a schema error",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

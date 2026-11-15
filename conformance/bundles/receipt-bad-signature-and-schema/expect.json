@@ -1,7 +1,7 @@
 {
   "bundle": "receipt-bad-signature-and-schema",
   "conf": [],
-  "note": "MIP-VER-29: hibás aláírás és séma-hibás payload → a receipt nem bírálható (a P1b Python-paritás fogta meg a JS kivételét)",
+  "note": "MIP-VER-29: invalid signature and schema-invalid payload → the receipt cannot be judged (the P1b Python parity caught the JS exception)",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

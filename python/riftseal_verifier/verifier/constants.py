@@ -1,11 +1,11 @@
-"""A verifier rögzített névkészletei és határértékei (MIP 1.2ao 0., 5. és 5.1 szakasz, MIP-OBJ-4/14/23/34/41)."""
+"""The verifier's fixed name sets and limits (MIP 1.2ao sections 0, 5 and 5.1, MIP-OBJ-4/14/23/34/41)."""
 
-# MIP 1.2ao 5.1: a verifier_version a referencia-szemantika verziója (riftseal-verify/<verzió>), minden megfelelő
-# implementáció ugyanazt írja (MIP-VER-25)
+# MIP 1.2ao 5.1: verifier_version is the version of the reference semantics (riftseal-verify/<version>); every conforming
+# implementation writes the same value (MIP-VER-25)
 VERIFIER_VERSION = "riftseal-verify/0.1.0"
 MIP_VERSIONS = ("riftseal-mip/1.0",)
 PROJECTION_VERSIONS = ("1",)
-# MIP 1.2ao VER-23: vetület-verziónként a kibocsátó által issuer_verified-ként jelölhető receipt-mezők
+# MIP 1.2ao VER-23: per projection version, the receipt fields the issuer may mark as issuer_verified
 PROJECTION_FIELDS = {"1": ("new_tip_oid",)}
 
 UNKNOWN_KEY_STATUS = "UNKNOWN_KEY_STATUS"
@@ -35,7 +35,7 @@ GIT_ENFORCEMENT = ("server_hook", "required_check_post")
 INVENTORY = ("clean", "unknown", "tainted")
 PRECONDITIONS = ("atomic_on_write", "read_only", "none")
 ATTESTATION_STATUS = ("pass", "fail", "not_evaluated")
-# MIP 1.2aq U-164 (MIP-SOLO-8): a receipt opcionális `solo` mezőjének helyettesítői
+# MIP 1.2aq U-164 (MIP-SOLO-8): the substitutes of the optional receipt `solo` field
 SOLO_SUBSTITUTES = ("second_hardware_key", "timelock", "sampling")
 CLAIMS = (
     "EFFECT_PERMITTED", "TRANSITION_OBSERVED", "REQUEST_DISPATCHED", "NO_DISPATCH_PROVEN", "ANCHORED", "COUNTERSIGNED",
@@ -58,7 +58,7 @@ def proves_above(a, b):
 
 
 def is_int(v):
-    """Egész, de nem bool (a CBOR-ból jövő értékek szigorú típusvizsgálata)."""
+    """An integer but not a bool (strict type check for values coming from CBOR)."""
     return isinstance(v, int) and not isinstance(v, bool)
 
 

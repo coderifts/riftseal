@@ -1,10 +1,10 @@
-// A P3 mock GitHub-ja: helyi HTTPS-szerver a teszt-CA szerver-tanúsítványával (conformance/keys/ca/), a MIP 6. GIT szakaszához
-// szükséges REST-részhalmaz rögzített alakú válaszokkal: App-JWT → installation access token, installation- és repó-lekérés,
-// git refs olvasás / írás, git commit / tree / blob, compare (lapozással és a 250-es plafonnal), Commit List API, a commithoz
-// tartozó PR-ek, rulesetek (örökölt szervezetiekkel, history-val és a `bypass_actors` láthatóságával), collaboratorok,
-// csapatok, deploy keyek, a szervezet installációi, a GHEC audit log, check-runok (a merge queue a merge_group fejét a sikeres
-// required check után összevonja), és a webhook-kézbesítés HMAC-SHA256 X-Hub-Signature-256-tal. Minden hívás a `log`-ba kerül;
-// a tesztek ezen mérnek. Valódi GitHub-hoz semmi nem csatlakozik.
+// The P3 mock GitHub: a local HTTPS server with the server certificate of the test CA (conformance/keys/ca/), with the REST subset
+// needed by MIP section 6 GIT and fixed-shape responses: App JWT → installation access token, installation and repo lookup,
+// git refs read / write, git commit / tree / blob, compare (with pagination and the 250 ceiling), Commit List API, the PRs of a
+// commit, rulesets (with inherited organization rulesets, history and the visibility of `bypass_actors`), collaborators,
+// teams, deploy keys, the installations of the organization, the GHEC audit log, check runs (the merge queue merges the
+// merge_group head after a successful required check), and webhook delivery with HMAC-SHA256 X-Hub-Signature-256. Every call goes
+// to `log`; the tests measure on it. Nothing connects to the real GitHub.
 import { createServer, request } from 'node:https';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { makeTree, commitOid, blobOid, treeOid } from './git-objects.js';
 const CA_DIR = new URL('../../conformance/keys/ca/', import.meta.url);
 export const pem = (f) => readFileSync(new URL(f, CA_DIR));
 
-/** Az unpaginated compare plafonja (GitHub REST „Compare two commits”). */
+/** The ceiling of the unpaginated compare (GitHub REST "Compare two commits"). */
 export const COMPARE_UNPAGINATED_MAX = 250;
 const LEVEL = { none: 0, read: 1, write: 2 };
 const iso = (t) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
@@ -23,7 +23,7 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-/** A végpont → szükséges installációs jog (permissions-required-for-github-apps, mérve a MIP GIT-19/28 hivatkozásaiban). */
+/** Endpoint → required installation permission (permissions-required-for-github-apps, measured in the MIP GIT-19/28 references). */
 const ROUTES = [
   ['POST', /^\/app\/installations\/(\d+)\/access_tokens$/, 'jwt', null, 'accessToken'],
   ['GET', /^\/app\/installations\/(\d+)$/, 'jwt', null, 'getInstallation'],
@@ -59,7 +59,7 @@ const ROUTES = [
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/check-runs\/(\d+)$/, 'token', ['checks', 'write'], 'updateCheckRun'],
 ];
 
-/** Az alapértelmezett, enforce-képes ruleset (MIP-GIT-18): force push- és törlés-tiltás, merge queue 1/1/MERGE, required check. */
+/** The default enforce-capable ruleset (MIP-GIT-18): force push and deletion ban, merge queue 1/1/MERGE, required check. */
 export function protectedRuleset({ id = 1, checkAppId, enforcement = 'active', sourceType = 'Repository', source = 'o/r' } = {}) {
   return {
     id, name: `protect-main-${id}`, target: 'branch', source_type: sourceType, source, enforcement,
@@ -75,7 +75,7 @@ export function protectedRuleset({ id = 1, checkAppId, enforcement = 'active', s
 
 export class GithubMock {
   /**
-   * @param o { now, apps: { név: { appId, installationId, publicKey, permissions, slug } }, org, repo, repoId, ghec, owner (admin login) }
+   * @param o { now, apps: { name: { appId, installationId, publicKey, permissions, slug } }, org, repo, repoId, ghec, owner (admin login) }
    */
   constructor({ now, apps, org = 'o', repo = 'r', repoId = 424242, ghec = false, owner = 'owner-admin' }) {
     Object.assign(this, { now, org, repoName: repo, ghec });
@@ -85,17 +85,17 @@ export class GithubMock {
     this.apps = new Map();
     for (const [name, a] of Object.entries(apps)) {
       this.apps.set(String(a.appId), { name, ...a });
-      // `repos`: a telepítés repó-kiválasztása (null: a szervezet minden repója); más repóra 404, mint a GitHubon
+      // `repos`: the repo selection of the installation (null: every repo of the organization); 404 for another repo, as on GitHub
       this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, permissions: { ...a.permissions }, repos: a.repos ?? null, down: false });
     }
     this.owner = owner;
     this.repo = this.#newRepo(`${org}/${repo}`, repoId);
     this.repos = new Map([[this.repo.full_name, this.repo]]);
-    this.otherInstallations = []; // más Appok telepítései a szervezetben (GET /orgs/{org}/installations)
+    this.otherInstallations = []; // installations of other Apps in the organization (GET /orgs/{org}/installations)
     this.audit = [];
     this.webhook = null; // { url, secret, ca }
     this.mergeGroups = new Map(); // fej-OID → { base, prs, ref }
-    this.compareCap = Infinity; // a lapozott compare által visszaadható commitok felső száma (MIP-CONF-628)
+    this.compareCap = Infinity; // the upper bound of commits the paginated compare can return (MIP-CONF-628)
     this.delivered = [];
     this.lostDeliveries = 0;
     this.timeCounter = 1767225600;
@@ -109,7 +109,7 @@ export class GithubMock {
     };
   }
 
-  /** Második repó a szervezetben (P3b: a Permit-lánc külön repója, MIP-GIT-8). */
+  /** Second repo in the organization (P3b: the separate repo of the Permit chain, MIP-GIT-8). */
   addRepo(name, id) {
     const r = this.#newRepo(`${this.org}/${name}`, id);
     this.repos.set(r.full_name, r);
@@ -188,7 +188,7 @@ export class GithubMock {
     return r;
   }
 
-  // ---- App és installáció ----
+  // ---- App and installation ----
 
   accessToken({ m, who }) {
     const inst = this.installations.get(Number(m[0]));
@@ -206,7 +206,7 @@ export class GithubMock {
     return [200, { id: inst.id, app_id: inst.appId, app_slug: inst.slug, account: { login: this.org, type: 'Organization' }, permissions: inst.permissions }];
   }
 
-  /** A hívó App saját telepítése a repón (más Appé nem kérdezhető, MIP-GIT-18). */
+  /** The calling App's own installation on the repo (another App's cannot be queried, MIP-GIT-18). */
   repoInstallation({ m, who }) {
     this.#repoOf(m);
     const inst = [...this.installations.values()].find((i) => i.appId === who.app.appId);
@@ -220,7 +220,7 @@ export class GithubMock {
 
   // ---- git ----
 
-  /** Új commit a mockban (lapos fa). @returns oid */
+  /** New commit in the mock (flat tree). @returns oid */
   addCommit({ parents = [], files, message = 'commit' }, r = this.repo) {
     const tree = makeTree(files);
     for (const e of tree.entries) if (e.content) r.blobs.set(e.sha, e.content);
@@ -261,7 +261,7 @@ export class GithubMock {
     return [201, { sha }];
   }
 
-  /** Lapos fa a már feltöltött blobokból (a mock csak gyökérszintű útvonalat fogad). */
+  /** Flat tree from already uploaded blobs (the mock accepts only root-level paths). */
   createTree({ m, body }) {
     const r = this.#repoOf(m);
     const entries = body.tree.map((e) => {
@@ -287,7 +287,7 @@ export class GithubMock {
     return [200, { ref, object: { type: 'commit', sha: r.refs.get(ref) } }];
   }
 
-  /** PATCH ref: `force: false` mellett csak fast-forward (a régi tip az új őse); a ruleset `non_fast_forward` tiltása ugyanígy. */
+  /** PATCH ref: with `force: false` only fast-forward (the old tip is an ancestor of the new); the ruleset `non_fast_forward` ban likewise. */
   patchRef({ m, body }) {
     const r = this.#repoOf(m);
     const ref = `refs/${m[2]}`;
@@ -338,7 +338,7 @@ export class GithubMock {
     return [200, { sha: m[2], encoding: 'base64', content: b.toString('base64'), size: b.length }];
   }
 
-  /** A base…head tartomány commitjai időrendben (a base ősei nélkül). */
+  /** The commits of the base…head range in time order (without the ancestors of base). */
   range(base, head, r = this.repo) {
     const excl = this.ancestors(base, r);
     const inc = this.ancestors(head, r);
@@ -361,7 +361,7 @@ export class GithubMock {
     return [200, { status, ahead_by: ahead.length, behind_by: behind.length, total_commits: ahead.length, commits: list.map((s) => this.#commitJson(r.commits.get(s))) }];
   }
 
-  /** Commit List API (`sha`-tól visszafelé, fordított időrendben, minden ős). */
+  /** Commit List API (backwards from `sha`, in reverse time order, every ancestor). */
   listCommits({ m, query }) {
     const r = this.#repoOf(m);
     const head = /^[0-9a-f]{40}$/.test(query.sha ?? '') ? query.sha : r.refs.get(`refs/heads/${query.sha ?? 'main'}`);
@@ -387,10 +387,10 @@ export class GithubMock {
     return [200, p];
   }
 
-  // ---- rulesetek, írók ----
+  // ---- rulesets, writers ----
 
   /**
-   * Ruleset létrehozása vagy módosítása egy actor nevében: új history-verzió a teljes állapottal (GET …/history/{version_id}).
+   * Create or modify a ruleset on behalf of an actor: a new history version with the full state (GET …/history/{version_id}).
    * @param actor { id, type: 'User' | 'Integration' }
    */
   putRuleset(ruleset, actor = { id: 1, type: 'User' }, r = this.repo) {
@@ -410,7 +410,7 @@ export class GithubMock {
     return [200, all.map((s) => ({ id: s.id, name: s.name, target: s.target, source_type: s.source_type, source: s.source, enforcement: s.enforcement }))];
   }
 
-  /** A `bypass_actors` csak a rulesetre írási joggal látható (MIP-GIT-19). */
+  /** `bypass_actors` is visible only with write access to the ruleset (MIP-GIT-19). */
   getRuleset({ m, who }) {
     const s = this.#repoOf(m).rulesets.get(Number(m[2]));
     if (!s) throw new HttpError(404, 'Not Found');
@@ -448,15 +448,15 @@ export class GithubMock {
     return [200, { total_count: all.length, installations: all }];
   }
 
-  /** GET /orgs/{org}/audit-log: csak GitHub Enterprise Cloud szervezeten (MIP-GIT-29). */
+  /** GET /orgs/{org}/audit-log: only on a GitHub Enterprise Cloud organization (MIP-GIT-29). */
   auditLog({ m, query }) {
     if (m[0] !== this.org || !this.ghec) throw new HttpError(404, 'Not Found');
     return [200, this.audit.filter((e) => query.include === 'git' || !e.action.startsWith('git.'))];
   }
 
-  // ---- check-runok és merge queue ----
+  // ---- check runs and merge queue ----
 
-  /** A merge queue egy-PR-es (vagy több PR-es) groupja: a fej-commitot a mock építi (szülők: [base, PR-fej …]). */
+  /** A single-PR (or multi-PR) group of the merge queue: the mock builds the head commit (parents: [base, PR head …]). */
   addMergeGroup({ headSha, baseSha, prs }) {
     this.mergeGroups.set(headSha, { headSha, baseSha, prs, ref: `refs/heads/gh-readonly-queue/main/pr-${prs[0]}-${headSha}` });
   }
@@ -479,8 +479,8 @@ export class GithubMock {
   }
 
   /**
-   * A merge queue: a merge_group fejére a required check (a ruleset `integration_id`-jű Appjától) `success`-szel zárult →
-   * a védett ág a group fejére lép, ha a group alapja még a tip (a `neutral` nem elég, MIP-GIT-16).
+   * The merge queue: the required check (from the App with the ruleset `integration_id`) completed with `success` on the
+   * merge_group head → the protected branch moves to the group head if the group base is still the tip (`neutral` is not enough, MIP-GIT-16).
    */
   #maybeMerge(run) {
     const g = this.mergeGroups.get(run.head_sha);
@@ -490,12 +490,12 @@ export class GithubMock {
     if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
     this.repo.refs.set('refs/heads/main', g.headSha);
     g.merged = true;
-    this.afterMerge?.(g); // P9 (MIP-CONF-716): a teszt a ref továbblépését szimulálhatja a merge után
+    this.afterMerge?.(g); // P9 (MIP-CONF-716): the test can simulate the ref moving on after the merge
   }
 
   // ---- webhook ----
 
-  /** A webhook-kézbesítés: POST a fogadó URL-jére, X-Hub-Signature-256 = „sha256=” ‖ hex(HMAC-SHA256(secret, törzs)). */
+  /** Webhook delivery: POST to the receiver URL, X-Hub-Signature-256 = "sha256=" ‖ hex(HMAC-SHA256(secret, body)). */
   async deliver(event, payload, { lose = false, signWith = null } = {}) {
     if (lose) { this.lostDeliveries += 1; return { lost: true }; }
     const { url, secret, ca } = this.webhook;
@@ -514,6 +514,6 @@ export class GithubMock {
     return res;
   }
 
-  /** A mock hívásnaplója szűrve (metódus, útvonal-minta). */
+  /** The call log of the mock, filtered (method, path pattern). */
   calls(method, pathRe) { return this.log.filter((e) => e.method === method && pathRe.test(e.path)); }
 }

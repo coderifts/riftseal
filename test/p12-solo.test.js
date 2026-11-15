@@ -25,7 +25,7 @@ import { MATERIALS } from '../src/fixtures/render-cases.js';
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
 const UP = 0x01; const UV = 0x04; const BE = 0x08;
 
-/** Assertion-rekord tetszőleges flag-bájttal (a fixture assertionRecord mintájára). */
+/** Assertion record with an arbitrary flag byte (modelled on the fixture assertionRecord). */
 function assertionWithFlags(cred, content, { nonce, flags, iat }) {
   const challenge = sha256(Buffer.concat([Buffer.from(nonce), Buffer.from(encode(content))]));
   const cdj = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin: ORIGIN, crossOrigin: false }));
@@ -34,7 +34,7 @@ function assertionWithFlags(cred, content, { nonce, flags, iat }) {
   return M([['assertion', M([['authenticatorData', ad], ['clientDataJSON', cdj], ['signature', sig], ['credential_id', Buffer.from(cred.webauthn.credential_id_hex, 'hex')]])], ['nonce', nonce], ['content', content], ['iat', iat]]);
 }
 
-/** A két jóváhagyás: approver1 rendesen, approver2 (szóló profilban a második hardverkulcs) a megadott flagekkel. */
+/** The two approvals: approver1 as usual, approver2 (the second hardware key in the solo profile) with the given flags. */
 function twoApprovals(w, s, flags) {
   const content = ['approve', s.digest, approvals(w, s.digest)[0].get('content')[2]];
   return [
@@ -43,7 +43,7 @@ function twoApprovals(w, s, flags) {
   ];
 }
 
-// a break-glass világ: két owner szerepű credential (ownerWebauthn és approver2), az időzár 600 s
+// the break-glass world: two credentials with the owner role (ownerWebauthn and approver2), the time lock is 600 s
 const bgPolicy = (p) => new Map([...p, ['classification_table', M([])]]);
 const bgMandate = (m) => {
   m.set('credentials', m.get('credentials').map((c) => (Buffer.from(c.get('credential_id')).toString('hex') === keys().approver2.webauthn.credential_id_hex ? new Map([...c, ['role', 'owner']]) : c)));
@@ -53,7 +53,7 @@ const bgMandate = (m) => {
 const bgWorld = (profile) => makeWorld({ config: { profile, soloTimelock: 600 }, policy: bgPolicy, mandate: bgMandate });
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** Break-glass a megadott flagekkel a második kulcson; szóló profilban az időzár kérve és lejárva. */
+/** Break-glass with the given flags on the second key; in the solo profile the time lock is requested and expired. */
 function breakGlass(w, s, { creds = ['ownerWebauthn', 'approver2'], secondFlags = UP | UV } = {}) {
   if (w.iss.config.profile === 'solo') { w.iss.timelock.request(`break_glass:${hex(s.digest)}`, 'break_glass'); w.clock.t += 600; }
   const content = ['break_glass', s.digest, 'incident'];
@@ -63,35 +63,35 @@ function breakGlass(w, s, { creds = ['ownerWebauthn', 'approver2'], secondFlags 
   return issue(w, s, { approvals: [], breakGlass: M([['reason_code', 'incident'], ['duration', 600], ['assertions', recs]]) });
 }
 
-test('MIP-CONF-266: mentésre jogosult (BE bit 3 = 1, szinkronizálható) credential mint második tényező a kétszemélyes helyen; elutasítva (MIP-SOLO-3, MIP-CONF-434)', () => {
+test('MIP-CONF-266: backup-eligible (BE bit 3 = 1, syncable) credential as the second factor in the two-person slot; rejected (MIP-SOLO-3, MIP-CONF-434)', () => {
   const solo = makeWorld({ config: { profile: 'solo' } });
   const s = seal(solo);
   const r = issue(solo, s, { approvals: twoApprovals(solo, s, UP | UV | BE) });
   assert.deepEqual([r.rejection?.code, /E_BACKUP_ELIGIBLE/.test(r.rejection?.hint)], ['E_HUMAN_PENDING', true]);
   const ok = seal(solo, { domain: 'github:o/be0' });
-  assert.ok(issue(solo, ok, { approvals: twoApprovals(solo, ok, UP | UV) }).payload, 'BE = 0 mellett a második hardverkulcs elfogadva');
-  // a break-glass második tulajdonosi kulcsa ugyanígy
+  assert.ok(issue(solo, ok, { approvals: twoApprovals(solo, ok, UP | UV) }).payload, 'with BE = 0 the second hardware key is accepted');
+  // the same for the second owner key of the break-glass
   const bg = bgWorld('solo');
   const b = breakGlass(bg, seal(bg), { secondFlags: UP | UV | BE });
   assert.match(b.rejection?.hint ?? '', /E_BACKUP_ELIGIBLE/);
-  // kontroll: a nem-szóló út változatlan (a BE bit ott nem tiltó)
+  // control: the non-solo path is unchanged (the BE bit does not forbid there)
   const team = makeWorld();
   const t = seal(team);
   assert.ok(issue(team, t, { approvals: twoApprovals(team, t, UP | UV | BE) }).payload);
 });
 
-test('MIP-CONF-384: egykulcsos break-glass szóló profilban; elutasítva', () => {
+test('MIP-CONF-384: single-key break-glass in the solo profile; rejected', () => {
   const w = bgWorld('solo');
   const one = breakGlass(w, seal(w), { creds: ['ownerWebauthn'] });
-  assert.deepEqual([one.rejection?.code, /két tulajdonosi kulcsot/.test(one.rejection?.hint)], ['E_PRECONDITION_FAILED', true]);
+  assert.deepEqual([one.rejection?.code, /requires two owner keys/.test(one.rejection?.hint)], ['E_PRECONDITION_FAILED', true]);
   const two = breakGlass(w, seal(w, { domain: 'github:o/two' }));
   assert.ok(two.payload, two.rejection?.message);
-  // ugyanazzal a kulccsal kétszer sem két kulcs (a credential_id számít)
+  // the same key twice is not two keys either (the credential_id counts)
   const twice = breakGlass(w, seal(w, { domain: 'github:o/twice' }), { creds: ['ownerWebauthn', 'ownerWebauthn'] });
-  assert.match(twice.rejection?.hint ?? '', /két tulajdonosi kulcsot/);
+  assert.match(twice.rejection?.hint ?? '', /requires two owner keys/);
 });
 
-test('MIP-CONF-427: helyettesítő kulcs UV-bit (PIN) nélkül; elutasítva', () => {
+test('MIP-CONF-427: substitute key without the UV bit (PIN); rejected', () => {
   const w = makeWorld({ config: { profile: 'solo' } });
   const s = seal(w);
   const r = issue(w, s, { approvals: twoApprovals(w, s, UP) });
@@ -102,7 +102,7 @@ test('MIP-CONF-427: helyettesítő kulcs UV-bit (PIN) nélkül; elutasítva', ()
   assert.ok(issue(w, ok, { approvals: twoApprovals(w, ok, UP | UV) }).payload);
 });
 
-test('MIP-CONF-474: `none` attesztáció-típus (FIDO Registry §3.7) hardveres AAGUID-dal; a regisztráció (a mandátum credential-bejegyzése) elutasítva', () => {
+test('MIP-CONF-474: `none` attestation type (FIDO Registry §3.7) with a hardware AAGUID; the registration (the credential entry of the mandate) is rejected', () => {
   const aaguid = new Uint8Array(16).fill(0x47);
   const none = attestationFixture({ label: 'none-type', aaguid, attestationTypes: ['none'], hardware: true });
   for (const profile of ['solo', 'owner']) {
@@ -112,46 +112,46 @@ test('MIP-CONF-474: `none` attesztáció-típus (FIDO Registry §3.7) hardveres 
   assert.throws(() => checkRegistration(noneFmt.reg, { mds: noneFmt.mds, profile: 'solo' }), (e) => e.code === 'E_ATTESTATION_FORMAT');
   const ok = attestationFixture({ label: 'basic-full', aaguid, hardware: true });
   assert.equal(checkRegistration(ok.reg, { mds: ok.mds, profile: 'solo' }).attestationType, 'basic_full');
-  // a mandátum credential-bejegyzése `none` típussal: a telepítés elutasítva (owner szerepnél profiltól függetlenül, szólóban minden szerepre)
+  // a mandate credential entry with type `none`: the deployment is rejected (for the owner role in any profile, in solo for every role)
   const typed = (role, type) => (m) => { m.set('credentials', m.get('credentials').map((c) => (c.get('role') === role ? new Map([...c, ['attestation_type', type]]) : c))); return m; };
   assert.throws(() => makeWorld({ mandate: typed('owner', 'none') }), (e) => e instanceof MandateError && e.code === 'E_CREDENTIAL_ATTESTATION');
   assert.throws(() => makeWorld({ config: { profile: 'solo' }, mandate: typed('approver', 'none') }), (e) => e instanceof MandateError && e.code === 'E_CREDENTIAL_ATTESTATION');
-  assert.ok(makeWorld({ mandate: typed('approver', 'none') }).iss.mandate, 'nem-szóló profilban az approver bejegyzését a SOLO-1 nem köti');
-  assert.ok(makeWorld({ config: { profile: 'solo' } }).iss.mandate, 'packed / basic_full bejegyzésekkel a szóló mandátum telepíthető');
+  assert.ok(makeWorld({ mandate: typed('approver', 'none') }).iss.mandate, 'in a non-solo profile SOLO-1 does not constrain the approver entry');
+  assert.ok(makeWorld({ config: { profile: 'solo' } }).iss.mandate, 'the solo mandate can be deployed with packed / basic_full entries');
 });
 
-test('MIP-CONF-268: a második eszköz által renderelt összefoglaló (hash + F-diff) eltér az aláírt értéktől; elutasítva', () => {
+test('MIP-CONF-268: the summary rendered by the second device (hash + F-diff) differs from the signed value; rejected', () => {
   const w = xltWorld();
   w.iss.config.profile = 'solo';
   const s = sealMaterials(w, [MATERIALS.transfer]);
   const r = renderOf(w, s);
   const other = renderOf(w, sealMaterials(w, [MATERIALS.control_chars], { register: false }));
-  // (1) a második eszköz maga rendereli a kanonikus anyagot: ha a kért összefoglaló (display_digest) nem az ő renderje, nem ír alá
+  // (1) the second device renders the canonical material itself: if the requested summary (display_digest) is not its own render, it does not sign
   assert.throws(() => approveRendered(w, s, { creds: ['approver2'], rendered: other }), (e) => e.name === 'DeviceError' && e.code === 'E_DISPLAY_MISMATCH');
-  // (2) egy nem megfelelő eszköz mégis aláír egy eltérő összefoglalót: a kibocsátó a saját újraszámolt renderjéhez méri, elutasítva
+  // (2) a non-conforming device still signs a different summary: the issuer compares it with its own recomputed render, rejected
   const first = approveRendered(w, s, { creds: ['approver1'], rendered: r });
   const forged = assertionRecord(w.K.approver2, ['approve', s.digest, other.displayDigest], { nonce: w.iss.nonces.issue('approval'), iat: w.now() });
   assert.equal(issue(w, s, { displayDigest: r.displayDigest, approvals: [...first, forged] }).rejection?.code, 'E_DIGEST_MISMATCH');
   const forgedBoth = ['approver1', 'approver2'].map((c) => assertionRecord(w.K[c], ['approve', s.digest, other.displayDigest], { nonce: w.iss.nonces.issue('approval'), iat: w.now() }));
   assert.equal(issue(w, s, { displayDigest: other.displayDigest, approvals: forgedBoth }).rejection?.code, 'E_DIGEST_MISMATCH');
-  // kontroll: a saját render egyezésénél kiadható
+  // control: it can be issued when its own render matches
   assert.ok(issue(w, s, { displayDigest: r.displayDigest, approvals: approveRendered(w, s, { rendered: r }) }).payload);
 });
 
-test('MIP-CONF-420: e-mailes OTP tartalék-jóváhagyásként; elutasítva', () => {
+test('MIP-CONF-420: e-mail OTP as a fallback approval; rejected', () => {
   for (const profile of ['solo', 'team']) {
     const w = makeWorld({ config: { profile } });
     const s = seal(w);
     const otp = M([['channel', 'email_otp'], ['email', 'owner@example.org'], ['code', '123456'], ['content', ['approve', s.digest]]]);
     const r = issue(w, s, { approvals: [approvals(w, s.digest)[0], otp] });
     assert.deepEqual([r.rejection?.code, /E_NOT_ASSERTION_RECORD/.test(r.rejection?.hint)], ['E_HUMAN_PENDING', true], profile);
-    // a tulajdonosi objektum sem fogad e-mailes OTP-t (csak a MIP-DEF-20 assertion-rekordot)
+    // the owner object does not accept an e-mail OTP either (only the MIP-DEF-20 assertion record)
     const owner = w.iss.ownerObject(M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'release_binding'], ['record', otp]]));
     assert.notEqual(owner.get('applied'), true);
   }
 });
 
-test('MIP-CONF-384: kétkulcsos break-glass szóló profilban: a Permit-válasz `solo` mezője a három helyettesítőt és a második tulajdonosi kulcs credential_id-ját hordozza (MIP-SOLO-8)', async () => {
+test('MIP-CONF-384: two-key break-glass in the solo profile: the `solo` field of the Permit response carries the three substitutes and the credential_id of the second owner key (MIP-SOLO-8)', async () => {
   const w = bgWorld('solo');
   const s = seal(w);
   w.iss.timelock.request(`break_glass:${hex(s.digest)}`, 'break_glass'); w.clock.t += 600;
@@ -163,9 +163,9 @@ test('MIP-CONF-384: kétkulcsos break-glass szóló profilban: a Permit-válasz 
     assert.equal(r.status, 200, JSON.stringify(r.body && Object.fromEntries(r.body)));
     const solo = r.body.get('solo');
     assert.deepEqual([solo.get('profile'), solo.get('substitutes')], ['solo', ['second_hardware_key', 'timelock', 'sampling']]);
-    assert.equal(hex(solo.get('credential_id')), keys().approver2.webauthn.credential_id_hex, 'a második tulajdonosi assertion kulcsa');
+    assert.equal(hex(solo.get('credential_id')), keys().approver2.webauthn.credential_id_hex, 'the key of the second owner assertion');
   } finally { await net.close(); }
-  // kontroll: csapat-profilú break-glass válaszában nincs `solo`
+  // control: the response of a team-profile break-glass has no `solo`
   const t = bgWorld('team');
   const ts = seal(t);
   const trecs = ['ownerWebauthn', 'approver2'].map((c) => assertionRecord(t.K[c], ['break_glass', ts.digest, 'incident'], { nonce: t.iss.nonces.issue('break_glass'), iat: t.now() }));
@@ -177,19 +177,19 @@ test('MIP-CONF-384: kétkulcsos break-glass szóló profilban: a Permit-válasz 
   } finally { await tnet.close(); }
 });
 
-test('MIP-CONF-853: szóló profilban az `approval_origin` kötelező telepítési adat: nélküle a kibocsátó nem indul (MIP-SOLO-9, fail-closed)', () => {
+test('MIP-CONF-853: in the solo profile `approval_origin` is required deployment data: without it the issuer does not start (MIP-SOLO-9, fail-closed)', () => {
   const K = keys();
   const make = (config) => new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now: () => 0, config });
   const code = (e) => e.code === 'E_APPROVAL_ORIGIN' && /MIP-SOLO-9/.test(e.message);
   assert.throws(() => make({ profile: 'solo' }), code);
   assert.throws(() => make({ profile: 'solo', approvalOrigin: null }), code);
-  // a megadott érték csak https:// origin (út, query nélkül), mindkét profilban
+  // the given value is only an https:// origin (without path or query), in both profiles
   for (const bad of ['http://approver.riftseal.test', 'https://approver.riftseal.test/app', '', 42]) {
     assert.throws(() => make({ profile: 'solo', approvalOrigin: bad }), code, String(bad));
     assert.throws(() => make({ approvalOrigin: bad }), code, String(bad));
   }
   assert.ok(make({ profile: 'solo', approvalOrigin: ORIGIN }));
-  // csapat-profilban megadás nélkül is indul (a mérés elmarad, MIP-SOLO-9 SHOULD), és a tesztvilág szóló alapértéke az ORIGIN
+  // in the team profile it starts without it too (no measurement, MIP-SOLO-9 SHOULD), and the solo default of the test world is ORIGIN
   assert.ok(make({}));
   assert.equal(makeWorld({ config: { profile: 'solo' } }).iss.config.approvalOrigin, ORIGIN);
 });

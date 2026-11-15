@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-313"
   ],
-  "note": "MIP-VER-10: az ellenjegyző elutasító sora a signers.countersigner-ben, exit 0, proves decision",
+  "note": "MIP-VER-10: the countersigner rejecting row in signers.countersigner, exit 0, proves decision",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

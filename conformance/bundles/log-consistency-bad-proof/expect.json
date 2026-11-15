@@ -1,7 +1,7 @@
 {
   "bundle": "log-consistency-bad-proof",
   "conf": [],
-  "note": "MIP-VER-20: rossz consistency proof → unproven",
+  "note": "MIP-VER-20: bad consistency proof → unproven",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

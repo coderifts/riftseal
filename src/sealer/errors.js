@@ -1,9 +1,10 @@
-// A lezáró hibái. A SealError a csomag lezárásának hibája (a src/executor/package.js újraexportálja, a hívók onnan
-// importálják); a PreSealError a pre-seal checker strukturált hibája (MIP-SEAL-17): a MIP a lezáró szabályaihoz kódot nem ad,
-// ezért a kód a MIP-PROTO-8 legközelebbi kódja (E_PRECONDITION_FAILED), a `rule` a mért MIP-szabály, a `fieldPath` a hibás
-// mező útja a csomagban vagy a lezárási kérésben. A só-ismétlés a meglévő E_SALT_REPEAT kódot tartja (MIP-OBJ-8).
-// MIP 1.2ap U-82 (MIP-PROTO-8): a lezáró pre-seal elutasításának kódja E_SEAL_REJECTED, a `rule` mezővel (korábban a
-// legközelebbi E_PRECONDITION_FAILED)
+// Sealer errors. SealError is a package sealing error (re-exported by src/executor/package.js; callers import it from
+// there); PreSealError is the structured error of the pre-seal checker (MIP-SEAL-17): the MIP gives no code for the sealer
+// rules, so the code is the closest MIP-PROTO-8 code (E_PRECONDITION_FAILED), `rule` is the checked MIP rule, `fieldPath`
+// is the path of the faulty field in the package or the seal request. Salt repetition keeps the existing E_SALT_REPEAT code
+// (MIP-OBJ-8).
+// MIP 1.2ap U-82 (MIP-PROTO-8): the code of a sealer pre-seal rejection is E_SEAL_REJECTED, with the `rule` field
+// (previously the closest E_PRECONDITION_FAILED)
 export const PRE_SEAL_CODE = 'E_SEAL_REJECTED';
 
 export class SealError extends Error {

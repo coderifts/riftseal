@@ -1,7 +1,7 @@
-// A végrehajtói oldali fogyasztási pont (a végrehajtó-stub része, MIP-PROTO-11 sorrendje): (0) helyi egyeztetés (a telepített
-// mandátum digestje, a saját `target_scope`-ból számolt hash), (1) aktiválás a kibocsátónál (tárírás nélkül), (2) ATTEMPTED
-// levél a tárban, csak utána a hatás, majd COMMITTED vagy REJECTED. Az aktiválási szakasz elutasításait a saját
-// aktiválási audit-rekordja (MIP-OBJ-42) rögzíti, nem a tár; a már fogyasztott jti-re az ismétlés a rekord idempotens olvasása.
+// The executor-side consumption point (part of the executor stub, MIP-PROTO-11 order): (0) local check (the installed
+// mandate digest, the hash computed from its own `target_scope`), (1) activation at the issuer (no store write), (2) ATTEMPTED
+// record in the store, only then the effect, then COMMITTED or REJECTED. Rejections in the activation phase are recorded by its own
+// activation audit record (MIP-OBJ-42), not the store; a repeat for an already consumed jti is an idempotent read of the record.
 import { targetScopeHash, targetScopeIssue } from '../issuer/activation.js';
 import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
@@ -15,11 +15,11 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
 export class ConsumptionPoint {
   /**
    * @param o { id, store, lease: () => lease, activate: async (Map) => { status, body }, mandateDigest, mandate (payload), targetScope,
-   *   now, timeErrorBound, anchorGrace, clock (P5b, src/time/nts.js TrustedClock; nélküle a rögzített timeErrorBound),
-   *   revocation (P5c, { fetch, issuerKey }: a helyi visszavonási pillanatkép forrása, MIP-PROTO-21),
-   *   aud (P9, MIP-PROTO-24: a fogyasztó saját azonosítója; megadva a Permit `aud`-ja ehhez bájtra egyeztetve),
-   *   keyStatus (P9, { fetch, issuerKey }: a kibocsátói kulcsállapot-pillanatkép forrása, MIP-PROTO-23),
-   *   trace (P9: true mellett a lépések sorrendje a `steps` listában, MIP-PROTO-11), faults (P9: csak tesztek hibainjektálásához) }
+   *   now, timeErrorBound, anchorGrace, clock (P5b, src/time/nts.js TrustedClock; without it the fixed timeErrorBound),
+   *   revocation (P5c, { fetch, issuerKey }: the source of the local revocation snapshot, MIP-PROTO-21),
+   *   aud (P9, MIP-PROTO-24: the consumer's own identifier; if given, the Permit `aud` is matched to it byte for byte),
+   *   keyStatus (P9, { fetch, issuerKey }: the source of the issuer key status snapshot, MIP-PROTO-23),
+   *   trace (P9: if true, the step order in the `steps` list, MIP-PROTO-11), faults (P9: only for fault injection in tests) }
    */
   constructor(o) {
     Object.assign(this, o);
@@ -29,7 +29,7 @@ export class ConsumptionPoint {
 
   #step(name, jti) { if (this.trace) this.steps.push({ step: name, jti: Buffer.from(jti).toString('hex') }); }
 
-  /** P9 (MIP-PROTO-23): a Permit-aláíró kibocsátói kulcs a fogyasztás pillanatában aktív; null: rendben, különben a részlet. */
+  /** P9 (MIP-PROTO-23): the issuer key that signed the Permit is active at consumption time; null if valid, otherwise the detail. */
   #keyStatusCheck(permitBytes) {
     if (!this.keyStatus) return null;
     let kss;
@@ -44,39 +44,39 @@ export class ConsumptionPoint {
   }
 
   #auditDenied(permit, reason, retry, detail = null) {
-    // a `detail` csak az idő-ellenőrzés (P5b) elutasításán áll; a többi audit-rekord alakja változatlan (MIP-OBJ-42)
+    // `detail` is set only on time check (P5b) rejections; the shape of the other audit records is unchanged (MIP-OBJ-42)
     this.audit.push({ jti: permit.get(7), package_digest: permit.get('package_digest'), at: this.now(), reason, retry, ...(detail ? { detail } : {}) });
     return { activated: false, reason, retry, ...(detail ? { detail } : {}) };
   }
 
   /**
-   * P5b (MIP-PROTO-41): megbízható óra mellett az idő és a `time_error_bound` a független NTS-forrásokból jön; elérhetetlen vagy
-   * nem független forrás, a korlát túllépése, vagy a megbízható idő szerint lejárt Permit mellett nincs aktiválás.
+   * P5b (MIP-PROTO-41): with a trusted clock, the time and `time_error_bound` come from independent NTS sources; no activation with an
+   * unreachable or non-independent source, an exceeded bound, or a Permit expired according to the trusted time.
    */
   #trustedTime(permit) {
     if (!this.clock) return { ok: true, timeErrorBound: this.timeErrorBound, now: this.now() };
     let t;
     try { t = this.clock.read(); } catch (e) { return { ok: false, detail: e.code ?? 'E_TIME' }; }
-    // nulla vagy nem egész korlát hibás óra (MIP-PROTO-41: legalább δ/2; MIP-CONF-457)
+    // a zero or non-integer bound means a faulty clock (MIP-PROTO-41: at least δ/2; MIP-CONF-457)
     if (!Number.isSafeInteger(t.timeErrorBound) || t.timeErrorBound <= 0) return { ok: false, detail: 'E_TIME_ERROR_BOUND_ZERO' };
     if (t.now > permit.get(4) || t.now < permit.get(5)) return { ok: false, detail: 'E_PERMIT_TIME_TRUSTED' };
     return { ok: true, timeErrorBound: t.timeErrorBound, now: t.now };
   }
 
-  /** (0) helyi egyeztetés: eltérésnél fogyasztás és kibocsátói kérelem nélkül (MIP-PROTO-11 (0)). */
+  /** (0) local check: on a mismatch, no consumption and no issuer request (MIP-PROTO-11 (0)). */
   localCheck(permit, evidencePayloadHash) {
     if (!this.mandateDigest || !same(permit.get('mandate_digest'), this.mandateDigest)) return false;
-    if (this.mandate && (this.now() >= this.mandate.get(4) || this.now() < this.mandate.get(5))) return false; // lejárt telepített mandátum (MIP-DEF-21)
+    if (this.mandate && (this.now() >= this.mandate.get(4) || this.now() < this.mandate.get(5))) return false; // expired installed mandate (MIP-DEF-21)
     const own = targetScopeHash(this.targetScope);
     return same(own, evidencePayloadHash) && same(own, targetScopeHash(permit.get('target_scope')));
   }
 
   /**
-   * P5c (MIP-PROTO-21, MIP-PROTO-20): helyi visszavonási pillanatkép forrásával (`revocation: { fetch: () => COSE-bájt, issuerKey }`)
-   * az aktiválás előtti egyetlen visszavonási ellenőrzés a pillanatkép: a kibocsátó aláírt objektuma, legfeljebb a Permit TTL-jének
-   * (not_after − not_before) korú a megbízható időhöz mérve, és nem listázza a jti-t, nem újabb a policy- vagy mandátum-epochja, és
-   * nem nevezi e tár írói epochját. A részlet-kódok a verifieréi (E_SIGNER_UNKNOWN, E_SNAPSHOT_STALE, E_REVOKED_JTI,
-   * E_REVOKED_EPOCH, E_REVOKED_WRITER_EPOCH). Forrás nélkül a fogyasztási pont a korábbiak szerint működik (a kibocsátó ellenőriz).
+   * P5c (MIP-PROTO-21, MIP-PROTO-20): with a local revocation snapshot source (`revocation: { fetch: () => COSE bytes, issuerKey }`)
+   * the single revocation check before activation is the snapshot: an object signed by the issuer, no older than the Permit TTL
+   * (not_after − not_before) measured against the trusted time, that does not list the jti, has no newer policy or mandate epoch, and
+   * does not name this store's writer epoch. The detail codes are the verifier's (E_SIGNER_UNKNOWN, E_SNAPSHOT_STALE, E_REVOKED_JTI,
+   * E_REVOKED_EPOCH, E_REVOKED_WRITER_EPOCH). Without a source the consumption point works as before (the issuer checks).
    */
   #snapshotCheck(permit, now) {
     if (!this.revocation) return null;
@@ -94,7 +94,7 @@ export class ConsumptionPoint {
 
   /**
    * @param o { permitBytes, permit (payload), evidence (COSE), targetScopeHash, effect: async () => outcome,
-   *   check: 'consume' | 'read', runId, git, crashAt (az ATTEMPTED), commitCrashAt (a COMMITTED mutáció) }
+   *   check: 'consume' | 'read', runId, git, crashAt (the ATTEMPTED), commitCrashAt (the COMMITTED mutation) }
    */
   async consume(o) {
     const { permit } = o;
@@ -103,11 +103,11 @@ export class ConsumptionPoint {
     o = { ...o, trusted: tt };
     const snap = this.#snapshotCheck(permit, tt.now);
     if (snap) return this.#auditDenied(permit, 'activation_denied', snap.retry, snap.detail);
-    // P9 (MIP-PROTO-24): az `aud` a fogyasztó saját azonosítójával bájtra egyeztetve, kibocsátói kérelem nélkül
+    // P9 (MIP-PROTO-24): the `aud` is matched byte for byte to the consumer's own identifier, without an issuer request
     if (this.aud !== undefined && permit.get(3) !== this.aud) return this.#auditDenied(permit, 'activation_denied', 'none', 'E_AUDIENCE_MISMATCH');
     const key = this.#keyStatusCheck(o.permitBytes);
     if (key) return this.#auditDenied(permit, 'activation_denied', 'none', key);
-    // P9 (MIP-OBJ-40): a target_scope séma-hibája (rendezetlen tables) a helyi egyeztetésen, kibocsátói kérelem nélkül
+    // P9 (MIP-OBJ-40): a target_scope schema error (unsorted tables) at the local check, without an issuer request
     if (targetScopeIssue(permit.get('target_scope'))) return this.#auditDenied(permit, 'activation_denied', 'none', 'E_TARGET_SCOPE_SCHEMA');
     if (!this.localCheck(permit, o.targetScopeHash)) return this.#auditDenied(permit, 'activation_denied', 'none');
     if (this.faults?.attemptBeforeActivation) { this.#step('attempted', permit.get(7)); this.store.attempt(this.#record(o), this.lease(), { crashAt: o.crashAt }); }
@@ -122,7 +122,7 @@ export class ConsumptionPoint {
     } catch {
       return this.#auditDenied(permit, 'issuer_unreachable', 'allowed');
     }
-    // MIP 1.2ap U-75 (MIP-OBJ-42): a kibocsátó törzs nélküli HTTP 400 válasza `request_rejected` (MIP-WIRE-18), nem elérhetetlenség
+    // MIP 1.2ap U-75 (MIP-OBJ-42): the issuer's bodiless HTTP 400 response is `request_rejected` (MIP-WIRE-18), not unreachability
     if (resp.status === 400) return this.#auditDenied(permit, 'request_rejected', 'none');
     if (resp.status !== 200 || !resp.body) return this.#auditDenied(permit, 'issuer_unreachable', 'allowed');
     if (resp.body.get('activated') !== true) return this.#auditDenied(permit, 'activation_denied', resp.body.get('retry'));
@@ -139,11 +139,11 @@ export class ConsumptionPoint {
     };
   }
 
-  /** P9 (MIP-PROTO-8, MIP-PROTO-14): a cas_conflict strukturált válasza a végrehajtónak, a friss kiinduló OID-dal. */
+  /** P9 (MIP-PROTO-8, MIP-PROTO-14): the structured cas_conflict response to the executor, with the fresh base OID. */
   static casRejection(outcome) {
     const retry = outcome.retry ?? 'human';
     return new Rejection('E_CAS_CONFLICT', {
-      fieldPath: 'target', hint: 'a cél előfeltétele (a várt kiinduló érték) nem teljesül (MIP-PROTO-14)', retryable: retry === 'allowed',
+      fieldPath: 'target', hint: 'the target precondition (the expected base value) does not hold (MIP-PROTO-14)', retryable: retry === 'allowed',
       nextAction: retry === 'allowed' ? 'retry' : 'human', extra: { fresh_base: outcome.freshBase ?? null, retry },
     }).toMap();
   }
@@ -152,7 +152,7 @@ export class ConsumptionPoint {
     const { permit } = o;
     const lease = this.lease();
     const rec = this.#record(o);
-    // P7 (MIP-GIT-2): a git-hook célspecifikus ellenőrzése az aktiválás után, a hatás előtt; bukásnál egyetlen REJECTED levél
+    // P7 (MIP-GIT-2): the git hook's target-specific check after activation, before the effect; on failure a single REJECTED record
     const pre = o.precheck ? await o.precheck() : null;
     if (pre) {
       const r = this.store.rejectDirect(rec, { reason: pre.reason }, lease, { crashAt: o.crashAt });
@@ -165,11 +165,11 @@ export class ConsumptionPoint {
     if (att.state === 'REJECTED') return { activated: true, state: 'REJECTED', reason: att.reason, effect: false };
     if (!early) this.#step('effect', permit.get(7));
     const outcome = early ?? await o.effect();
-    // P7 (MIP-GIT-3): az önüzemeltetett hookon a sikeres kimenetet (COMMITTED) a post-receive írja a ref-frissítés után; a
-    // pre-receive csak az ATTEMPTED-et és a cél-ellenőrzés bukásának REJECTED-jét
+    // P7 (MIP-GIT-3): on the self-hosted hook, the successful outcome (COMMITTED) is written by post-receive after the ref update;
+    // pre-receive writes only the ATTEMPTED and the REJECTED of a failed target check
     if (outcome.deferred) return { activated: true, state: 'ATTEMPTED', deferred: true, effect: false };
     if (outcome.reconciling) {
-      // MIP-WIRE-8 különben-ága, MIP-MCP-5: nem bizonyítható nem-küldés vagy elveszett válasz → RECONCILING, `outcome: UNCERTAIN`
+      // MIP-WIRE-8 otherwise branch, MIP-MCP-5: unprovable non-dispatch or lost response → RECONCILING, `outcome: UNCERTAIN`
       this.store.reconcile(permit.get(7), lease, { crashAt: o.commitCrashAt });
       return { activated: true, state: 'RECONCILING', outcome: 'UNCERTAIN', reason: outcome.reason ?? null, effect: outcome.dispatched ?? false, detail: outcome };
     }
@@ -183,17 +183,17 @@ export class ConsumptionPoint {
 }
 
 /**
- * P9 (MIP-PROTO-11, MIP-PROTO-42): a fogyasztás lépés-sorrendjének megfelelősége a `steps` naplón: az ATTEMPTED csak a sikeres
- * aktiválás (a bizonyíték kibocsátói ellenőrzése) után, a hatás csak az ATTEMPTED mutáció (a fejlánc-extendtel) után.
- * @returns [{ jti, rule, detail }] (üres: rendben)
+ * P9 (MIP-PROTO-11, MIP-PROTO-42): conformance of the consumption step order on the `steps` log: ATTEMPTED only after a successful
+ * activation (the issuer's check of the evidence), the effect only after the ATTEMPTED mutation (with the head chain extend).
+ * @returns [{ jti, rule, detail }] (empty: valid)
  */
 export function consumptionConformance(steps) {
   const out = [];
   const seen = new Map();
   for (const s of steps) {
     const before = seen.get(s.jti) ?? [];
-    if (s.step === 'attempted' && !before.includes('activated')) out.push({ jti: s.jti, rule: 'MIP-PROTO-11', detail: 'ATTEMPTED a bizonyíték kibocsátói ellenőrzése (aktiválás) előtt' });
-    if (s.step === 'effect' && !before.includes('attempted')) out.push({ jti: s.jti, rule: 'MIP-PROTO-11', detail: 'a hatás kiküldése az ATTEMPTED mutáció előtt' });
+    if (s.step === 'attempted' && !before.includes('activated')) out.push({ jti: s.jti, rule: 'MIP-PROTO-11', detail: 'ATTEMPTED before the issuer check of the evidence (activation)' });
+    if (s.step === 'effect' && !before.includes('attempted')) out.push({ jti: s.jti, rule: 'MIP-PROTO-11', detail: 'effect dispatched before the ATTEMPTED mutation' });
     seen.set(s.jti, [...before, s.step]);
   }
   return out;

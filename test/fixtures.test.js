@@ -1,6 +1,6 @@
-// Az arany fájlok (conformance/vectors/*.v1.json) ellenőrzése: minden érvényes eset dekódol és a tesztkulccsal
-// érvényes az aláírása; minden érvénytelen eset a várt okkal bukik a saját rétegén (cose, cbor, vagy a P1-3
-// verifier: az objektum a valid-request.v1 bundle-ben a helyére kerül). Két generátor-futás bájt-azonos.
+// Checks of the golden files (conformance/vectors/*.v1.json): every valid case decodes and its signature is valid with the
+// test key; every invalid case fails with the expected reason on its own layer (cose, cbor, or the P1-3 verifier: the object
+// is put in its place in the valid-request.v1 bundle). Two generator runs are byte-identical.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { verifyBundle } from '../src/verifier/index.js';
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
-const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json', 'seal-request.v1.json', 'hook-config.v1.json'].includes(f)); // az 1.2ap két új vektora: test/mip12ap-*.test.js
+const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json', 'seal-request.v1.json', 'hook-config.v1.json'].includes(f)); // the two new 1.2ap vectors: test/mip12ap-*.test.js
 const pub = (file) => {
   const { jwk } = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
   const { d, ...publicJwk } = jwk;
@@ -29,7 +29,7 @@ const SLOT = {
   permit: 'permit', receipt: 'receipt', countersignature: 'countersignature',
 };
 
-/** A valid-request.v1 bundle, benne a `slug` objektum helyén a megadott bájtokkal. */
+/** The valid-request.v1 bundle with the given bytes in place of the `slug` object. */
 function bundleWith(slug, b) {
   const bundle = loadBundleDir(VALID_BUNDLE);
   if (slug === 'key-status-snapshot') bundle.keyStatusSnapshots = [b, ...bundle.keyStatusSnapshots.slice(1)];
@@ -45,14 +45,14 @@ function codeOf(fn) {
   return null;
 }
 
-test('a vektor-készlet: 12 arany fájl a 2. pont objektumaira', () => {
+test('the vector set: 12 golden files for the objects of section 2', () => {
   assert.equal(VECTORS.length, 12);
 });
 
 for (const file of VECTORS) {
   const doc = JSON.parse(read(`conformance/vectors/${file}`));
   if (doc.signed === false) {
-    test(`${doc.vector}: az érvényes eset dekódol és visszakódolva bájt-azonos`, () => {
+    test(`${doc.vector}: the valid case decodes and re-encodes byte-identically`, () => {
       const b = bytes(doc.valid.hex);
       assert.deepEqual(encode(decode(b)), b);
     });
@@ -60,7 +60,7 @@ for (const file of VECTORS) {
   }
   const signerKey = pub(doc.signer.key_file);
 
-  test(`${doc.vector}: az érvényes eset aláírása érvényes a tesztkulccsal, a payload dekódol`, () => {
+  test(`${doc.vector}: the signature of the valid case is valid with the test key, the payload decodes`, () => {
     const { payload, typ, alg } = verify(bytes(doc.valid.hex), signerKey, { expectedTyp: doc.typ });
     assert.equal(typ, doc.typ);
     assert.equal(alg, doc.signer.alg);
@@ -69,7 +69,7 @@ for (const file of VECTORS) {
   });
 
   for (const c of doc.chain || []) {
-    test(`${c.name}: a lánc eleme érvényes`, () => {
+    test(`${c.name}: the chain element is valid`, () => {
       assert.ok(decode(verify(bytes(c.hex), signerKey, { expectedTyp: doc.typ }).payload) instanceof Map);
     });
   }
@@ -97,7 +97,7 @@ for (const file of VECTORS) {
   }
 }
 
-test('assertion-record: UV-bit, base64url challenge = SHA-256(nonce ‖ content CBOR), P-256 aláírás', () => {
+test('assertion-record: UV bit, base64url challenge = SHA-256(nonce ‖ content CBOR), P-256 signature', () => {
   const doc = JSON.parse(read('conformance/vectors/assertion-record.v1.json'));
   const rec = decode(bytes(doc.valid.hex));
   const a = rec.get('assertion');
@@ -112,12 +112,12 @@ test('assertion-record: UV-bit, base64url challenge = SHA-256(nonce ‖ content 
   assert.ok(cryptoVerify('sha256', signed, pub(doc.valid.credential_key_file), a.get('signature')));
 });
 
-test('effect-package: package_digest a vektorban', () => {
+test('effect-package: package_digest in the vector', () => {
   const doc = JSON.parse(read('conformance/vectors/effect-package.v1.json'));
   assert.match(doc.valid.digests.package_digest, /^[0-9a-f]{64}$/);
 });
 
-test('RFC 6979 A.2.5 (P-256, SHA-256): k és aláírás a „sample” és „test” üzenetre', () => {
+test('RFC 6979 A.2.5 (P-256, SHA-256): k and signature for the "sample" and "test" messages', () => {
   const d = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721n;
   const cases = [
     ['sample', 'a6e3c57dd01abe90086538398355dd4c3b17aa873382b0f24d6129493d8aad60',
@@ -133,7 +133,7 @@ test('RFC 6979 A.2.5 (P-256, SHA-256): k és aláírás a „sample” és „te
   }
 });
 
-test('két generátor-futás bájt-azonos, és egyezik a commitolt arany fájlokkal', () => {
+test('two generator runs are byte-identical and match the committed golden files', () => {
   const a = generateVectors();
   const b = generateVectors();
   assert.deepEqual(Object.keys(a), Object.keys(b));

@@ -1,7 +1,7 @@
-// Szoftveres Riftlock-tár (`store_backend: soft`, nevesített megfigyelő mód, MIP-PROTO-19 utolsó mondata): consume-rekordok
-// a 2.1 sora szerint, `store_root` a mutáció-sorszám szerint, writer_epoch fencing és CAS (MIP-PROTO-9), kötés-egyszeriség
-// (MIP-OBJ-26), a mutációs sorrend (1)–(5) a számláló és a fejlánc szoftveres szimulációján, összeomlás-feloldás
-// (a)–(d), és a horgonyzáskori benyújtás (MIP-PROTO-44). A tár nem attesztál: a fejet a végrehajtói szoftverkulcs írja alá.
+// Software Riftlock store (`store_backend: soft`, named observe mode, last sentence of MIP-PROTO-19): consume records per
+// the 2.1 row, `store_root` in mutation sequence order, writer_epoch fencing and CAS (MIP-PROTO-9), binding uniqueness
+// (MIP-OBJ-26), the mutation order (1)–(5) on the software simulation of the counter and the head chain, crash resolution
+// (a)–(d), and the anchoring submission (MIP-PROTO-44). The store does not attest: the executor software key signs the head.
 import { digest } from '../../digest.js';
 import { jtiRecord, canaryRecord, recordBytes, validateRecord, seqOf, REASONS, RecordError } from './record.js';
 import { mth, consistencyProof, isConsistent, EMPTY_ROOT } from './merkle.js';
@@ -17,10 +17,10 @@ export class StoreError extends Error {
   }
 }
 
-/** A hibainjektáló tesztek összeomlás-pontja (a mutációs sorrend lépései után). */
+/** Crash point for the fault injection tests (after the steps of the mutation order). */
 export class CrashError extends Error {
   constructor(point) {
-    super(`összeomlás: ${point}`);
+    super(`crash: ${point}`);
     this.name = 'CrashError';
     this.point = point;
   }
@@ -41,15 +41,15 @@ function freshDisk() {
 
 export class SoftStore {
   /**
-   * @param o { storeId, tpm: SoftTpm, signingKey (végrehajtói szoftverkulcs), now: () => s, role: 'primary' | 'replica',
-   *   anchorInterval (s; a horgonyzási kötelezettség, legalább a Permit TTL-je), verifyReattestation, evidenceVerifier, faults }
+   * @param o { storeId, tpm: SoftTpm, signingKey (executor software key), now: () => s, role: 'primary' | 'replica',
+   *   anchorInterval (s; the anchoring obligation, at least the Permit TTL), verifyReattestation, evidenceVerifier, faults }
    */
   constructor({ storeId, tpm, signingKey, now, role = 'primary', anchorInterval = 300, verifyReattestation = () => false, evidenceVerifier = () => false, faults = {} }) {
     Object.assign(this, { storeId, tpm, signingKey, now, role, anchorInterval, verifyReattestation, evidenceVerifier, faults });
     this.disk = freshDisk();
   }
 
-  // ---- állapot, mentés ----
+  // ---- state, backup ----
 
   get status() { return this.disk.status; }
   get records() { return this.disk.records; }
@@ -64,7 +64,7 @@ export class SoftStore {
     throw new StoreError('E_RECONCILING', reason);
   }
 
-  /** Provisioning (MIP-PROTO-19): léptetés és provisioning-extend, a WRITTEN utáni azonosítók, a nulladik fej. */
+  /** Provisioning (MIP-PROTO-19): increment and provisioning extend, the ids after WRITTEN, the zeroth head. */
   provision() {
     this.tpm.provision();
     const t = this.tpm.read();
@@ -75,11 +75,11 @@ export class SoftStore {
     return this.disk.registered;
   }
 
-  /** Az aktuális epoch (fencing token) a vezérlőtől; visszavont epoch után csak újraattesztálással (MIP-PROTO-9). */
+  /** The current epoch (fencing token) from the controller; after a revoked epoch only with re-attestation (MIP-PROTO-9). */
   setEpoch(epoch, { reattestation } = {}) {
-    if (epoch <= this.disk.epoch) throw new StoreError('E_EPOCH_ORDER', 'az epoch csak monoton nőhet');
+    if (epoch <= this.disk.epoch) throw new StoreError('E_EPOCH_ORDER', 'the epoch can only increase monotonically');
     if (this.disk.reattestationRequired && !(reattestation && this.verifyReattestation(reattestation, this.storeId))) {
-      throw new StoreError('E_REATTESTATION_REQUIRED', 'visszavonás után új epoch csak a tulajdonos aláírt újraattesztálásával');
+      throw new StoreError('E_REATTESTATION_REQUIRED', 'after a revocation a new epoch requires signed re-attestation by the owner');
     }
     this.disk.reattestationRequired = false;
     this.disk.epoch = epoch;
@@ -90,38 +90,38 @@ export class SoftStore {
     if (epoch === this.disk.epoch) this.disk.reattestationRequired = true;
   }
 
-  // ---- írás-kapu: lease, fencing, replika ----
+  // ---- write gate: lease, fencing, replica ----
 
   #gate(lease) {
-    if (this.role !== 'primary') throw new StoreError('E_REPLICA', 'replikán nincs írás (MIP-PROTO-9)');
-    if (!lease) throw new StoreError('E_NO_LEASE', 'lease nélküli írás (MIP-PROTO-9)');
-    if (lease.storeId !== this.storeId) throw new StoreError('E_LEASE_STORE', 'a lease más tárra szól');
-    if (this.disk.revokedEpochs.includes(lease.epoch) || this.disk.reattestationRequired) throw new StoreError('E_EPOCH_REVOKED', 'visszavont epochú tárba nem írható (MIP-PROTO-9)');
-    if (lease.epoch !== this.disk.epoch) throw new StoreError('E_STALE_EPOCH', `az írás epochja ${lease.epoch}, a tár aktuális epochja ${this.disk.epoch} (MIP-PROTO-9)`);
-    if (this.now() >= lease.expiresAt - (lease.marginSeconds ?? 0)) throw new StoreError('E_LEASE_EXPIRED', 'lejárt lease (a time_error_bound tartalékkal)');
+    if (this.role !== 'primary') throw new StoreError('E_REPLICA', 'no writes on a replica (MIP-PROTO-9)');
+    if (!lease) throw new StoreError('E_NO_LEASE', 'write without a lease (MIP-PROTO-9)');
+    if (lease.storeId !== this.storeId) throw new StoreError('E_LEASE_STORE', 'the lease is for another store');
+    if (this.disk.revokedEpochs.includes(lease.epoch) || this.disk.reattestationRequired) throw new StoreError('E_EPOCH_REVOKED', 'a store with a revoked epoch cannot be written (MIP-PROTO-9)');
+    if (lease.epoch !== this.disk.epoch) throw new StoreError('E_STALE_EPOCH', `the write epoch is ${lease.epoch}, the store's current epoch is ${this.disk.epoch} (MIP-PROTO-9)`);
+    if (this.now() >= lease.expiresAt - (lease.marginSeconds ?? 0)) throw new StoreError('E_LEASE_EXPIRED', 'lease expired (with the time_error_bound margin)');
   }
 
-  /** Minden fogyasztás előtt: a számláló és a fejlánc újraolvasása, és az utolsó fejjel összevetés (MIP-PROTO-19). */
+  /** Before every consumption: re-read the counter and the head chain and compare with the last head (MIP-PROTO-19). */
   check(lease) {
     if (this.disk.status === 'RECONCILING') throw new StoreError('E_RECONCILING', this.disk.statusReason);
-    if (this.faults.skipCheck) return { resolved: null }; // hibainjektálás: a fogyasztás előtti újraolvasás elmarad
+    if (this.faults.skipCheck) return { resolved: null }; // fault injection: the re-read before consumption is skipped
     if (this.disk.inFlight) return this.recover(lease);
     const t = this.tpm.read();
     const h = this.lastHead;
     const reg = this.disk.registered;
     if (!same(t.counterId, reg.counterId) || !same(t.chainId, reg.chainId)) {
-      // a WRITTEN előtti Name-ből számolt regisztrált azonosító provisioning-hiba, nem RECONCILING (MIP-PROTO-19, MIP-CONF-527)
+      // a registered id computed from the Name before WRITTEN is a provisioning error, not RECONCILING (MIP-PROTO-19, MIP-CONF-527)
       const pre = this.tpm.idsBeforeWritten?.();
-      if (pre && same(pre.counterId, reg.counterId) && same(pre.chainId, reg.chainId)) throw new StoreError('E_PROVISIONING', 'a regisztrált counter_id / chain_id az első írás előtti NV Name-ből számolt; a fogyasztási pont nem fogyaszt');
-      return this.#reconciling('eltérő counter_id vagy chain_id');
+      if (pre && same(pre.counterId, reg.counterId) && same(pre.chainId, reg.chainId)) throw new StoreError('E_PROVISIONING', 'the registered counter_id / chain_id was computed from the NV Name before the first write; the consumption point does not consume');
+      return this.#reconciling('different counter_id or chain_id');
     }
-    if (t.counter < this.disk.lastSeenCounter) return this.#reconciling('a számláló kisebb az utoljára látottnál');
-    if (t.counter !== h.counter || !same(t.chain, h.chain)) return this.#reconciling('a számláló vagy a fejlánc nem az utolsó fejé, in_flight nélkül');
-    if (!same(this.root, h.storeRoot) || this.disk.records.length !== h.size) return this.#reconciling('a tárból újraszámolt gyökér eltér a fej store_root-jától');
+    if (t.counter < this.disk.lastSeenCounter) return this.#reconciling('the counter is lower than the last one seen');
+    if (t.counter !== h.counter || !same(t.chain, h.chain)) return this.#reconciling('the counter or the head chain is not that of the last head, without in_flight');
+    if (!same(this.root, h.storeRoot) || this.disk.records.length !== h.size) return this.#reconciling('the root recomputed from the store differs from the head store_root');
     return { resolved: null };
   }
 
-  // ---- a mutációs sorrend ----
+  // ---- the mutation order ----
 
   #pushHead({ counter, chain, prevChain, inFlight, nonce = null }) {
     const head = makeHead({
@@ -135,7 +135,7 @@ export class SoftStore {
 
   #crash(point, crashAt) { if (crashAt === point) throw new CrashError(point); }
 
-  /** A (2)–(5) lépés a `from` lépéstől (a feloldás is ezt hívja). */
+  /** Steps (2)–(5) from step `from` (resolution calls this too). */
   finish(from, crashAt) {
     const id = this.disk.inFlight;
     const prev = this.disk.heads.filter((h) => !h.inFlight || !sameId(h.inFlight, id)).at(-1);
@@ -156,7 +156,7 @@ export class SoftStore {
     this.#gate(lease);
     this.check(lease);
     validateRecord(record);
-    if (seqOf(record.get('id')) !== this.disk.nextSeq) throw new StoreError('E_SEQ', 'a sorszám a következő hozzáfűzési hely');
+    if (seqOf(record.get('id')) !== this.disk.nextSeq) throw new StoreError('E_SEQ', 'the sequence number must be the next append position');
     this.disk.records.push(record);
     this.disk.nextSeq += 1;
     this.disk.inFlight = record.get('id');
@@ -165,7 +165,7 @@ export class SoftStore {
     return record;
   }
 
-  /** Összeomlás utáni feloldás: (a)–(d), a MIP-PROTO-44 feltételeivel; különben RECONCILING. */
+  /** Resolution after a crash: (a)–(d), with the MIP-PROTO-44 conditions; otherwise RECONCILING. */
   recover(lease) {
     if (this.disk.status === 'RECONCILING') throw new StoreError('E_RECONCILING', this.disk.statusReason);
     const r = checkResolution(this, { lease });
@@ -174,14 +174,14 @@ export class SoftStore {
     return { resolved: r.case };
   }
 
-  // ---- fogyasztási műveletek ----
+  // ---- consumption operations ----
 
   #recordsOf(jti) { return this.disk.records.filter((r) => r.get('jti') && same(r.get('jti'), jti)); }
   lastStateOf(jti) { return this.#recordsOf(jti).at(-1)?.get('state') ?? null; }
   recordOf(jti) { return this.#recordsOf(jti).at(-1) ?? null; }
-  /** A kötés idempotencia-kulcsának első használata (a kötés ELSŐ `attempted_at`-ja, MIP-WIRE-8 (c), MIP-OBJ-26); null, ha nincs. */
+  /** First use of the binding's idempotency key (the binding's FIRST `attempted_at`, MIP-WIRE-8 (c), MIP-OBJ-26); null if none. */
   firstAttemptedAt(packageDigest, bindingIndex) { return this.disk.idemFirst[bindingKey(packageDigest, bindingIndex)] ?? null; }
-  /** A csomag valamely kötése COMMITTED-e e tárban (MIP-WIRE-8 (a)). */
+  /** Whether any binding of the package is COMMITTED in this store (MIP-WIRE-8 (a)). */
   packageCommitted(packageDigest) { return this.disk.records.some((r) => r.get('state') === 'COMMITTED' && same(r.get('package_digest'), packageDigest)); }
 
   #base(o, type, extra = {}) {
@@ -191,7 +191,7 @@ export class SoftStore {
     });
   }
 
-  /** Szabad-e a kötés (MIP-OBJ-26): nincs tartó rekord, ellenőrzött bizonyíték, horgonyzott lejárt REJECTED, tulajdonosi feloldás. */
+  /** Whether the binding is free (MIP-OBJ-26): no holding record, verified evidence, anchored expired REJECTED, owner release. */
   bindingFree(b) {
     if (!b) return true;
     if (b.released) return true;
@@ -205,13 +205,13 @@ export class SoftStore {
   }
 
   /**
-   * ATTEMPTED (MIP-PROTO-11 (2)): a kötés-egyszeriség foglalása ugyanabban a mutációban; foglalt kötésnél a jti
-   * REJECTED `store_conflict` levelet kap, a célra írás nélkül (MIP-OBJ-26).
+   * ATTEMPTED (MIP-PROTO-11 (2)): the binding uniqueness hold in the same mutation; for a held binding the jti gets a
+   * REJECTED `store_conflict` leaf, without writing to the target (MIP-OBJ-26).
    * @param o { jti, packageDigest, bindingIndex, attemptedAt, timeErrorBound, heldUntil, targetKind }
    */
   attempt(o, lease, { crashAt } = {}) {
     this.#gate(lease);
-    if (this.#recordsOf(o.jti).length) throw new StoreError('E_REPLAY', 'a jti-nek már van rekordja; második fogyasztás nincs');
+    if (this.#recordsOf(o.jti).length) throw new StoreError('E_REPLAY', 'the jti already has a record; no second consumption');
     const k = bindingKey(o.packageDigest, o.bindingIndex);
     const b = this.disk.bindings[k];
     if (b && b.holder !== jtiHex(o.jti) && !this.bindingFree(b)) {
@@ -225,15 +225,15 @@ export class SoftStore {
   }
 
   /**
-   * P7 (MIP-GIT-2): a git-hook célspecifikus bukása (fa, digest, szülő-OID: `diff_mismatch`; a ref értéke ≠ parent_oid:
-   * `cas_conflict`) a sikeres aktiválás után egyetlen, közvetlenül írt REJECTED levél `attempted_at`-tal, ATTEMPTED nélkül; a
-   * kötés-egyszeriség foglalása ugyanabban a mutációban (a REJECTED levél szabálya szerint a Permit lejáratáig, MIP-OBJ-26).
+   * P7 (MIP-GIT-2): a target-specific failure of the git hook (tree, digest, parent OID: `diff_mismatch`; ref value ≠ parent_oid:
+   * `cas_conflict`) after a successful activation is a single directly written REJECTED leaf with `attempted_at`, without
+   * ATTEMPTED; the binding uniqueness hold is in the same mutation (until the Permit expires, per the REJECTED leaf rule, MIP-OBJ-26).
    * @param o { jti, packageDigest, bindingIndex, attemptedAt, timeErrorBound, heldUntil, targetKind }
    */
   rejectDirect(o, { reason, outcome = 'APPROVED_REQUEST' }, lease, { crashAt } = {}) {
     this.#gate(lease);
-    if (this.#recordsOf(o.jti).length) throw new StoreError('E_REPLAY', 'a jti-nek már van rekordja; második fogyasztás nincs');
-    if (!REASONS.includes(reason)) throw new RecordError(`ismeretlen reason: ${reason} (MIP-OBJ-26)`);
+    if (this.#recordsOf(o.jti).length) throw new StoreError('E_REPLAY', 'the jti already has a record; no second consumption');
+    if (!REASONS.includes(reason)) throw new RecordError(`unknown reason: ${reason} (MIP-OBJ-26)`);
     const k = bindingKey(o.packageDigest, o.bindingIndex);
     const b = this.disk.bindings[k];
     if (b && b.holder !== jtiHex(o.jti) && !this.bindingFree(b)) {
@@ -248,7 +248,7 @@ export class SoftStore {
 
   #requireState(jti, allowed) {
     const s = this.lastStateOf(jti);
-    if (!allowed.includes(s) && !this.faults.anyTransition) throw new StoreError('E_STATE', `a jti állapota ${s}, a mutáció ebből nem írható`);
+    if (!allowed.includes(s) && !this.faults.anyTransition) throw new StoreError('E_STATE', `the jti state is ${s}, the mutation cannot be written from it`);
     return this.recordOf(jti);
   }
 
@@ -262,11 +262,11 @@ export class SoftStore {
   }
 
   /**
-   * REJECTED a fogyasztási pont aktiválás utáni elutasítására. A `evidence` a tárolt bizonyíték változatlan COSE-bájtja;
-   * a levél ennek 2.2 `input`-digestjét hordozza, és a kötés csak a kibocsátó ellenőrzése után szabadul (DB-célon soha).
+   * REJECTED for a rejection by the consumption point after activation. `evidence` is the unchanged COSE bytes of the stored
+   * evidence; the leaf carries its 2.2 `input` digest, and the binding is released only after the issuer verifies it (never on a DB target).
    */
   reject(jti, { reason, outcome = 'APPROVED_REQUEST', evidence = null, cause = null }, lease, { crashAt } = {}) {
-    if (reason === 'other' && REASONS.includes(cause) && cause !== 'other') throw new RecordError(`felsorolt okra (${cause}) írt other (MIP-OBJ-26)`);
+    if (reason === 'other' && REASONS.includes(cause) && cause !== 'other') throw new RecordError(`other written for an enumerated reason (${cause}) (MIP-OBJ-26)`);
     const rec = this.#requireState(jti, ['ATTEMPTED', 'RECONCILING']);
     const hash = evidence ? digest('input', evidence) : null;
     const out = this.#mutate(this.#base(this.#from(rec, {}), 'REJECTED', { reason, outcome, wireEvidenceHash: hash }), lease, crashAt);
@@ -277,32 +277,32 @@ export class SoftStore {
     return out;
   }
 
-  /** RECONCILING levél (összeomlás az ATTEMPTED és a kimenet között, MIP-PROTO-12; kimenet nélküli jti, MIP-GIT-4). */
+  /** RECONCILING leaf (crash between ATTEMPTED and the outcome, MIP-PROTO-12; jti without outcome, MIP-GIT-4). */
   reconcile(jti, lease, { crashAt } = {}) {
     const rec = this.#requireState(jti, ['ATTEMPTED']);
     return this.#mutate(this.#base(this.#from(rec, {}), 'RECONCILING', { outcome: 'UNCERTAIN' }), lease, crashAt);
   }
 
-  /** A RECONCILING emberi feloldása a tár írójának külön mutációjával (MIP-GIT-3): COMMITTED vagy REJECTED cas_conflict. */
+  /** Human resolution of RECONCILING with a separate mutation by the store writer (MIP-GIT-3): COMMITTED or REJECTED cas_conflict. */
   resolveReconciling(jti, { humanResolution, committed, outcome = 'TRANSITION_OBSERVED' }, lease) {
-    if (!humanResolution) throw new StoreError('E_HUMAN_REQUIRED', 'RECONCILING csak emberi feloldással zárható (MIP-PROTO-13)');
+    if (!humanResolution) throw new StoreError('E_HUMAN_REQUIRED', 'RECONCILING can only be closed by human resolution (MIP-PROTO-13)');
     const rec = this.#requireState(jti, ['RECONCILING']);
     if (committed) return this.#mutate(this.#base(this.#from(rec, {}), 'COMMITTED', { outcome }), lease);
     return this.#mutate(this.#base(this.#from(rec, {}), 'REJECTED', { reason: 'cas_conflict', outcome: 'APPROVED_REQUEST' }), lease);
   }
 
   /**
-   * Előd-import (MIP-PROTO-43): az előd rekordjai változatlan levelekként, egyetlen mutációban, az üres új tárba
-   * (az első gyökér így az előd gyökere, és konzisztens az előd utolsó horgonyzott gyökeréhez).
+   * Predecessor import (MIP-PROTO-43): the predecessor's records as unchanged leaves, in a single mutation, into the empty new
+   * store (so the first root is the predecessor's root and is consistent with the predecessor's last anchored root).
    */
   importLeaves(records, lease) {
     this.#gate(lease);
     this.check(lease);
-    if (this.disk.records.length) throw new StoreError('E_IMPORT_NOT_EMPTY', 'előd-import csak üres tárba');
+    if (this.disk.records.length) throw new StoreError('E_IMPORT_NOT_EMPTY', 'predecessor import only into an empty store');
     if (!records.length) return;
     records.forEach((r, i) => {
       validateRecord(r);
-      if (seqOf(r.get('id')) !== i + 1) throw new StoreError('E_SEQ', 'az előd levelei a sorszám szerinti hozzáfűzési sorrendben');
+      if (seqOf(r.get('id')) !== i + 1) throw new StoreError('E_SEQ', 'the predecessor leaves must be in sequence-number append order');
     });
     this.disk.records.push(...records);
     this.disk.nextSeq = records.length + 1;
@@ -310,28 +310,28 @@ export class SoftStore {
     this.finish(2);
   }
 
-  /** RECONCILING levél bármely előzmény után (előd-import, elveszett tartalmú előd nyitott jti-je, MIP-PROTO-43). */
+  /** RECONCILING leaf after any history (predecessor import, open jti of a predecessor with lost content, MIP-PROTO-43). */
   markReconciling({ jti, packageDigest, bindingIndex, timeErrorBound = 0 }, lease) {
     const rec = jtiRecord({ jti, type: 'RECONCILING', seq: this.disk.nextSeq, packageDigest, bindingIndex, writerEpoch: this.disk.epoch, attemptedAt: this.now(), timeErrorBound, outcome: 'UNCERTAIN' });
     this.disk.bindings[bindingKey(packageDigest, bindingIndex)] ??= { holder: jtiHex(jti), heldUntil: Infinity, targetKind: 'atomic', evidenceVerified: false, released: false };
     return this.#mutate(rec, lease);
   }
 
-  /** Kanári-import: egyetlen CANARY_IMPORT levél a lista hashével (MIP-PROTO-15). */
+  /** Canary import: a single CANARY_IMPORT leaf with the list hash (MIP-PROTO-15). */
   importCanary(listHash, lease) {
     return this.#mutate(canaryRecord(this.disk.nextSeq, listHash), lease);
   }
 
-  /** Tulajdonosi feloldás (MIP-OBJ-27 `release_binding`, a kibocsátó ellenőrzése után). */
+  /** Owner release (MIP-OBJ-27 `release_binding`, after the issuer's check). */
   releaseBinding(packageDigest, bindingIndex, holderJti) {
     const b = this.disk.bindings[bindingKey(packageDigest, bindingIndex)];
-    if (!b || b.holder !== jtiHex(holderJti)) throw new StoreError('E_RELEASE_MISMATCH', 'a kötést nem ez a jti zárja');
+    if (!b || b.holder !== jtiHex(holderJti)) throw new StoreError('E_RELEASE_MISMATCH', 'the binding is not held by this jti');
     b.released = true;
   }
 
-  // ---- horgonyzás (MIP-PROTO-44) ----
+  // ---- anchoring (MIP-PROTO-44) ----
 
-  /** A benyújtás: az utolsó horgony óta minden mutáció hármasa sorrendben, a friss nonce-os fej, a konzisztencia-bizonyíték. */
+  /** The submission: the triple of every mutation since the last anchor in order, the head with the fresh nonce, the consistency proof. */
   anchorSubmission(nonce) {
     this.check();
     const last = this.disk.lastAnchor;
@@ -352,7 +352,7 @@ export class SoftStore {
     this.disk.pendingTriples = [];
   }
 
-  /** A tárból újraszámolt gyökér konzisztens-e az utolsó horgonyzott gyökérrel (minden fejváltásnál, MIP-PROTO-19). */
+  /** Whether the root recomputed from the store is consistent with the last anchored root (on every head change, MIP-PROTO-19). */
   consistentWithAnchor() {
     const a = this.disk.lastAnchor;
     const data = this.disk.records.map(recordBytes);

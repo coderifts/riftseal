@@ -1,16 +1,16 @@
-// Minimális PostgreSQL wire-protokoll kliens (protocol 3.0) a DB-adapterhez (MIP-DB), `node:crypto` és a hívó Duplex-transportja fölött, új
-// függőség nélkül: startup, SCRAM-SHA-256 hitelesítés (RFC 5802, RFC 7677; a PostgreSQL SASL-folyamata), simple query, extended
-// query paraméterekkel (Parse/Bind/Describe/Execute/Sync), tranzakció a szerver ReadyForQuery-állapotával, és az ErrorResponse
-// mezői (SQLSTATE). Az értékek szöveg-formátumban jönnek (a sor-diff bájtra összevethető szövegen). A kapcsolatot a kliens nem
-// maga nyitja: a hívó `transport(host, port)` függvénye adja a nyitott Duplexet a startup előtt (src/db/transport.js, MIP-DB-15);
-// transport nélkül nincs kapcsolat.
+// Minimal PostgreSQL wire protocol client (protocol 3.0) for the DB adapter (MIP-DB), on top of `node:crypto` and the caller's Duplex
+// transport, without new dependencies: startup, SCRAM-SHA-256 authentication (RFC 5802, RFC 7677; the PostgreSQL SASL flow), simple
+// query, extended query with parameters (Parse/Bind/Describe/Execute/Sync), transactions with the server ReadyForQuery state, and the
+// ErrorResponse fields (SQLSTATE). Values come in text format (the row diff compares byte-exact text). The client does not open the
+// connection itself: the caller's `transport(host, port)` function provides the open Duplex before startup (src/db/transport.js,
+// MIP-DB-15); without a transport there is no connection.
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const PROTOCOL_3_0 = 196608;
 const SCRAM = 'SCRAM-SHA-256';
 
 export class PgError extends Error {
-  /** @param fields az ErrorResponse mezői kódbetű szerint (C: SQLSTATE, M: üzenet, S: súlyosság, D: részlet) */
+  /** @param fields the ErrorResponse fields by code letter (C: SQLSTATE, M: message, S: severity, D: detail) */
   constructor(fields) {
     super(`${fields.S ?? 'ERROR'} ${fields.C ?? '?????'}: ${fields.M ?? ''}`);
     this.name = 'PgError';
@@ -19,7 +19,7 @@ export class PgError extends Error {
   }
 }
 
-/** A kliens saját hibája (protokoll, hitelesítés, kapcsolat); `code` a riftseal-oldali kód. */
+/** The client's own error (protocol, authentication, connection); `code` is the riftseal-side code. */
 export class PgClientError extends Error {
   constructor(code, message) {
     super(`${code}: ${message}`);
@@ -32,13 +32,13 @@ const cstr = (s) => Buffer.concat([Buffer.from(s, 'utf8'), Buffer.from([0])]);
 const i16 = (n) => { const b = Buffer.alloc(2); b.writeInt16BE(n); return b; };
 const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
 
-/** Egy frontend-üzenet: típusbájt, Int32 hossz (önmagával), törzs. */
+/** A frontend message: type byte, Int32 length (including itself), body. */
 function msg(type, ...parts) {
   const body = Buffer.concat(parts);
   return Buffer.concat([Buffer.from(type, 'ascii'), i32(body.length + 4), body]);
 }
 
-/** Az ErrorResponse / NoticeResponse mezői: (kódbetű, cstring)*, nullával zárva. */
+/** The ErrorResponse / NoticeResponse fields: (code letter, cstring)*, terminated by a zero byte. */
 function fieldsOf(body) {
   const out = {};
   let i = 0;
@@ -51,7 +51,7 @@ function fieldsOf(body) {
   return out;
 }
 
-/** RowDescription: a mezők neve és típus-OID-ja. */
+/** RowDescription: the field names and type OIDs. */
 function rowDescription(body) {
   const n = body.readInt16BE(0);
   const fields = [];
@@ -66,7 +66,7 @@ function rowDescription(body) {
   return fields;
 }
 
-/** DataRow: az oszlopértékek szövegként, NULL-ra null. */
+/** DataRow: the column values as text, null for NULL. */
 function dataRow(body) {
   const n = body.readInt16BE(0);
   const row = [];
@@ -85,7 +85,7 @@ const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
 const sha256 = (data) => createHash('sha256').update(data).digest();
 const xor = (a, b) => Buffer.from(a.map((x, i) => x ^ b[i]));
 
-/** SCRAM-SHA-256 kliens-oldal (RFC 5802 §3); a jelszó ASCII (SASLprep nélkül). */
+/** SCRAM-SHA-256 client side (RFC 5802 §3); the password is ASCII (without SASLprep). */
 class Scram {
   constructor(password) {
     this.password = password;
@@ -97,7 +97,7 @@ class Scram {
 
   final(serverFirst) {
     const attrs = Object.fromEntries(serverFirst.split(',').map((kv) => [kv[0], kv.slice(2)]));
-    if (!attrs.r?.startsWith(this.nonce) || !attrs.s || !Number.isSafeInteger(Number(attrs.i))) throw new PgClientError('E_PG_AUTH', 'hibás SCRAM server-first-message');
+    if (!attrs.r?.startsWith(this.nonce) || !attrs.s || !Number.isSafeInteger(Number(attrs.i))) throw new PgClientError('E_PG_AUTH', 'malformed SCRAM server-first-message');
     const salted = pbkdf2Sync(this.password, Buffer.from(attrs.s, 'base64'), Number(attrs.i), 32, 'sha256');
     const clientKey = hmac(salted, 'Client Key');
     const withoutProof = `c=biws,r=${attrs.r}`;
@@ -110,7 +110,7 @@ class Scram {
   verify(serverFinal) {
     const v = serverFinal.startsWith('v=') ? Buffer.from(serverFinal.slice(2), 'base64') : Buffer.alloc(0);
     const want = hmac(this.serverKey, this.authMessage);
-    if (v.length !== want.length || !timingSafeEqual(v, want)) throw new PgClientError('E_PG_AUTH', 'a szerver SCRAM-aláírása nem egyezik');
+    if (v.length !== want.length || !timingSafeEqual(v, want)) throw new PgClientError('E_PG_AUTH', 'the server SCRAM signature does not match');
   }
 }
 
@@ -127,15 +127,15 @@ export class PgClient {
     this.notices = [];
     socket.on('data', (d) => this.#onData(d));
     socket.on('error', (e) => this.#fail(new PgClientError('E_PG_CONNECTION', e.message)));
-    socket.on('close', () => this.#fail(new PgClientError('E_PG_CONNECTION', 'a kapcsolat lezárult')));
+    socket.on('close', () => this.#fail(new PgClientError('E_PG_CONNECTION', 'the connection closed')));
   }
 
   /**
    * @param o { host, port, user, password, database, transport: (host, port, { connectTimeoutMs }) → Promise<Duplex>, connectTimeoutMs }
-   * @returns {Promise<PgClient>} a hitelesített, ReadyForQuery állapotú kliens
+   * @returns {Promise<PgClient>} the authenticated client in ReadyForQuery state
    */
   static async connect({ host, port, user, password, database, transport, connectTimeoutMs = 10000 }) {
-    if (typeof transport !== 'function') throw new PgClientError('E_DB_TRANSPORT', 'nincs transport (MIP-DB-15)');
+    if (typeof transport !== 'function') throw new PgClientError('E_DB_TRANSPORT', 'no transport (MIP-DB-15)');
     const socket = await transport(host, port, { connectTimeoutMs });
     const c = new PgClient(socket);
     try {
@@ -188,12 +188,12 @@ export class PgClient {
       if (m.type === 'E') throw new PgError(fieldsOf(m.body));
       if (m.type === 'K') { this.backendPid = m.body.readInt32BE(0); continue; }
       if (m.type === 'Z') { this.txStatus = String.fromCharCode(m.body[0]); return; }
-      if (m.type !== 'R') throw new PgClientError('E_PG_PROTOCOL', `váratlan üzenet a startupban: ${m.type}`);
+      if (m.type !== 'R') throw new PgClientError('E_PG_PROTOCOL', `unexpected message during startup: ${m.type}`);
       const code = m.body.readInt32BE(0);
       if (code === 0) continue;
       if (code === 10) {
         const mechs = m.body.subarray(4).toString('utf8').split('\0').filter(Boolean);
-        if (!mechs.includes(SCRAM)) throw new PgClientError('E_PG_AUTH', `nem támogatott SASL-mechanizmus: ${mechs.join(', ')}`);
+        if (!mechs.includes(SCRAM)) throw new PgClientError('E_PG_AUTH', `unsupported SASL mechanism: ${mechs.join(', ')}`);
         scram = new Scram(password);
         const first = scram.first();
         this.#send(msg('p', cstr(SCRAM), i32(first.length), first));
@@ -202,12 +202,12 @@ export class PgClient {
       } else if (code === 12 && scram) {
         scram.verify(m.body.subarray(4).toString('utf8'));
       } else {
-        throw new PgClientError('E_PG_AUTH', `nem támogatott hitelesítés (AuthenticationRequest ${code}); csak SCRAM-SHA-256`);
+        throw new PgClientError('E_PG_AUTH', `unsupported authentication (AuthenticationRequest ${code}); SCRAM-SHA-256 only`);
       }
     }
   }
 
-  /** Az üzenetek a ReadyForQuery-ig; a legelső ErrorResponse a hiba. @returns [{ command, fields, rows }] */
+  /** The messages up to ReadyForQuery; the first ErrorResponse is the error. @returns [{ command, fields, rows }] */
   async #collect({ dropResponse = false } = {}) {
     const results = [];
     let cur = { command: null, fields: [], rows: [] };
@@ -220,26 +220,26 @@ export class PgClient {
         case 'C': cur.command = m.body.subarray(0, m.body.length - 1).toString('utf8'); results.push(cur); cur = { command: null, fields: [], rows: [] }; break;
         case 'I': results.push({ command: null, fields: [], rows: [] }); break;
         case 'E': error ??= new PgError(fieldsOf(m.body)); break;
-        case 'G': this.#send(msg('f', cstr('a DB-adapter COPY-t nem futtat (MIP-DB-7)'))); break;
+        case 'G': this.#send(msg('f', cstr('the DB adapter does not run COPY (MIP-DB-7)'))); break;
         case '1': case '2': case 'n': case 'H': case 'd': case 'c': case 's': break;
         case 'Z':
           this.txStatus = String.fromCharCode(m.body[0]);
-          if (dropResponse) { this.destroy(); throw new PgClientError('E_PG_RESPONSE_LOST', 'a válasz elveszett (hibainjektálás)'); }
+          if (dropResponse) { this.destroy(); throw new PgClientError('E_PG_RESPONSE_LOST', 'the reply was lost (fault injection)'); }
           if (error) throw error;
           return results;
-        default: throw new PgClientError('E_PG_PROTOCOL', `váratlan üzenet: ${m.type}`);
+        default: throw new PgClientError('E_PG_PROTOCOL', `unexpected message: ${m.type}`);
       }
     }
   }
 
-  /** Simple query (egy vagy több utasítás). @returns [{ command, fields, rows }] */
+  /** Simple query (one or more statements). @returns [{ command, fields, rows }] */
   async simple(sql, o = {}) {
     this.#send(msg('Q', cstr(sql)));
     return this.#collect(o);
   }
 
   /**
-   * Extended query egy utasításra, szöveg-paraméterekkel (null: SQL NULL), névtelen utasítással és portállal.
+   * Extended query for one statement, with text parameters (null: SQL NULL), an unnamed statement and portal.
    * @returns { command, fields, rows }
    */
   async query(sql, params = [], o = {}) {
@@ -255,19 +255,19 @@ export class PgClient {
     return r[0] ?? { command: null, fields: [], rows: [] };
   }
 
-  /** A sorok objektumként a mezőnevekkel. */
+  /** The rows as objects keyed by field name. */
   static objects(result) {
     return result.rows.map((row) => Object.fromEntries(result.fields.map((f, i) => [f.name, row[i]])));
   }
 
   async close() {
     if (this.closed) return;
-    try { this.socket.end(msg('X')); } catch { /* már zárva */ }
-    this.closed = new PgClientError('E_PG_CONNECTION', 'a kliens lezárva');
+    try { this.socket.end(msg('X')); } catch { /* already closed */ }
+    this.closed = new PgClientError('E_PG_CONNECTION', 'the client is closed');
   }
 
   destroy() {
     this.socket.destroy();
-    this.#fail(new PgClientError('E_PG_CONNECTION', 'a kliens megszakítva'));
+    this.#fail(new PgClientError('E_PG_CONNECTION', 'the client was aborted'));
   }
 }

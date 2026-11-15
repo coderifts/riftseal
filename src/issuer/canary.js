@@ -1,6 +1,6 @@
-// A kanári-blokklista (MIP-PROTO-15–18): a kibocsátó külön aláírt objektuma, a bejegyzések a kibocsátó HMAC-kulcsával
-// képzett HMAC-ek a `package_digest`-en; a lista és a HMAC-kulcs a kibocsátónál marad, a tárba csak a lista hashe
-// (`list_hash`, 2.2 `canary-list`) kerül.
+// The canary blocklist (MIP-PROTO-15–18): a separately signed issuer object; the entries are HMACs over `package_digest` made
+// with the issuer's HMAC key; the list and the HMAC key stay with the issuer, only the list hash (`list_hash`, 2.2 `canary-list`)
+// goes to the store.
 import { createHmac, randomBytes } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
@@ -19,13 +19,13 @@ export class CanaryList {
     return new Uint8Array(createHmac('sha256', this.hmacKey).update(packageDigest).digest());
   }
 
-  /** Egyeztetés kizárólag a kibocsátónál (MIP-PROTO-16). */
+  /** Matching happens only at the issuer (MIP-PROTO-16). */
   has(packageDigest) {
     const m = Buffer.from(this.mac(packageDigest));
     return this.entries.some((e) => Buffer.compare(Buffer.from(e), m) === 0);
   }
 
-  /** A lista frissítése és aláírása; a hívó (a kibocsátó) ellenőrzi előtte, hogy a csomag nem használt (MIP-CONF-158). */
+  /** Updates and signs the list; the caller (the issuer) checks beforehand that the package is unused (MIP-CONF-158). */
   update(packageDigests, signer, iat) {
     this.entries = packageDigests.map((p) => this.mac(p));
     this.payload = new Map([[1, ISSUER_NAME], [6, iat], ['entries', this.entries]]);

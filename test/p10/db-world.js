@@ -1,7 +1,7 @@
-// A P10 DB-tesztjeinek világa: a valódi PostgreSQL-en egy éles (`rs_<tag>_live`) és egy próba-adatbázis (`rs_<tag>_probe`, a
-// „klón”), a végrehajtói szerepkör (`rs_exec_<tag>`: nem superuser, EXECUTE-jog nélkül, `statement_timeout`-tal), tesztenként saját séma mindkét
-// adatbázisban, és a P2a világ (kibocsátó, szoftveres tár, fogyasztási pont a DB `target_scope`-jával). A csomag a próbán
-// lezárva (prepareSqlBinding), a Permit a kibocsátótól, a fogyasztás a DbAdapter-en.
+// The world of the P10 DB tests: on real PostgreSQL a live (`rs_<tag>_live`) and a probe database (`rs_<tag>_probe`, the
+// "clone"), the executor role (`rs_exec_<tag>`: not superuser, without EXECUTE rights, with `statement_timeout`), a schema per test in both
+// databases, and the P2a world (issuer, software store, consumption point with the DB `target_scope`). The package is sealed
+// on the probe (prepareSqlBinding), the Permit comes from the issuer, consumption goes through the DbAdapter.
 import { randomBytes } from 'node:crypto';
 import { connect as netConnect } from 'node:net';
 import { PgClient } from '../../src/db/pg-client.js';
@@ -16,14 +16,14 @@ import { startPg } from './pg-server.js';
 const EXEC_PASSWORD = randomBytes(12).toString('hex');
 
 /**
- * Csak teszt: titkosítatlan TCP-transport a helyi teszt-szerverhez (a src/db alatt csak a pinelt TLS váza áll, MIP-DB-15). A
- * szállítási identitás nem ellenőrzött, ezért a receipt `proves`-e legfeljebb `request` (MIP-DB-12).
- * @returns Promise<Duplex> a nyitott socket a startup előtt
+ * Test only: unencrypted TCP transport to the local test server (src/db holds only the pinned TLS frame, MIP-DB-15). The
+ * transport identity is not verified, so the receipt `proves` is at most `request` (MIP-DB-12).
+ * @returns Promise<Duplex> the open socket before startup
  */
 export function plainTransportForTests(host, port, { connectTimeoutMs = 10000 } = {}) {
   return new Promise((ok, fail) => {
     const s = netConnect({ host, port });
-    const t = setTimeout(() => { s.destroy(); fail(new Error(`időtúllépés: ${host}:${port}`)); }, connectTimeoutMs);
+    const t = setTimeout(() => { s.destroy(); fail(new Error(`timeout: ${host}:${port}`)); }, connectTimeoutMs);
     s.once('connect', () => { clearTimeout(t); ok(s); });
     s.once('error', (e) => { clearTimeout(t); fail(e); });
   });
@@ -31,11 +31,11 @@ export function plainTransportForTests(host, port, { connectTimeoutMs = 10000 } 
 let SEQ = 0;
 
 /**
- * A szerver, a két adatbázis és a két végrehajtói szerepkör (a második: MIP-CONF-255, eltérő szerepkör a próbán és élesben); a fájl
- * `before`-jében egyszer. A nevek a `tag`-gel fájlonként egyediek: a CI-ben a tesztfájlok párhuzamosan ugyanazt a szervert használják.
+ * The server, the two databases and the two executor roles (the second: MIP-CONF-255, a different role on probe and live); once in
+ * the file `before`. The names are unique per file via `tag`: in CI the test files use the same server in parallel.
  */
 export async function setupServer(tag, { pg: started = null } = {}) {
-  // P10b: a TLS-es szerver (test/p10/pg-tls.js) előre indítva, a saját pinelt transportjával; különben a plaintext szerver
+  // P10b: the TLS server (test/p10/pg-tls.js) started in advance, with its own pinned transport; otherwise the plaintext server
   const pg = started ?? await startPg();
   const transport = pg.transport ?? plainTransportForTests;
   const admin = await PgClient.connect({ ...pg.admin, transport });
@@ -62,8 +62,8 @@ export async function setupServer(tag, { pg: started = null } = {}) {
 }
 
 /**
- * Tesztenkénti séma mindkét adatbázisban ugyanazzal a sémával és adattal; a `setup` a séma nevét kapja.
- * @returns { schema, t: (name) => 'schema.name', live, probe (admin kliensek), close }
+ * A per-test schema in both databases with the same schema and data; `setup` receives the schema name.
+ * @returns { schema, t: (name) => 'schema.name', live, probe (admin clients), close }
  */
 export async function schemaWorld(srv, setup, { extensions = [], grants = true } = {}) {
   SEQ += 1;
@@ -88,9 +88,9 @@ export async function schemaWorld(srv, setup, { extensions = [], grants = true }
 }
 
 /**
- * A teljes út: lezárás a próbán, Permit, adapter. @param plan a prepareSqlBinding terve (a `domain` nélkül)
- * @param o.servers a kibocsátó policy `db_servers` bejegyzései ({ dsn_hash, spki_sha256, ca_digest? }; MIP 1.2aq U-135: a pin
- *   forrása a policy); alapértéke a telepítési `adapter.pin` tükre, ha van
+ * The full path: sealing on the probe, Permit, adapter. @param plan the prepareSqlBinding plan (without `domain`)
+ * @param o.servers the `db_servers` entries of the issuer policy ({ dsn_hash, spki_sha256, ca_digest? }; MIP 1.2aq U-135: the pin
+ *   source is the policy); defaults to a mirror of the deployment `adapter.pin`, if any
  * @returns { w, sealed, permit, material, scope, cp, adapter, evidence, run }
  */
 export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, adapter: adapterOpts = {}, world = {}, crafted = false, servers } = {}) {
@@ -99,7 +99,7 @@ export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, 
   let prepared;
   try {
     if (crafted) {
-      // csak teszt: a lezárás leletei nélkül összeállított anyag (az adapter saját ellenőrzésének méréséhez)
+      // test only: material assembled without the sealing findings (to measure the adapter own check)
       const fp = await sessionFingerprint(probe);
       const material = sqlMaterial(plan, { role: fp.role, settings: fp.settings }, {});
       prepared = { material, binding: sqlBinding(material, 'db:rs_live'), diff: {} };
@@ -133,14 +133,14 @@ export async function dbFlow(srv, plan, { probeTarget, liveTarget, scopeTables, 
   return { w, sealed, permit, material: prepared.material, diff: prepared.diff, scope, cp, adapter, evidence, evidenceBy, run };
 }
 
-/** A tábla sorai egy SELECT-tel (a tesztek állapot-ellenőrzése). */
+/** The table rows via a SELECT (state check in the tests). */
 export async function rowsOf(client, sql) {
   return (await client.simple(sql))[0].rows;
 }
 
 /**
- * A fogyasztás receiptje (megfigyelő mód) és a verifier bírálata: a DB-cél receiptje a meglévő verifierrel (MIP-VER-16; megbízható
- * szerver-állítás nélkül a `proves` legfeljebb `request`). Új bundle nem kerül a conformance-készletbe.
+ * The consumption receipt (observe mode) and the verifier judgement: the DB target receipt with the existing verifier (MIP-VER-16; without
+ * a trusted server statement `proves` is at most `request`). No new bundle is added to the conformance set.
  */
 export async function verifyDbReceipt(f, outcome = 'REQUEST_DISPATCHED') {
   const { writeReceipt, assembleBundle } = await import('../../src/executor/stub.js');
@@ -154,7 +154,7 @@ export async function verifyDbReceipt(f, outcome = 'REQUEST_DISPATCHED') {
   const hist = signObject(w.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', 1], ['mandate_digest', w.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
   const { signReceipt } = await import('../../src/executor/receipt.js');
   const bundleOf = (receiptBytes) => assembleBundle({ receipt: receiptBytes, permit: permit.bytes, mandateBytes: w.mandateBytes, policyBytes: w.policyBytes, register: w.iss.keyRegisterObject(), revocation: w.iss.revocationSnapshot(), keyStatus: [kss], countersignature: undefined, owner: w.K.owner, issuer: w.K.issuer, mandateHistory: [hist], asOf: { value: w.now(), source: 'nts' } });
-  // P10b: a receipt-mag módosított (újraaláírt) változatának bírálata, pl. egy resource_transition-t állító receipt
+  // P10b: judging a modified (re-signed) variant of the receipt core, e.g. a receipt claiming resource_transition
   const verifyPayload = (payload) => verifyBundle(bundleOf(signReceipt(payload, w.K.executor.privateKey)));
   return { rc, v: verifyBundle(bundleOf(rc.bytes)), verifyPayload };
 }

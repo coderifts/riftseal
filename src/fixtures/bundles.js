@@ -1,6 +1,6 @@
-// A verifier-bundle-ök (conformance/bundles/<név>/) és a verifier-kimenet arany fájlja
-// (conformance/vectors/verifier-output.v1.json) előállítása. `node src/fixtures/bundles.js` kiírja őket;
-// a `generateBundles()` a fájlok tartalmát adja (a teszt a kétszeri futás bájt-azonosságát ezzel méri).
+// Generates the verifier bundles (conformance/bundles/<name>/) and the verifier output golden file
+// (conformance/vectors/verifier-output.v1.json). `node src/fixtures/bundles.js` writes them;
+// `generateBundles()` returns the file contents (the test uses it to check that two runs are byte-identical).
 import { writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { loadKeys } from './keys.js';
 import { buildBundle } from './bundle-build.js';
@@ -12,7 +12,7 @@ import { MIP_SHA256, MIP_FILE } from './build.js';
 const ROOT = new URL('../../', import.meta.url);
 const asText = (v) => (v instanceof Uint8Array ? v : JSON.stringify(v, null, 2) + '\n');
 
-/** A bundle fájljaiból a verifier bemenete (ugyanaz a leképezés, mint a könyvtár-betöltőé). */
+/** The verifier input from the bundle files (the same mapping as the directory loader). */
 export function toBundle(files) {
   const b = {};
   for (const [k, f] of Object.entries(BUNDLE_FILES)) if (files[f] !== undefined) b[k] = files[f];
@@ -51,5 +51,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     mkdirSync(new URL('./', url), { recursive: true });
     writeFileSync(url, c);
   }
-  console.log(`${Object.keys(files).length} fájl írva (${new Set(Object.keys(files).filter((p) => p.endsWith('expect.json'))).size} bundle)`);
+  console.log(`${Object.keys(files).length} files written (${new Set(Object.keys(files).filter((p) => p.endsWith('expect.json'))).size} bundle)`);
 }

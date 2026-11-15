@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-465"
   ],
-  "note": "a bundle aláíratlan „countersign: valid” jelzését a verifier nem olvassa",
+  "note": "the verifier does not read the bundle's unsigned \"countersign: valid\" flag",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

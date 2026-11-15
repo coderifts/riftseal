@@ -3,7 +3,7 @@
   "conf": [
     "MIP-CONF-548"
   ],
-  "note": "a UNKNOWN_CLAIM kód nincs a zárt enumban",
+  "note": "code UNKNOWN_CLAIM is not in the closed enum",
   "expect": {
     "exit": 2,
     "executor": "MALFORMED",

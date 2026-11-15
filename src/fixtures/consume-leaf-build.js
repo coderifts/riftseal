@@ -1,6 +1,6 @@
-// A bundle consume-leaf eleme (MIP-VER-30) a fixture-ökhöz: a receipt jti-jének rekordja egyelemű tár-fában (a gyökér a levél
-// hashe), és a tár-gyökér napló-levele [store_id, tree_size, store_root] a bundle anchor-elemének négylevelű naplójában a 3-as
-// indexen (MIP-PROTO-44). `logged: false` mellett a napló nem tartalmazza a levelet (MIP-CONF-849 negatív esete).
+// The bundle consume-leaf element (MIP-VER-30) for the fixtures: the record of the receipt jti in a one-element store tree (the root
+// is the leaf hash), and the store root log leaf [store_id, tree_size, store_root] at index 3 in the four-leaf log of the bundle
+// anchor element (MIP-PROTO-44). With `logged: false` the log does not contain the leaf (the negative case of MIP-CONF-849).
 import { encode } from '../cbor.js';
 import { jtiRecord, recordBytes } from '../store/soft/record.js';
 import { leafHash } from '../verifier/merkle.js';
@@ -11,9 +11,9 @@ import { T0, M } from './build.js';
 export const STORE_ROOT_LOG_INDEX = 3;
 
 /**
- * @param receipt a receipt payloadja (Map)
+ * @param receipt the receipt payload (Map)
  * @param o { state, reason, logged = true }
- * @returns { logLeafData (a naplóba kerülő levél, ha logged), element(leaves) → a consume-leaf.cbor bájtjai }
+ * @returns { logLeafData (the leaf that goes into the log, if logged), element(leaves) → the consume-leaf.cbor bytes }
  */
 export function consumeLeafParts(receipt, { state, reason = null, logged = true }) {
   const rec = jtiRecord({

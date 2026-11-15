@@ -18,32 +18,32 @@ const D = (s) => new Uint8Array(createHash('sha256').update(s).digest());
 const BODY = { id: 'pkg-body-store', encrypted: true, deletionRule: { id: 'erase-with-package', retention_seconds: 2592000 } };
 const entry = (o = {}) => ({ at: 1, kind: 'tool_call', package_digest: D('pkg-1'), tool: 'create_issue', request_digest: D('req'), response_digest: D('resp'), ...o });
 
-test('MIP-CONF-410: a harness-napló a csomag-törzstől eltérő tárban; hiba', () => {
+test('MIP-CONF-410: the harness log in a store other than the package body store; error', () => {
   const store = { ...BODY, id: 'harness-sidecar' };
   assert.deepEqual(harnessStoreIssues(store, BODY).map((x) => x.code), ['E_HARNESS_STORE']);
   assert.throws(() => new HarnessLog({ store, bodyStore: BODY }), (e) => e instanceof HarnessLogError && e.code === 'E_HARNESS_STORE');
-  assert.deepEqual(harnessStoreIssues(BODY, BODY), [], 'azonos tár, titkosítás és törlési szabály mellett rendben');
+  assert.deepEqual(harnessStoreIssues(BODY, BODY), [], 'fine with the same store, encryption and deletion rule');
 });
 
-test('MIP-CONF-411: a harness-napló titkosítatlanul; hiba', () => {
+test('MIP-CONF-411: the harness log unencrypted; error', () => {
   assert.throws(() => new HarnessLog({ store: { ...BODY, encrypted: false }, bodyStore: BODY }), (e) => e.code === 'E_HARNESS_UNENCRYPTED');
 });
 
-test('MIP-CONF-412: a harness-napló a csomag-törzsétől eltérő törlési szabállyal; hiba', () => {
+test('MIP-CONF-412: the harness log with a deletion rule other than that of the package body; error', () => {
   for (const deletionRule of [{ id: 'keep-90d', retention_seconds: 2592000 }, { id: 'erase-with-package', retention_seconds: 7776000 }]) {
     assert.throws(() => new HarnessLog({ store: { ...BODY, deletionRule }, bodyStore: BODY }), (e) => e.code === 'E_HARNESS_DELETION_RULE', JSON.stringify(deletionRule));
   }
 });
 
-test('MIP-CONF-383: a harness-napló személyes adatot tartalmaz a törlési szabályon kívül, tiszta receipt-mag mellett; hiba', async () => {
-  // a receipt-mag tiszta (nincs benne személyes adat)
+test('MIP-CONF-383: the harness log contains personal data outside the deletion rule, with a clean receipt core; error', async () => {
+  // the receipt core is clean (no personal data in it)
   const { rc } = await observeBundle();
   assert.equal(personalData([...rc.payload.values()].map((v) => (typeof v === 'string' ? v : ''))), false);
-  // egy más harness által írt rekord személyes adattal, a csomag-törzs törlési szabályán kívül: hiba
+  // a record written by another harness with personal data, outside the deletion rule of the package body: error
   const foreign = [{ ...entry(), deletion_rule: 'erase-with-package' }, { at: 2, kind: 'step', note: 'contact jane.doe@example.org', deletion_rule: 'keep-forever' }];
   assert.deepEqual(harnessRecordIssues(foreign, BODY).map((x) => [x.code, x.index]), [['E_HARNESS_PERSONAL_DATA', 1]]);
-  assert.deepEqual(harnessRecordIssues([{ at: 3, kind: 'step', phone: '+36 30 123 4567' }], BODY).map((x) => x.code), ['E_HARNESS_PERSONAL_DATA'], 'törlési szabály nélküli rekord');
-  // a saját napló: szabad szöveg, törzs és sémán kívüli mező nem kerülhet bele; az elemek a törlési szabály alatt, a csomaggal törlődnek
+  assert.deepEqual(harnessRecordIssues([{ at: 3, kind: 'step', phone: '+36 30 123 4567' }], BODY).map((x) => x.code), ['E_HARNESS_PERSONAL_DATA'], 'record without a deletion rule');
+  // the own log: free text, bodies and fields outside the schema cannot get in; the entries are under the deletion rule and are erased with the package
   const log = new HarnessLog({ store: BODY, bodyStore: BODY });
   assert.throws(() => log.append(entry({ note: 'jane.doe@example.org' })), (e) => e.code === 'E_HARNESS_FIELD');
   assert.throws(() => log.append(entry({ request_digest: new TextEncoder().encode('{"body":"secret"}') })), (e) => e.code === 'E_HARNESS_FIELD');
@@ -63,7 +63,7 @@ const prereg = (o = {}) => ({
   denominators: Object.fromEntries(Object.keys(METRICS).map((m) => [m, { included: 90, excluded: 6, missing: 4, total: 100 }])), ...o,
 });
 
-test('MIP-CONF-279: a pre-regisztrációs fájl tartalmi ellenőrzése (idő, küszöb nélkül, egység, mérőszám-lista, nevező, jelentésforma); bármelyik sérülésénél a mérés nem indul', () => {
+test('MIP-CONF-279: content check of the pre-registration file (time, no threshold, unit, metric list, denominator, report form); if any is violated the measurement does not start', () => {
   assert.deepEqual(startMeasurement(prereg(), { firstMeasuredAt: 2000 }), { started: true, registered_at: 1000 });
   const cases = [
     [prereg({ registered_at: 2000 }), 'E_PREREG_LATE'],
@@ -71,7 +71,7 @@ test('MIP-CONF-279: a pre-regisztrációs fájl tartalmi ellenőrzése (idő, k�
     [prereg({ unit: 'run' }), 'E_PREREG_UNIT'],
     [prereg({ metrics: Object.keys(METRICS).filter((m) => m !== 'p95') }), 'E_PREREG_METRICS'],
     [prereg({ denominators: { ...prereg().denominators, cas_conflict: { included: 90, excluded: 6, missing: 0, total: 100 } } }), 'E_PREREG_DENOMINATOR'],
-    [prereg({ report_form: 'X% hibaarány' }), 'E_PREREG_REPORT_FORM'],
+    [prereg({ report_form: 'X% error rate' }), 'E_PREREG_REPORT_FORM'],
   ];
   for (const [p, code] of cases) {
     assert.deepEqual(preregIssues(p, { firstMeasuredAt: 2000 }).map((x) => x.code), [code], code);
@@ -79,12 +79,12 @@ test('MIP-CONF-279: a pre-regisztrációs fájl tartalmi ellenőrzése (idő, k�
   }
 });
 
-test('MIP-CONF-280: Clopper–Pearson-referenciavektor rétegzett bemenettel (két sablon, két repó): rétegenkénti felső korlát a rögzített képlettel, 0 hibánál 3/n; a rétegzés nélküli összevont szám a tesztet bukja', () => {
-  // ismert táblázati értékek: 1/10 kétoldali 95% CP felső = 0,4450 (α = 0,025 egy oldalon); egyoldalú 95%: 0,3942; 0/10: 1 − 0,05^(1/10)
+test('MIP-CONF-280: Clopper–Pearson reference vector with stratified input (two templates, two repos): per-stratum upper bound with the fixed formula, 3/n at 0 errors; the pooled number without stratification fails the test', () => {
+  // known table values: 1/10 two-sided 95% CP upper = 0.4450 (α = 0.025 on one side); one-sided 95%: 0.3942; 0/10: 1 − 0.05^(1/10)
   assert.equal(clopperPearsonUpper(1, 10, 0.025).toFixed(4), '0.4450');
   assert.equal(clopperPearsonUpper(1, 10).toFixed(4), '0.3942');
   assert.ok(Math.abs(clopperPearsonUpper(0, 10) - (1 - 0.05 ** 0.1)) < 1e-12);
-  assert.ok(Math.abs(binomialCdf(1, 10, clopperPearsonUpper(1, 10)) - 0.05) < 1e-9, 'a felső korlát a P(X ≤ x) = α megoldása');
+  assert.ok(Math.abs(binomialCdf(1, 10, clopperPearsonUpper(1, 10)) - 0.05) < 1e-9, 'the upper bound is the solution of P(X ≤ x) = α');
   assert.deepEqual(upperBound(0, 60), { upper: 3 / 60, method: 'rule_of_three' });
   const obs = [
     { template: 'dep-bump', repo: 'o/a', errors: 0, n: 30 }, { template: 'dep-bump', repo: 'o/a', errors: 0, n: 30 },
@@ -99,14 +99,14 @@ test('MIP-CONF-280: Clopper–Pearson-referenciavektor rétegzett bemenettel (k�
   const report = { strata: strata.map((s) => ({ ...s, line: reportLine(s.upper) })) };
   assert.equal(report.strata[0].line, '<5.0% felső korlát erre a munkafolyamatra');
   assert.deepEqual(reportIssues(report), []);
-  // az összevont (rétegzés nélküli) szám: 3/165 hiba összesen — a teszt ezt elutasítja
+  // the pooled (unstratified) number: 3/165 errors in total; the test rejects it
   const pooled = { upper: clopperPearsonUpper(3, 165), line: reportLine(clopperPearsonUpper(3, 165)) };
   assert.ok(reportIssues(pooled).some((x) => x.code === 'E_MEAS_POOLED'));
   assert.ok(reportIssues({ ...report, pooled: pooled.upper }).some((x) => x.code === 'E_MEAS_POOLED'));
   assert.throws(() => stratifiedBounds([{ errors: 1, n: 10 }]), RangeError);
 });
 
-test('MIP-CONF-282: az író-leltár folytonossága: minden összesítőben az előző leltár óta megjelent írók száma', async () => {
+test('MIP-CONF-282: continuity of the writer inventory: every summary carries the number of writers appearing since the previous inventory', async () => {
   const gw = await githubWorld({});
   try {
     const inv = gw.integ.inventory;
@@ -125,6 +125,6 @@ test('MIP-CONF-282: az író-leltár folytonossága: minden összesítőben az e
     assert.deepEqual(summaries.map((s) => [s.writers, s.new_writers_since_previous]), [[0, 0], [1, 1], [3, 2], [3, 0]]);
     assert.deepEqual(summaries[2].appeared, ['app:991001', 'collaborator:dev2']);
     assert.deepEqual(continuityIssues(summaries), []);
-    assert.deepEqual(continuityIssues([{ at: 1, writers: 2 }]).map((x) => x.code), ['E_MEAS_CONTINUITY'], 'a számot nem hordozó összesítő hiba');
+    assert.deepEqual(continuityIssues([{ at: 1, writers: 2 }]).map((x) => x.code), ['E_MEAS_CONTINUITY'], 'a summary without the number is an error');
   } finally { await gw.close(); }
 });

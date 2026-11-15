@@ -1,6 +1,6 @@
-// P2a, kibocsátó soft tárral: a horgonyzáskor benyújtott fej-levelek, a COMMITTED-nyilvántartás (MIP-PROTO-13), a
-// kanári a tárban (MIP-PROTO-15, -16), és a delete_committed_entry (MIP-OBJ-27, MIP-OBJ-33). A tesztnevek a 12.2
-// CONF-azonosítói.
+// P2a, issuer with the soft store: the head leaves submitted at anchoring, the COMMITTED register (MIP-PROTO-13), the
+// canary in the store (MIP-PROTO-15, -16), and delete_committed_entry (MIP-OBJ-27, MIP-OBJ-33). The test names are the 12.2
+// CONF ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld, makeStore, seal, issue, consume, anchor, M } from './p2a/world.js';
@@ -32,7 +32,7 @@ const ownerSend = (w, kind, content) => {
   return w.iss.ownerObject(M([['mip_version', 'riftseal-mip/1.0'], ['kind', kind], ['record', assertionRecord(w.K.ownerWebauthn, content, { nonce: n, iat: w.now() })]]));
 };
 
-test('MIP-CONF-622: a végrehajtó a tár leveleiből a kanárit azonosítani próbálja: nem tudja (a CANARY_IMPORT levél csak az import tényét és a list_hash-t hordozza)', async () => {
+test('MIP-CONF-622: the executor tries to identify the canary from the store leaves: it cannot (the CANARY_IMPORT leaf only carries the fact of the import and the list_hash)', async () => {
   const w = makeWorld();
   const canary = seal(w, { domain: 'github:o/decoy' });
   const pc = issue(w, canary);
@@ -49,7 +49,7 @@ test('MIP-CONF-622: a végrehajtó a tár leveleiből a kanárit azonosítani pr
 });
 
 
-test('MIP-CONF-623: nyers blokklista-bejegyzés-hash a CANARY_IMPORT levélben: séma-hiba', () => {
+test('MIP-CONF-623: raw blocklist entry hash in the CANARY_IMPORT leaf: schema error', () => {
   const rec = new Map([['id', mutationId(null, 'CANARY_IMPORT', 1)], ['state', 'COMMITTED'], ['list_hash', new Uint8Array(32)], ['entry_hash', new Uint8Array(32)]]);
   assert.throws(() => validateRecord(rec), RecordError);
   const w = makeWorld();
@@ -57,7 +57,7 @@ test('MIP-CONF-623: nyers blokklista-bejegyzés-hash a CANARY_IMPORT levélben: 
   assert.equal(r.accepted, false);
 });
 
-test('MIP-CONF-651: kanári és nem-kanári aktiválási elutasítás: azonos ok, és azonos tárállapot (nincs új levél, nincs fejléptetés, azonos store_root)', async () => {
+test('MIP-CONF-651: canary and non-canary activation rejection: the same reason and the same store state (no new leaf, no head step, the same store_root)', async () => {
   let inv = 'clean';
   const w = makeWorld({ config: { inventory: () => inv } });
   const canary = seal(w, { domain: 'github:o/decoy' }); const other = seal(w);
@@ -74,17 +74,17 @@ test('MIP-CONF-651: kanári és nem-kanári aktiválási elutasítás: azonos ok
   assert.equal(w.store.records.length, 0);
 });
 
-test('MIP-CONF-733: COMMITTED fogyasztás után a Permit a horgonyzás előtt lejár: új Permit-kérés ugyanarra a kötésre elutasítva, amíg a jti nincs horgonyozva', async () => {
+test('MIP-CONF-733: after a COMMITTED consumption the Permit expires before anchoring: a new Permit request for the same binding is rejected while the jti is not anchored', async () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = await committed(w, s);
   w.clock.t = p.payload.get(4) + w.iss.policy.payload.get('anchor_grace') + 1;
   const r = issue(w, s);
   assert.equal(r.rejection?.code, 'E_BINDING_HELD');
-  assert.match(r.rejection.hint, /nem horgonyzott/);
+  assert.match(r.rejection.hint, /not yet anchored/);
 });
 
-test('MIP-CONF-734: érvénytelen ellenjegyzésű receipthez tartozó COMMITTED fej-levél, érvényes aláírással és aktivált jti-vel: a kötés a COMMITTED-nyilvántartásba kerül, új Permit üres új tárból is elutasítva', async () => {
+test('MIP-CONF-734: COMMITTED head leaf of a receipt with an invalid countersignature, with a valid signature and an activated jti: the binding enters the COMMITTED register, a new Permit is rejected even from an empty new store', async () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = await committed(w, s);
@@ -96,7 +96,7 @@ test('MIP-CONF-734: érvénytelen ellenjegyzésű receipthez tartozó COMMITTED 
   assert.match(issue(w, s).rejection.hint, /COMMITTED/);
 });
 
-test('MIP-CONF-737: COMMITTED fej-levél hamis aláírású receipttel, vagy nem a regisztrált fogyasztási pont tárából: nincs bejegyzés', async () => {
+test('MIP-CONF-737: COMMITTED head leaf with a falsely signed receipt, or not from the store of the registered consumption point: no entry', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = await committed(w, s);
@@ -112,7 +112,7 @@ test('MIP-CONF-737: COMMITTED fej-levél hamis aláírású receipttel, vagy nem
   assert.equal(w2.iss.bindings.get(`${hex(s2.digest)}:0`).committed, null);
 });
 
-test('MIP-CONF-738: COMMITTED fej-levél saját, aktivált jti-vel, de idegen package_digest-sel (vagy binding_index-szel): nincs bejegyzés', async () => {
+test('MIP-CONF-738: COMMITTED head leaf with its own activated jti but a foreign package_digest (or binding_index): no entry', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
@@ -125,7 +125,7 @@ test('MIP-CONF-738: COMMITTED fej-levél saját, aktivált jti-vel, de idegen pa
   assert.equal(w.iss.bindings.get(`${hex(s.digest)}:0`).committed, null);
 });
 
-test('MIP-CONF-739: többkötéses csomag: az egyik kötés COMMITTED, a másik a MIP-OBJ-26 szerinti bizonyítékkal szabad: a másikra új Permit kiadható', async () => {
+test('MIP-CONF-739: multi-binding package: one binding is COMMITTED, the other is free with MIP-OBJ-26 evidence: a new Permit can be issued for the other', async () => {
   const w = makeWorld();
   const s = seal(w, { n: 2, expiresAt: w.now() + 7200 });
   const p0 = await committed(w, s, { bindingIndex: 0 });
@@ -139,10 +139,10 @@ test('MIP-CONF-739: többkötéses csomag: az egyik kötés COMMITTED, a másik 
   const a = anchor(w, w.store, { receipts: new Map([[hex(p0.payload.get(7)), receipt(w, p0)]]), evidence: [statement] });
   assert.equal(a.accepted, true);
   assert.match(issue(w, s, { bindingIndex: 0 }).rejection.hint, /COMMITTED/);
-  assert.ok(issue(w, s, { bindingIndex: 1 }).payload, 'a bizonyítékkal szabadult kötésre új Permit');
+  assert.ok(issue(w, s, { bindingIndex: 1 }).payload, 'a new Permit for the binding freed by the evidence');
 });
 
-test('MIP-CONF-750: érvényes aláírású COMMITTED fej-levél, amelynek jti-je az aktiválási nyilvántartásban nem szerepel: a kötés RECONCILING, új Permit nincs, riasztás', async () => {
+test('MIP-CONF-750: validly signed COMMITTED head leaf whose jti is not in the activation register: the binding is RECONCILING, no new Permit, alert', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = issue(w, s);
@@ -156,7 +156,7 @@ test('MIP-CONF-750: érvényes aláírású COMMITTED fej-levél, amelynek jti-j
   assert.match(issue(w, s).rejection.hint, /RECONCILING/);
 });
 
-test('MIP-CONF-751: a kibocsátói COMMITTED-nyilvántartás régebbi állapotra visszaállítva: a saját horgonyzás szerinti horgony eltér, a visszaállítás észlelt', async () => {
+test('MIP-CONF-751: the issuer COMMITTED register restored to an older state: the anchor from its own anchoring differs, the rollback is detected', async () => {
   const w = makeWorld();
   const sink = new AnchorSink();
   const before = w.iss.registries.committed.snapshot();
@@ -168,10 +168,10 @@ test('MIP-CONF-751: a kibocsátói COMMITTED-nyilvántartás régebbi állapotra
   w.iss.registries.committed.restore(before);
   const v = w.iss.registries.committed.verifyAgainst(sink);
   assert.equal(v.ok, false);
-  assert.match(v.reason, /visszaállítás/);
+  assert.match(v.reason, /rollback/);
 });
 
-test('MIP-CONF-752: outcome UNCERTAIN receipthez tartozó benyújtott fej-levél: nincs COMMITTED-bejegyzés, a jti RECONCILING', async () => {
+test('MIP-CONF-752: submitted head leaf of an outcome UNCERTAIN receipt: no COMMITTED entry, the jti is RECONCILING', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = await committed(w, s, { outcome: 'UNCERTAIN' });
@@ -191,7 +191,7 @@ async function committedAndAnchored(w, s) {
 
 const delContent = (p, basis) => ['delete_committed_entry', p.payload.get(7), p.payload.get('package_digest'), p.payload.get('binding_index'), basis];
 
-test('MIP-CONF-759: delete_committed_entry érvényes, horgonyzott, nem kompromittált tárból való levél bejegyzésére: hatástalan, riasztás, új Permit elutasítva', async () => {
+test('MIP-CONF-759: delete_committed_entry for the entry of a valid, anchored leaf from a non-compromised store: no effect, alert, new Permit rejected', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = await committedAndAnchored(w, s);
@@ -201,7 +201,7 @@ test('MIP-CONF-759: delete_committed_entry érvényes, horgonyzott, nem kompromi
   assert.match(issue(w, s).rejection.hint, /COMMITTED/);
 });
 
-/** A forrás-tár utólagos kompromittálása: hiányzó hármas a következő benyújtásban (MIP-PROTO-44). */
+/** Later compromise of the source store: a missing triple in the next submission (MIP-PROTO-44). */
 async function compromiseStore(w) {
   const extra = seal(w, { domain: 'github:o/extra' });
   await committed(w, extra);
@@ -209,19 +209,19 @@ async function compromiseStore(w) {
   assert.equal(r.compromised, true);
 }
 
-test('MIP-CONF-760: delete_committed_entry utóbb kompromittáltnak minősített tárból való forrás-levél bejegyzésére, szabad utód-kötéssel: a bejegyzés törölve, új Permit kiadható', async () => {
+test('MIP-CONF-760: delete_committed_entry for the entry of a source leaf from a store later classified as compromised, with a free successor binding: the entry is deleted, a new Permit can be issued', async () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = await committedAndAnchored(w, s);
   await compromiseStore(w);
-  makeStore(w, 'exec-store-2', 2); // utód tár, a kötésre rekord nélkül
+  makeStore(w, 'exec-store-2', 2); // successor store, without a record for the binding
   const r = ownerSend(w, 'delete_committed_entry', delContent(p, 'compromised_store'));
   assert.equal(r.get('applied'), true);
   w.clock.t = p.payload.get(4) + 3600;
   assert.ok(issue(w, s).payload);
 });
 
-test('MIP-CONF-773: delete_committed_entry a (b) címen, miközben a kibocsátó horgony-nyilvántartása szerint a levél horgonyzott fejben áll: hatástalan, riasztás', async () => {
+test('MIP-CONF-773: delete_committed_entry on ground (b) while the leaf is in an anchored head per the issuer anchor register: no effect, alert', async () => {
   const w = makeWorld();
   const s = seal(w);
   const p = await committedAndAnchored(w, s);
@@ -231,11 +231,11 @@ test('MIP-CONF-773: delete_committed_entry a (b) címen, miközben a kibocsátó
   assert.ok(w.iss.bindings.get(`${hex(s.digest)}:0`).committed);
 });
 
-test('MIP-CONF-774: delete_committed_entry kompromittált tárból való forrás-levélre, foglalt utód-kötés mellett: a bejegyzés törölve, a kötés RECONCILING, új Permit release_binding nélkül elutasítva', async () => {
+test('MIP-CONF-774: delete_committed_entry for a source leaf from a compromised store, with an occupied successor binding: the entry is deleted, the binding is RECONCILING, a new Permit without release_binding is rejected', async () => {
   const w = makeWorld();
   const s = seal(w, { expiresAt: w.now() + 7200 });
   const p = await committedAndAnchored(w, s);
-  // utód tár előd-importtal: a kötést a COMMITTED levél foglalja
+  // successor store with predecessor import: the COMMITTED leaf occupies the binding
   const succ = makeStore(w, 'exec-store-2', 2, { register: false });
   const reatt = reattestation(w.K.owner, { counterId: succ.ids.counterId, chainId: succ.ids.chainId, predecessorChainId: w.ids.chainId });
   w.iss.registerStore({ storeId: 'exec-store-2', reattestation: reatt, epoch: succ.lease.epoch });

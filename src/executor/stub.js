@@ -1,5 +1,5 @@
-// A végrehajtó-stub (P2a): EffectPackage-et zár, Permitet kér (mTLS, CBOR), aktiválási bizonyítékot ad, a szoftveres tárban
-// fogyaszt, megfigyelő módú receiptet ír, ellenjegyzést kér, és a meglévő verifier bundle-jét állítja össze.
+// The executor stub (P2a): seals an EffectPackage, requests a Permit (mTLS, CBOR), provides activation evidence, consumes in the
+// software store, writes an observe-mode receipt, requests a countersignature, and assembles the bundle for the existing verifier.
 import { randomBytes } from 'node:crypto';
 import { decode, encode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
@@ -9,7 +9,7 @@ import { activationEvidence, observeReceiptPayload, signReceipt } from './receip
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** A Permit-kérés törzse (a P2a alakja, az 1.2an rögzíti). */
+/** The Permit request body (the P2a shape, fixed by 1.2an). */
 export function permitRequest({ pkg, bindingIndex = 0, aud, executorKid, targetScope, approvals, displayDigest, taskId, interactive = null, breakGlass = null, mipVersion = 'riftseal-mip/1.0' }) {
   return new Map([
     ['mip_version', mipVersion], ['package', pkg], ['binding_index', bindingIndex], ['aud', aud], ['cnf', new Map([[3, executorKid]])],
@@ -24,11 +24,11 @@ export async function requestPermitOverTls(client, req, issuerPublicKey) {
   if (r.status !== 200) return { ok: false, status: r.status, rejection: r.body };
   const bytes = r.body.get('permit');
   const payload = decode(coseVerify(bytes, issuerPublicKey).payload);
-  // MIP 1.2aq U-164 (MIP-SOLO-8): a válasz informatív `solo` leírója (az aláírt Permiten kívül); a végrehajtó a receiptbe másolja
+  // MIP 1.2aq U-164 (MIP-SOLO-8): the informative `solo` descriptor of the response (outside the signed Permit); the executor copies it into the receipt
   return { ok: true, bytes, payload, mipVersion: r.body.get('mip_version'), solo: r.body.get('solo') ?? null };
 }
 
-/** Aktiválás és fogyasztás a fogyasztási ponton; a hatás az `effect` (a stubban szimulált kiküldés). */
+/** Activation and consumption at the consumption point; the effect is `effect` (a simulated dispatch in the stub). */
 export async function consumeWithEvidence(cp, permit, { executorKey, now, effect, nonce = new Uint8Array(randomBytes(16)), check = 'consume', runId = null, git = null, crashAt, commitCrashAt }) {
   const tsh = targetScopeHash(cp.targetScope);
   const evidence = activationEvidence({
@@ -39,7 +39,7 @@ export async function consumeWithEvidence(cp, permit, { executorKey, now, effect
   return { evidence, result };
 }
 
-/** Megfigyelő módú receipt a fogyasztás kimenetéből (MIP-OBJ-23, MIP-PROTO-19). */
+/** Observe-mode receipt from the consumption outcome (MIP-OBJ-23, MIP-PROTO-19). */
 export function writeReceipt({ permit, outcome, now, displayDigest, workloadId, keyStatusSnapshotId, store, lease, timeErrorBound, maxTimeErrorBound, executorKey, decision, solo = null }) {
   const payload = observeReceiptPayload({
     permit: permit.payload, outcome, iat: now(), displayDigest, workloadId, keyStatusSnapshotId, storeId: store.storeId,
@@ -52,7 +52,7 @@ export function writeReceipt({ permit, outcome, now, displayDigest, workloadId, 
 const pinKey = (coseKey, kid) => ({ kid: hex(kid), cose_key: hex(encode(coseKey)) });
 
 /**
- * A verifier bundle-je (src/verifier/bundle.js nevei) a kibocsátó pillanatképeiből és a tulajdonos pin-anyagából.
+ * The verifier bundle (names from src/verifier/bundle.js) from the issuer snapshots and the owner pin material.
  * @param o { receipt, permit, mandateBytes, policyBytes, register, revocation, keyStatus: [], countersignature,
  *   owner: { coseKey, kid }, issuer: { coseKey, kid }, mandateHistory: [COSE], asOf }
  */

@@ -1,7 +1,8 @@
-// A P10b TLS-tesztjeinek PostgreSQL-szerverei: a tesztvilág programból generál CA-t, szerver-tanúsítványt (SAN: localhost,
-// 127.0.0.1) és kulcsot (P-256, véletlen skalár; src/fixtures/x509.js), az os.tmpdir() alá csak a konténer indulásáig írja, a
-// konténer belsejébe másolja (a kulcs a postgres felhasználóé, 0600), és `ssl=on`-nal indít. A pg_hba: `hostnossl … reject`,
-// `hostssl … scram-sha-256`, így plaintext kapcsolat a szerveren elutasítva (28000), és mérhető, hogy a kliens TLS-en megy. Csak teszt.
+// The PostgreSQL servers of the P10b TLS tests: the test world generates a CA, a server certificate (SAN: localhost,
+// 127.0.0.1) and a key (P-256, random scalar; src/fixtures/x509.js) in code, writes them under os.tmpdir() only until the
+// container starts, copies them into the container (the key owned by the postgres user, 0600), and starts with `ssl=on`. The pg_hba:
+// `hostnossl … reject`, `hostssl … scram-sha-256`, so a plaintext connection is rejected by the server (28000), and it is
+// measurable that the client goes over TLS. Test only.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,13 +14,13 @@ import { spkiSha256, tlsPinnedTransport } from '../../src/db/transport.js';
 import { PgClient } from '../../src/db/pg-client.js';
 import { IMAGE, dockerAvailable } from './pg-server.js';
 
-// a TLS-tesztek saját konténert indítanak (a CI postgres-szolgáltatása plaintext); Docker nélkül skip
-export const TLS_SKIP = dockerAvailable() ? false : `nincs Docker / helyi ${IMAGE} image: a TLS-tesztek skip-pel futnak`;
+// the TLS tests start their own container (the CI postgres service is plaintext); skipped without Docker
+export const TLS_SKIP = dockerAvailable() ? false : `no Docker / local ${IMAGE} image: the TLS tests are skipped`;
 
 const now = () => Math.floor(Date.now() / 1000);
 const freshKey = (label) => keyMaterial(scalarFromLabel(`p10b/${label}/${randomBytes(16).toString('hex')}`));
 
-/** Egy teszt-CA: { key, name, pem } */
+/** A test CA: { key, name, pem } */
 export function testCa(label = 'ca') {
   const key = freshKey(label);
   const caName = name([[OIDS.o, 'RiftSeal P10b test'], [OIDS.cn, `RiftSeal P10b ${label}`]]);
@@ -27,7 +28,7 @@ export function testCa(label = 'ca') {
   return { key, name: caName, pem: toPem(der) };
 }
 
-/** A CA által kiadott szerver-tanúsítvány: { certPem, keyPem, spki (SHA-256 a SPKI-n) } */
+/** A server certificate issued by the CA: { certPem, keyPem, spki (SHA-256 a SPKI-n) } */
 export function serverCert(ca, { cn = 'localhost', san = [{ dns: 'localhost' }, { ip: '127.0.0.1' }], serial = 2 } = {}) {
   const key = freshKey(`server-${serial}`);
   const der = buildCertificate({ serial, issuer: ca.name, subject: name([[OIDS.cn, cn]]), notBefore: now() - 3600, notAfter: now() + 86400, subjectKey: key, issuerKey: ca.key, ca: false, eku: [OIDS.serverAuth], san });
@@ -37,7 +38,7 @@ export function serverCert(ca, { cn = 'localhost', san = [{ dns: 'localhost' }, 
 const HBA = 'local all all trust\nhostnossl all all all reject\nhostssl all all all scram-sha-256\n';
 
 /**
- * TLS-es PostgreSQL-konténer a megadott tanúsítvánnyal (`cert: null` mellett TLS nélkül, a gyári pg_hba-val).
+ * TLS PostgreSQL container with the given certificate (with `cert: null` without TLS, with the default pg_hba).
  * @returns { admin, transport, pin: { ca_pem, spki_sha256 }, port, startupMs, stop }
  */
 export async function startTlsPg({ ca, cert }) {
@@ -63,7 +64,7 @@ export async function startTlsPg({ ca, cert }) {
     if (id) execFileSync('docker', ['stop', id], { stdio: 'ignore' });
     throw e;
   } finally {
-    // a kulcs és a tanúsítvány csak a konténer indulásáig áll a hoszton (a konténer a sajátjába másolta)
+    // the key and the certificate stay on the host only until the container starts (the container copied them into its own)
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -79,5 +80,5 @@ async function waitTls(conn) {
       return;
     } catch (e) { last = e; await new Promise((ok) => { setTimeout(ok, 250); }); }
   }
-  throw new Error(`a TLS-es PostgreSQL nem válaszolt: ${last?.message}`);
+  throw new Error(`the TLS PostgreSQL did not respond: ${last?.message}`);
 }

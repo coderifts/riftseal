@@ -1,6 +1,6 @@
-// A sémafájlok előállítása a MIP 2.1 mezőtáblájából (MIP-SEAL-24, 4.1): schemas/<objektum>.v1.cddl (normatív a
-// CBOR-objektumra) és schemas/<objektum>.v1.schema.json (a JSON-vetítés: egész kulcs → decimális szöveg-kulcs,
-// bstr → base64url szöveg kitöltés nélkül, minden más azonos). `node src/fixtures/schemas.js` kiírja őket.
+// Generates the schema files from the MIP 2.1 field table (MIP-SEAL-24, 4.1): schemas/<object>.v1.cddl (normative for the
+// CBOR object) and schemas/<object>.v1.schema.json (the JSON projection: integer key → decimal text key,
+// bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
 import { MIP_AQ_FILE } from './mip-pin.js';
@@ -9,12 +9,12 @@ import { specialSchemaFiles } from './schemas-special.js';
 const ROOT = new URL('../../', import.meta.url);
 export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'effect-package', 'action-binding', 'broker-transform'];
 export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config', 'adapter-passport'];
-// MIP 1.2aq: minden séma az 1.2aq 2.1 mezőtáblájából (a zárt enumok enumként, az opcionális mezők a `required`-en kívül, U-163)
+// MIP 1.2aq: every schema comes from the 1.2aq 2.1 field table (closed enums as enums, optional fields outside `required`, U-163)
 const SOURCE = 'MIP 1.2aq 2.1';
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
 
-// A DEF-20 assertion-rekordja (nincs a 2.1-ben): ugyanabban a mezősor-alakban.
+// The DEF-20 assertion record (not in 2.1): in the same field-row form.
 const DEF20 = [
   { path: 'assertion', key: { text: 'assertion' }, type: { base: 'map' }, raw: 'map' },
   { path: 'assertion.authenticatorData', key: { text: 'authenticatorData' }, type: { base: 'bstr' }, raw: 'bstr' },
@@ -54,7 +54,7 @@ function cddlKey(k) { return k.int !== undefined ? `${k.int}` : `"${k.text}"`; }
 export function cddlFor(slug, fields, source) {
   const top = fields.filter((f) => !f.path.includes('.'));
   const rules = [[slug, top]];
-  const lines = [`; ${slug}.v1.cddl — a ${source} mezőtáblájából generálva (src/fixtures/schemas.js); a 2.1 dönt (MIP-SEAL-24).`, ''];
+  const lines = [`; ${slug}.v1.cddl: generated from the ${source} field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).`, ''];
   for (let i = 0; i < rules.length; i++) {
     const [name, flds] = rules[i];
     lines.push(`${name} = {`);
@@ -78,7 +78,7 @@ function jsonType(f, fields) {
     if (t.min !== undefined) s.minLength = b64len(t.min);
   } else if (t.base === 'map') {
     const kids = childrenOf(fields, f.path);
-    // P11 (MIP-CONF-192): a map értéktípusa a 2.1 szerint (korábban minden értékes map uint-ra vetült: base_versions tstr → tstr)
+    // P11 (MIP-CONF-192): the map value type follows 2.1 (previously every valued map projected to uint: base_versions tstr → tstr)
     s = kids.length ? objectSchema(kids, fields) : t.values ? { type: 'object', additionalProperties: jsonType({ ...f, type: { base: t.values } }, []) } : { type: 'object' };
   } else {
     const kids = childrenOf(fields, f.path);
@@ -98,13 +98,13 @@ export function jsonSchemaFor(slug, fields, source) {
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: `schemas/${slug}.v1.schema.json`,
-    title: `${slug} (JSON-vetítés)`,
-    description: `A ${source} mezőtáblájából generálva; vetítés: egész map-kulcs → decimális szöveg-kulcs, bstr → base64url szöveg kitöltés nélkül (MIP-SEAL-24). A CBOR-objektumra a CDDL a normatív.`,
+    title: `${slug} (JSON projection)`,
+    description: `Generated from the ${source} field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.`,
     ...objectSchema(fields.filter((f) => !f.path.includes('.')), fields),
   };
 }
 
-// A verifier payload-sémája (src/verifier/schema21.js): a 10 CWT-claims COSE-objektum 2.1 mezősorai gépi alakban.
+// The verifier's payload schema (src/verifier/schema21.js): the 2.1 field rows of the 10 CWT-claims COSE objects in machine form.
 export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history'];
 
 function withoutEnum(t) {
@@ -113,14 +113,14 @@ function withoutEnum(t) {
 
 function schemaModule(t21) {
   const lines = [
-    '// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2aq 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.',
-    '// A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.',
+    '// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2aq 2.1 field table for the verifier payload check.',
+    '// 2.1 is normative (MIP-SEAL-24); test/schema-mirror.test.js measures it against the MIP file.',
     'export const SCHEMA21 = Object.freeze({',
   ];
   for (const slug of VERIFIER_OBJECTS) {
     const { typ, fields } = t21[slug];
     lines.push(`  '${slug}': { typ: '${typ}', fields: [`);
-    // a verifier a zárt enumokat a saját szabályaiban méri (MIP-OBJ-34, MIP-OBJ-41): a payload-séma az enumot nem hordozza
+    // the verifier checks closed enums in its own rules (MIP-OBJ-34, MIP-OBJ-41): the payload schema does not carry the enum
     for (const f of fields) lines.push(`    ${JSON.stringify({ path: f.path, key: f.key, type: withoutEnum(f.type) })},`);
     lines.push('  ] },');
   }
@@ -146,5 +146,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   mkdirSync(new URL('src/verifier/', ROOT), { recursive: true });
   const files = generateSchemas();
   for (const [p, c] of Object.entries(files)) writeFileSync(new URL(p, ROOT), c);
-  console.log(`${Object.keys(files).length} sémafájl írva`);
+  console.log(`${Object.keys(files).length} schema files written`);
 }

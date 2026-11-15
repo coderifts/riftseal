@@ -1,6 +1,6 @@
-// P2b, TPM-tár (src/store/tpm/, swtpm): a MIP-PROTO-19 NV-indexei, a fej két TPM2_NV_Certify-tanúsítványa, az attesztáló
-// regisztráció (EK-tanúsítvány, AK, ActivateCredential), a 20 P2b-s CONF-azonosító, a CONF-662 fejlánc-vektor a valódi
-// NV-indexből, és a soft–TPM paritás. A swtpm hiányában skip (test/p2a/tpm-world.js).
+// P2b, TPM store (src/store/tpm/, swtpm): the MIP-PROTO-19 NV indexes, the two TPM2_NV_Certify certificates of the head, the
+// attesting registration (EK certificate, AK, ActivateCredential), the 20 P2b CONF ids, the CONF-662 head chain vector from the real
+// NV index, and soft–TPM parity. Skipped without swtpm (test/p2a/tpm-world.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encode } from '../src/cbor.js';
@@ -35,7 +35,7 @@ async function withWorld(o, fn) {
   try { await fn(tw); } finally { await tw.close(); }
 }
 
-/** TPM-reset (vezérlőport CMD_INIT, majd Startup(CLEAR)); a primary kulcsok újra (a seedből azonosak). */
+/** TPM reset (control port CMD_INIT, then Startup(CLEAR)); the primary keys again (identical from the seed). */
 function tpmReset(tw, { orderly = false } = {}) {
   if (orderly) tw.backend.tpm.shutdown(SU.STATE);
   assert.equal(tw.transport.control(CTRL.INIT, new Uint8Array(4)), 0);
@@ -43,7 +43,7 @@ function tpmReset(tw, { orderly = false } = {}) {
   tw.backend.loadKeys();
 }
 
-test('MIP-CONF-812: a fejlánc-vektor P, E_0 és E_1–E_3 bájtra a swtpm TPM_NT_EXTEND indexéből', T, async () => {
+test('MIP-CONF-812: the head chain vector P, E_0 and E_1–E_3 byte for byte from the swtpm TPM_NT_EXTEND index', T, async () => {
   const t = await tpmBackend();
   try {
     t.backend.tpm.nvIncrement(INDEX.counter);
@@ -60,7 +60,7 @@ test('MIP-CONF-812: a fejlánc-vektor P, E_0 és E_1–E_3 bájtra a swtpm TPM_N
   } finally { await t.close(); }
 });
 
-test('MIP-CONF-811: a soft és a TPM tár ugyanarra a rekordsorra ugyanazt a store_root-ot és fejláncot adja', T, async () => {
+test('MIP-CONF-811: the soft and the TPM store give the same store_root and head chain for the same record sequence', T, async () => {
   await withWorld({}, async (tw) => {
     const soft = makeWorld();
     for (const [w, store, lease] of [[soft, soft.store, soft.lease], [tw, tw.tpmStore, tw.tpmLease]]) {
@@ -74,7 +74,7 @@ test('MIP-CONF-811: a soft és a TPM tár ugyanarra a rekordsorra ugyanazt a sto
   });
 });
 
-test('MIP-CONF-707: friss tár a provisioning után (C_0, a provisioning-extend, mindkét index tanúsítva, az azonosítók regisztrálva), az első mutáció fogyasztható, nincs téves kompromittálás', T, async () => {
+test('MIP-CONF-707: fresh store after provisioning (C_0, the provisioning extend, both indexes certified, the ids registered), the first mutation can be consumed, no false compromise', T, async () => {
   await withWorld({}, async (tw) => {
     const st = tw.iss.stores.get('tpm-store-1');
     assert.equal(st.attesting, true);
@@ -82,11 +82,11 @@ test('MIP-CONF-707: friss tár a provisioning után (C_0, a provisioning-extend,
     const r = anchor(tw, tw.tpmStore);
     assert.equal(r.accepted, true, r.reason);
     assert.equal(st.compromised, false);
-    assert.ok(r.tsa?.time, 'a fej RFC 3161 horgonyt kapott');
+    assert.ok(r.tsa?.time, 'the head got an RFC 3161 anchor');
   });
 });
 
-test('MIP-CONF-496: az NV-index ugyanazon a handle-ön újradefiniálva (más attribútum, az NV Name változik): RECONCILING, fogyasztás nincs', T, async () => {
+test('MIP-CONF-496: the NV index redefined on the same handle (other attribute, the NV Name changes): RECONCILING, no consumption', T, async () => {
   await withWorld({}, async (tw) => {
     tpmAttempt(tw);
     tw.backend.tpm.nvUndefine(INDEX.chain);
@@ -97,7 +97,7 @@ test('MIP-CONF-496: az NV-index ugyanazon a handle-ön újradefiniálva (más at
   });
 });
 
-test('MIP-CONF-527: a regisztrált counter_id a provisioning első léptetése előtti NV Name-ből számolt: az első fogyasztás provisioning-hiba, nem RECONCILING', T, async () => {
+test('MIP-CONF-527: the registered counter_id is computed from the NV Name before the first provisioning step: the first consumption is a provisioning error, not RECONCILING', T, async () => {
   await withWorld({}, async (tw) => {
     tw.tpmStore.disk.registered = tw.backend.idsBeforeWritten();
     assert.throws(() => tpmAttempt(tw), (e) => e.code === 'E_PROVISIONING');
@@ -106,25 +106,25 @@ test('MIP-CONF-527: a regisztrált counter_id a provisioning első léptetése e
   });
 });
 
-test('MIP-CONF-658: TPM Reset és TPM Restart a fejlánc indexen CLEAR_STCLEAR = CLEAR, ORDERLY = CLEAR mellett: a WRITTEN SET marad, a lánc a korábbi E-ről folytatódik', T, async () => {
+test('MIP-CONF-658: TPM Reset and TPM Restart with CLEAR_STCLEAR = CLEAR, ORDERLY = CLEAR on the head chain index: WRITTEN stays SET, the chain continues from the previous E', T, async () => {
   await withWorld({}, async (tw) => {
     tpmAttempt(tw);
     const before = tw.backend.read();
     tpmReset(tw); // TPM Reset
     assert.deepEqual(tw.backend.read().chain, before.chain);
     assert.ok(tw.backend.nvPublics().chain.parsed.attributes & NV.WRITTEN);
-    tpmReset(tw, { orderly: true }); // TPM Restart: Shutdown(STATE) után Startup(CLEAR)
+    tpmReset(tw, { orderly: true }); // TPM Restart: Startup(CLEAR) after Shutdown(STATE)
     assert.deepEqual(tw.backend.read().chain, before.chain);
-    assert.equal(tpmAttempt(tw, { jti: jti(2), pkg: pkg(2) }).state, 'ATTEMPTED'); // a lánc folytatódik, a tár fogyaszt
+    assert.equal(tpmAttempt(tw, { jti: jti(2), pkg: pkg(2) }).state, 'ATTEMPTED'); // the chain continues, the store consumes
     assert.equal(anchor(tw, tw.tpmStore).accepted, true);
   });
 });
 
-test('MIP-CONF-659: a fejlánc index CLEAR_STCLEAR vagy ORDERLY SET-tel, nem TPM_NT_EXTEND típussal, nem SHA-256 nameAlg-gal vagy 32-től eltérő dataSize-zal: a tár nem fogadható', T, async () => {
+test('MIP-CONF-659: the head chain index with CLEAR_STCLEAR or ORDERLY SET, not of type TPM_NT_EXTEND, without SHA-256 nameAlg or with a dataSize other than 32: the store is not acceptable', T, async () => {
   const cases = [
     ['CLEAR_STCLEAR', { chainAttrs: CHAIN_ATTRS | NV.CLEAR_STCLEAR }],
     ['ORDERLY', { chainAttrs: CHAIN_ATTRS | NV.ORDERLY }],
-    ['nem EXTEND', { chainAttrs: withNt(CHAIN_ATTRS, NT.ORDINARY) }],
+    ['not EXTEND', { chainAttrs: withNt(CHAIN_ATTRS, NT.ORDINARY) }],
     ['SHA-1 nameAlg', { chainNameAlg: 0x0004, chainSize: 20 }],
   ];
   for (const [label, define] of cases) {
@@ -134,10 +134,10 @@ test('MIP-CONF-659: a fejlánc index CLEAR_STCLEAR vagy ORDERLY SET-tel, nem TPM
       rejectsRegistration(() => registerTpm(tw));
       assert.equal(tw.iss.stores.has('tpm-store-1'), false, label);
     } catch (e) {
-      assert.ok(e.name === 'TpmError', `${label}: ${e.message}`); // a TPM maga elutasítja a definíciót
+      assert.ok(e.name === 'TpmError', `${label}: ${e.message}`); // the TPM itself rejects the definition
     } finally { await tw?.close(); }
   }
-  // a nem-EXTEND fejláncot a TPM maga sem extendeli; a kibocsátó a publicArea-ból is elutasítja
+  // the TPM itself does not extend a non-EXTEND head chain; the issuer also rejects it from the publicArea
   const tw = await tpmWorld({ register: false });
   try {
     const id = tw.backend.identity();
@@ -147,11 +147,11 @@ test('MIP-CONF-659: a fejlánc index CLEAR_STCLEAR vagy ORDERLY SET-tel, nem TPM
     const ordinary = nvPublic({ index: INDEX.chain, attributes: withNt(CHAIN_ATTRS, NT.ORDINARY) | NV.WRITTEN, size: 32 });
     rejectsRegistration(() => tw.iss.registerTpmStore({ storeId: 'tpm-store-1', reattestation: null, epoch: 1, credential: pending.credential, counterPublic: pubs.counter.public, chainPublic: ordinary, certify: tw.backend.attest(pending.nonce) }), 'E_NV_CHAIN');
   } finally { await tw.close(); }
-  const t = await tpmBackend({ define: null }); // 32-től eltérő dataSize SHA-256 EXTEND indexre: a TPM TPM_RC_SIZE-t ad
+  const t = await tpmBackend({ define: null }); // a dataSize other than 32 for a SHA-256 EXTEND index: the TPM returns TPM_RC_SIZE
   try { assert.throws(() => t.backend.define({ chainSize: 16 }), (e) => e.name === 'TpmError'); } finally { await t.close(); }
 });
 
-test('MIP-CONF-660: a fej-attesztációt nem restricted, nem fixedTPM vagy az EK-hoz nem kötött kulcs írja alá: nem fogadható', T, async () => {
+test('MIP-CONF-660: the head attestation is signed by a key that is not restricted, not fixedTPM or not bound to the EK: not acceptable', T, async () => {
   for (const attributes of [AK_ATTRS & ~OBJ.restricted, (AK_ATTRS & ~(OBJ.fixedTPM | OBJ.fixedParent))]) {
     const tw = await tpmWorld({ register: false, akTemplate: akTemplate({ attributes }) });
     try { rejectsRegistration(() => registerTpm(tw), 'E_AK_ATTRIBUTES'); } finally { await tw.close(); }
@@ -160,7 +160,7 @@ test('MIP-CONF-660: a fej-attesztációt nem restricted, nem fixedTPM vagy az EK
   try { rejectsRegistration(() => registerTpm(tw, { skipActivation: true }), 'E_AK_BINDING'); } finally { await tw.close(); }
 });
 
-test('MIP-CONF-677: a mutáció fej-attesztációjának qualifyingData-jából hiányzik az E_k−1: a fej nem fogadható', T, async () => {
+test('MIP-CONF-677: E_k−1 is missing from the qualifyingData of the mutation head attestation: the head is not acceptable', T, async () => {
   await withWorld({}, async (tw) => {
     tw.tpmStore.faults.qualify = (o) => (o.nonce ? qualifyingData(o) : qualifyingData({ ...o, prevChain: new Uint8Array(0) }));
     tpmAttempt(tw);
@@ -171,7 +171,7 @@ test('MIP-CONF-677: a mutáció fej-attesztációjának qualifyingData-jából h
   });
 });
 
-test('MIP-CONF-683: a horgonyzott fej qualifyingData-jából hiányzik az E_k−1: nem fogadható', T, async () => {
+test('MIP-CONF-683: E_k−1 is missing from the qualifyingData of the anchored head: not acceptable', T, async () => {
   await withWorld({}, async (tw) => {
     tpmAttempt(tw);
     tw.tpmStore.faults.qualify = (o) => (o.nonce ? qualifyingData({ ...o, prevChain: new Uint8Array(0) }) : qualifyingData(o));
@@ -181,7 +181,7 @@ test('MIP-CONF-683: a horgonyzott fej qualifyingData-jából hiányzik az E_k−
   });
 });
 
-test('MIP-CONF-694: a tanúsítvány extraData-ja üres vagy nem a képlet szerinti qualifyingData: nem fogadható', T, async () => {
+test('MIP-CONF-694: the extraData of the certificate is empty or not the qualifyingData of the formula: not acceptable', T, async () => {
   await withWorld({}, async (tw) => {
     tw.tpmStore.faults.qualify = () => new Uint8Array(32).fill(7);
     tpmAttempt(tw);
@@ -193,34 +193,34 @@ test('MIP-CONF-694: a tanúsítvány extraData-ja üres vagy nem a képlet szeri
     const id = tw.backend.identity();
     tw.iss.tpmChallenge({ storeId: 'tpm-store-1', ekPublic: id.ekPublic, ekCert: tw.vendor.issueEkCert(id.ekPoint).der, akPublic: id.akPublic, akQualifiedName: id.akQualifiedName });
     const ch = tw.iss.tpmPending.get('tpm-store-1');
-    const credential = ch.credential; // a kötés itt nem a vizsgált feltétel
-    const certify = tw.backend.attest(new Uint8Array(0)); // üres qualifyingData → üres extraData
+    const credential = ch.credential; // the binding is not the condition under test here
+    const certify = tw.backend.attest(new Uint8Array(0)); // empty qualifyingData → empty extraData
     const pubs = tw.backend.nvPublics();
     rejectsRegistration(() => tw.iss.registerTpmStore({ storeId: 'tpm-store-1', reattestation: null, epoch: 1, credential, counterPublic: pubs.counter.public, chainPublic: pubs.chain.public, certify }), 'E_CERTIFY');
   } finally { await tw.close(); }
 });
 
-test('MIP-CONF-679: szoftveres (EK-tanúsítvány nélküli) vagy visszavont EK-tanúsítványú TPM-mel regisztrált tár: nem fogadható', T, async () => {
+test('MIP-CONF-679: store registered with a software TPM (without an EK certificate) or with a revoked EK certificate: not acceptable', T, async () => {
   for (const [ekCert, code] of [['none', 'E_EK_CERT'], ['revoked', 'E_EK_REVOKED']]) {
-    // a gyártó első EK-tanúsítványának sorozatszáma 100 (0x64): a policy tpm_ek_revoked_serials-e (MIP 1.2ao, PROTO-19)
+    // the serial number of the first EK certificate of the vendor is 100 (0x64): the policy tpm_ek_revoked_serials (MIP 1.2ao, PROTO-19)
     const tw = await tpmWorld({ register: false, revokedEkSerials: ekCert === 'revoked' ? [new Uint8Array([0x64])] : undefined });
     try { rejectsRegistration(() => registerTpm(tw, { ekCert }), code); } finally { await tw.close(); }
   }
 });
 
-test('MIP-CONF-680: az AK TPM2_MakeCredential / TPM2_ActivateCredential kötés nélkül, vagy nem a tanúsított EK-hoz kötve: nem fogadható', T, async () => {
+test('MIP-CONF-680: the AK without a TPM2_MakeCredential / TPM2_ActivateCredential binding, or not bound to the certified EK: not acceptable', T, async () => {
   const tw = await tpmWorld({ register: false });
   const other = await tpmBackend();
   try {
     rejectsRegistration(() => registerTpm(tw, { skipActivation: true }), 'E_AK_BINDING');
-    // a másik TPM EK-jára adott MakeCredential: az AK TPM-je nem tudja aktiválni
+    // MakeCredential for the EK of another TPM: the TPM of the AK cannot activate it
     const id = tw.backend.identity(); const oid = other.backend.identity();
     const ch = tw.iss.tpmChallenge({ storeId: 'tpm-store-1', ekPublic: oid.ekPublic, ekCert: tw.vendor.issueEkCert(oid.ekPoint).der, akPublic: id.akPublic, akQualifiedName: id.akQualifiedName });
     assert.throws(() => tw.backend.activate(ch), (e) => e.name === 'TpmError');
   } finally { await other.close(); await tw.close(); }
 });
 
-test('MIP-CONF-681: egy második, azonos attribútumú index-pár tanúsítványa a fej-assertionban: az indexName-ből újraszámolt azonosító nem a regisztrált, nem fogadható', T, async () => {
+test('MIP-CONF-681: the certificate of a second index pair with the same attributes in the head assertion: the id recomputed from the indexName is not the registered one, not acceptable', T, async () => {
   await withWorld({}, async (tw) => {
     const second = { counter: 0x01510011, chain: 0x01510012 };
     tw.backend.tpm.nvDefine(nvPublic({ index: second.chain, attributes: CHAIN_ATTRS, size: 32 }));
@@ -236,12 +236,12 @@ test('MIP-CONF-681: egy második, azonos attribútumú index-pár tanúsítvány
   });
 });
 
-test('MIP-CONF-682: a számláló index TPMA_NV_ORDERLY SET-tel definiálva (hibrid számláló): a Name-ből ellenőrizve, a tár nem fogadható', T, async () => {
+test('MIP-CONF-682: the counter index defined with TPMA_NV_ORDERLY SET (hybrid counter): checked from the Name, the store is not acceptable', T, async () => {
   const tw = await tpmWorld({ register: false, define: { counterAttrs: COUNTER_ATTRS | NV.ORDERLY } });
   try { rejectsRegistration(() => registerTpm(tw), 'E_NV_ORDERLY'); } finally { await tw.close(); }
 });
 
-test('MIP-CONF-684: a tár azonos publicArea-val újradefiniált indexekkel újraépítve: a számláló újraindul, az E a provisioning-értékről indul, a horgonyzáskori újraszámolás kompromittálást ad', T, async () => {
+test('MIP-CONF-684: the store rebuilt with indexes redefined with the same publicArea: the counter restarts, E starts from the provisioning value, the recomputation at anchoring yields a compromise', T, async () => {
   await withWorld({}, async (tw) => {
     tpmAttempt(tw);
     assert.equal(anchor(tw, tw.tpmStore).accepted, true);
@@ -250,9 +250,9 @@ test('MIP-CONF-684: a tár azonos publicArea-val újradefiniált indexekkel újr
     tw.backend.define();
     tw.backend.provision();
     const after = tw.backend.read();
-    assert.deepEqual(after.chainId, before.chainId); // azonos Name
+    assert.deepEqual(after.chainId, before.chainId); // the same Name
     assert.notDeepEqual(after.chain, before.chain);
-    // a „újraépített” tár: friss lemez ugyanazon az indexpáron, és egy mutáció
+    // the "rebuilt" store: a fresh disk on the same index pair, and one mutation
     const rebuilt = new (tw.tpmStore.constructor)({ storeId: 'tpm-store-1', tpm: tw.backend, signingKey: tw.K.executor.privateKey, now: tw.now, anchorInterval: 3600 });
     rebuilt.disk.registered = { counterId: after.counterId, chainId: after.chainId };
     const t0 = tw.backend.read();
@@ -266,7 +266,7 @@ test('MIP-CONF-684: a tár azonos publicArea-val újradefiniált indexekkel újr
   });
 });
 
-test('MIP-CONF-685: TPM2_Clear utáni fej (resetCount = 0): új tár, tulajdonosi újraattesztálás nélkül nem fogadható', T, async () => {
+test('MIP-CONF-685: head after TPM2_Clear (resetCount = 0): a new store, not acceptable without owner reattestation', T, async () => {
   await withWorld({}, async (tw) => {
     tpmReset(tw); // resetCount 1
     tpmAttempt(tw);
@@ -283,11 +283,11 @@ test('MIP-CONF-685: TPM2_Clear utáni fej (resetCount = 0): új tár, tulajdonos
   });
 });
 
-test('MIP-CONF-686: két tanúsított fej között a resetCount csökken, vagy a clock csökken a resetCount növekedése nélkül: a tár nem fogadható', T, async () => {
+test('MIP-CONF-686: between two certified heads the resetCount decreases, or the clock decreases without a resetCount increase: the store is not acceptable', T, async () => {
   for (const tamper of [(c) => ({ ...c, resetCount: c.resetCount + 5 }), (c) => ({ ...c, clock: c.clock + 10n ** 12n })]) {
     await withWorld({}, async (tw) => {
       const st = tw.iss.stores.get('tpm-store-1');
-      st.lastClock = tamper(st.lastClock); // az előző tanúsított fej értéke nagyobb volt
+      st.lastClock = tamper(st.lastClock); // the value of the previous certified head was greater
       tpmAttempt(tw);
       const r = anchor(tw, tw.tpmStore);
       assert.equal(r.accepted, false);
@@ -296,13 +296,13 @@ test('MIP-CONF-686: két tanúsított fej között a resetCount csökken, vagy a
   }
 });
 
-test('MIP-CONF-692: a fej-attesztáció AK-ja a Storage hierarchiában (a qualifiedSigner szerint): nem fogadható', T, async () => {
+test('MIP-CONF-692: the AK of the head attestation is in the Storage hierarchy (per the qualifiedSigner): not acceptable', T, async () => {
   const tw = await tpmWorld({ register: false, akHierarchy: RH.OWNER });
   try { rejectsRegistration(() => registerTpm(tw), 'E_AK_HIERARCHY'); } finally { await tw.close(); }
 });
 
-test('MIP-CONF-693: ECDAA-sémájú AK-val tanúsított fej (az extraData és a qualifiedSigner Empty Buffer): nem fogadható', T, async () => {
-  // a TPM az ECDAA-sablont elfogadja, de TPM2_Commit nélkül NV_Certify-t nem ad; a kibocsátó a kihívásnál elutasítja
+test('MIP-CONF-693: head certified with an ECDAA-scheme AK (the extraData and the qualifiedSigner are Empty Buffer): not acceptable', T, async () => {
+  // the TPM accepts the ECDAA template but gives no NV_Certify without TPM2_Commit; the issuer rejects it at the challenge
   const tw = await tpmWorld({ register: false, provision: false, akTemplate: akTemplate({ scheme: { alg: ALG.ECDAA, count: 0 } }) });
   try {
     rejectsRegistration(() => registerTpm(tw), 'E_AK_ECDAA');
@@ -310,16 +310,16 @@ test('MIP-CONF-693: ECDAA-sémájú AK-val tanúsított fej (az extraData és a 
   } finally { await tw.close(); }
 });
 
-test('MIP-CONF-708: provisioning-léptetés nélküli tár (az első mutáció előtt TPMA_NV_WRITTEN CLEAR a számlálón): nem fogadható', T, async () => {
+test('MIP-CONF-708: store without the provisioning step (TPMA_NV_WRITTEN CLEAR on the counter before the first mutation): not acceptable', T, async () => {
   const tw = await tpmWorld({ register: false, provision: false });
   try {
     tw.backend.provision({ skipIncrement: true });
-    assert.throws(() => registerTpm(tw)); // a TPMA_NV_WRITTEN CLEAR index nem tanúsítható (TPM_RC_NV_UNINITIALIZED)
+    assert.throws(() => registerTpm(tw)); // a TPMA_NV_WRITTEN CLEAR index cannot be certified (TPM_RC_NV_UNINITIALIZED)
     assert.equal(tw.iss.stores.has('tpm-store-1'), false);
   } finally { await tw.close(); }
 });
 
-test('MIP-CONF-714: a fejlánc provisioning-extend nélkül (a TPMA_NV_WRITTEN CLEAR, nem tanúsítható, a chain_id nem regisztrálható): a tár nem fogadható', T, async () => {
+test('MIP-CONF-714: the head chain without the provisioning extend (TPMA_NV_WRITTEN CLEAR, cannot be certified, the chain_id cannot be registered): the store is not acceptable', T, async () => {
   const tw = await tpmWorld({ register: false, provision: false });
   try {
     tw.backend.provision({ skipExtend: true });
@@ -328,7 +328,7 @@ test('MIP-CONF-714: a fejlánc provisioning-extend nélkül (a TPMA_NV_WRITTEN C
   } finally { await tw.close(); }
 });
 
-test('MIP-CONF-810: az első horgonyzott receipt TPM-tárból (RFC 3161 a receipt signature-mezőjén, anchored ellenjegyzés): a verifier exit 0, a proves és a proves_ceiling az 5.1 szerint', T, async () => {
+test('MIP-CONF-810: the first anchored receipt from a TPM store (RFC 3161 on the receipt signature field, anchored countersignature): the verifier exits 0, proves and proves_ceiling per 5.1', T, async () => {
   await withWorld({}, async (tw) => {
     const p = issue(tw, seal(tw));
     assert.equal(p.payload.get('enforcement'), 'broker');

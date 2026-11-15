@@ -1,6 +1,7 @@
-// Minimális GitHub REST-kliens (node:https, JSON): a bázis-URL a konfigurációból (a tesztekben a helyi mock a teszt-CA alatt,
-// élesben https://api.github.com), az `Authorization` fejléc a hívó dolga (App-JWT: `Bearer`, installation token: `token`).
-// Hálózati vagy HTTP-hiba nem kivétel: a válasz { status, body, headers }, a hívó dönt (a hiányzó jog → `unknown`, MIP-GIT-20).
+// Minimal GitHub REST client (node:https, JSON): the base URL comes from the configuration (in tests the local mock under the test
+// CA, in production https://api.github.com), the `Authorization` header is the caller's job (App JWT: `Bearer`, installation token:
+// `token`). A network or HTTP error is not an exception: the response is { status, body, headers }, the caller decides (a missing
+// permission → `unknown`, MIP-GIT-20).
 import { request } from 'node:https';
 
 export const API_VERSION = '2022-11-28';
@@ -26,7 +27,7 @@ export function restClient({ baseUrl, ca = undefined, timeoutMs = 5000, userAgen
           resolve({ status: res.statusCode, body: parsed, headers: res.headers });
         });
       });
-      req.on('timeout', () => req.destroy(new Error('időtúllépés')));
+      req.on('timeout', () => req.destroy(new Error('timeout')));
       req.on('error', (e) => resolve({ status: 0, body: null, headers: {}, error: e.message }));
       if (payload) req.write(payload);
       req.end();

@@ -42,16 +42,16 @@ async function prWithMessage(gw, number, message) {
 
 const trailers = (pr, o = {}) => trailerBlock({ jti: o.jti ?? pr.jti, packageDigest: o.packageDigest ?? hex(pr.sealed.digest), permitDigest: hex(permitDigest(pr.permit.bytes)), proof: o.proof ?? Buffer.from(pr.permit.bytes) });
 
-test('MIP-CONF-226: ruleset-adminisztrációs jog nélküli leltár-token: a leltár unknown, soha nem nulla bypass', async () => {
+test('MIP-CONF-226: inventory token without ruleset administration rights: the inventory is unknown, never zero bypass', async () => {
   await withGw({ permissions: { inventory: { administration: 'read' } } }, async (gw) => {
     assert.equal(inv(gw).current(), 'unknown');
-    assert.match(inv(gw).reason, /leltár-App: /);
+    assert.match(inv(gw).reason, /inventory App: /);
     assert.equal(inv(gw).protections, undefined, 'no bypass count is reported from a partial read');
     assert.equal(gw.integ.enforceAllowed(), false);
   });
 });
 
-test('MIP-CONF-436: a leltár-tokennek nincs szervezeti joga, a telepített Appok nem kérdezhetők le: a leltár unknown', async () => {
+test('MIP-CONF-436: the inventory token has no organization rights, the installed Apps cannot be queried: the inventory is unknown', async () => {
   await withGw({ permissions: { inventory: { organization_administration: 'none' } } }, async (gw) => {
     assert.equal(inv(gw).current(), 'unknown');
     assert.match(inv(gw).reason, /HTTP 403/);
@@ -59,7 +59,7 @@ test('MIP-CONF-436: a leltár-tokennek nincs szervezeti joga, a telepített Appo
   });
 });
 
-test('MIP-CONF-545: a védett ág rulesetje nem tiltja a force pusht vagy a törlést: a cél observe', async () => {
+test('MIP-CONF-545: the ruleset of the protected branch does not forbid force push or deletion: the target is observe', async () => {
   await withGw({}, async (gw) => {
     assert.equal(inv(gw).mode, 'enforce', 'control: the default ruleset is enforce-capable');
     for (const rule of ['non_fast_forward', 'deletion']) {
@@ -70,35 +70,35 @@ test('MIP-CONF-545: a védett ág rulesetje nem tiltja a force pusht vagy a tör
   });
 });
 
-test('MIP-CONF-571: a merge_queue paraméterei nem max_entries_to_merge = 1 és merge_method = MERGE: a cél observe', async () => {
+test('MIP-CONF-571: the merge_queue parameters are not max_entries_to_merge = 1 and merge_method = MERGE: the target is observe', async () => {
   await withGw({}, async (gw) => {
     await editRuleset(gw, mergeQueue({ max_entries_to_merge: 3, merge_method: 'REBASE' }));
     assert.deepEqual([inv(gw).protections.merge_queue, inv(gw).mode], [false, 'observe']);
   });
 });
 
-test('MIP-CONF-590: max_entries_to_merge = 2: a cél observe', async () => {
+test('MIP-CONF-590: max_entries_to_merge = 2: the target is observe', async () => {
   await withGw({}, async (gw) => {
     await editRuleset(gw, mergeQueue({ max_entries_to_merge: 2 }));
     assert.deepEqual([inv(gw).protections.merge_queue, inv(gw).mode], [false, 'observe']);
   });
 });
 
-test('MIP-CONF-591: merge_method = SQUASH: a cél observe', async () => {
+test('MIP-CONF-591: merge_method = SQUASH: the target is observe', async () => {
   await withGw({}, async (gw) => {
     await editRuleset(gw, mergeQueue({ merge_method: 'SQUASH' }));
     assert.deepEqual([inv(gw).protections.merge_queue, inv(gw).mode], [false, 'observe']);
   });
 });
 
-test('MIP-CONF-611: max_entries_to_build = 2: a cél observe', async () => {
+test('MIP-CONF-611: max_entries_to_build = 2: the target is observe', async () => {
   await withGw({}, async (gw) => {
     await editRuleset(gw, mergeQueue({ max_entries_to_build: 2 }));
     assert.deepEqual([inv(gw).protections.merge_queue, inv(gw).mode], [false, 'observe']);
   });
 });
 
-test('MIP-CONF-321: más App azonos nevű checkje success-szel: nem elég (a required check a check-App integration_id-jéhez kötött)', async () => {
+test('MIP-CONF-321: a same-named check of another App with success: not enough (the required check is bound to the integration_id of the check App)', async () => {
   await withGw({}, async (gw) => {
     await editRuleset(gw, (rules) => rules.map((x) => (x.type === 'required_status_checks' ? { ...x, parameters: { ...x.parameters, required_status_checks: [{ context: 'riftseal', integration_id: gw.apps.inventory.appId }] } } : x)));
     assert.deepEqual([inv(gw).protections.required_check, inv(gw).mode], [false, 'observe']);
@@ -106,7 +106,7 @@ test('MIP-CONF-321: más App azonos nevű checkje success-szel: nem elég (a req
   });
 });
 
-test('MIP-CONF-516: hosztolt enforce-kísérlet merge queue nélkül (TPM-tár): nincs enforce, a receipt enforcement: observe', { skip: SKIP }, async () => {
+test('MIP-CONF-516: hosted enforce attempt without a merge queue (TPM store): no enforce, the receipt has enforcement: observe', { skip: SKIP }, async () => {
   await withGw({ store: 'tpm' }, async (gw) => {
     await editRuleset(gw, withoutRule('merge_queue'));
     const pr = openPr(gw);
@@ -119,7 +119,7 @@ test('MIP-CONF-516: hosztolt enforce-kísérlet merge queue nélkül (TPM-tár):
   });
 });
 
-test('MIP-CONF-573: a védett ágon nincs force push- vagy törlés-tiltás (TPM-tár): a cél observe, a receipt OBSERVE_ONLY', { skip: SKIP }, async () => {
+test('MIP-CONF-573: the protected branch has no force push or deletion ban (TPM store): the target is observe, the receipt is OBSERVE_ONLY', { skip: SKIP }, async () => {
   await withGw({ store: 'tpm' }, async (gw) => {
     await editRuleset(gw, (rules) => withoutRule('deletion')(withoutRule('non_fast_forward')(rules)));
     const pr = openPr(gw);
@@ -133,10 +133,10 @@ test('MIP-CONF-573: a védett ágon nincs force push- vagy törlés-tiltás (TPM
   });
 });
 
-test('MIP-CONF-214: a trailer jti-je vagy a fa tree_sha256-ja eltér a Permittől: a hosztolt check elutasít', async () => {
+test('MIP-CONF-214: the trailer jti or the tree_sha256 of the tree differs from the Permit: the hosted check rejects', async () => {
   await withGw({}, async (gw) => {
     const { pr } = await prWithMessage(gw, 1, (p) => `change\n\n${trailers(p, { jti: 'ab'.repeat(16) })}\n`);
-    assert.match(gw.hook.audit.at(-1).detail, /jti-je nem a CodeRifts-Permit trailer jti-je/);
+    assert.match(gw.hook.audit.at(-1).detail, /is not the jti of the CodeRifts-Permit trailer/);
     assert.equal(gw.store.recordOf(pr.permit.payload.get(7)), null);
   });
   await withGw({}, async (gw) => {
@@ -147,10 +147,10 @@ test('MIP-CONF-214: a trailer jti-je vagy a fa tree_sha256-ja eltér a Permittő
   });
 });
 
-test('MIP-CONF-325: hosztolt változat: a required check tree_sha256- vagy Package-trailer-eltérést talál; failure', async () => {
+test('MIP-CONF-325: hosted variant: the required check finds a tree_sha256 or Package trailer mismatch; failure', async () => {
   await withGw({}, async (gw) => {
     await prWithMessage(gw, 1, (p) => `change\n\n${trailers(p, { packageDigest: 'cd'.repeat(32) })}\n`);
-    assert.match(gw.hook.audit.at(-1).detail, /CodeRifts-Package nem a Permit package_digest-je/);
+    assert.match(gw.hook.audit.at(-1).detail, /CodeRifts-Package is not the Permit package_digest/);
     assert.equal(gw.mock.repo.checkRuns.get([...gw.mock.repo.checkRuns.keys()].at(-1)).conclusion, 'failure');
   });
   await withGw({}, async (gw) => {
@@ -163,7 +163,7 @@ test('MIP-CONF-325: hosztolt változat: a required check tree_sha256- vagy Packa
   });
 });
 
-test('MIP-CONF-488: hibás Permit-Proof trailer a fej-commitban (nem alfanumerikus kulcs, a blokk előtt nincs üres sor, nem base64, 4 KiB fölött): a required check bukik', async () => {
+test('MIP-CONF-488: malformed Permit-Proof trailer in the head commit (non-alphanumeric key, no empty line before the block, not base64, above 4 KiB): the required check fails', async () => {
   await withGw({}, async (gw) => {
     const cases = [
       (p) => `change\n\n${trailers(p).replace('Permit-Proof:', 'Permit_Proof:')}\n`,
@@ -181,7 +181,7 @@ test('MIP-CONF-488: hibás Permit-Proof trailer a fej-commitban (nem alfanumerik
   });
 });
 
-test('MIP-CONF-395: az aud egy másik regisztrált fogyasztó (az önüzemeltetett végrehajtó azonosítója a hosztolt App checkjénél): elutasítva', async () => {
+test('MIP-CONF-395: the aud is another registered consumer (the id of the self-hosted executor at the hosted App check): rejected', async () => {
   await withGw({}, async (gw) => {
     const hostedAud = gw.iss.config.aud;
     gw.iss.config.aud = 'executor:exec-test-1'; // a Permit issued for the self-hosted executor
@@ -191,12 +191,12 @@ test('MIP-CONF-395: az aud egy másik regisztrált fogyasztó (az önüzemeltete
     await deliverPr(gw, pr);
     const a = gw.hook.audit.at(-1);
     assert.equal(a.reason, 'check_rejected');
-    assert.match(a.detail, /aud-ja nem e fogyasztó azonosítója/);
+    assert.match(a.detail, /aud is not this consumer's identifier/);
     assert.equal(gw.store.recordOf(pr.permit.payload.get(7)), null);
   });
 });
 
-test('MIP-CONF-667: az olvasó (pull_request) check t0-kor sikeres, utána a leltár tainted; a fogyasztó (merge_group) check a teljes aktiválást újrafuttatja és elutasít (activation_denied)', async () => {
+test('MIP-CONF-667: the reading (pull_request) check succeeds at t0, then the inventory becomes tainted; the consuming (merge_group) check reruns the full activation and rejects (activation_denied)', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     await deliverPr(gw, pr);
@@ -213,7 +213,7 @@ test('MIP-CONF-667: az olvasó (pull_request) check t0-kor sikeres, utána a lel
   });
 });
 
-test('MIP-CONF-678: hosztolt check TPM nélküli tárral, a receipt ENFORCE_ACTIVE-ot vagy nem observe enforcementet hordoz: séma-hiba', async () => {
+test('MIP-CONF-678: hosted check with a store without TPM, the receipt carries ENFORCE_ACTIVE or a non-observe enforcement: schema error', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     await deliverPr(gw, pr);

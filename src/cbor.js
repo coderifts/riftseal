@@ -1,9 +1,9 @@
-// Determinisztikus CBOR (RFC 8949 §4.2.1), kizárólag a MIP 2.1 típusaira:
-// uint, negatív int, bstr, tstr, array, map (egész és szöveg kulccsal), bool, null.
-// A kódoló csak preferred (legrövidebb) hosszat és bájtlexikografikus kulcssorrendet állít elő;
-// a dekódoló minden mást elutasít: tag, float, simple, undefined, határozatlan hossz,
-// nem legrövidebb hossz-kódolás, nem rendezett vagy ismétlődő map-kulcs, érvénytelen UTF-8,
-// csonka bemenet és a záró többletbájt.
+// Deterministic CBOR (RFC 8949 §4.2.1), restricted to the MIP 2.1 types:
+// uint, negative int, bstr, tstr, array, map (integer and text keys), bool, null.
+// The encoder emits only preferred (shortest) lengths and bytewise lexicographic key order;
+// the decoder rejects everything else: tag, float, simple, undefined, indefinite length,
+// non-shortest length encoding, unsorted or duplicate map key, invalid UTF-8,
+// truncated input and trailing bytes.
 
 export class CborError extends Error {
   constructor(code, message) {
@@ -32,10 +32,10 @@ function isWellFormedString(s) {
   return true;
 }
 
-// ---- kódoló ----
+// ---- encoder ----
 
 function head(major, value) {
-  // value: bigint, 0 ≤ value ≤ 2^64 − 1; a legrövidebb alak (preferred serialization)
+  // value: bigint, 0 ≤ value ≤ 2^64 − 1; the shortest form (preferred serialization)
   const mt = major << 5;
   if (value < 24n) return Uint8Array.of(mt | Number(value));
   if (value <= 0xffn) return Uint8Array.of(mt | 24, Number(value));
@@ -68,24 +68,24 @@ export function compareBytes(a, b) {
 function encodeInteger(v) {
   const big = typeof v === 'bigint' ? v : BigInt(v);
   if (big >= 0n) {
-    if (big > UINT64_MAX) throw new CborError('E_RANGE', 'az egész nagyobb 2^64 − 1-nél');
+    if (big > UINT64_MAX) throw new CborError('E_RANGE', 'integer greater than 2^64 − 1');
     return head(0, big);
   }
   const n = -1n - big;
-  if (n > UINT64_MAX) throw new CborError('E_RANGE', 'az egész kisebb −2^64-nél');
+  if (n > UINT64_MAX) throw new CborError('E_RANGE', 'integer less than −2^64');
   return head(1, n);
 }
 
 function encodeKey(k) {
   if (typeof k === 'string' || typeof k === 'bigint' || (typeof k === 'number' && Number.isSafeInteger(k))) return encodeItem(k, 1);
-  throw new CborError('E_KEY_TYPE', 'map-kulcs csak egész vagy szöveg lehet');
+  throw new CborError('E_KEY_TYPE', 'map key must be an integer or a text string');
 }
 
 function encodeMapEntries(entries, depth) {
   const enc = entries.map(([k, v]) => [encodeKey(k), v]);
   enc.sort((x, y) => compareBytes(x[0], y[0]));
   for (let i = 1; i < enc.length; i++) {
-    if (compareBytes(enc[i - 1][0], enc[i][0]) === 0) throw new CborError('E_DUPLICATE_KEY', 'ismétlődő map-kulcs');
+    if (compareBytes(enc[i - 1][0], enc[i][0]) === 0) throw new CborError('E_DUPLICATE_KEY', 'duplicate map key');
   }
   const parts = [head(5, BigInt(enc.length))];
   for (const [kb, v] of enc) { parts.push(kb, encodeItem(v, depth + 1)); }
@@ -93,17 +93,17 @@ function encodeMapEntries(entries, depth) {
 }
 
 function encodeItem(v, depth) {
-  if (depth > MAX_DEPTH) throw new CborError('E_DEPTH', `a beágyazás mélyebb ${MAX_DEPTH}-nél`);
+  if (depth > MAX_DEPTH) throw new CborError('E_DEPTH', `nesting deeper than ${MAX_DEPTH}`);
   if (v === null) return Uint8Array.of(0xf6);
   if (v === true) return Uint8Array.of(0xf5);
   if (v === false) return Uint8Array.of(0xf4);
   if (typeof v === 'bigint') return encodeInteger(v);
   if (typeof v === 'number') {
-    if (!Number.isSafeInteger(v)) throw new CborError('E_TYPE', 'csak biztonságos egész szám kódolható (float nem)');
+    if (!Number.isSafeInteger(v)) throw new CborError('E_TYPE', 'only safe integers can be encoded (no float)');
     return encodeInteger(v);
   }
   if (typeof v === 'string') {
-    if (!isWellFormedString(v)) throw new CborError('E_UTF8', 'a szöveg párosítatlan surrogate-ot tartalmaz');
+    if (!isWellFormedString(v)) throw new CborError('E_UTF8', 'text contains an unpaired surrogate');
     const b = utf8Encoder.encode(v);
     return concat([head(3, BigInt(b.length)), b]);
   }
@@ -115,35 +115,35 @@ function encodeItem(v, depth) {
   }
   if (v instanceof Map) return encodeMapEntries([...v.entries()], depth);
   if (typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) return encodeMapEntries(Object.entries(v), depth);
-  throw new CborError('E_TYPE', `nem támogatott típus: ${typeof v}`);
+  throw new CborError('E_TYPE', `unsupported type: ${typeof v}`);
 }
 
 export function encode(value) {
   return encodeItem(value, 0);
 }
 
-// ---- dekódoló ----
+// ---- decoder ----
 
 class Reader {
   constructor(bytes) {
-    if (!(bytes instanceof Uint8Array)) throw new CborError('E_INPUT', 'a bemenet Uint8Array');
+    if (!(bytes instanceof Uint8Array)) throw new CborError('E_INPUT', 'input must be a Uint8Array');
     this.b = bytes; this.i = 0;
   }
-  need(n) { if (this.i + n > this.b.length) throw new CborError('E_TRUNCATED', 'csonka bemenet'); }
+  need(n) { if (this.i + n > this.b.length) throw new CborError('E_TRUNCATED', 'truncated input'); }
   u8() { this.need(1); return this.b[this.i++]; }
   bytes(n) { this.need(n); const s = this.b.subarray(this.i, this.i + n); this.i += n; return s; }
 }
 
 function readArg(r, ai) {
   if (ai < 24) return BigInt(ai);
-  if (ai === 31) throw new CborError('E_INDEFINITE', 'határozatlan hossz nem engedett');
-  if (ai >= 28) throw new CborError('E_RESERVED', `fenntartott kiegészítő érték: ${ai}`);
+  if (ai === 31) throw new CborError('E_INDEFINITE', 'indefinite length not allowed');
+  if (ai >= 28) throw new CborError('E_RESERVED', `reserved additional information value: ${ai}`);
   const len = 1 << (ai - 24);
   const s = r.bytes(len);
   let v = 0n;
   for (const x of s) v = (v << 8n) | BigInt(x);
   const min = ai === 24 ? 24n : 1n << BigInt(8 * (len / 2));
-  if (v < min) throw new CborError('E_NON_PREFERRED', 'nem a legrövidebb hossz-kódolás');
+  if (v < min) throw new CborError('E_NON_PREFERRED', 'not the shortest length encoding');
   return v;
 }
 
@@ -152,7 +152,7 @@ function toInt(big) {
 }
 
 function readItem(r, depth) {
-  if (depth > MAX_DEPTH) throw new CborError('E_DEPTH', `a beágyazás mélyebb ${MAX_DEPTH}-nél`);
+  if (depth > MAX_DEPTH) throw new CborError('E_DEPTH', `nesting deeper than ${MAX_DEPTH}`);
   const start = r.i;
   const ib = r.u8();
   const major = ib >> 5;
@@ -167,7 +167,7 @@ function readItem(r, depth) {
     case 3: {
       const n = readArg(r, ai);
       let s;
-      try { s = utf8Decoder.decode(r.bytes(Number(n))); } catch { throw new CborError('E_UTF8', 'érvénytelen UTF-8'); }
+      try { s = utf8Decoder.decode(r.bytes(Number(n))); } catch { throw new CborError('E_UTF8', 'invalid UTF-8'); }
       return { value: s, start };
     }
     case 4: {
@@ -184,28 +184,28 @@ function readItem(r, depth) {
         const kStart = r.i;
         const key = readItem(r, depth + 1).value;
         if (!(typeof key === 'string' || typeof key === 'number' || typeof key === 'bigint')) {
-          throw new CborError('E_KEY_TYPE', 'map-kulcs csak egész vagy szöveg lehet');
+          throw new CborError('E_KEY_TYPE', 'map key must be an integer or a text string');
         }
         const kb = r.b.subarray(kStart, r.i);
         if (prevKey) {
           const c = compareBytes(prevKey, kb);
-          if (c === 0) throw new CborError('E_DUPLICATE_KEY', 'ismétlődő map-kulcs');
-          if (c > 0) throw new CborError('E_KEY_ORDER', 'a map-kulcsok nem bájtlexikografikus sorrendűek');
+          if (c === 0) throw new CborError('E_DUPLICATE_KEY', 'duplicate map key');
+          if (c > 0) throw new CborError('E_KEY_ORDER', 'map keys are not in bytewise lexicographic order');
         }
         prevKey = kb;
         m.set(key, readItem(r, depth + 1).value);
       }
       return { value: m, start };
     }
-    case 6: throw new CborError('E_TAG', 'CBOR-tag nem engedett');
+    case 6: throw new CborError('E_TAG', 'CBOR tag not allowed');
     default: {
       if (ai === 20) return { value: false, start };
       if (ai === 21) return { value: true, start };
       if (ai === 22) return { value: null, start };
-      if (ai === 23) throw new CborError('E_SIMPLE', 'undefined nem engedett');
-      if (ai >= 25 && ai <= 27) throw new CborError('E_FLOAT', 'lebegőpontos szám nem engedett');
-      if (ai === 31) throw new CborError('E_INDEFINITE', 'break-kód határozatlan hossz nélkül');
-      throw new CborError('E_SIMPLE', 'simple érték nem engedett');
+      if (ai === 23) throw new CborError('E_SIMPLE', 'undefined not allowed');
+      if (ai >= 25 && ai <= 27) throw new CborError('E_FLOAT', 'floating-point number not allowed');
+      if (ai === 31) throw new CborError('E_INDEFINITE', 'break code without indefinite length');
+      throw new CborError('E_SIMPLE', 'simple value not allowed');
     }
   }
 }
@@ -213,6 +213,6 @@ function readItem(r, depth) {
 export function decode(bytes) {
   const r = new Reader(bytes);
   const { value } = readItem(r, 0);
-  if (r.i !== r.b.length) throw new CborError('E_TRAILING', 'záró többletbájt');
+  if (r.i !== r.b.length) throw new CborError('E_TRAILING', 'trailing bytes');
   return value;
 }

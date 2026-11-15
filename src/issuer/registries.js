@@ -1,6 +1,6 @@
-// A kibocsátói nyilvántartások (aktiválási, COMMITTED, horgony, tulajdonosi objektumok, kulcsregiszter): csak
-// hozzáfűzhető naplók hash-lánccal és saját horgonyzással (MIP-PROTO-13, MIP-DIV-20). A régebbi állapotra visszaállított
-// nyilvántartást a horgony eltérése mutatja. A horgony-nyelő (`sink`) a kibocsátótól független tár (teszt: objektum).
+// The issuer registers (activation, COMMITTED, anchor, owner objects, key register): append-only logs with a hash chain and
+// their own anchoring (MIP-PROTO-13, MIP-DIV-20). A register restored to an older state is revealed by an anchor mismatch. The
+// anchor sink (`sink`) is a store independent of the issuer (in tests: an object).
 import { createHash } from 'node:crypto';
 import { encode } from '../cbor.js';
 
@@ -26,20 +26,20 @@ export class AppendLog {
   snapshot() { return { entries: [...this.entries], heads: [...this.heads] }; }
   restore(s) { this.entries = [...s.entries]; this.heads = [...s.heads]; }
 
-  /** Saját horgonyzás: a (méret, fej) pár a független nyelőbe. */
+  /** Own anchoring: the (size, head) pair goes to the independent sink. */
   anchor(sink) { sink.publish(this.name, { size: this.size, head: this.head }); }
 
-  /** A nyelő legutolsó horgonya a napló előtagja-e (visszaállítás-észlelés, MIP-DIV-20). */
+  /** Whether the sink's latest anchor is a prefix of the log (rollback detection, MIP-DIV-20). */
   verifyAgainst(sink) {
     const last = sink.latest(this.name);
     if (!last) return { ok: true };
-    if (this.size < last.size) return { ok: false, reason: `a nyilvántartás (${this.name}) rövidebb a legutolsó horgonyánál: visszaállítás` };
-    if (!same(this.heads[last.size], last.head)) return { ok: false, reason: `a nyilvántartás (${this.name}) a horgonyzott előtagtól eltér` };
+    if (this.size < last.size) return { ok: false, reason: `the register (${this.name}) is shorter than its latest anchor: rollback` };
+    if (!same(this.heads[last.size], last.head)) return { ok: false, reason: `the register (${this.name}) differs from the anchored prefix` };
     return { ok: true };
   }
 }
 
-/** A horgony-nyelő: nyilvántartásonként a horgonyok sorozata (a kibocsátótól független). */
+/** The anchor sink: the sequence of anchors per register (independent of the issuer). */
 export class AnchorSink {
   constructor() { this.byName = new Map(); }
   publish(name, a) { this.byName.set(name, [...(this.byName.get(name) ?? []), a]); }

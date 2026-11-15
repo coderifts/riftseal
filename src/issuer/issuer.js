@@ -1,5 +1,5 @@
-// A kibocsátó (P2a): a Permit-kör, az aktiválás, az ellenjegyzés, a pillanatképek, a tulajdonosi objektumok és a
-// horgonyzáskori fej-benyújtás állapota és műveletei. Az idő a `now()` (egész másodperc); a hálózati réteg a server.js.
+// The issuer (P2a): state and operations of the Permit round, activation, countersignature, snapshots, owner objects and the
+// head submission at anchoring. Time is `now()` (integer seconds); the network layer is server.js.
 import { createHash } from 'node:crypto';
 import { encode, decode } from '../cbor.js';
 import { digest } from '../digest.js';
@@ -45,30 +45,31 @@ export const DEFAULT_CONFIG = Object.freeze({
   },
   rpId: 'approver.riftseal.test',
   inventory: () => 'clean',
-  // P3: a cél (target_scope) kibocsátói blokkolása (tainted leltár, MIP-GIT-28; receipt nélküli commit, MIP-GIT-29); null: nincs
+  // P3: issuer blocking of the target (target_scope) (tainted inventory, MIP-GIT-28; commit without receipt, MIP-GIT-29); null: none
   targetBlocker: () => null,
 });
 
 /**
- * MIP 1.2aq-c (MIP-SOLO-9): a jóváhagyó app telepítési originje (`approvalOrigin`, a `clientDataJSON.origin` mérőpontja). Szóló
- * profilban kötelező: hiányában a kibocsátó nem indul (fail-closed, nem hagyja ki némán az ellenőrzést); csapat-profilban megadva
- * mér, megadás nélkül a mérés elmarad (MIP-SOLO-9 SHOULD). Megadott érték csak `https://` origin lehet (út, query nélkül).
+ * MIP 1.2aq-c (MIP-SOLO-9): the deployment origin of the approver app (`approvalOrigin`, the reference point for
+ * `clientDataJSON.origin`). Mandatory in the solo profile: without it the issuer does not start (fail-closed, it does not silently
+ * skip the check); in the team profile it is checked when given and skipped otherwise (MIP-SOLO-9 SHOULD). A given value must be
+ * an `https://` origin (no path, no query).
  */
 export function checkApprovalOrigin(config) {
   const o = config.approvalOrigin;
   if (o === undefined || o === null) {
-    if (config.profile === 'solo') throw new IssuerError('E_APPROVAL_ORIGIN', 'szóló profilban az approval_origin kötelező telepítési adat (MIP-SOLO-9)');
+    if (config.profile === 'solo') throw new IssuerError('E_APPROVAL_ORIGIN', 'in the solo profile approval_origin is mandatory deployment data (MIP-SOLO-9)');
     return true;
   }
   let u = null;
   try { u = typeof o === 'string' ? new URL(o) : null; } catch { u = null; }
-  if (!u || u.protocol !== 'https:' || u.origin !== o) throw new IssuerError('E_APPROVAL_ORIGIN', `az approval_origin nem https:// origin: ${String(o)} (MIP-SOLO-9)`);
+  if (!u || u.protocol !== 'https:' || u.origin !== o) throw new IssuerError('E_APPROVAL_ORIGIN', `approval_origin is not an https:// origin: ${String(o)} (MIP-SOLO-9)`);
   return true;
 }
 
 export class Issuer {
   /**
-   * @param o { signer: { alg, kid, signRaw, publicKey, coseKey }, ownerKey (KeyObject: a tulajdonosi aláírókulcs pinje),
+   * @param o { signer: { alg, kid, signRaw, publicKey, coseKey }, ownerKey (KeyObject: the pin of the owner signing key),
    *   executorKeys: [coseKey], now, config, canaryCheck?: (pkg) => bool, def17Log?: { latest(storeId) } }
    */
   constructor({ signer, ownerKey, executorKeys, now, config = {}, canaryCheck, def17Log = null, sink = new AnchorSink(), tsa = null }) {
@@ -96,16 +97,16 @@ export class Issuer {
     });
   }
 
-  // ---- policy, mandátum, kulcsok ----
+  // ---- policy, mandate, keys ----
 
   loadPolicy(bytes) {
     const opened = coseVerify(bytes, this.ownerKey, { expectedTyp: TYP.policy });
     const payload = decode(opened.payload);
     checkPayload('policy', payload);
-    // MIP-SEAL-18: a három besorolási tábla diszjunkt, a modell-szolgáltató hosztja csak az inference_allowlist-ben
+    // MIP-SEAL-18: the three classification tables are disjoint, a model provider host only in inference_allowlist
     const tables = seal18Issues(payload);
     if (tables.length) throw new PolicyLoadError('E_POLICY_TABLES', `${tables.map((x) => x.detail).join('; ')} (MIP-SEAL-18)`);
-    // MIP-PROTO-1–3 (MIP 1.2an): a három időzítési paraméter a tulajdonos által aláírt policy mezője; a betöltő elutasít
+    // MIP-PROTO-1–3 (MIP 1.2an): the three timing parameters are fields of the owner-signed policy; the loader rejects
     const timing = { vetoWindow: payload.get('veto_window'), leaseQueueMax: payload.get('lease_queue_max'), margin: payload.get('margin') };
     checkTiming({ ...this.config, ...timing });
     const set = loadPolicySet(payload.get('cedar_policy'));
@@ -114,12 +115,12 @@ export class Issuer {
     return this.policy;
   }
 
-  /** Új mandátum (MIP-PROTO-36): növekvő verzió, a tágítás csak a tulajdonos új aláírásával; elfogadáskor mandate_epoch++. */
+  /** New mandate (MIP-PROTO-36): increasing version, widening only with a new owner signature; mandate_epoch++ on acceptance. */
   installMandate(bytes) {
     const m = openMandate(bytes, { ownerKey: this.ownerKey, policy: this.policy?.payload, profile: this.config.profile });
     if (this.mandate) {
-      // a tágítás (és minden módosítás) csak új, a pinelt tulajdonosi kulccsal aláírt mandátummal, nagyobb verzióval
-      if (m.payload.get('mandate_version') <= this.mandate.payload.get('mandate_version')) throw new MandateError('E_MANDATE_VERSION', 'a mandate_version csak nőhet (MIP-PROTO-36, MIP-DEF-21)');
+      // widening (and every change) only with a new mandate signed with the pinned owner key, with a higher version
+      if (m.payload.get('mandate_version') <= this.mandate.payload.get('mandate_version')) throw new MandateError('E_MANDATE_VERSION', 'mandate_version can only increase (MIP-PROTO-36, MIP-DEF-21)');
     }
     this.mandate = m;
     if (!this.widestMandate || widens(m.payload, this.widestMandate.payload)) this.widestMandate = m;
@@ -130,12 +131,12 @@ export class Issuer {
   executorByKid(kid) { return kid instanceof Uint8Array ? this.executors.find((e) => sameBytes(e.kid, kid)) ?? null : null; }
   executorKeyFor(_store) { return this.executors[0]; }
 
-  // ---- tárak ----
+  // ---- stores ----
 
-  /** A tár regisztrálása a tulajdonos aláírt újraattesztálásával (MIP-PROTO-43, MIP-PROTO-9); a szoftveres tár nem-attesztáló. */
+  /** Registers the store with the owner's signed reattestation (MIP-PROTO-43, MIP-PROTO-9); a software store is non-attesting. */
   registerStore({ storeId, reattestation, backend = 'soft', epoch, predecessor = null }) {
     const r = this.openReattestation(reattestation);
-    if (!r) throw new IssuerError('E_REATTESTATION', 'a tárat a tulajdonos aláírt újraattesztálása regisztrálja (MIP-PROTO-43)');
+    if (!r) throw new IssuerError('E_REATTESTATION', 'a store is registered by the owner signed reattestation (MIP-PROTO-43)');
     const st = {
       storeId, counterId: r.get('counter_id'), chainId: r.get('chain_id'), backend, attesting: backend !== 'soft',
       validEpochs: new Set([epoch]), compromised: false, reconciling: false, predecessor,
@@ -145,7 +146,7 @@ export class Issuer {
     return st;
   }
 
-  /** A tár kezdő horgonya (provisioning utáni fej): a nulladik állapot a kibocsátó nyilvántartásában. */
+  /** The initial anchor of the store (post-provisioning head): the zeroth state in the issuer register. */
   setInitialAnchor(storeId, { size, root, counter, chain, leaves = [], records = [] }) {
     const st = this.stores.get(storeId);
     st.lastAnchor = { size, root, counter, chain, time: this.now() };
@@ -162,11 +163,11 @@ export class Issuer {
     }
   }
 
-  /** Új epoch a tárra: visszavonás után kizárólag a tulajdonos aláírt újraattesztálásával (MIP-PROTO-9). */
+  /** New epoch for the store: after revocation only with the owner's signed reattestation (MIP-PROTO-9). */
   allowEpoch(storeId, epoch, { reattestation } = {}) {
     const st = this.stores.get(storeId);
     const afterRevocation = this.revokedWriterEpochs.some((e) => e.store_id === storeId);
-    if (afterRevocation && !this.openReattestation(reattestation)) throw new IssuerError('E_REATTESTATION', 'visszavonás után új epoch csak tulajdonosi újraattesztálással (MIP-PROTO-9)');
+    if (afterRevocation && !this.openReattestation(reattestation)) throw new IssuerError('E_REATTESTATION', 'after revocation a new epoch requires owner reattestation (MIP-PROTO-9)');
     st.validEpochs.add(epoch);
   }
 
@@ -176,12 +177,12 @@ export class Issuer {
 
   isRevokedEpoch(storeId, epoch) { return this.revokedWriterEpochs.some((e) => e.store_id === storeId && e.writer_epoch === epoch); }
 
-  /** Kompromittálás (MIP-PROTO-44): a writer_epoch visszavonva, minden érintett Permitre riasztás, új Permit nincs. */
+  /** Compromise (MIP-PROTO-44): the writer_epoch is revoked, an alert for every affected Permit, no new Permit. */
   compromise(st, reason) {
     st.compromised = true;
     for (const e of st.validEpochs) this.revokeWriterEpoch(st.storeId, e);
     for (const p of this.permits.values()) if (p.storeId === st.storeId) this.alert('store_compromised', { jti: p.jtiHex, reason });
-    for (const r of st.leafRecords) if (r.get('jti')) Object.assign(bindingState(this, bindingKey(r.get('package_digest'), r.get('binding_index'))), { reconciling: true, reconcileReason: 'kompromittált tár' });
+    for (const r of st.leafRecords) if (r.get('jti')) Object.assign(bindingState(this, bindingKey(r.get('package_digest'), r.get('binding_index'))), { reconciling: true, reconcileReason: 'compromised store' });
     return { accepted: false, compromised: true, reason };
   }
 
@@ -189,37 +190,38 @@ export class Issuer {
     if (!this.def17Log) return null;
     const log = this.def17Log.latest(storeId);
     const own = this.registries.anchors.entries.filter((e) => e.get('store_id') === storeId).at(-1);
-    if (!log || !own || log.size !== own.get('size') || !sameBytes(log.root, own.get('root'))) return 'a horgony-nyilvántartás legutolsó horgonya eltér a MIP-DEF-17 napló legutolsó horgonyától (MIP-PROTO-44)';
+    if (!log || !own || log.size !== own.get('size') || !sameBytes(log.root, own.get('root'))) return 'the latest anchor of the anchor register differs from the latest anchor of the MIP-DEF-17 log (MIP-PROTO-44)';
     return null;
   }
 
   /**
-   * Az előd-import ellenőrzése (MIP-PROTO-43): az utód első levelei az előd utolsó horgonyzott gyökerét adják (konzisztens),
-   * az előd minden aktivált jti-je az utódban áll (rekord nem dobható el), és az előd horgonya utáni jti-k RECONCILING-ok.
+   * Checks the predecessor import (MIP-PROTO-43): the successor's first leaves yield the predecessor's last anchored root
+   * (consistent), every activated jti of the predecessor is in the successor (no record may be dropped), and the jtis after the
+   * predecessor's anchor are RECONCILING.
    */
   verifySuccessor({ predecessorId, successorRecords, predecessorRecords = null }) {
     const pred = this.stores.get(predecessorId);
     const a = pred.lastAnchor;
     const data = successorRecords.map((r) => encode(r));
     if (predecessorRecords) {
-      // az előd teljes tartalma elérhető: minden rekordja változatlanul, sorrendben az utód elején (rekordot nem dob el)
+      // the full predecessor content is available: all its records unchanged, in order, at the start of the successor (none dropped)
       const pre = predecessorRecords.map((r) => encode(r));
-      if (data.length < pre.length || pre.some((x, i) => !sameBytes(x, data[i]))) return { ok: false, reason: 'az import az előd rekordjait nem változatlanul és teljesen vette át (rekord eldobva vagy módosítva)' };
+      if (data.length < pre.length || pre.some((x, i) => !sameBytes(x, data[i]))) return { ok: false, reason: 'the import did not take over the predecessor records unchanged and in full (record dropped or modified)' };
     }
-    if (data.length < a.size || !sameBytes(merkleRoot(data.slice(0, a.size)), a.root)) return { ok: false, reason: 'az utód első gyökere nem konzisztens az előd utolsó horgonyzott gyökeréhez' };
+    if (data.length < a.size || !sameBytes(merkleRoot(data.slice(0, a.size)), a.root)) return { ok: false, reason: 'the first successor root is not consistent with the last anchored predecessor root' };
     const present = new Set(successorRecords.filter((r) => r.get('jti')).map((r) => hex(r.get('jti'))));
     const activated = this.registries.activation.entries.filter((e) => e.get('store_id') === predecessorId).map((e) => e.get('jti'));
     const missing = activated.filter((j) => !present.has(j));
-    if (missing.length) return { ok: false, reason: `az import rekordot dobott el (jti: ${missing.join(', ')})` };
+    if (missing.length) return { ok: false, reason: `the import dropped a record (jti: ${missing.join(', ')})` };
     const anchoredJtis = new Set(pred.leafRecords.filter((r) => r.get('jti')).map((r) => hex(r.get('jti'))));
     for (const j of activated.filter((x) => !anchoredJtis.has(x))) {
       const last = successorRecords.filter((r) => r.get('jti') && hex(r.get('jti')) === j).at(-1);
-      if (last.get('state') !== 'RECONCILING') return { ok: false, reason: `az előd horgonya utáni jti (${j}) nem RECONCILING (automatikus feloldás)` };
+      if (last.get('state') !== 'RECONCILING') return { ok: false, reason: `the jti (${j}) after the predecessor anchor is not RECONCILING (automatic resolution)` };
     }
     return { ok: true };
   }
 
-  /** Elveszett tartalmú elődnél a nyitott tételek: aktivált, nem horgonyzott jti-k és élő Permittel bíró kötések (MIP-PROTO-43). */
+  /** Open items of a predecessor with lost content: activated, unanchored jtis and bindings with a live Permit (MIP-PROTO-43). */
   openItemsOf(storeId) {
     const out = [];
     for (const p of this.permits.values()) {
@@ -229,7 +231,7 @@ export class Issuer {
     return out;
   }
 
-  // ---- Permitek, visszavonás, riasztás ----
+  // ---- Permits, revocation, alerts ----
 
   recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto, solo = null }) {
     const jtiHex = hex(jti);
@@ -239,7 +241,7 @@ export class Issuer {
     Object.assign(bindingState(this, key), { released: false });
   }
 
-  /** MIP 1.2aq U-164 (MIP-SOLO-8): a szóló profilban kiadott Permit `solo`-leírója a receipthez (más profilban null). */
+  /** MIP 1.2aq U-164 (MIP-SOLO-8): the `solo` descriptor of a Permit issued in the solo profile, for the receipt (null in other profiles). */
   soloDescriptor(jti) { return this.permits.get(hex(jti))?.solo ?? null; }
 
   markActivated(jtiHex, { storeId, writerEpoch }) {
@@ -251,7 +253,7 @@ export class Issuer {
     if (st) this.leases.release(st.domain, hex(p.packageDigest), { terminal: true });
   }
 
-  /** A jti visszavonása (MIP-OBJ-27): a pillanatkép bejegyzése okot nem hordoz. */
+  /** Revokes the jti (MIP-OBJ-27): the snapshot entry carries no reason. */
   revoke(jtiHex) { this.revokedJtis.add(jtiHex); }
 
   alert(kind, detail) { this.alerts.push({ kind, detail, at: this.now() }); }
@@ -260,12 +262,12 @@ export class Issuer {
 
   verifyEvidence(o) { return verifyEvidence(this, o); }
 
-  /** A COMMITTED-bejegyzés forrás-levele horgonyzott fejben áll-e (a horgony-nyilvántartás szerint). */
+  /** Whether the source leaf of the COMMITTED entry is in an anchored head (per the anchor register). */
   leafAnchored(entry) {
     return Number.isSafeInteger(entry.anchorIndex) && entry.anchorIndex < this.registries.anchors.size;
   }
 
-  /** Az utód (nem kompromittált) tárakban a kötés-egyszeriségi rekord foglalt-e (MIP-OBJ-27, MIP-PROTO-13 (4)). */
+  /** Whether the binding uniqueness record is taken in the successor (uncompromised) stores (MIP-OBJ-27, MIP-PROTO-13 (4)). */
   successorHolder(packageDigest, bindingIndex) {
     for (const st of this.stores.values()) {
       if (st.compromised) continue;
@@ -276,19 +278,19 @@ export class Issuer {
     return null;
   }
 
-  /** Kanári-lista frissítése: használt (aktivált vagy COMMITTED) csomag nem lehet kanári (MIP-CONF-158). */
+  /** Updates the canary list: a used (activated or COMMITTED) package cannot be a canary (MIP-CONF-158). */
   updateCanary(packageDigests) {
     for (const d of packageDigests) {
       for (const p of this.permits.values()) {
         if (sameBytes(p.packageDigest, d) && (p.activated || bindingState(this, bindingKey(d, p.bindingIndex)).committed)) {
-          throw new IssuerError('E_CANARY_CONSUMED', 'kanári-blokklista már elfogyasztott jti-vel (MIP-CONF-158)');
+          throw new IssuerError('E_CANARY_CONSUMED', 'canary blocklist with an already consumed jti (MIP-CONF-158)');
         }
       }
     }
     return this.canary.update(packageDigests, this.signer, this.now());
   }
 
-  // ---- végpontok ----
+  // ---- endpoints ----
 
   requestPermit(body, ctx) { return requestPermit(this, body, ctx); }
   activate(body) { return activate(this, body); }
@@ -305,7 +307,7 @@ export class Issuer {
   tpmChallenge(o) { return tpmChallenge(this, o); }
   registerTpmStore(o) { return registerTpmStore(this, o); }
 
-  // ---- aláírt pillanatképek ----
+  // ---- signed snapshots ----
 
   #sign(slug, payload) {
     return signWith({ alg: this.signer.alg, kid: this.signer.kid, typ: TYP[slug], payload: encode(payload) }, this.signer.signRaw);
@@ -323,7 +325,7 @@ export class Issuer {
     return this.#sign('key-register', new Map([[1, ISSUER_NAME], [6, this.now()], ['keys', this.keyRegister.entries()]]));
   }
 
-  /** A kulcsállapot-pillanatképek láncolt sorozata (MIP-VER-19): mindegyik az előző azonosítójára mutat. */
+  /** The chained sequence of key status snapshots (MIP-VER-19): each points to the previous one's ID. */
   keyStatusSnapshot() {
     const id = `kss-${this.kssChain.length + 1}`;
     const prev = this.kssChain.at(-1)?.id ?? null;

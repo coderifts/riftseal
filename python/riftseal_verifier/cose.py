@@ -1,9 +1,9 @@
-"""Címkézetlen COSE_Sign1 a MIP szerint (MIP-WIRE-15/16/17, MIP-OBJ-1, RFC 9052 §4.4).
+"""Untagged COSE_Sign1 per the MIP (MIP-WIRE-15/16/17, MIP-OBJ-1, RFC 9052 §4.4).
 
 [protected bstr, unprotected map, payload bstr, signature bstr]; protected = {1: alg, 4: kid, 16: typ};
-az unprotected fejlécben csak a MIP-OBJ-28 horgony-kulcsai (270, 396); a payload beágyazott; az external_aad
-üres. alg: -19 Ed25519, -9 ESP256 (P-256, SHA-256, r ‖ s 64 bájt); minden más elutasítva.
-A hibakódok és az ellenőrzés sorrendje a JS referenciáéval azonos (a kimenet ettől függ).
+the unprotected header holds only the MIP-OBJ-28 anchor keys (270, 396); the payload is embedded; external_aad
+is empty. alg: -19 Ed25519, -9 ESP256 (P-256, SHA-256, r ‖ s 64 bytes); everything else is rejected.
+The error codes and the check order match the JS reference (the output depends on them).
 """
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -36,14 +36,14 @@ def sig_structure(protected, payload, external_aad=b""):
 
 def _check_alg(alg):
     if not (_is_int(alg) and alg in ALLOWED_ALGS):
-        raise CoseError("E_ALG", f"nem engedett alg: {alg!r}")
+        raise CoseError("E_ALG", f"alg not allowed: {alg!r}")
 
 
 def _check_key_for_alg(alg, key):
     if alg == ALG_ED25519 and not isinstance(key, ed25519.Ed25519PublicKey):
-        raise CoseError("E_KEY", "a -19 alg Ed25519 kulcsot kér")
+        raise CoseError("E_KEY", "alg -19 requires an Ed25519 key")
     if alg == ALG_ESP256 and not (isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP256R1)):
-        raise CoseError("E_KEY", "a -9 alg P-256 kulcsot kér")
+        raise CoseError("E_KEY", "alg -9 requires a P-256 key")
 
 
 def raw_verify(alg, tbs, key, sig):
@@ -62,50 +62,50 @@ def raw_verify(alg, tbs, key, sig):
 
 def _check_unprotected(u):
     if not isinstance(u, dict):
-        raise CoseError("E_STRUCTURE", "az unprotected fejléc map")
+        raise CoseError("E_STRUCTURE", "the unprotected header must be a map")
     for k in u:
         if not (_is_int(k) and k in ANCHOR_UNPROTECTED_KEYS):
-            raise CoseError("E_UNPROTECTED", f"idegen unprotected kulcs: {k!r}")
+            raise CoseError("E_UNPROTECTED", f"foreign unprotected key: {k!r}")
 
 
 def verify(data, public_key, expected_typ=None):
-    """COSE_Sign1 ellenőrzése; eredmény dict: alg, kid, typ, unprotected, payload."""
+    """Verifies a COSE_Sign1; returns a dict: alg, kid, typ, unprotected, payload."""
     try:
         msg = decode(data)
     except CborError as e:
         raise CoseError("E_CBOR", str(e)) from None
     if not isinstance(msg, list) or len(msg) != 4:
-        raise CoseError("E_STRUCTURE", "a COSE_Sign1 négy elemű tömb")
+        raise CoseError("E_STRUCTURE", "COSE_Sign1 must be a four-element array")
     protected, unprotected, payload, signature = msg
     if not isinstance(protected, bytes) or len(protected) == 0:
-        raise CoseError("E_STRUCTURE", "a protected fejléc nem üres bstr")
+        raise CoseError("E_STRUCTURE", "the protected header must be a non-empty bstr")
     if payload is None:
-        raise CoseError("E_DETACHED", "leválasztott payload nem engedett")
+        raise CoseError("E_DETACHED", "detached payload not allowed")
     if not isinstance(payload, bytes):
-        raise CoseError("E_PAYLOAD", "a payload bstr")
+        raise CoseError("E_PAYLOAD", "the payload must be a bstr")
     if not isinstance(signature, bytes):
-        raise CoseError("E_STRUCTURE", "az aláírás bstr")
+        raise CoseError("E_STRUCTURE", "the signature must be a bstr")
     _check_unprotected(unprotected)
     try:
         ph = decode(protected)
     except CborError as e:
         raise CoseError("E_CBOR", f"protected: {e}") from None
     if not isinstance(ph, dict):
-        raise CoseError("E_STRUCTURE", "a protected fejléc map")
+        raise CoseError("E_STRUCTURE", "the protected header must be a map")
     for k in ph:
         if not (_is_int(k) and k in (HEADER_ALG, HEADER_KID, HEADER_TYP)):
-            raise CoseError("E_PROTECTED", f"nem engedett protected kulcs: {k!r}")
+            raise CoseError("E_PROTECTED", f"protected key not allowed: {k!r}")
     alg, kid, typ = ph.get(HEADER_ALG), ph.get(HEADER_KID), ph.get(HEADER_TYP)
     _check_alg(alg)
     if not isinstance(kid, bytes) or len(kid) != KID_LENGTH:
-        raise CoseError("E_KID", "a kid 32 bájtos bstr (RFC 9679 thumbprint)")
+        raise CoseError("E_KID", "kid must be a 32-byte bstr (RFC 9679 thumbprint)")
     if not isinstance(typ, str) or len(typ) == 0:
-        raise CoseError("E_TYP", "a typ kötelező, nem üres tstr")
+        raise CoseError("E_TYP", "typ is required and must be a non-empty tstr")
     if expected_typ is not None and typ != expected_typ:
-        raise CoseError("E_TYP", f"váratlan typ: {typ}")
+        raise CoseError("E_TYP", f"unexpected typ: {typ}")
     _check_key_for_alg(alg, public_key)
     if thumbprint(cose_key_from_public(public_key)) != kid:
-        raise CoseError("E_KID", "a kid nem a kulcs RFC 9679 thumbprintje")
+        raise CoseError("E_KID", "kid is not the RFC 9679 thumbprint of the key")
     if not raw_verify(alg, sig_structure(protected, payload), public_key, signature):
-        raise CoseError("E_SIGNATURE", "érvénytelen aláírás")
+        raise CoseError("E_SIGNATURE", "invalid signature")
     return {"alg": alg, "kid": kid, "typ": typ, "unprotected": unprotected, "payload": payload}

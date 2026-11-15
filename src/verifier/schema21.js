@@ -1,5 +1,5 @@
-// GENERÁLT FÁJL (src/fixtures/schemas.js): a MIP 1.2aq 2.1 mezőtáblája a verifier payload-ellenőrzéséhez.
-// A 2.1 dönt (MIP-SEAL-24); a test/schema-mirror.test.js a MIP-fájlhoz méri.
+// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2aq 2.1 field table for the verifier payload check.
+// 2.1 is normative (MIP-SEAL-24); test/schema-mirror.test.js measures it against the MIP file.
 export const SCHEMA21 = Object.freeze({
   'permit': { typ: 'application/vnd.riftseal.permit.v1+cwt', fields: [
     {"path":"iss","key":{"int":1},"type":{"base":"tstr","nullable":false}},

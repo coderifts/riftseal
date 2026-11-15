@@ -26,15 +26,15 @@ const REVIEW = join(ROOT, 'spec/mip/review/hatasengedelyezo-mip-v1.2aq-biralati.
 function findPython() {
   for (const p of ['/usr/bin/python3', 'python3']) {
     if (p.startsWith('/') && !existsSync(p)) continue;
-    try { execFileSync(p, ['--version'], { stdio: 'ignore' }); return p; } catch { /* a következő */ }
+    try { execFileSync(p, ['--version'], { stdio: 'ignore' }); return p; } catch { /* the next one */ }
   }
   return null;
 }
 const PY = findPython();
-const T = { skip: PY ? false : 'nincs python3: a generátor meta-tesztjei skip-pel futnak' };
+const T = { skip: PY ? false : 'no python3: the generator meta tests are skipped' };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
-/** Egy generálás egy ideiglenes könyvtárba: { mip, review, stats, copy }. */
+/** One generation into a temporary directory: { mip, review, stats, copy }. */
 function generate() {
   const out = mkdtempSync(join(tmpdir(), 'rs-mipgen-'));
   try {
@@ -49,7 +49,7 @@ let RUN = null;
 const run = () => (RUN ??= [generate(), generate()]);
 const cells = (l) => l.trim().replace(/^\||\|$/g, '').split(' | ').map((c) => c.trim());
 
-/** A MIP szerkezete: szabályok (1–12.0), CONF-tesztek típussal, T-sorok, a 12.9 sorai, törölt tesztek. */
+/** The MIP structure: rules (1–12.0), CONF tests with type, T rows, the 12.9 rows, deleted tests. */
 function parse(text) {
   const lines = text.split('\n');
   const at = (prefix) => lines.findIndex((l) => l.startsWith(prefix));
@@ -67,60 +67,60 @@ function parse(text) {
   return { ruleRows, tests, tRows, trace, deleted };
 }
 
-test('MIP-CONF-385: Meta: minden CONF-tesztnek van szabálya (a generátor ellenőrzése a conformance-készlet részeként)', T, () => {
+test('MIP-CONF-385: Meta: every CONF test has a rule (the generator check as part of the conformance suite)', T, () => {
   const [a, b] = run();
-  // determinisztikus és a közzétett 1.2aq-val bájtra azonos
+  // deterministic and byte-identical to the published 1.2aq
   assert.equal(sha(a.mip), sha(b.mip));
   assert.equal(sha(a.review), sha(b.review));
   assert.equal(sha(a.mip), MIP_AQ_SHA256, MIP_AQ_FILE);
   assert.equal(sha(readFileSync(join(ROOT, MIP_AQ_FILE))), MIP_AQ_SHA256);
   assert.equal(sha(a.review), sha(readFileSync(REVIEW)));
   assert.equal(sha(a.review), MIP_AQ_REVIEW_SHA256);
-  // a bírálati másolat tiltott-szó száma 0
+  // the forbidden-word count of the review copy is 0
   assert.deepEqual(Object.entries(a.copy.forbidden).filter(([, n]) => n !== 0), []);
   const m = parse(a.mip.toString('utf8'));
   const referenced = new Set(m.trace.flatMap((r) => r.tests));
   const orphans = [...m.tests.keys()].filter((id) => !m.deleted.has(id) && !referenced.has(id));
-  assert.deepEqual(orphans, [], 'minden (nem törölt) CONF-teszt legalább egy szabály tesztlistáján');
-  assert.deepEqual(a.stats.unused_tests, [], 'a generátor saját mérése is');
-  assert.ok(m.tests.size > 700, `${m.tests.size} CONF-teszt`);
+  assert.deepEqual(orphans, [], 'every (not deleted) CONF test is on the test list of at least one rule');
+  assert.deepEqual(a.stats.unused_tests, [], 'the own measurement of the generator too');
+  assert.ok(m.tests.size > 700, `${m.tests.size} CONF tests`);
 });
 
-test('MIP-CONF-386: Meta: minden T-sorhoz (T1–T60 és a szóló változatok) van negatív, hibainjektálási vagy mérés-ellenőrző teszt', T, () => {
+test('MIP-CONF-386: Meta: every T row (T1–T60 and the solo variants) has a negative, fault-injection or measurement test', T, () => {
   const m = parse(run()[0].mip.toString('utf8'));
   const ids = m.tRows.map((t) => t.id);
   for (let n = 1; n <= 60; n += 1) assert.ok(ids.includes(`T${n}`), `T${n}`);
-  assert.ok(ids.some((x) => x.endsWith('-szóló')), 'a szóló változatok is');
+  assert.ok(ids.some((x) => x.endsWith('-szóló')), 'the solo variants too');
   const NEG = ['negatív', 'hibainjektálás', 'mérés'];
   const bare = m.tRows.filter((t) => !t.tests.some((id) => NEG.includes(m.tests.get(id))));
   assert.deepEqual(bare.map((t) => t.id), []);
   assert.deepEqual(run()[0].stats.uncovered_T, []);
 });
 
-test('MIP-CONF-387: Meta: minden MUST és MUST NOT szabályhoz van teszt, és egyikhez sem csak pozitív, kivéve a két „pozitív elég” jelölésűt: MIP-VER-25 és MIP-CONF-5', T, () => {
+test('MIP-CONF-387: Meta: every MUST and MUST NOT rule has a test, and none has only positive ones, except the two marked "positive is enough": MIP-VER-25 and MIP-CONF-5', T, () => {
   const m = parse(run()[0].mip.toString('utf8'));
-  // minden szabály-azonosító egyedi
+  // every rule id is unique
   const seen = new Map();
   for (const r of m.ruleRows) seen.set(r.id, (seen.get(r.id) ?? 0) + 1);
-  assert.deepEqual([...seen].filter(([, n]) => n > 1), [], 'egyedi szabály-azonosítók');
+  assert.deepEqual([...seen].filter(([, n]) => n > 1), [], 'unique rule ids');
   const must = m.ruleRows.filter((r) => r.kw === 'MUST' || r.kw === 'MUST NOT');
   const traceOf = new Map(m.trace.map((r) => [r.id, r]));
-  assert.deepEqual(must.filter((r) => !traceOf.has(r.id)).map((r) => r.id), [], 'minden MUST / MUST NOT a 12.9-ben');
+  assert.deepEqual(must.filter((r) => !traceOf.has(r.id)).map((r) => r.id), [], 'every MUST / MUST NOT is in 12.9');
   const noTest = must.filter((r) => traceOf.get(r.id).tests.length === 0);
-  // MIP 1.2aq: a telepítési kötelezettségek (MIP-SEAL-27 és az 1.2aq új jelölései) teszt nélküliek, más MUST nem
+  // MIP 1.2aq: the deployment obligations (MIP-SEAL-27 and the new 1.2aq markings) have no test, no other MUST lacks one
   assert.deepEqual(noTest.map((r) => [r.id, /telepítési kötelezettség/.test(traceOf.get(r.id).cell)]).sort(),
-    [['MIP-DB-16', true], ['MIP-PROTO-47', true], ['MIP-SEAL-27', true], ['MIP-SOLO-11', true], ['MIP-SOLO-2', true]], 'teszt nélkül csak a telepítési kötelezettség');
-  // döntő teszt: negatív, hibainjektálás, mérés, meta, visszajátszás (a pozitív és az interop nem dönt)
+    [['MIP-DB-16', true], ['MIP-PROTO-47', true], ['MIP-SEAL-27', true], ['MIP-SOLO-11', true], ['MIP-SOLO-2', true]], 'only the deployment obligations are without a test');
+  // deciding test: negative, fault injection, measurement, meta, replay (positive and interop do not decide)
   const DECIDING = ['negatív', 'hibainjektálás', 'mérés', 'meta', 'visszajátszás'];
   const positiveOnly = must.filter((r) => { const t = traceOf.get(r.id).tests; return t.length > 0 && !t.some((id) => DECIDING.includes(m.tests.get(id))); }).map((r) => r.id);
   assert.deepEqual(positiveOnly.sort(), ['MIP-CONF-5', 'MIP-VER-25']);
   for (const id of positiveOnly) assert.match(must.find((r) => r.id === id).ref, /pozitív elég/, id);
 });
 
-// a generátor grepje (spec/mip/generator/changes12aq.py error_codes) független újraírása: idézőjelek közti `E_…` azonosító
+// an independent rewrite of the generator grep (spec/mip/generator/changes12aq.py error_codes): an `E_…` identifier between quotes
 const CODE = /['"`](E_[A-Z0-9_]+)['"`]/g;
 
-/** A `src/` (a `src/fixtures/` nélkül) .js fájljai bájtlexikografikus sorrendben, `src/…` útvonallal. */
+/** The .js files of `src/` (without `src/fixtures/`) in bytewise lexicographic order, with a `src/…` path. */
 function srcFiles(dir = 'src') {
   const out = [];
   for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
@@ -130,7 +130,7 @@ function srcFiles(dir = 'src') {
   return out;
 }
 
-/** { kód → [az első előfordulás fájlja `src/…` (sorszám nélkül, MIP 1.2aq-b), előfordulások száma] } */
+/** { code → [the file of the first occurrence `src/…` (without line number, MIP 1.2aq-b), number of occurrences] } */
 function errorCodes() {
   const out = new Map();
   for (const f of srcFiles().sort((x, y) => Buffer.compare(Buffer.from(x), Buffer.from(y)))) {
@@ -144,33 +144,33 @@ function errorCodes() {
   return out;
 }
 
-test('MIP-CONF-855: Meta: a 18. melléklet (hibakódok területenként) a `src/` mostani hibakódjaival azonos (rendezve, az első fájllal és a darabszámmal, sorszám nélkül); eltérésnél a teszt bukik', () => {
+test('MIP-CONF-855: Meta: annex 18 (error codes by area) equals the current error codes of `src/` (sorted, with the first file and the count, without line number); on a difference the test fails', () => {
   const text = readFileSync(join(ROOT, MIP_AQ_FILE), 'utf8');
   const at = text.indexOf('\n## 18. Melléklet: hibakódok területenként (nem normatív)\n');
-  assert.ok(at > 0, 'a 18. melléklet');
+  assert.ok(at > 0, 'annex 18');
   const annex = text.slice(at).split('\n').filter((l) => /^\| `E_/.test(l)).map((l) => cells(l)).map(([c, first, n]) => [c.replace(/`/g, ''), first.replace(/`/g, ''), Number(n)]);
   const code = [...errorCodes()].map(([c, [first, n]]) => [c, first, n]);
-  // a melléklet területenként, azon belül kód szerint rendezett; a halmaz és a sorok tartalma a kóddal azonos
+  // the annex is sorted by area, then by code; the set and the row contents equal the code
   const byCode = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
   assert.deepEqual([...annex].sort(byCode), [...code].sort(byCode));
-  assert.equal(new Set(annex.map((r) => r[0])).size, annex.length, 'minden kód egyszer');
-  // sorszám nincs: a cella `src/…` fájlút
-  assert.ok(annex.every((r) => /^src\/[^:]+\.js$/.test(r[1])), 'a melléklet sorszám nélküli');
+  assert.equal(new Set(annex.map((r) => r[0])).size, annex.length, 'every code once');
+  // no line number: the cell is a `src/…` file path
+  assert.ok(annex.every((r) => /^src\/[^:]+\.js$/.test(r[1])), 'the annex has no line numbers');
   const area = (first) => { const p = first.split('/'); return p.length > 2 ? p.slice(0, 2).join('/') : `${p[0]}/${p[1].split('.')[0]}`; };
   const areas = annex.map((r) => area(r[1]));
   const key = (r) => `${area(r[1])}\u0000${r[0]}`;
-  assert.deepEqual(annex, [...code].sort((x, y) => Buffer.compare(Buffer.from(key(x)), Buffer.from(key(y)))), 'területenként, azon belül kód szerint rendezve');
-  // az összesítő sor a kód mostani számaival
+  assert.deepEqual(annex, [...code].sort((x, y) => Buffer.compare(Buffer.from(key(x)), Buffer.from(key(y)))), 'sorted by area, then by code');
+  // the summary line with the current counts of the code
   assert.match(text, new RegExp(`Összesen ${code.length} kód, ${new Set(areas).size} terület \\(MIP-CONF-9\\)`));
 });
 
-test('P13 (MIP-SEAL-28): a generált src/sealer/known-conf-ids.js a MIP 1.2aq 12.9 minden nem törölt CONF-azonosítója, és a generátor mostani kimenete', () => {
-  assert.equal(readFileSync(join(ROOT, KNOWN_CONF_IDS_FILE), 'utf8'), knownConfIdsModule(), 'futtasd: npm run fixtures');
-  // független olvasás: a CONF-lefedettség sorai (componentsOf) ugyanazt a halmazt adják
+test('P13 (MIP-SEAL-28): the generated src/sealer/known-conf-ids.js holds every non-deleted CONF id of MIP 1.2aq 12.9, and is the current generator output', () => {
+  assert.equal(readFileSync(join(ROOT, KNOWN_CONF_IDS_FILE), 'utf8'), knownConfIdsModule(), 'run: npm run fixtures');
+  // independent read: the CONF coverage rows (componentsOf) give the same set
   const text = readFileSync(join(ROOT, MIP_AQ_FILE), 'utf8');
   assert.deepEqual([...KNOWN_CONF_IDS].sort(), [...componentsOf(text).keys()].sort());
   assert.equal(new Set(KNOWN_CONF_IDS).size, KNOWN_CONF_IDS.length);
   assert.ok(Object.isFrozen(KNOWN_CONF_IDS));
   const deleted = parse(text).deleted;
-  assert.deepEqual(KNOWN_CONF_IDS.filter((id) => deleted.has(id)), [], 'törölt azonosító nincs benne');
+  assert.deepEqual(KNOWN_CONF_IDS.filter((id) => deleted.has(id)), [], 'no deleted id in it');
 });

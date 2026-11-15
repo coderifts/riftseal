@@ -1,7 +1,7 @@
 {
   "bundle": "tsa-malformed-signed-attributes",
   "conf": [],
-  "note": "MIP-VER-29 (1.2ak): a horgony DER-hibája formátumhiba, a receipt horgonyozatlan (a P1b Python-paritás fogta meg a JS kivételét)",
+  "note": "MIP-VER-29 (1.2ak): a DER error in the anchor is a format error, the receipt is unanchored (the P1b Python parity caught the JS exception)",
   "expect": {
     "exit": 0,
     "executor": "SIGNATURE_VALID",

@@ -1,14 +1,14 @@
-// TLS-t termináló MITM a MIP-CONF-260-hoz: a kliens SSLRequest-ére `S`-t ad, a saját (a teszt-CA által kiadott, a hosztnévre
-// érvényes, de más kulcsú) tanúsítványával kézfog, a valódi szerverhez pinelt TLS-sel kapcsolódik, és a szerver DataRow-üzeneteinek
-// mezőit a `rewrite` szerint átírja („hamis RETURNING” / hamis visszaolvasás). Számolja, hány bájtot adott át a kliensnek a
-// kézfogás után. Csak teszt.
+// TLS-terminating MITM for MIP-CONF-260: answers the client SSLRequest with `S`, handshakes with its own certificate (issued by the
+// test CA, valid for the host name, but with another key), connects to the real server over pinned TLS, and rewrites the fields of
+// the server DataRow messages with `rewrite` ("fake RETURNING" / fake read-back). Counts how many bytes it passed to the client
+// after the handshake. Test only.
 import { createServer } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { tlsPinnedTransport } from '../../src/db/transport.js';
 
 const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
 
-/** DataRow (`D`) átírása: a mezők szövegként, a `rewrite(values)` eredményével újraépítve. */
+/** Rewrite a DataRow (`D`): the fields as text, rebuilt from the result of `rewrite(values)`. */
 function rewriteDataRow(body, rewrite) {
   const n = body.readInt16BE(0);
   const values = [];

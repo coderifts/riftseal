@@ -1,5 +1,5 @@
-// A végpont-törzsek sémája (MIP-WIRE-18; a még le nem írt törzsek alakja a P2a döntése, az 1.2an rögzíti). Hiányzó,
-// többlet vagy rossz típusú mező: BadRequest (HTTP 400, PROTO-8 map nélkül).
+// Endpoint body schemas (MIP-WIRE-18; the shape of bodies not yet described is the P2a decision, fixed by 1.2an). A missing,
+// extra or wrongly typed field: BadRequest (HTTP 400, without a PROTO-8 map).
 import { BadRequest } from './rejection.js';
 
 const T = {
@@ -14,42 +14,42 @@ const T = {
 };
 
 /**
- * @param spec { mező: 'típus' | 'típus?' (null is lehet) | ['típus', 'optional'] (hiányozhat) }
+ * @param spec { field: 'type' | 'type?' (may be null) | ['type', 'optional'] (may be absent) }
  */
 export function checkBody(body, spec, label) {
-  if (!(body instanceof Map)) throw new BadRequest(`${label}: a törzs CBOR map`);
-  for (const k of body.keys()) if (!(k in spec)) throw new BadRequest(`${label}: ismeretlen mező: ${String(k)}`);
+  if (!(body instanceof Map)) throw new BadRequest(`${label}: the body must be a CBOR map`);
+  for (const k of body.keys()) if (!(k in spec)) throw new BadRequest(`${label}: unknown field: ${String(k)}`);
   for (const [k, s] of Object.entries(spec)) {
     const [type, mode] = Array.isArray(s) ? s : [s.replace('?', ''), s.endsWith('?') ? 'nullable' : 'required'];
     if (!body.has(k)) {
       if (mode === 'optional') continue;
-      throw new BadRequest(`${label}: hiányzó mező: ${k}`);
+      throw new BadRequest(`${label}: missing field: ${k}`);
     }
     const v = body.get(k);
     if (v === null && mode === 'nullable') continue;
-    if (!T[type](v)) throw new BadRequest(`${label}: a(z) ${k} ${type}`);
+    if (!T[type](v)) throw new BadRequest(`${label}: ${k} must be ${type}`);
   }
   return body;
 }
 
-/** Permit-kérés (POST /v1/permit). */
+/** Permit request (POST /v1/permit). */
 export const PERMIT_REQUEST = {
   mip_version: 'tstr', package: 'map', binding_index: 'uint', aud: 'tstr', cnf: 'map', target_scope: 'map',
   secret_ref: 'map', broker_transform: 'map', approvals: 'array', display_digest: 'bstr32', task_id: 'tstr',
   interactive: 'map?', break_glass: 'map?',
 };
 
-/** Aktiválási kérelem (POST /v1/activate). A `permit` és az `evidence` a változatlan COSE-bájt. */
+/** Activation request (POST /v1/activate). `permit` and `evidence` are the unchanged COSE bytes. */
 export const ACTIVATE_REQUEST = {
   mip_version: 'tstr', permit: 'bstr', evidence: 'bstr', package_digest: 'bstr32', store_id: 'tstr', writer_epoch: 'uint',
   check: 'tstr', run_id: 'tstr?', git: 'map?',
 };
 
-/** Ellenjegyzési kérés (POST /v1/countersign): a végrehajtó által aláírt receipt változatlan COSE-bájtja. */
+/** Countersignature request (POST /v1/countersign): the unchanged COSE bytes of the receipt signed by the executor. */
 export const COUNTERSIGN_REQUEST = { mip_version: 'tstr', receipt: 'bstr' };
 
-/** Fej-benyújtás (POST /v1/anchor): `kind: nonce` a friss kibocsátói nonce-ért, `kind: submit` a benyújtásért. */
+/** Head submission (POST /v1/anchor): `kind: nonce` for a fresh issuer nonce, `kind: submit` for the submission. */
 export const ANCHOR_REQUEST = { mip_version: 'tstr', kind: 'tstr', store_id: 'tstr', submission: ['map', 'optional'] };
 
-/** Tulajdonosi objektum (POST /v1/owner): `kind` ∈ {nonce, release_binding, delete_committed_entry}; a `record` a MIP-DEF-20 assertion-rekord. */
+/** Owner object (POST /v1/owner): `kind` ∈ {nonce, release_binding, delete_committed_entry}; `record` is the MIP-DEF-20 assertion record. */
 export const OWNER_REQUEST = { mip_version: 'tstr', kind: 'tstr', record: ['map', 'optional'], object: ['bstr', 'optional'] };
