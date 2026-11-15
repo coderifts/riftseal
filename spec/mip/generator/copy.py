@@ -1,8 +1,11 @@
 # Bírálati másolat a belső 1.0a fájlból: azonos tartalom, a megnevezett cserékkel és a bírálói blokkal.
 import os, re, json
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-SRC = os.environ.get("MIP_OUT", os.path.join(OUTDIR, "riftseal-mip-v1.2ap.md"))
-DST = os.environ.get("MIP_REVIEW_OUT", os.path.join(OUTDIR, "hatasengedelyezo-mip-v1.2ap-biralati.md"))
+# a réteg (gen.py): `MIP_LAYER=12ap` az 1.2ap, az alapértelmezett `12aq` az 1.2aq bírálati másolata
+LAYER = os.environ.get("MIP_LAYER", "12aq")
+NAMES = {"12ap": ("riftseal-mip-v1.2ap.md", "hatasengedelyezo-mip-v1.2ap-biralati.md"), "12aq": ("riftseal-mip-v1.2aq.md", "hatasengedelyezo-mip-v1.2aq-biralati.md")}[LAYER]
+SRC = os.environ.get("MIP_OUT", os.path.join(OUTDIR, NAMES[0]))
+DST = os.environ.get("MIP_REVIEW_OUT", os.path.join(OUTDIR, NAMES[1]))
 t = open(SRC, encoding="utf-8").read()
 
 counts = {}
@@ -51,6 +54,8 @@ Minden találathoz kérjük: a szabály- vagy teszt-azonosítót (`MIP-…`), a 
 
 Ez az 1.2ap, build-javító kiadás az 1.2ao-ból: a döntési tábla 87 tétele (25 döntés, 61 szövegezés, egy kódváltozás); tételenként a 17. Változásnapló.
 """
+if LAYER == "12aq":
+    ASK = ASK.replace("Ez az 1.2ap, build-javító kiadás az 1.2ao-ból: a döntési tábla 87 tétele (25 döntés, 61 szövegezés, egy kódváltozás); tételenként a 17. Változásnapló.", "Ez az 1.2aq kiadás az 1.2ap-ból: a döntési tábla 44 tétele; tételenként a 17. Változásnapló.")
 first_nl = t.index("\n")
 t = t[:first_nl + 1] + ASK + t[first_nl + 1:]
 open(DST, "w", encoding="utf-8").write(t)
