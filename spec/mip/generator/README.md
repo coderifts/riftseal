@@ -1,43 +1,57 @@
-# MIP-generátor
+# MIP generator
 
-Ebből a könyvtárból áll elő a MIP belső fájlja (`spec/mip/riftseal-mip-v1.2ap.md`) és a bírálati másolata (`spec/mip/review/hatasengedelyezo-mip-v1.2ap-biralati.md`). Az előző kiadások (1.2ai, 1.2aj, 1.2ak, 1.2al, 1.2am, 1.2an, 1.2ao) fájljai a `spec/mip/` alatt maradnak; a generátor korábbi állapota a git-történetben él (1.2ai: `a085d1e`, 1.2aj: `7f7a8d8`, 1.2ak: `5f45065`, 1.2al: `2e1d5d4`, 1.2am: `1d0002d`, 1.2an: `8bc8813`, 1.2ao: `48c22db`).
+This directory produces the MIP file (`spec/mip/riftseal-mip-v1.2aq.md`) and its review copy
+(`spec/mip/review/hatasengedelyezo-mip-v1.2aq-biralati.md`). The rule, test and table text it holds is Hungarian; the English
+edition (1.2ar) is in progress. Earlier releases (1.2ai to 1.2ap) stay under `spec/mip/`. The 1.2ap layer is kept, so the
+generator still reproduces 1.2ap byte for byte.
 
-## Fájlok
+## Files
 
-- `gen.py`: a MIP-fájl generátora; a `rules.py`, a `tests.py` és az `annex12ah.py` alapján írja ki a teljes fájlt.
-- `rules.py`: a szabályok területenként, és a DEF-tételek.
-- `tests.py`: a conformance-tesztek. Az átvett EMILIA-eseteket az `imported.json`-ból olvassa.
-- `annex12ah.py`: a szabálytáblák után beszúrt normatív táblák (2.1, 2.2, 2.3, 4.1, 5.1). A `golden12ad.json`-t olvassa.
-- `rulesio.py`: a `rules.py` determinisztikus be- és visszaírása (a módosító szkriptek használják).
-- `changes12ap.py`: az 1.2ao → 1.2ap változásnapló (17. szakasz), a szakaszvégi megjegyzések, a teszt-komponens kivételek és a `pending` tesztek.
-- `copy.py`: a bírálati másolat a belső fájlból, a név-súroló cserékkel és a tiltott szavak mérésével.
-- `components.json`: a 12.9 „Komponens” oszlopa, MUST és MUST NOT szabályonként (a P1-leltár szabály→komponens besorolása, 1.2aj óta). A `gen.py` ellenőrzi, hogy minden MUST/MUST NOT szabálynak pontosan egy bejegyzése van.
+- `gen.py`: the MIP file generator; writes the whole file from `rules.py`, `tests.py` and `annex12ah.py`, plus the change
+  layers.
+- `rules.py`: the rules by area, and the DEF items.
+- `tests.py`: the conformance tests. The adopted EMILIA cases are read from `imported.json`.
+- `annex12ah.py`: the normative tables inserted after the rule tables (2.1, 2.2, 2.3, 4.1, 5.1). Reads `golden12ad.json`.
+- `rulesio.py`: deterministic read and write-back of `rules.py` (used by the editing scripts).
+- `statetable.py`: the MIP-OBJ-45 transition table, generated from `TRANSITIONS` in `src/issuer/state-table.js`.
+- `changes12ap.py`: the 1.2ao → 1.2ap layer (change log, section-end notes, test-component exceptions, `pending` tests).
+- `changes12aq.py`: the 1.2ap → 1.2aq layer (rule and test changes, the 2.1 additions, and the generated annex 18, error codes
+  by area, read from `src/`).
+- `copy.py`: the review copy from the internal file, with the name-scrubbing replacements and the forbidden-word count.
+- `components.json`: the 12.9 component column, per MUST and MUST NOT rule. `gen.py` checks that every MUST / MUST NOT rule
+  has exactly one entry.
 
-## Futtatás
+## Running
 
 ```
 cd spec/mip/generator
-python3 gen.py     # → out/riftseal-mip-v1.2ap.md és out/stats.json
-python3 copy.py    # → out/hatasengedelyezo-mip-v1.2ap-biralati.md (stdout: cserék és tiltott-szó mérés)
+python3 gen.py     # → out/riftseal-mip-v1.2aq.md and out/stats.json
+python3 copy.py    # → out/hatasengedelyezo-mip-v1.2aq-biralati.md (stdout: replacements and forbidden-word count)
 ```
 
-A kimeneti könyvtár alapból `out/` (gitignore-olt). A környezeti változók felülírják:
+The output directory defaults to `out/` (git-ignored). Environment variables override it:
 
-| változó | jelentés |
+| variable | meaning |
 | --- | --- |
-| `MIP_OUTDIR` | a kimeneti könyvtár |
-| `MIP_OUT` | a belső fájl útja (a `copy.py` is ezt olvassa) |
-| `MIP_STATS` | a `stats.json` útja |
-| `MIP_REVIEW_OUT` | a bírálati másolat útja |
+| `MIP_LAYER` | `12aq` (default) or `12ap` (reproduces 1.2ap) |
+| `MIP_OUTDIR` | the output directory |
+| `MIP_OUT` | the path of the internal file (`copy.py` reads it too) |
+| `MIP_STATS` | the path of `stats.json` |
+| `MIP_REVIEW_OUT` | the path of the review copy |
 
-Külső függőség nincs: Python 3 és a standard könyvtár.
+No external dependency: Python 3 and its standard library.
 
-## A reprodukálás szabálya
+## The reproduction rule
 
-- Minden MIP-kiadás előtt a generátor a változatlan adatból bájtra reprodukálja az előző kiadást. A kimenet sha256-ja egyezzen a közzétett fájléval, a `cmp` is egyezzen. Csak ezután módosítható az adat. (Terv, 13.4 (14).)
-- A jelenlegi elvárt értékek:
-  - `out/riftseal-mip-v1.2ap.md`: `3b8e8c2a8da8b75e736ff9d364802c7db746822141f88ce72f032e19e4ec2bfc`;
-  - `out/hatasengedelyezo-mip-v1.2ap-biralati.md`: `0f9135518a719d054432420ece9511e0369c69a565eb5530a9b78911d16935e6`.
-  - Az 1.2ao (`0454f512…1dd5`, `98c3dc8f…453a`) a `48c22db` generátor-állapotából reprodukálható.
-- A közzétett fájlt nem a generátor írja felül. A kimenet az `out/`-ba megy, és a `spec/mip/` példánya csak az egyezés után cserélhető.
-- A fagyasztás után minden változás build-javító kiadás (1. út): verziózott javítás, konzisztencia-menet, panel nélkül (terv, Fagyasztás).
+- Before every MIP release the generator reproduces the previous release byte for byte from unchanged data: the sha256 of
+  the output equals that of the published file, and `cmp` agrees. Only then may the data change.
+- The current expected values:
+  - `MIP_LAYER=12aq`: `riftseal-mip-v1.2aq.md` `aba06e45bcece805383ee3f7f40240d3f02dd7ea34cc5e32a4ff5beddc4371ae`,
+    `hatasengedelyezo-mip-v1.2aq-biralati.md` `d43e5d6e2f99a71eb5259af22b926ce2b798ae4e67462ec30db1df166fba9727`
+    (pinned as `MIP_AQ_SHA256` and `MIP_AQ_REVIEW_SHA256` in `src/fixtures/mip-pin.js`);
+  - `MIP_LAYER=12ap`: `riftseal-mip-v1.2ap.md` `3b8e8c2a8da8b75e736ff9d364802c7db746822141f88ce72f032e19e4ec2bfc`,
+    `hatasengedelyezo-mip-v1.2ap-biralati.md` `0f9135518a719d054432420ece9511e0369c69a565eb5530a9b78911d16935e6`.
+- The generator never overwrites a published file: the output goes to `out/`, and the copy under `spec/mip/` is replaced only
+  after the match.
+- `test/p11-mip-meta.test.js` runs the generator twice and checks determinism, the published 1.2aq bytes, and the annex 18
+  against the current `src/`.

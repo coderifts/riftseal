@@ -1,50 +1,94 @@
-# RiftSeal — MIP referencia-implementáció (P1)
+# RiftSeal
 
-A RiftSeal a hatásengedélyező referencia-implementációja: a verifierrel kezd (P1), és a MIP-et követi. A normatív
-forrás a **MIP** (Minimális Integrációs Profil), jelenleg a **MIP 1.2ao**:
-[`spec/mip/riftseal-mip-v1.2ao.md`](spec/mip/riftseal-mip-v1.2ao.md)
-(sha256 `ee5574f96733b7fd7a529256f6ec8611aa3d62c984dfd2847e3384224bf48acc`). Ahol a kód és a MIP eltér, a MIP áll, és az
-eltérés hiba. A MIP-fájlt a [`spec/mip/generator`](spec/mip/generator) állítja elő (a korábbi kiadások a `spec/mip/` alatt
-maradnak); a terv a `spec/plan/`-ban van. A JS futásidejű függőség nélküli (Node 20-tól).
+**Status:** pre-release. Implements MIP 1.2aq (`spec/mip/riftseal-mip-v1.2aq.md`; the MIP source is Hungarian, an English
+edition, 1.2ar, is in progress). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
 
-A P1 fázis a normatív bájtot és az offline referencia-verifiert adja: hálózati végpont, kibocsátó és adapter nincs benne.
+RiftSeal is the reference implementation of the MIP, a profile for authorizing one side effect of an automated agent and
+proving afterwards what was authorized. An executor seals the intended effect into an EffectPackage; the issuer signs a Permit
+for one binding of that package only after the approvals, mandate and policy the MIP requires (MIP-PROTO-5, MIP-OBJ-18); a
+consumption point consumes the Permit at most once (MIP-PROTO-9, MIP-PROTO-11); the executor writes a signed receipt of what it
+observed (MIP-OBJ-39); and two independent verifiers, JavaScript and Python, judge that receipt offline with byte-identical
+output (MIP-VER-25). How much a receipt proves is capped by what was measured (MIP-VER-16); see
+[What it does NOT prove](#what-it-does-not-prove).
 
-## Mi van kész
+## What is open
 
-- **Wire-réteg** (`src/`): determinisztikus CBOR (RFC 8949 §4.2.1), címkézetlen COSE_Sign1 Ed25519 / ESP256 aláírással
-  (MIP-WIRE-15/16/17), RFC 9679 kid, a 2.2 domén-prefixes digestek, RFC 8785 JCS, DER-olvasó.
-- **Fixture-generátor** (`src/fixtures/`): egyszer előállított tesztkulcsok (`conformance/keys/`, TEST ONLY),
-  determinisztikus arany vektorok (`conformance/vectors/`), sémák a 2.1 táblából (`schemas/`), és **143 verifier-bundle**
-  (`conformance/bundles/<név>/`, mindegyik kézzel rögzített elvárással).
-- **JS verifier és CLI** (`src/verifier/`, `bin/riftseal-verify.js`): a MIP 5. szakasza és az 5.1 kimenet (JCS, exit
-  kód 0/1/2/3), verdikt-tábla, mandátum-pin és -történet, approvals, proves-plafon, RFC 9942 és RFC 3161 horgony,
-  RFC 6962 napló-konzisztencia.
-- **Python verifier és CLI** (`python/`): ugyanaz a MIP-ből, függőség csak a `cryptography`.
-- **VER-25 paritás**: a két verifier kimenete mind a 143 bundle-en bájtra azonos (`conformance/expected-outputs/`, a JS
-  generálja; a Python paritás-teszt méri).
-- **Lefedettség**: a 142 verifier-CONF tesztből 132 fedett ([`docs/reports/p1-3-coverage.md`](docs/reports/p1-3-coverage.md)).
+Everything in this repository: the MIP and its generator (`spec/mip/`), the issuer, the executor-side consumption points and
+adapters, both verifiers, the conformance bundles and vectors, the schemas and the test suite, under the Apache License 2.0
+(`LICENSE`). The keys under `conformance/keys/` are published test material, not secrets.
 
-## A két parancs
+## Verify a receipt (3 commands)
 
 ```
-node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1           # JS (Node 20+)
-riftseal-verify --bundle conformance/bundles/valid.v1                       # Python (pip install -e python/)
+git clone https://github.com/coderifts/riftseal && cd riftseal
+node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1                                   # JS, Node 20+
+python -m pip install -e python/ && riftseal-verify --bundle conformance/bundles/valid.v1           # Python 3.10+
 ```
 
-Mindkettő az 5.1 JCS-kimenetét írja a szabványos kimenetre (vagy `--out` fájlba), és az 5.1 exit kódjával tér vissza:
-0 VALID, 1 INVALID, 2 nem bírálható (MALFORMED, UNKNOWN_PROFILE_VERSION, használati hiba), 3 hiányzó `as_of`. A
-kapcsolók listája: `--help`.
+Both print the section 5.1 output as JCS (RFC 8785) to standard output (or to `--out <file>`) and exit with 0 (VALID),
+1 (INVALID), 2 (MALFORMED or UNKNOWN_PROFILE_VERSION, also a usage error) or 3 (`as_of` missing). The JS verifier has no
+runtime dependency; the Python verifier depends only on `cryptography`. Neither makes a network call or fetches a key: the
+inputs and the pin material (`pin.json`) are the whole world it judges. `--help` lists the options for loose input files.
 
-Tesztek: `npm ci && npm run lint && npm test` (Node 20 és 24), illetve `python -m pip install -e python/ pytest && python -m pytest python/tests` (Python 3.10+).
-A fixture-ök újragenerálása: `npm run fixtures` (két futás bájt-azonos).
+## Run the conformance suite
 
-## Mit nem tartalmaz a P1
+```
+npm ci
+npm run lint && npm test                                            # JS: Node 20 and 24
+python -m pip install -e 'python/[test]' && python -m pytest python/tests   # Python parity on every bundle
+npm run fixtures                                                    # regenerate every bundle, vector and schema
+```
 
-- **TSA-tanúsítványlánc**: az RFC 3161 tokent közvetlen kulcs-pin ellenőrzi; a lánc, az `id-kp-timeStamping`, az
-  ESSCertIDv2 és a visszavonás elhalasztott (MIP-DEF-23).
-- **Tár-oldali objektumok**: a TPM-fejlánc újraszámolása és a tulajdonosi `release_binding` nem a receipt-bundle része.
-- **Telepítési ellenőrzés**: a tulajdonosi aláírókulcs telepítési helye nem aláírt objektum.
-- **Kibocsátó és adapterek** (git, MCP/HTTP broker, adatbázis, interaktív): a P2 fázis.
+`npm run fixtures` is deterministic: two runs are byte-identical, and `git diff` after it must be empty. The DB adapter tests
+need PostgreSQL 16 (they start their own `postgres:16-alpine` container through Docker, or use `RIFTSEAL_PG_URL`); the TPM store
+tests need `swtpm`. Without them those tests are skipped, never silently passed.
+
+What each part contains:
+
+- `conformance/bundles/<name>/`: 158 verifier bundles, each with a hand-written expectation (`expect.json`); the expected
+  outputs of both verifiers are in `conformance/expected-outputs/`.
+- `conformance/vectors/`: golden vectors for every signed object, the digest prefixes, the rendered approval text and the
+  consume record.
+- `schemas/`: CDDL and JSON Schema for every object in MIP 2.1, generated from the MIP table (MIP-SEAL-24).
+- `docs/reports/conf-coverage.md`: the coverage of the MIP conformance tests, generated by `node src/fixtures/conf-coverage.js`.
+- `conformance/RESET-2026-11-15.md`: the one golden change made before publication, file by file.
+
+## Run the issuer and an executor locally
+
+There is no packaged daemon yet. The reference components are libraries that the tests start in-process, and the end-to-end
+tests are the runnable examples:
+
+| What | Where | Run |
+|---|---|---|
+| Issuer over HTTPS with mutual TLS (MIP-WIRE-18, MIP-PROTO-7), executor stub: seal, Permit, activation, consumption, receipt, countersignature, offline verification | `src/issuer/server.js`, `src/executor/stub.js`, test world `test/p2a/` | `node --test test/executor.test.js` |
+| Self-hosted git pre-receive / post-receive hook and its hook service (MIP-GIT) | `bin/riftseal-git-hook.js`, `src/git-hook/` | `node --test test/git-hook.test.js` |
+| MCP/HTTP broker: outbound bytes checked against the sealed binding (MIP-WIRE-8), egress classification (MIP-MCP) | `src/broker/`, `src/adapter/mcp/` | `node --test test/broker-e2e.test.js test/mcp-adapter.test.js` |
+| DB adapter on real PostgreSQL: the (b′) path, the pinned TLS transport (MIP-DB-15), the ceiling `proves: request` (MIP-DB-12) | `src/db/` | `node --test test/db-adapter.test.js` (Docker) |
+
+The test CA and client certificates for the mutual TLS endpoints are under `conformance/keys/ca/` and are generated by
+`node src/fixtures/make-certs.js`.
+
+## Deployment obligations
+
+Five `MUST` / `MUST NOT` rules have no conformance test, because the property sits outside the code. A deployment has to keep
+them; a receipt does not show that it did:
+
+- MIP-SEAL-27: no personal data in the receipt core (DPIA).
+- MIP-PROTO-47: the personal-data detection used for the harness log.
+- MIP-DB-16: no session-mode pooler in front of a DB target.
+- MIP-SOLO-2: in the solo profile, the substitute key is not on the machine where the agent or the executor runs.
+- MIP-SOLO-11: the approver app runs outside the agent's session (its own device or browser profile and RP domain).
+
+## Numbers
+
+| | |
+|---|---|
+| MIP rules | 312 |
+| MIP conformance tests (CONF) | 751 |
+| CONF tests measured by this repository | 744 (`docs/reports/conf-coverage.md`) |
+| Verifier bundles | 158 |
+| JS tests | 1031 |
+| Python tests | 300 |
 
 ## What it does NOT prove
 
@@ -84,3 +128,11 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
 - **The `solo` descriptor is information, not a verdict.** In the solo profile the receipt may name the substitutes used. That
   field comes from the issuer's deployment configuration, and the verifier only checks its enum and passes it through
   (MIP-SOLO-8, MIP-VER-29).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability, the scope, and what is a stated limit of the profile rather than a defect.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE).
