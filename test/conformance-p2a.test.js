@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { issuerConfText, issuerConf } from '../src/fixtures/issuer-conf.js';
 import { consumeVectorText } from '../src/fixtures/consume-vector.js';
+import { MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
 import { mth } from '../src/fixtures/merkle.js';
 import { decode } from '../src/cbor.js';
 import { validateRecord } from '../src/store/soft/record.js';
@@ -37,7 +38,7 @@ test('each of the 179 P2a, 23 P2b and 25 P3 ids has a test whose name starts wit
 
 test('MIP-CONF-799: the full-record golden leaf vector is the current generator output, matches an independent recomputation (leaf, root, head chain), and the final store_root is the one named by the MIP', async () => {
   const text = read('conformance/vectors/consume-record.v1.leaves.json');
-  const named = /öt rekord, a végső `store_root` `([0-9a-f]{64})`, MIP-CONF-799/.exec(read('spec/mip/riftseal-mip-v1.2ao.md'));
+  const named = /five records, final `store_root` `([0-9a-f]{64})`, MIP-CONF-799/.exec(read(MIP_AS_FILE));
   assert.ok(named, 'MIP 2.1 names the vector');
   assert.equal(JSON.parse(text).store_root, named[1]);
   assert.equal(text, await consumeVectorText());

@@ -2,7 +2,8 @@
 // issues a Permit, the consumption point activates and consumes in the software store (ATTEMPTED, COMMITTED; on a second binding
 // wire_mismatch REJECTED with the `wire_evidence_hash` of the DEF-18 statement), plus the canary import leaf. Every input is fixed
 // (time, jti, salt, HMAC key, host seed), so the records, leaves, roots and head chain are byte-identical.
-// The vector is the full-record golden vector of the MIP 1.2ao 2.1 consume record row (MIP-CONF-799). `node src/fixtures/consume-vector.js`.
+// The vector is the full-record golden vector of the MIP 2.1 consume record row (MIP-CONF-799); its `source` names the row of the
+// English MIP 1.2as (the second item of the pre-publication golden reset, conformance/RESET-2026-11-15.md). `node src/fixtures/consume-vector.js`.
 // The file name does not end in `.v1.json` because the JS and Python tests that walk the COSE object vectors (test/fixtures.test.js,
 // python/tests/test_vectors.py) read every `*.v1.json` as a COSE vector; test/conformance-p2a.test.js measures this vector.
 import { createHash } from 'node:crypto';
@@ -12,7 +13,7 @@ import { signWith } from '../cose.js';
 import { loadKeys } from './keys.js';
 import { T0, M, policyPayload, mandatePayload, assertionRecord, RENDER } from './build.js';
 import { diag } from './diag.js';
-import { MIP_FILE, MIP_SHA256 } from './mip-pin.js';
+import { MIP_AS_FILE, MIP_AS_SHA256 } from './mip-pin.js';
 import { Issuer } from '../issuer/issuer.js';
 import { TYP } from '../issuer/constants.js';
 import { CanaryList } from '../issuer/canary.js';
@@ -79,7 +80,7 @@ export async function consumeVector() {
   w.store.importCanary(listHash, w.cp.lease());
   const data = w.store.records.map(recordBytes);
   return {
-    vector: 'consume-record', version: 1, source: { mip: MIP_FILE, sha256: MIP_SHA256, row: '2.1 Consume-rekord és tár-levél (CBOR)' },
+    vector: 'consume-record', version: 1, source: { mip: MIP_AS_FILE, sha256: MIP_AS_SHA256, row: '2.1 Consume record and store leaf (CBOR)' },
     note: 'the real issuer record: issuer → consumption point → software store (store_backend: soft); leaf = SHA-256(0x00 ‖ CBOR(record)), store_root is the RFC 6962 MTH of append in sequence order, the head chain from E_0 with d_k = SHA-256(store_root_k ‖ writer_epoch)',
     package_digest: hex(sealed.digest), writer_epoch: w.cp.lease().epoch, wire_evidence_preimage_hex: hex(statement),
     records: w.store.records.map((r, i) => ({ seq: i + 1, state: r.get('state'), cbor_hex: hex(data[i]), diag: diag(r), leaf: hex(leafOf(r)), store_root_after: hex(mth(data.slice(0, i + 1))) })),
