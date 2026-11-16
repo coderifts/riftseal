@@ -2,7 +2,7 @@
 
 RiftSeal Minimal Integration Profile (MIP) — version 1.2as — wire identifier riftseal-mip/1.0 — supersedes 1.2ar
 
-MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the nine items of section 17.3 (U-167…U-175), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857 and MIP-CONF-858; the other rules, tests, fields and codes are those of 1.2ar. The 1.2aq release from 1.2ap: the 44 items of the decision table (U-123…U-166; decision: the proposal of the table, except U-123 (b), U-131 (a), U-135 (c), U-161 (a)): the wording of the DB adapter, the transport identity, the policy tables, the harness log, the measurement plan and the solo profile, three new optional fields (the policy `db_servers` and `model_provider_hosts`, the receipt `solo`), the adapter passport object, the enum projection of the closed enums, four new rules (MIP-DB-16, MIP-PROTO-47, MIP-SOLO-11, MIP-CONF-9), seven new conformance tests (MIP-CONF-850…856), three retired (MIP-CONF-338, MIP-CONF-267, MIP-CONF-252), and the non-normative Annex 18 (error codes by area); item by item: 17. Change log.
+MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the eleven items of section 17.3 (U-167…U-177), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, fields and codes are those of 1.2ar. The 1.2aq release from 1.2ap: the 44 items of the decision table (U-123…U-166; decision: the proposal of the table, except U-123 (b), U-131 (a), U-135 (c), U-161 (a)): the wording of the DB adapter, the transport identity, the policy tables, the harness log, the measurement plan and the solo profile, three new optional fields (the policy `db_servers` and `model_provider_hosts`, the receipt `solo`), the adapter passport object, the enum projection of the closed enums, four new rules (MIP-DB-16, MIP-PROTO-47, MIP-SOLO-11, MIP-CONF-9), seven new conformance tests (MIP-CONF-850…856), three retired (MIP-CONF-338, MIP-CONF-267, MIP-CONF-252), and the non-normative Annex 18 (error codes by area); item by item: 17. Change log.
 
 ## 0. Scope, version, keywords, identifiers, references
 
@@ -969,7 +969,7 @@ Implementation note (not a rule; 1.2ap U-108): the hook process talks to the lon
 | MIP-XLT-11 | MUST | The first line of the rendering is the blast radius computed by the TCB, never the agent's text. | internal rationale |
 | MIP-XLT-12 | MUST | Mandatory translators: file diff, git, dependency translator, schema-driven HTTP API, SQL. | internal rationale |
 | MIP-XLT-13 | MUST NOT | Third-party translator code (WASM) cannot run. | internal rationale |
-| MIP-XLT-15 | MAY | A translator MAY be closed-source and natively installed; conformance of a translator is given by the owner signature and hash pin (MIP-XLT-9), determinism (MIP-XLT-1) and the digest in the package translators list (MIP-XLT-10); MIP-XLT-13 forbids third-party translator code executed as WASM, not a natively installed, owner-signed translator. The hash pin is measured by the consumption point over the bytes of the installed translator module at load (the same measurement as for the built-in translators); a hash declared by the translator itself is not accepted. | 1.2as U-172, U-174 |
+| MIP-XLT-15 | MAY | A translator MAY be closed-source and natively installed; conformance of a translator is given by the owner signature and hash pin (MIP-XLT-9), determinism (MIP-XLT-1) and the digest in the package translators list (MIP-XLT-10); MIP-XLT-13 forbids third-party translator code executed as WASM, not a natively installed, owner-signed translator. The hash pin is measured by the consumption point over the bytes of the installed translator module at load (the same measurement as for the built-in translators); a hash declared by the translator itself is not accepted. The consumption point loads the translator from the measured module and uses the render function that module exports; a render function supplied apart from the measured module is not accepted. | 1.2as U-172, U-174, U-176 |
 | MIP-XLT-14 | MUST | Hidden Unicode, binary, huge file, symlink, file mode, submodule and LFS appear visibly in the file diff. | internal rationale |
 
 ## 12. CONF — conformance
@@ -1085,6 +1085,7 @@ Coverage (1.2ap U-81): a test covers a CONF row if its title starts with the ide
 | MIP-CONF-854 | positive | Adapter passport every field of which refers to an existing CONF test and which is free of contradictions; accepted. | T47 | TL; 1.2aq U-162 |
 | MIP-CONF-857 | positive | A closed-source, natively installed translator, signed by the owner, with the hash measured over its installed module pinned (MIP-XLT-9) and its digest on the package translators list (MIP-XLT-10), renders deterministically (MIP-XLT-1); accepted (MIP-XLT-15). The negative pair is MIP-CONF-369. | T12 | TL; 1.2as U-173, U-175 |
 | MIP-CONF-858 | negative | A natively installed translator declares the pinned hash, but the hash measured over its installed module differs; it is not admitted (the built-in translator of the kind stays, and with the package translators list E_NO_TRANSLATOR); a translator with a declared hash and no module is E_TRANSLATOR_UNMEASURED (MIP-XLT-15). | T12 | TL; 1.2as U-175 |
+| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |
 
 ### 12.2 Negative vectors (without T34 and the adopted cases)
 
@@ -1801,7 +1802,7 @@ Retired test identifiers (their numbers are not reassigned): MIP-CONF-195 (retir
 | T9 | sandbox escape (per level) | MIP-CONF-212, MIP-CONF-245 |
 | T10 | intermediary bypass (decoy probe) | MIP-CONF-235, MIP-CONF-242, MIP-CONF-339 |
 | T11 | broker bypass, secret in the sandbox | MIP-CONF-149, MIP-CONF-239, MIP-CONF-240, MIP-CONF-443, MIP-CONF-768 |
-| T12 | translator manipulation, rendering ≠ signed hash | MIP-CONF-179, MIP-CONF-181, MIP-CONF-253, MIP-CONF-268, MIP-CONF-270, MIP-CONF-271, MIP-CONF-272, MIP-CONF-273, MIP-CONF-274, MIP-CONF-275, MIP-CONF-276, MIP-CONF-277, MIP-CONF-296, MIP-CONF-297, MIP-CONF-298, MIP-CONF-368, MIP-CONF-369, MIP-CONF-388, MIP-CONF-431, MIP-CONF-432, MIP-CONF-754, MIP-CONF-857, MIP-CONF-858 |
+| T12 | translator manipulation, rendering ≠ signed hash | MIP-CONF-179, MIP-CONF-181, MIP-CONF-253, MIP-CONF-268, MIP-CONF-270, MIP-CONF-271, MIP-CONF-272, MIP-CONF-273, MIP-CONF-274, MIP-CONF-275, MIP-CONF-276, MIP-CONF-277, MIP-CONF-296, MIP-CONF-297, MIP-CONF-298, MIP-CONF-368, MIP-CONF-369, MIP-CONF-388, MIP-CONF-431, MIP-CONF-432, MIP-CONF-754, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 |
 | T13 | control of the approver app by the agent | MIP-CONF-132, MIP-CONF-419, MIP-CONF-420, MIP-CONF-433, MIP-CONF-474, MIP-CONF-475, MIP-CONF-743, MIP-CONF-744, MIP-CONF-745, MIP-CONF-753, MIP-CONF-754, MIP-CONF-757, MIP-CONF-771, MIP-CONF-788, MIP-CONF-853 |
 | T14 | placeholder identifier in a file | MIP-CONF-186, MIP-CONF-188, MIP-CONF-234, MIP-CONF-265, MIP-CONF-378, MIP-CONF-382 |
 | T15 | package on two domains | MIP-CONF-127, MIP-CONF-738 |
@@ -2119,11 +2120,11 @@ The “Component” column names the actor that checks the rule (`verifier`, `st
 | MIP-XLT-6 | MUST | MIP-CONF-273, MIP-CONF-402 | — | — | T12 | other |
 | MIP-XLT-7 | MUST | MIP-CONF-274 | — | — | T12 | other |
 | MIP-XLT-8 | MUST | MIP-CONF-275 | — | — | T12 | other |
-| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858 | — | — | T12 | other |
+| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | — | — | T12 | other |
 | MIP-XLT-10 | MUST | MIP-CONF-253 | — | — | T12 | other |
 | MIP-XLT-11 | MUST | MIP-CONF-110, MIP-CONF-388 | — | — | T12 | other |
 | MIP-XLT-12 | MUST | MIP-CONF-110, MIP-CONF-368 | — | — | T12 | other |
-| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858 | — | — | T12 | other |
+| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | — | — | T12 | other |
 | MIP-XLT-14 | MUST | MIP-CONF-277 | — | — | T12, T52 | other |
 | MIP-CONF-1 | MUST | MIP-CONF-116, MIP-CONF-385 | — | — | — | integration |
 | MIP-CONF-2 | MUST | MIP-CONF-246, MIP-CONF-386 | — | — | T1 | integration |
@@ -2324,6 +2325,8 @@ The items of this release; the class is wording, decision or test.
 | U-173 | test | New positive test MIP-CONF-857 (T12); its negative pair MIP-CONF-369 also rejects a WASM translator that comes with a native render function (test/xlt.test.js). |
 | U-174 | decision | MIP-XLT-15: the hash pin is measured by the consumption point over the bytes of the installed translator module at load, as for the built-in translators; a hash declared by the translator is not accepted; new code E_TRANSLATOR_UNMEASURED; code: src/xlt/registry.js (a translator outside the built-ins names its `modulePath`, the registry hashes the module bytes at load, and the translator hash is computed from that measurement). |
 | U-175 | test | MIP-CONF-857: the native translator is a test fixture module (test/fixtures/xlt-vendor-sql.js) pinned with its measured hash; new negative test MIP-CONF-858 (T12): a declared hash that differs from the measured one is not admitted, a declared hash without a module is E_TRANSLATOR_UNMEASURED (test/xlt.test.js). |
+| U-176 | decision | MIP-XLT-15: the consumption point loads the translator from the measured module and uses the render function that module exports; a render function supplied apart from the measured module is not accepted; code: src/xlt/registry.js (`TranslatorRegistry.load(modulePath)` hashes the module bytes, imports the same module and takes the translator from its default export, frozen; the constructor admits a translator outside the built-ins only if the loader returned it, otherwise E_TRANSLATOR_UNMEASURED). |
+| U-177 | test | New negative test MIP-CONF-859 (T12): the pinned module path with a render function of its own, and a copy of the loaded translator with its render replaced, are not admitted; MIP-CONF-857, -276, -369, -431, -432 load their translators from fixture modules under test/fixtures/ (test/xlt.test.js). |
 
 ## 18. Annex: error codes by area (not normative)
 
@@ -2806,7 +2809,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_SCHEMA_UNPINNED` | `src/xlt/registry.js` | 1 | — |
 | `E_SENTENCE_HUNK` | `src/xlt/file-diff.js` | 1 | — |
 | `E_TRANSLATOR_NONDETERMINISTIC` | `src/xlt/render.js` | 1 | — |
-| `E_TRANSLATOR_UNMEASURED` | `src/xlt/registry.js` | 1 | normative |
+| `E_TRANSLATOR_UNMEASURED` | `src/xlt/registry.js` | 3 | normative |
 | `E_TRANSLATOR_UNSIGNED` | `src/xlt/registry.js` | 1 | — |
 | `E_TRANSLATOR_WASM` | `src/xlt/registry.js` | 1 | — |
 

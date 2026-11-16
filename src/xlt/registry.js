@@ -3,11 +3,14 @@
 // whose hash is on the `translator_digests` list of an owner-signed policy or mandate runs (MIP-DEF-21); third-party code executed
 // as WASM cannot run even if its hash is on the list (MIP-XLT-13), while a closed-source, natively installed translator runs when
 // its hash is on the owner-signed list (MIP-XLT-15, MIP 1.2as); a new translator version cannot remove a risk flag; the schema
-// registry is pinned. The hash is always a measurement: for a built-in translator over its module source, for any other translator
-// over the bytes of its installed module (`modulePath`) at load; a hash the translator declares itself (`codeSha256`) is never read,
-// and a translator without a module to measure is E_TRANSLATOR_UNMEASURED (MIP-XLT-15).
+// registry is pinned. The hash is always a measurement: for a built-in translator over its module source; any other translator
+// enters only through TranslatorRegistry.load(modulePath), which hashes the bytes of the installed module, imports that module and
+// takes the translator (and so its render function) from the module's default export (MIP-XLT-15). A hash the translator declares
+// itself (`codeSha256`) is never read, and a translator that did not come from the loader (no module, or a render function supplied
+// apart from the measured module) is E_TRANSLATOR_UNMEASURED.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { canonicalBytes } from '../jcs.js';
@@ -34,16 +37,21 @@ export const BUILTINS = Object.freeze([
 ]);
 
 /** The module measurements taken at load (translator → hex SHA-256 of the installed module bytes); only measure() writes it. */
-const MEASURED = new WeakMap();
+/** The translators TranslatorRegistry.load returned (frozen object → hex SHA-256 of the module bytes it was imported from). */
+const LOADED = new WeakMap();
+/** Per module path, the SHA-256 of the bytes at its first import (the ES module cache keeps that module for the process). */
+const IMPORTED = new Map();
 
-/** MIP-XLT-15: the SHA-256 of the translator module, measured by the consumption point, never declared by the translator. */
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/** MIP-XLT-15: the SHA-256 of the translator module, measured by the consumption point at load, never declared by the translator. */
 function measure(t) {
   if (BUILTINS.includes(t)) return src(t.source);
-  if (MEASURED.has(t)) return MEASURED.get(t);
-  if (!t.modulePath) throw new XltError('E_TRANSLATOR_UNMEASURED', `the ${t.kind}/${t.version} translator has no installed module to measure; a declared hash is not accepted (MIP-XLT-15)`);
-  const sha = createHash('sha256').update(readFileSync(t.modulePath)).digest('hex');
-  MEASURED.set(t, sha);
-  return sha;
+  if (LOADED.has(t)) return LOADED.get(t);
+  const why = t.modulePath
+    ? 'it was not loaded from its measured module (TranslatorRegistry.load), so its render function is not the one the measured module exports'
+    : 'it has no installed module to measure, and a declared hash is not accepted';
+  throw new XltError('E_TRANSLATOR_UNMEASURED', `the ${t.kind}/${t.version} translator is not admitted: ${why} (MIP-XLT-15)`);
 }
 
 /** The translator hash: the 2.2 `input` digest over the array [`riftseal-xlt`, kind, version, F class, SHA-256 of the measured module]. */
@@ -57,6 +65,27 @@ export const descriptorOf = (t) => new Map([['type', t.type], ['version', t.vers
 const hex = (b) => Buffer.from(b).toString('hex');
 
 export class TranslatorRegistry {
+  /**
+   * MIP-XLT-15: loads a translator that is not built in from its installed module. Reads and hashes the module bytes, imports the
+   * same path and takes the translator from the default export (the export convention of a translator module); the returned
+   * object is frozen and carries the measured hash, and only such an object is accepted by the constructor.
+   * @param {string | URL} modulePath
+   */
+  static async load(modulePath) {
+    const path = modulePath instanceof URL ? fileURLToPath(modulePath) : modulePath;
+    const sha = sha256(readFileSync(path));
+    if (IMPORTED.has(path) && IMPORTED.get(path) !== sha) {
+      throw new XltError('E_TRANSLATOR_UNMEASURED', `the translator module ${path} changed after it was imported; the running module is not the measured one (MIP-XLT-15)`);
+    }
+    const t = (await import(pathToFileURL(path).href)).default;
+    IMPORTED.set(path, sha);
+    const shaped = t && typeof t === 'object' && ['kind', 'version', 'type'].every((k) => typeof t[k] === 'string') && Array.isArray(t.forms);
+    if (!shaped) throw new XltError('E_TRANSLATOR_UNMEASURED', `the module ${path} has no translator as its default export (MIP-XLT-15)`);
+    const loaded = Object.freeze({ ...t, forms: Object.freeze([...t.forms]), modulePath: path });
+    LOADED.set(loaded, sha);
+    return loaded;
+  }
+
   /**
    * @param o { signed: [policy payload, mandate payload] (the owner-signed, opened objects), builtins, schemaPins: [bstr 32] }
    */

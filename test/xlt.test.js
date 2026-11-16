@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { encode } from '../src/cbor.js';
 import { prefix } from '../src/digest.js';
 import { renderVectorsText, renderVectors } from '../src/fixtures/render-vectors.js';
@@ -14,11 +15,14 @@ import { renderHttpApi } from '../src/xlt/http-api.js';
 import { checkSentences } from '../src/xlt/file-diff.js';
 import { BUILTINS, TranslatorRegistry, translatorDigest, upgradeTranslator } from '../src/xlt/registry.js';
 import { M } from './p2a/world.js';
-import { VENDOR_SQL, VENDOR_SQL_PATH } from './fixtures/xlt-vendor-sql.js';
+import VENDOR_SQL_EXPORT, { VENDOR_SQL_PATH } from './fixtures/xlt-vendor-sql.js';
 
 const ROOT = new URL('../', import.meta.url);
-// module paths a test translator outside the built-ins is measured over (MIP-XLT-15: the registry hashes the installed module)
-const MODULE = { vendor: VENDOR_SQL_PATH, others: new URL('src/xlt/others.js', ROOT), render: new URL('src/xlt/render.js', ROOT) };
+// the translator fixture modules (test/fixtures/, default export = the translator); a translator outside the built-ins only enters a
+// registry through TranslatorRegistry.load, which measures the module bytes and imports the same module (MIP-XLT-15)
+const fixture = (name) => fileURLToPath(new URL(`fixtures/${name}.js`, import.meta.url));
+const MODULE = { vendor: VENDOR_SQL_PATH, impostor: fixture('xlt-impostor-sql'), flaky: fixture('xlt-flaky-sql'), quiet: fixture('xlt-quiet-sql'),
+  louder: fixture('xlt-louder-sql'), wasm: fixture('xlt-wasm-http-api'), wasmHost: fixture('xlt-wasm-host-http-api'), forged: fixture('xlt-forged-file-diff') };
 const moduleSha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 /** The translator hash recomputed independently of the registry: the 2.2 `input` digest over [riftseal-xlt, kind, version, F class, module SHA-256]. */
 const pinOf = (t, path) => {
@@ -113,17 +117,16 @@ test('MIP-CONF-275: schema taken from an unpinned schema register; rejected', ()
   assert.ok(run('transfer'), 'control: with the pinned register');
 });
 
-test('MIP-CONF-431: unsigned translator; rejected', () => {
+test('MIP-CONF-431: unsigned translator; rejected', async () => {
   const unsigned = new TranslatorRegistry({ signed: [M([['translator_digests', translatorDigests().slice(1)]])], schemaPins: SCHEMA_PINS });
   assert.throws(() => run('file_diff', { registry: unsigned }), /E_NO_TRANSLATOR/, 'the file-diff hash is not on the list signed by the owner');
-  const forged = { ...BUILTINS[0], modulePath: MODULE.render };
+  const forged = await TranslatorRegistry.load(MODULE.forged);
   const reg = new TranslatorRegistry({ signed: [M([['translator_digests', translatorDigests()]])], builtins: [forged], schemaPins: SCHEMA_PINS });
   assert.throws(() => reg.forKind('file-diff'), /E_NO_TRANSLATOR/, 'a translator with other code has another hash, not signed');
 });
 
-test('MIP-CONF-432: two runs on the same input give different outputs; fails', () => {
-  let n = 0;
-  const flaky = { kind: 'sql', version: '9', type: 'F1', forms: ['request'], modulePath: MODULE.vendor, render: () => ({ sections: [`run ${n++}`], warnings: [], unrendered: [], level: 'F1' }) };
+test('MIP-CONF-432: two runs on the same input give different outputs; fails', async () => {
+  const flaky = await TranslatorRegistry.load(MODULE.flaky);
   const reg = new TranslatorRegistry({ signed: [M([['translator_digests', [translatorDigest(flaky)]]])], builtins: [flaky], schemaPins: [] });
   const m = MATERIALS.sql;
   const p = vectorPackage(m);
@@ -132,14 +135,13 @@ test('MIP-CONF-432: two runs on the same input give different outputs; fails', (
   assert.equal(JSON.stringify(run('sql').render), JSON.stringify(run('sql').render), 'the built-in translator is deterministic');
 });
 
-test('MIP-CONF-276: new translator without owner signature, or one that removes a risk flag; rejected', () => {
+test('MIP-CONF-276: new translator without owner signature, or one that removes a risk flag; rejected', async () => {
   const registry = testRegistry();
-  const sqlOld = BUILTINS.find((t) => t.kind === 'sql');
-  const quiet = { ...sqlOld, version: '2', modulePath: MODULE.vendor, render: (m) => ({ ...sqlOld.render(m), warnings: [] }) };
+  const quiet = await TranslatorRegistry.load(MODULE.quiet);
   const signed = M([['translator_digests', [...translatorDigests(), translatorDigest(quiet)]]]);
   const runT = (t, m) => t.render(m, {});
   assert.throws(() => upgradeTranslator({ registry, signedPolicy: signed, next: quiet, corpus: [MATERIALS.sql.body], run: runT }), /E_RISK_FLAG_REMOVED/);
-  const louder = { ...sqlOld, version: '2', modulePath: MODULE.others, render: (m) => ({ ...sqlOld.render(m), warnings: [...sqlOld.render(m).warnings, 'new flag'] }) };
+  const louder = await TranslatorRegistry.load(MODULE.louder);
   const unsignedPolicy = M([['translator_digests', translatorDigests()]]);
   assert.throws(() => upgradeTranslator({ registry, signedPolicy: unsignedPolicy, next: louder, corpus: [MATERIALS.sql.body], run: runT }), /E_TRANSLATOR_UNSIGNED/, 'without owner signature (on the list)');
   const r2 = upgradeTranslator({ registry, signedPolicy: M([['translator_digests', [...translatorDigests(), translatorDigest(louder)]]]), next: louder, corpus: [MATERIALS.sql.body], run: runT });
@@ -167,21 +169,26 @@ test('MIP-CONF-368: any of the five required translators is missing; not conform
   }
 });
 
-test('MIP-CONF-369: third-party WASM translator signed by the owner; forbidden', () => {
-  const wasm = { kind: 'http-api', version: '7', type: 'F2', forms: ['request'], runtime: 'wasm', modulePath: MODULE.vendor, render: null };
+test('MIP-CONF-369: third-party WASM translator signed by the owner; forbidden', async () => {
+  const wasm = await TranslatorRegistry.load(MODULE.wasm);
   assert.throws(() => new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), translatorDigest(wasm)]]])], builtins: [...BUILTINS, wasm], schemaPins: SCHEMA_PINS }), /E_TRANSLATOR_WASM/);
   // the WASM execution form alone is forbidden, even with a render function in hand (the pair of MIP-CONF-857)
-  const wasmWithHost = { ...wasm, render: BUILTINS.find((t) => t.kind === 'http-api').render };
+  const wasmWithHost = await TranslatorRegistry.load(MODULE.wasmHost);
+  assert.equal(typeof wasmWithHost.render, 'function');
   assert.throws(() => new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), translatorDigest(wasmWithHost)]]])], builtins: [...BUILTINS, wasmWithHost], schemaPins: SCHEMA_PINS }), /E_TRANSLATOR_WASM/);
 });
 
-test('MIP-CONF-857: closed-source, natively installed translator signed by the owner, digest-pinned and on the package translators list; accepted', () => {
-  // the vendor translator is a module of its own (test/fixtures/xlt-vendor-sql.js); the owner pins the hash measured over its bytes
-  const pin = pinOf(VENDOR_SQL, VENDOR_SQL_PATH);
-  assert.deepEqual(translatorDigest(VENDOR_SQL), pin, 'MIP-XLT-15: the translator hash is computed from the measured module bytes');
-  assert.equal(VENDOR_SQL.codeSha256, undefined, 'the module declares no hash of its own');
-  const reg = new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), pin]]])], builtins: [...BUILTINS, VENDOR_SQL], schemaPins: SCHEMA_PINS });
-  assert.equal(reg.forKind('sql'), VENDOR_SQL, 'MIP-XLT-9: the owner-signed hash pin admits the native translator');
+test('MIP-CONF-857: closed-source, natively installed translator signed by the owner, digest-pinned and on the package translators list; accepted', async () => {
+  // the consumption point loads the vendor translator from its module (test/fixtures/xlt-vendor-sql.js); the owner pins the hash
+  // measured over its bytes, recomputed here independently of the registry
+  const vendor = await TranslatorRegistry.load(VENDOR_SQL_PATH);
+  const pin = pinOf(vendor, VENDOR_SQL_PATH);
+  assert.deepEqual(translatorDigest(vendor), pin, 'MIP-XLT-15: the translator hash is computed from the measured module bytes');
+  assert.equal(vendor.render, VENDOR_SQL_EXPORT.render, 'the render function is the one the measured module exports');
+  assert.ok(Object.isFrozen(vendor), 'the loaded translator is frozen');
+  assert.equal(vendor.codeSha256, undefined, 'the module declares no hash of its own');
+  const reg = new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), pin]]])], builtins: [...BUILTINS, vendor], schemaPins: SCHEMA_PINS });
+  assert.equal(reg.forKind('sql'), vendor, 'MIP-XLT-9: the owner-signed hash pin admits the native translator');
   const m = MATERIALS.sql;
   const p = vectorPackage(m);
   const pkg = new Map([...p.pkg, ['translators', [M([['type', 'F1'], ['version', '8'], ['digest', pin]])]]]);
@@ -192,15 +199,16 @@ test('MIP-CONF-857: closed-source, natively installed translator signed by the o
   assert.deepEqual(a.render.warnings, run('sql').render.warnings, 'the risk flags of the built-in translator stay');
   // control: off the package translators list, or installed from another module than the pinned one, it does not run (MIP-XLT-10, MIP-XLT-9)
   assert.throws(() => renderBinding({ pkg: p.pkg, bindingIndex: 0, material: m, registry: reg, schemas: SCHEMAS }), /E_NO_TRANSLATOR/);
-  const other = new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), pin]]])], builtins: [...BUILTINS, { ...VENDOR_SQL, modulePath: MODULE.others }], schemaPins: SCHEMA_PINS });
+  const other = new TranslatorRegistry({ signed: [M([['translator_digests', [...translatorDigests(), pin]]])], builtins: [...BUILTINS, await TranslatorRegistry.load(MODULE.impostor)], schemaPins: SCHEMA_PINS });
   assert.equal(other.forKind('sql').version, '1', 'a native translator whose installed module has another hash is not admitted');
 });
 
-test('MIP-CONF-858: a native translator declares the pinned hash, but the hash measured over its installed module differs; not admitted, and a declared hash without a module is E_TRANSLATOR_UNMEASURED', () => {
-  const pin = pinOf(VENDOR_SQL, VENDOR_SQL_PATH);
+test('MIP-CONF-858: a native translator declares the pinned hash, but the hash measured over its installed module differs; not admitted, and a declared hash without a module is E_TRANSLATOR_UNMEASURED', async () => {
+  const pin = pinOf(VENDOR_SQL_EXPORT, VENDOR_SQL_PATH);
   const signed = [M([['translator_digests', [...translatorDigests(), pin]]])];
-  // the installed module is another one (src/xlt/render.js); the translator declares the SHA-256 of the pinned vendor module
-  const impostor = { ...VENDOR_SQL, modulePath: MODULE.render, codeSha256: moduleSha(VENDOR_SQL_PATH) };
+  // the installed module is test/fixtures/xlt-impostor-sql.js; it declares the SHA-256 of the pinned vendor module
+  const impostor = await TranslatorRegistry.load(MODULE.impostor);
+  assert.equal(impostor.codeSha256, moduleSha(VENDOR_SQL_PATH), 'the impostor declares the vendor hash');
   const reg = new TranslatorRegistry({ signed, builtins: [...BUILTINS, impostor], schemaPins: SCHEMA_PINS });
   assert.equal(reg.forKind('sql').version, '1', 'the built-in sql translator stays; the impostor is not admitted');
   assert.notEqual(reg.forKind('sql'), impostor);
@@ -208,8 +216,23 @@ test('MIP-CONF-858: a native translator declares the pinned hash, but the hash m
   const pkg = new Map([...vectorPackage(m).pkg, ['translators', [M([['type', 'F1'], ['version', '8'], ['digest', pin]])]]]);
   assert.throws(() => renderBinding({ pkg, bindingIndex: 0, material: m, registry: reg, schemas: SCHEMAS }), /E_NO_TRANSLATOR/, 'with the package translators list');
   // only a declared hash, no installed module to measure
-  const declaredOnly = { kind: 'sql', version: '8', type: 'F1', forms: ['request', 'diff'], runtime: 'native', codeSha256: moduleSha(VENDOR_SQL_PATH), render: VENDOR_SQL.render };
+  const declaredOnly = { kind: 'sql', version: '8', type: 'F1', forms: ['request', 'diff'], runtime: 'native', codeSha256: moduleSha(VENDOR_SQL_PATH), render: VENDOR_SQL_EXPORT.render };
   assert.throws(() => new TranslatorRegistry({ signed, builtins: [...BUILTINS, declaredOnly], schemaPins: SCHEMA_PINS }), /E_TRANSLATOR_UNMEASURED/);
+});
+
+test('MIP-CONF-859: a translator names the path of the pinned module but brings a render function of its own; not admitted (E_TRANSLATOR_UNMEASURED)', async () => {
+  const pin = pinOf(VENDOR_SQL_EXPORT, VENDOR_SQL_PATH);
+  const signed = [M([['translator_digests', [...translatorDigests(), pin]]])];
+  const foreign = (m) => ({ ...BUILTINS.find((t) => t.kind === 'sql').render(m), warnings: [] });
+  // the pinned module path and the vendor fields, with a render that is not the one the module exports
+  const named = { ...VENDOR_SQL_EXPORT, modulePath: VENDOR_SQL_PATH, render: foreign };
+  assert.throws(() => new TranslatorRegistry({ signed, builtins: [...BUILTINS, named], schemaPins: SCHEMA_PINS }), /E_TRANSLATOR_UNMEASURED/, 'the render is not from the measured module');
+  // a copy of the loaded translator with the render swapped is not the loaded translator either
+  const loaded = await TranslatorRegistry.load(VENDOR_SQL_PATH);
+  assert.throws(() => new TranslatorRegistry({ signed, builtins: [...BUILTINS, { ...loaded, render: foreign }], schemaPins: SCHEMA_PINS }), /E_TRANSLATOR_UNMEASURED/);
+  assert.throws(() => { loaded.render = foreign; }, TypeError, 'the loaded translator is frozen');
+  // control: the loaded translator itself is admitted
+  assert.equal(new TranslatorRegistry({ signed, builtins: [...BUILTINS, loaded], schemaPins: SCHEMA_PINS }).forKind('sql'), loaded);
 });
 
 test('MIP-CONF-388: the first line holds the agent text instead of the blast radius computed by the TCB; the golden-file test fails', () => {

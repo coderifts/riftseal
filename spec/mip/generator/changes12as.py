@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-175, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-177, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857 and MIP-CONF-858 and the new code E_TRANSLATOR_UNMEASURED. MIP_LAYER=12ar keeps
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859 and the new code E_TRANSLATOR_UNMEASURED. MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
 import re
@@ -27,7 +27,9 @@ XLT_15 = ("| MIP-XLT-15 | MAY | A translator MAY be closed-source and natively i
           "signature and hash pin (MIP-XLT-9), determinism (MIP-XLT-1) and the digest in the package translators list (MIP-XLT-10); "
           "MIP-XLT-13 forbids third-party translator code executed as WASM, not a natively installed, owner-signed translator. "
           "The hash pin is measured by the consumption point over the bytes of the installed translator module at load (the same "
-          "measurement as for the built-in translators); a hash declared by the translator itself is not accepted. | 1.2as U-172, U-174 |")
+          "measurement as for the built-in translators); a hash declared by the translator itself is not accepted. The consumption "
+          "point loads the translator from the measured module and uses the render function that module exports; a render function "
+          "supplied apart from the measured module is not accepted. | 1.2as U-172, U-174, U-176 |")
 CONF_854 = ("| MIP-CONF-854 | positive | Adapter passport every field of which refers to an existing CONF test and which is free of "
             "contradictions; accepted. | T47 | TL; 1.2aq U-162 |")
 CONF_857 = ("| MIP-CONF-857 | positive | A closed-source, natively installed translator, signed by the owner, with the hash measured "
@@ -37,13 +39,16 @@ CONF_858 = ("| MIP-CONF-858 | negative | A natively installed translator declare
             "installed module differs; it is not admitted (the built-in translator of the kind stays, and with the package translators "
             "list E_NO_TRANSLATOR); a translator with a declared hash and no module is E_TRANSLATOR_UNMEASURED (MIP-XLT-15). "
             "| T12 | TL; 1.2as U-175 |")
+CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
+            "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
+            "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
 
 # (old, new): each old text occurs exactly once in the 1.2ar text
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the nine items "
-     "of section 17.3 (U-167…U-175), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857 and MIP-CONF-858; the other rules, tests, "
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the eleven items "
+     "of section 17.3 (U-167…U-177), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, "
      "fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
@@ -59,10 +64,10 @@ EDITS = [
      "only in the case of MIP-WIRE-8, and the REJECTED leaf of the store records the step back and its reason (MIP-WIRE-8);"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858),
-    ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858 appended (see t12_row)
-    ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858 | "),
-    ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858 | "),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859),
+    ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
+    ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
+    ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -95,6 +100,14 @@ ITEMS_12AS = [
     ("U-175", "test", "MIP-CONF-857: the native translator is a test fixture module (test/fixtures/xlt-vendor-sql.js) pinned with "
      "its measured hash; new negative test MIP-CONF-858 (T12): a declared hash that differs from the measured one is not admitted, "
      "a declared hash without a module is E_TRANSLATOR_UNMEASURED (test/xlt.test.js)."),
+    ("U-176", "decision", "MIP-XLT-15: the consumption point loads the translator from the measured module and uses the render function "
+     "that module exports; a render function supplied apart from the measured module is not accepted; code: src/xlt/registry.js "
+     "(`TranslatorRegistry.load(modulePath)` hashes the module bytes, imports the same module and takes the translator from its "
+     "default export, frozen; the constructor admits a translator outside the built-ins only if the loader returned it, otherwise "
+     "E_TRANSLATOR_UNMEASURED)."),
+    ("U-177", "test", "New negative test MIP-CONF-859 (T12): the pinned module path with a render function of its own, and a copy "
+     "of the loaded translator with its render replaced, are not admitted; MIP-CONF-857, -276, -369, -431, -432 load their "
+     "translators from fixture modules under test/fixtures/ (test/xlt.test.js)."),
 ]
 
 
@@ -117,7 +130,7 @@ def changelog(old17):
 
 def t12_row(line):
     assert line.endswith(" |") and "MIP-CONF-857" not in line
-    return line[:-2] + ", MIP-CONF-857, MIP-CONF-858 |"
+    return line[:-2] + ", MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 |"
 
 
 def obj45_lines(path=SRC):
@@ -171,4 +184,4 @@ def adjust_stats(stats):
     kw["MAY"] = kw.get("MAY", 0) + 1
     area = dict(stats["per_area"])
     area["XLT"] = area.get("XLT", 0) + 1
-    return dict(stats, rules=stats["rules"] + 1, keywords=kw, per_area=area, tests=stats["tests"] + 2)
+    return dict(stats, rules=stats["rules"] + 1, keywords=kw, per_area=area, tests=stats["tests"] + 3)
