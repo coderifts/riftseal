@@ -1,0 +1,174 @@
+# MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
+#
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-175, section 17.3) as exact,
+# single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
+# silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
+# 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
+# frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857 and MIP-CONF-858 and the new code E_TRANSLATOR_UNMEASURED. MIP_LAYER=12ar keeps
+# reproducing 1.2ar byte for byte.
+import os
+import re
+
+import changes12aq as AQ
+import changes12ar as AR
+import statetable
+
+VERSION = "1.2as"
+OUT_NAME = "riftseal-mip-v1.2as.md"
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "src", "issuer", "state-table.js")
+
+HEADER_OLD = ("RiftSeal Minimal Integration Profile (MIP) — version 1.2ar — wire identifier riftseal-mip/1.0 — English edition of MIP "
+              "1.2aq; rules, tests, fields and codes are unchanged")
+HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2as — wire identifier riftseal-mip/1.0 — supersedes 1.2ar"
+
+XLT_13 = "| MIP-XLT-13 | MUST NOT | Third-party translator code (WASM) cannot run. | internal rationale |"
+XLT_15 = ("| MIP-XLT-15 | MAY | A translator MAY be closed-source and natively installed; conformance of a translator is given by the owner "
+          "signature and hash pin (MIP-XLT-9), determinism (MIP-XLT-1) and the digest in the package translators list (MIP-XLT-10); "
+          "MIP-XLT-13 forbids third-party translator code executed as WASM, not a natively installed, owner-signed translator. "
+          "The hash pin is measured by the consumption point over the bytes of the installed translator module at load (the same "
+          "measurement as for the built-in translators); a hash declared by the translator itself is not accepted. | 1.2as U-172, U-174 |")
+CONF_854 = ("| MIP-CONF-854 | positive | Adapter passport every field of which refers to an existing CONF test and which is free of "
+            "contradictions; accepted. | T47 | TL; 1.2aq U-162 |")
+CONF_857 = ("| MIP-CONF-857 | positive | A closed-source, natively installed translator, signed by the owner, with the hash measured "
+            "over its installed module pinned (MIP-XLT-9) and its digest on the package translators list (MIP-XLT-10), renders "
+            "deterministically (MIP-XLT-1); accepted (MIP-XLT-15). The negative pair is MIP-CONF-369. | T12 | TL; 1.2as U-173, U-175 |")
+CONF_858 = ("| MIP-CONF-858 | negative | A natively installed translator declares the pinned hash, but the hash measured over its "
+            "installed module differs; it is not admitted (the built-in translator of the kind stays, and with the package translators "
+            "list E_NO_TRANSLATOR); a translator with a declared hash and no module is E_TRANSLATOR_UNMEASURED (MIP-XLT-15). "
+            "| T12 | TL; 1.2as U-175 |")
+
+# (old, new): each old text occurs exactly once in the 1.2ar text
+EDITS = [
+    (HEADER_OLD, HEADER),
+    ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the nine items "
+     "of section 17.3 (U-167…U-175), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857 and MIP-CONF-858; the other rules, tests, "
+     "fields and codes are those of 1.2ar. "),
+    ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
+     "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
+    # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
+    ("PREPARED to SEALED (the receipt records the step-back and its reason), and the binding single-use record is released",
+     "PREPARED to SEALED (the REJECTED leaf of the store records the step-back and its reason, see below), and the binding "
+     "single-use record is released"),
+    ("the package steps back from PREPARED to SEALED, and the receipt records the step-back and its reason. | T34, T38 |",
+     "the package steps back from PREPARED to SEALED, and the REJECTED leaf of the store records the step-back and its reason "
+     "(`reason: wire_mismatch`, `wire_evidence_hash`); the receipt core carries no step-back field. | T34, T38 |"),
+    # U-167: MIP-OBJ-33 says the same as MIP-WIRE-8
+    ("only in the case of MIP-WIRE-8, and the receipt records the step back and its reason;",
+     "only in the case of MIP-WIRE-8, and the REJECTED leaf of the store records the step back and its reason (MIP-WIRE-8);"),
+    # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
+    (XLT_13, XLT_13 + "\n" + XLT_15),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858),
+    ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858 appended (see t12_row)
+    ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858 | "),
+    ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858 | "),
+]
+
+CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
+ITEMS_12AR = [
+    ("—", "wording", "English edition; rules, tests, fields and codes unchanged; the Hungarian solo row names of T21 and T50 renamed "
+     "T21-solo/T50-solo; exit code 2 named not assessable."),
+]
+ITEMS_12AS = [
+    ("U-167", "wording", "MIP-WIRE-8, MIP-CONF-138: narrow reading of the PREPARED → SEALED step-back: the step-back and its reason "
+     "are recorded by the REJECTED leaf of the store (`reason: wire_mismatch`, `wire_evidence_hash`); the receipt core carries no "
+     "step-back field; MIP-OBJ-33 says the same."),
+    ("U-168", "test", "MIP-CONF-138: the test also measures the `state` and the `reason` of the REJECTED leaf of the store "
+     "(test/broker.test.js); no bundle changes."),
+    ("U-169", "wording", "MIP-OBJ-45: the condition texts of the issuer state table (src/issuer/state-table.js) are the English "
+     "texts of the table; the table is generated from it again; the Hungarian table of 1.2ap and 1.2aq is generated from a frozen "
+     "copy (spec/mip/generator/frozen/state-table-1.2aq.js)."),
+    ("U-170", "wording", "Section 17: one change log with a table per release (17.1 1.2ap → 1.2aq, 17.2 1.2aq → 1.2ar, "
+     "17.3 1.2ar → 1.2as)."),
+    ("U-171", "wording", "Header: version 1.2as, supersedes 1.2ar."),
+    ("U-172", "decision", "New MIP-XLT-15 (MAY): a closed-source, natively installed translator is conformant through the owner "
+     "signature and hash pin (MIP-XLT-9), determinism (MIP-XLT-1) and the digest in the package translators list (MIP-XLT-10); "
+     "MIP-XLT-13 forbids only third-party translator code executed as WASM; code: src/xlt/registry.js (the execution form, not "
+     "the origin of the code, decides)."),
+    ("U-173", "test", "New positive test MIP-CONF-857 (T12); its negative pair MIP-CONF-369 also rejects a WASM translator that "
+     "comes with a native render function (test/xlt.test.js)."),
+    ("U-174", "decision", "MIP-XLT-15: the hash pin is measured by the consumption point over the bytes of the installed translator "
+     "module at load, as for the built-in translators; a hash declared by the translator is not accepted; new code "
+     "E_TRANSLATOR_UNMEASURED; code: src/xlt/registry.js (a translator outside the built-ins names its `modulePath`, the registry "
+     "hashes the module bytes at load, and the translator hash is computed from that measurement)."),
+    ("U-175", "test", "MIP-CONF-857: the native translator is a test fixture module (test/fixtures/xlt-vendor-sql.js) pinned with "
+     "its measured hash; new negative test MIP-CONF-858 (T12): a declared hash that differs from the measured one is not admitted, "
+     "a declared hash without a module is E_TRANSLATOR_UNMEASURED (test/xlt.test.js)."),
+]
+
+
+def items_table(items):
+    return ["| Item | Class | Change |", "|---|---|---|"] + [f"| {i} | {c} | {t} |" for i, c, t in items]
+
+
+def changelog(old17):
+    """Section 17 of 1.2as: the 1.2ap → 1.2aq table of 1.2ar unchanged (17.1), then 17.2 and 17.3."""
+    assert old17[0] == CHANGELOG_OLD_HEADING, old17[0]
+    body = old17[1:]
+    while body and body[-1] == "":
+        body = body[:-1]
+    return (["## 17. Change log", "", "### 17.1 1.2ap → 1.2aq"] + body
+            + ["", "### 17.2 1.2aq → 1.2ar", "", "The English edition (2026-11-15)."]
+            + [""] + items_table(ITEMS_12AR)
+            + ["", "### 17.3 1.2ar → 1.2as", "", "The items of this release; the class is wording, decision or test."]
+            + [""] + items_table(ITEMS_12AS) + [""])
+
+
+def t12_row(line):
+    assert line.endswith(" |") and "MIP-CONF-857" not in line
+    return line[:-2] + ", MIP-CONF-857, MIP-CONF-858 |"
+
+
+def obj45_lines(path=SRC):
+    """The English MIP-OBJ-45 table rows from TRANSITIONS of src/ (the same cells as the 1.2ar table)."""
+    machine = {"package": "package (MIP-OBJ-33)", "binding": "binding (MIP-PROTO-13)", "record": "consume record (MIP-OBJ-26, MIP-OBJ-34)"}
+    e = statetable.esc
+    return [f"| {r['id']} | {machine[r['machine']]} | {e(r['from'])} | {e(r['event'])} | {e(r['to']) if r['to'] else '—'} | "
+            f"{'yes' if r['allowed'] else 'no'} | {('`' + r['code'] + '`') if r['code'] else '—'} | {', '.join(r['rules'])} |"
+            for r in statetable.transitions(path)]
+
+
+def apply(ar_text):
+    """The 1.2as text from the 1.2ar text."""
+    lines = ar_text.split("\n")
+    rows = [i for i, l in enumerate(lines) if re.match(r"^\| [PBR]\d+ \| ", l)]
+    assert len(rows) == statetable.EXPECTED_ROWS and rows == list(range(rows[0], rows[0] + len(rows)))
+    generated = obj45_lines()
+    assert generated == [lines[i] for i in rows], "the MIP-OBJ-45 table of 1.2ar differs from src/issuer/state-table.js"
+    lines[rows[0]:rows[-1] + 1] = generated
+    start = lines.index(CHANGELOG_OLD_HEADING)
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## "))
+    lines[start:end] = changelog(lines[start:end])
+    text = "\n".join(lines)
+    text = live_annex(text)
+    for old, new in EDITS:
+        n = text.count(old)
+        assert n == 1, f"changes12as: {n} occurrences of {old[:70]!r}"
+        if new is None:
+            i = text.index(old)
+            j = text.index("\n", i)
+            text = text[:i] + t12_row(text[i:j]) + text[j:]
+        else:
+            text = text.replace(old, new)
+    return text
+
+
+def live_annex(text):
+    """Annex 18 regenerated from the live grep of src/ (the 1.2ar text carries the frozen 1.2ar annex)."""
+    lines = text.split("\n")
+    start = next(i for i, l in enumerate(lines) if l.startswith("## 18. "))
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    tail = lines[end:]
+    main = "\n".join(lines[:start] + tail)
+    annex = AR.annex_lines(main, codes=AQ.error_codes())
+    return "\n".join(lines[:start] + annex + tail)
+
+
+def adjust_stats(stats):
+    """The rule count and keyword counts of gen.py come from the 1.2aq rule data; 1.2as adds MIP-XLT-15 (MAY) and MIP-CONF-857."""
+    kw = dict(stats["keywords"])
+    kw["MAY"] = kw.get("MAY", 0) + 1
+    area = dict(stats["per_area"])
+    area["XLT"] = area.get("XLT", 0) + 1
+    return dict(stats, rules=stats["rules"] + 1, keywords=kw, per_area=area, tests=stats["tests"] + 2)

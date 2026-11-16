@@ -8,7 +8,8 @@ import pprint
 import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md")
+# MIP 1.2as: the 2.1 table is byte-identical to 1.2ar; the header of the generated file keeps naming the edition of the table (1.2ar)
+MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2as.md")
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")
 OBJECTS = ("permit", "receipt", "countersignature", "mandate", "policy", "revocation-snapshot", "key-register",
            "key-status-snapshot", "server-statement", "mandate-history")

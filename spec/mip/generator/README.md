@@ -1,9 +1,10 @@
 # MIP generator
 
-This directory produces the MIP file (`spec/mip/riftseal-mip-v1.2aq.md`) and its review copy
-(`spec/mip/review/hatasengedelyezo-mip-v1.2aq-biralati.md`). The rule, test and table text it holds is Hungarian; the English
-edition (1.2ar) is in progress. Earlier releases (1.2ai to 1.2ap) stay under `spec/mip/`. The 1.2ap layer is kept, so the
-generator still reproduces 1.2ap byte for byte.
+This directory produces the MIP file (`spec/mip/riftseal-mip-v1.2as.md`, the default layer). The rule, test and table data in
+`rules.py`, `tests.py` and the 1.2ap / 1.2aq layers is Hungarian; the English edition 1.2ar is composed onto it from
+`base12ar.md`, and 1.2as, the first release on the English base, applies its items onto the 1.2ar text. Earlier releases (1.2ai
+to 1.2ar) stay under `spec/mip/`. Every layer is kept, so the generator still reproduces 1.2ap, 1.2aq (with its review copy,
+`spec/mip/review/hatasengedelyezo-mip-v1.2aq-biralati.md`) and 1.2ar byte for byte.
 
 ## Files
 
@@ -13,10 +14,16 @@ generator still reproduces 1.2ap byte for byte.
 - `tests.py`: the conformance tests. The adopted EMILIA cases are read from `imported.json`.
 - `annex12ah.py`: the normative tables inserted after the rule tables (2.1, 2.2, 2.3, 4.1, 5.1). Reads `golden12ad.json`.
 - `rulesio.py`: deterministic read and write-back of `rules.py` (used by the editing scripts).
-- `statetable.py`: the MIP-OBJ-45 transition table, generated from `TRANSITIONS` in `src/issuer/state-table.js`.
+- `statetable.py`: the Hungarian MIP-OBJ-45 transition table of 1.2ap and 1.2aq, generated from the frozen copy
+  `frozen/state-table-1.2aq.js` (`src/issuer/state-table.js` as of commit 998c003; since 1.2as the code carries the English
+  condition texts, and `changes12as.py` generates the English table from `src/`).
 - `changes12ap.py`: the 1.2ao → 1.2ap layer (change log, section-end notes, test-component exceptions, `pending` tests).
 - `changes12aq.py`: the 1.2ap → 1.2aq layer (rule and test changes, the 2.1 additions, and the generated annex 18, error codes
   by area, read from `src/`).
+- `changes12ar.py`, `base12ar.md`: the English edition 1.2ar (the base sections replace the 1.2aq ones; annex 18 generated in
+  English from `src/`).
+- `changes12as.py`: the 1.2ar → 1.2as layer (exact single-occurrence edits, the English MIP-OBJ-45 table from `src/`, section 17
+  with one change-log table per release).
 - `copy.py`: the review copy from the internal file, with the name-scrubbing replacements and the forbidden-word count.
 - `components.json`: the 12.9 component column, per MUST and MUST NOT rule. `gen.py` checks that every MUST / MUST NOT rule
   has exactly one entry.
@@ -25,15 +32,16 @@ generator still reproduces 1.2ap byte for byte.
 
 ```
 cd spec/mip/generator
-python3 gen.py     # → out/riftseal-mip-v1.2aq.md and out/stats.json
-python3 copy.py    # → out/hatasengedelyezo-mip-v1.2aq-biralati.md (stdout: replacements and forbidden-word count)
+python3 gen.py                   # → out/riftseal-mip-v1.2as.md and out/stats.json
+MIP_LAYER=12aq python3 gen.py && MIP_LAYER=12aq python3 copy.py   # → the 1.2aq file and its review copy
+# copy.py refuses 12ar and 12as (exit 2): the English editions have no review copy
 ```
 
 The output directory defaults to `out/` (git-ignored). Environment variables override it:
 
 | variable | meaning |
 | --- | --- |
-| `MIP_LAYER` | `12aq` (default) or `12ap` (reproduces 1.2ap) |
+| `MIP_LAYER` | `12as` (default), `12ar`, `12aq` or `12ap` (each reproduces the published file of that release) |
 | `MIP_OUTDIR` | the output directory |
 | `MIP_OUT` | the path of the internal file (`copy.py` reads it too) |
 | `MIP_STATS` | the path of `stats.json` |
@@ -46,6 +54,10 @@ No external dependency: Python 3 and its standard library.
 - Before every MIP release the generator reproduces the previous release byte for byte from unchanged data: the sha256 of
   the output equals that of the published file, and `cmp` agrees. Only then may the data change.
 - The current expected values:
+  - `MIP_LAYER=12as`: `riftseal-mip-v1.2as.md` `e92234f0aa502fe45e8fdc8ae1873adfc59689f0ef86191f68ffbb07178a69a7`
+    (pinned as `MIP_AS_SHA256`);
+  - `MIP_LAYER=12ar`: `riftseal-mip-v1.2ar.md` `ca40ca18314b2b5964d5e4a1835c5df1fe2ae0f36e59444e1d4a733a430450f7`
+    (pinned as `MIP_AR_SHA256`);
   - `MIP_LAYER=12aq`: `riftseal-mip-v1.2aq.md` `aba06e45bcece805383ee3f7f40240d3f02dd7ea34cc5e32a4ff5beddc4371ae`,
     `hatasengedelyezo-mip-v1.2aq-biralati.md` `d43e5d6e2f99a71eb5259af22b926ce2b798ae4e67462ec30db1df166fba9727`
     (pinned as `MIP_AQ_SHA256` and `MIP_AQ_REVIEW_SHA256` in `src/fixtures/mip-pin.js`);
@@ -53,5 +65,5 @@ No external dependency: Python 3 and its standard library.
     `hatasengedelyezo-mip-v1.2ap-biralati.md` `0f9135518a719d054432420ece9511e0369c69a565eb5530a9b78911d16935e6`.
 - The generator never overwrites a published file: the output goes to `out/`, and the copy under `spec/mip/` is replaced only
   after the match.
-- `test/p11-mip-meta.test.js` runs the generator twice and checks determinism, the published 1.2aq bytes, and the annex 18
-  against the current `src/`.
+- `test/p11-mip-meta.test.js` runs the generator twice and checks determinism, the published 1.2as, 1.2ar and 1.2aq bytes,
+  and the annex 18 against the current `src/`.

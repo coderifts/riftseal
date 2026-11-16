@@ -23,7 +23,7 @@ import { writeReceipt } from '../src/executor/stub.js';
 import { decode } from '../src/cbor.js';
 import { validate } from './p11/json-subset.js';
 import { projectCddl } from './p11/cddl-projection.js';
-import { MIP_AQ_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_AQ_FILE, MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
 import { verifyBundle } from '../src/verifier/index.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
 import { T0 } from '../src/fixtures/build.js';
@@ -163,10 +163,12 @@ test('MIP-CONF-854: Adapter passport whose every field references an existing CO
     assert.equal(checkPassport(BUILTIN_PASSPORTS[id], { knownTests: KNOWN_PASSPORT_TESTS }).adapterId, id);
   }
   assert.equal(mcpBinding({ call: CALL, domain: 'mcp:x' }).get('form'), 'request');
-  // MIP 1.2aq-c: the set of existing CONF tests is every non-deleted 12.9 id (the same as the CONF coverage rows)
+  // MIP 1.2aq-c: the set of existing CONF tests is every non-deleted 12.9 id (the same as the CONF coverage rows); since 1.2as it is
+  // read from the current MIP (1.2as: the 751 ids of 1.2aq, MIP-CONF-857 and MIP-CONF-858); the type check below stays on the Hungarian 1.2aq
   const text = read(MIP_AQ_FILE).toString('utf8');
-  assert.deepEqual([...KNOWN_PASSPORT_TESTS].sort(), [...componentsOf(text).keys()].sort());
-  assert.equal(KNOWN_PASSPORT_TESTS.size, 751);
+  assert.deepEqual([...KNOWN_PASSPORT_TESTS].sort(), [...componentsOf(read(MIP_AS_FILE).toString('utf8')).keys()].sort());
+  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858'].includes(id)).sort(), [...componentsOf(text).keys()].sort());
+  assert.equal(KNOWN_PASSPORT_TESTS.size, 753);
   // the 9 references of the built-in passports (7 distinct ids) are part of it, and each is named by a test
   const refs = Object.values(BUILTIN_PASSPORTS).flatMap((p) => p.get('fields').map((f) => f.get('test')));
   assert.deepEqual([refs.length, new Set(refs).size], [9, 7]);

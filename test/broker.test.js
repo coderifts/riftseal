@@ -49,7 +49,7 @@ test('MIP-CONF-104: the broker applies the declared transformation, the recomput
   });
 });
 
-test('MIP-CONF-138: an undeclared byte changes, the broker does not send, no binding is COMMITTED, the trusted provider reply within the dedup window is evidence: the jti is consumed, REJECTED wire_mismatch, APPROVED_REQUEST, the binding is released (PREPARED → SEALED)', async () => {
+test('MIP-CONF-138: an undeclared byte changes, the broker does not send, no binding is COMMITTED, the trusted provider reply within the dedup window is evidence: the jti is consumed, REJECTED wire_mismatch, APPROVED_REQUEST, the binding is released (PREPARED → SEALED), the REJECTED leaf records the step-back and its reason', async () => {
   await withBroker({ broker: { frameHook: flipBody }, statement: (req, bw) => statement(bw.w, bw.lastPkg) }, async (bw) => {
     const s = seal(bw.w);
     bw.lastPkg = s.digest;
@@ -58,6 +58,8 @@ test('MIP-CONF-138: an undeclared byte changes, the broker does not send, no bin
     assert.equal(r.result.state, 'REJECTED');
     assert.equal(r.result.reason, 'wire_mismatch');
     const rec = bw.w.store.recordOf(r.p.payload.get(7));
+    assert.equal(rec.get('state'), 'REJECTED', 'the step-back is recorded by the REJECTED leaf of the store, not by the receipt core (MIP-WIRE-8)');
+    assert.equal(rec.get('reason'), 'wire_mismatch', 'the leaf records the reason of the step-back');
     assert.equal(rec.get('outcome'), 'APPROVED_REQUEST');
     assert.ok(same(rec.get('wire_evidence_hash'), digest('input', r.result.detail.evidence)), 'the wire_evidence_hash is that of the unchanged COSE bytes of the evidence');
     assert.throws(() => bw.w.store.attempt({ jti: r.p.payload.get(7), packageDigest: s.digest, bindingIndex: 0, attemptedAt: bw.w.now(), timeErrorBound: 120, heldUntil: bw.w.now() + 60 }, bw.w.lease), /E_REPLAY/, 'the jti is consumed');

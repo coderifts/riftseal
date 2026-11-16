@@ -1,11 +1,14 @@
-# A MIP-OBJ-45 átmenet–kód táblája (MIP 1.2ap javítás): a referencia-implementáció src/issuer/state-table.js `TRANSITIONS`
-# tömbjéből generálva. A JS-fájl soronként egy objektum-literált tart ({ id, machine, from, event, to, allowed, code, rules });
-# a parser csak ezt az alakot fogadja el, és a sorok számát assertálja. A test/state-machine.test.js a generált táblát a
-# `TRANSITIONS`-höz méri (azonosság).
+# The MIP-OBJ-45 transition–code table of the Hungarian layers (MIP 1.2ap fix, 1.2ap and 1.2aq). Since 1.2as the reference
+# implementation src/issuer/state-table.js carries the English condition texts of the 1.2ar/1.2as table, so the Hungarian table
+# of 1.2ap/1.2aq is generated from a frozen copy of the file as it was at 1.2ar (frozen/state-table-1.2aq.js, byte-identical to
+# src/issuer/state-table.js at commit 998c003); only this keeps the 1.2ap and 1.2aq reproduction byte-identical. The JS file
+# holds one object literal per row ({ id, machine, from, event, to, allowed, code, rules }); the parser accepts only that form
+# and asserts the row count. test/state-machine.test.js measures the frozen copy against the 1.2ap table and TRANSITIONS of
+# src/ against the 1.2as table (identity).
 import os
 import re
 
-SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "src", "issuer", "state-table.js")
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "state-table-1.2aq.js")
 STR = r"'([^'\\]*)'"
 ROW = re.compile(r"^\s*\{ id: " + STR + r", machine: " + STR + r", from: " + STR + r", event: " + STR + r", to: (?:" + STR + r"|null), allowed: (true|false), code: (?:" + STR + r"|null), rules: \[([^\]]*)\] \},$")
 MACHINE = {"package": "csomag (MIP-OBJ-33)", "binding": "kötés (MIP-PROTO-13)", "record": "fogyasztási rekord (MIP-OBJ-26, MIP-OBJ-34)"}

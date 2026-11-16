@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS } from '../src/fixtures/schemas.js';
-import { MIP_AR_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_AR_FILE, MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
 import { readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
@@ -14,11 +14,11 @@ import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter passport (the adapter declaration, not signed)': 'adapter-passport' };
-// MIP 1.2ar: the source of the schemas is the 2.1 field table of the English edition (U-163: closed enums, optional fields)
+// MIP 1.2as: the source of the schemas is the 2.1 field table of the current English edition (U-163: closed enums, optional fields)
 const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS];
 
 function table21() {
-  const text = read(MIP_AR_FILE);
+  const text = read(MIP_AS_FILE);
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;
@@ -137,4 +137,13 @@ test('MIP-CONF-192: the JSON Schema does not match the JSON projection of the CD
   const permit = generated.find((p) => p.f === 'permit.v1.cddl');
   const j = structuredClone(permit.json); j.properties.jti7 = j.properties['7']; delete j.properties['7'];
   assert.ok(!isDeepStrictEqual(normalize(projectCddl(permit.cddl)), structural(j)), 'the integer map key is a decimal text key');
+});
+
+test('MIP 1.2as: the 2.1 field table and the 5.1 verifier output table are byte-identical to 1.2ar, so the schemas keep the 1.2ar provenance label and schemas/ is unchanged', () => {
+  const block = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to, text.indexOf(from)));
+  for (const [from, to] of [['\n### 2.1 ', '\n### 2.2 '], ['\n### 5.1 ', '\n## 6. ']]) {
+    const ar = block(read(MIP_AR_FILE), from, to);
+    assert.ok(ar.length > 1000, `${from.trim()} found`);
+    assert.equal(block(read(MIP_AS_FILE), from, to), ar, from.trim());
+  }
 });

@@ -1,12 +1,15 @@
 // Covers: MIP-CONF-137, MIP-CONF-152, MIP-CONF-399, MIP-CONF-400, MIP-CONF-422, MIP-CONF-470, MIP-CONF-691, MIP-CONF-725.
 // P5c 2.1: every row of src/issuer/state-table.js (package MIP-OBJ-33, binding MIP-PROTO-13, consume record MIP-OBJ-26/34) is
 // driven through the issuer and the soft store; a forbidden row must fail with the code the table names. MIP 1.2ap fix: the MIP-OBJ-45
-// transition–code table in the MIP is generated from this file, and the code is measured against the MIP table (identity).
+// transition–code table in the MIP is measured against the code (identity). Since 1.2as the condition texts of the code are the
+// English ones of the 1.2ar/1.2as table; the Hungarian 1.2ap/1.2aq table is generated from the frozen copy
+// spec/mip/generator/frozen/state-table-1.2aq.js, which is measured against the 1.2ap table and against the code (same rows).
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { MIP_NEXT_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_NEXT_FILE, MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
 import assert from 'node:assert/strict';
 import { TRANSITIONS, BACKWARD } from '../src/issuer/state-table.js';
+import { TRANSITIONS as FROZEN_12AQ } from '../spec/mip/generator/frozen/state-table-1.2aq.js';
 import { makeWorld, makeStore, seal, issue, consume, anchor, approvals, signAs, M } from './p2a/world.js';
 import { jti, pkg, attempt } from './p2a/store-helpers.js';
 import { writeReceipt } from '../src/executor/stub.js';
@@ -195,15 +198,29 @@ test('MIP-CONF-725: lost store, expired Permit, anchored COMMITTED binding: the 
   await run('B6');
 });
 
-test('MIP 1.2ap fix (MIP-OBJ-45): the transition–code table of the MIP (24 rows) is identical row by row to the TRANSITIONS table of the code (state, condition, new state, allowed, code, rules)', () => {
-  const mip = readFileSync(new URL(`../${MIP_NEXT_FILE}`, import.meta.url), 'utf8').split('\n');
-  const start = mip.findIndex((l) => l.startsWith('**MIP-OBJ-45 átmenet–kód tábla**'));
-  assert.ok(start > 0, 'the MIP has the MIP-OBJ-45 table');
+const obj45 = (file, heading, machine, yes) => {
+  const mip = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').split('\n');
+  const start = mip.findIndex((l) => l.startsWith(heading));
+  assert.ok(start > 0, `${file} has the MIP-OBJ-45 table`);
   const rows = mip.slice(start + 4).filter((l, i, a) => a.slice(0, i + 1).every((x) => x.startsWith('| '))).map((l) => l.slice(2, -2).split(' | '));
-  const machine = { 'csomag (MIP-OBJ-33)': 'package', 'kötés (MIP-PROTO-13)': 'binding', 'fogyasztási rekord (MIP-OBJ-26, MIP-OBJ-34)': 'record' };
-  const fromMip = rows.map(([id, m, from, event, to, allowed, code, rules]) => ({
-    id, machine: machine[m], from, event, to: to === '—' ? null : to, allowed: allowed === 'igen', code: code === '—' ? null : code.replace(/^`|`$/g, ''), rules: rules.split(', '),
+  return rows.map(([id, m, from, event, to, allowed, code, rules]) => ({
+    id, machine: machine[m], from, event, to: to === '—' ? null : to, allowed: allowed === yes, code: code === '—' ? null : code.replace(/^`|`$/g, ''), rules: rules.split(', '),
   }));
+};
+const plain = (table) => table.map((t) => ({ ...t, rules: [...t.rules] }));
+const without = (table, keys) => table.map((t) => Object.fromEntries(Object.entries(t).filter(([k]) => !keys.includes(k))));
+
+test('MIP 1.2ap fix (MIP-OBJ-45): the transition–code table of the MIP 1.2ap (24 rows) is identical row by row to the frozen Hungarian copy of the TRANSITIONS table (state, condition, new state, allowed, code, rules)', () => {
+  const fromMip = obj45(MIP_NEXT_FILE, '**MIP-OBJ-45 átmenet–kód tábla**', { 'csomag (MIP-OBJ-33)': 'package', 'kötés (MIP-PROTO-13)': 'binding', 'fogyasztási rekord (MIP-OBJ-26, MIP-OBJ-34)': 'record' }, 'igen');
   assert.equal(fromMip.length, 24);
-  assert.deepEqual(fromMip, TRANSITIONS.map((t) => ({ ...t, rules: [...t.rules] })));
+  assert.deepEqual(fromMip, plain(FROZEN_12AQ));
+});
+
+test('MIP 1.2as (MIP-OBJ-45): the English transition–code table of the MIP 1.2as (24 rows) is identical row by row to the TRANSITIONS table of the code; the frozen copy differs only in the condition texts', () => {
+  const fromMip = obj45(MIP_AS_FILE, '**MIP-OBJ-45 transition–code table**', { 'package (MIP-OBJ-33)': 'package', 'binding (MIP-PROTO-13)': 'binding', 'consume record (MIP-OBJ-26, MIP-OBJ-34)': 'record' }, 'yes');
+  assert.equal(fromMip.length, 24);
+  assert.deepEqual(fromMip, plain(TRANSITIONS));
+  const texts = ['from', 'event', 'to'];
+  assert.deepEqual(without(plain(FROZEN_12AQ), texts), without(plain(TRANSITIONS), texts), 'id, machine, allowed, code and rules are unchanged');
+  assert.deepEqual(FROZEN_12AQ.map((t) => t.to === null), TRANSITIONS.map((t) => t.to === null));
 });

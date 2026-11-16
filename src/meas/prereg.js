@@ -1,6 +1,6 @@
 // Pre-registration of the measurement plan (MIP-MEAS-1–4, MIP-MEAS-7): the record before the measurement starts, without thresholds,
 // the package as the unit, the full MIP-MEAS-3 metric list, every denominator = included + excluded + missing, and the report form. On
-// any violation the measurement does not start. The metric ids belong to this implementation; the values are the MIP-MEAS-3 names (1.2ar).
+// any violation the measurement does not start. The metric ids belong to this implementation; the values are the MIP-MEAS-3 names (1.2as).
 
 /** The MIP-MEAS-3 metrics (id → the MIP name). */
 export const METRICS = Object.freeze({

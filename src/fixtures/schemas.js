@@ -3,7 +3,7 @@
 // bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
-import { MIP_AR_FILE } from './mip-pin.js';
+import { MIP_AS_FILE } from './mip-pin.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
 const ROOT = new URL('../../', import.meta.url);
@@ -11,6 +11,8 @@ export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate
 export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config', 'adapter-passport'];
 // MIP 1.2ar: every schema comes from the 2.1 field table of the English edition 1.2ar (closed enums as enums, optional fields outside
 // `required`, U-163)
+// MIP 1.2as reads the same 2.1 table (byte-identical to 1.2ar, test/schema-mirror.test.js measures it), so the provenance label of
+// the generated schemas stays the edition of the table, 1.2ar, and schemas/ is byte-unchanged.
 const SOURCE = 'MIP 1.2ar 2.1';
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
@@ -130,7 +132,7 @@ function schemaModule(t21) {
 }
 
 export function generateSchemas() {
-  const t21 = readTable21(MIP_AR_FILE);
+  const t21 = readTable21(MIP_AS_FILE);
   const files = { 'src/verifier/schema21.js': schemaModule(t21) };
   for (const slug of [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS]) {
     const { fields } = t21[slug];

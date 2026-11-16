@@ -1,7 +1,7 @@
 # RiftSeal
 
-**Status:** pre-release. Implements MIP 1.2aq (`spec/mip/riftseal-mip-v1.2aq.md`; the MIP source is Hungarian, an English
-edition, 1.2ar, is in progress). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
+**Status:** pre-release. Implements MIP 1.2as (`spec/mip/riftseal-mip-v1.2as.md`, the first release on the English base;
+1.2ar is the English edition of the Hungarian 1.2aq). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
 
 RiftSeal is the reference implementation of the MIP, a profile for authorizing one side effect of an automated agent and
 proving afterwards what was authorized. An executor seals the intended effect into an EffectPackage; the issuer signs a Permit
@@ -83,11 +83,11 @@ them; a receipt does not show that it did:
 
 | | |
 |---|---|
-| MIP rules | 312 |
-| MIP conformance tests (CONF) | 751 |
-| CONF tests measured by this repository | 744 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 313 |
+| MIP conformance tests (CONF) | 753 |
+| CONF tests measured by this repository | 746 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 158 |
-| JS tests | 1031 |
+| JS tests | 1051 |
 | Python tests | 300 |
 
 ## What it does NOT prove

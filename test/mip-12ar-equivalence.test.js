@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { MIP_AQ_FILE, MIP_AR_FILE } from '../src/fixtures/mip-pin.js';
+import { TRANSITIONS } from '../src/issuer/state-table.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -153,13 +154,17 @@ test('MIP 1.2ar: the numbers of the introduction', { skip: pending('pre') }, () 
   for (const [n, c] of a) assert.ok((b.get(n) ?? 0) >= c, `number ${n}`);
 });
 
-test('MIP 1.2ar: the MIP-OBJ-45 transitions (id, states, allowed, code, rules)', { skip: pending('1') }, () => {
+test('MIP 1.2ar: the MIP-OBJ-45 transitions (id, states, allowed, code, rules), and the table equals TRANSITIONS of the code', { skip: pending('1') }, () => {
   const rows = (m) => m.get('1').filter((l) => /^\| [PBR]\d+ \| /.test(l)).map(cells);
   const STATE = /\b[A-Z][A-Z_]{2,}\b|`[a-z_]+`|\bjti\d\b|\bstore_conflict\b/g;
   const norm = (r) => [r[0], (r[2].match(STATE) ?? []).join(','), (r[4].match(STATE) ?? []).join(','), { igen: true, yes: true, nem: false, no: false }[r[5]], r[6], r[7]];
   const a = rows(aq).map(norm); const b = rows(ar).map(norm);
   assert.equal(a.length, 24);
   assert.deepEqual(b, a);
+  // MIP 1.2as: the condition texts of the code are the English ones; the 1.2ar table equals TRANSITIONS cell by cell
+  const MACHINE = { package: 'package (MIP-OBJ-33)', binding: 'binding (MIP-PROTO-13)', record: 'consume record (MIP-OBJ-26, MIP-OBJ-34)' };
+  const code = TRANSITIONS.map((t) => [t.id, MACHINE[t.machine], t.from, t.event, t.to ?? '—', t.allowed ? 'yes' : 'no', t.code ? `\`${t.code}\`` : '—', t.rules.join(', ')]);
+  assert.deepEqual(rows(ar), code);
 });
 
 /** { block title index: { typ, fields: [[field, key, type]] } } of section 2.1 (titles are compared by position, typ by value). */

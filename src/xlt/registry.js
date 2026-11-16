@@ -1,7 +1,11 @@
 // The versioned translator registry (MIP-XLT-1, MIP-XLT-8, MIP-XLT-9, MIP-XLT-12, MIP-XLT-13): a translator is one of the built-in
 // pure functions; its hash (digest) covers the kind, the version, the F class and the SHA-256 of the module source; only a translator
-// whose hash is on the `translator_digests` list of an owner-signed policy or mandate runs (MIP-DEF-21); third-party code (WASM)
-// cannot run even if its hash is on the list; a new translator version cannot remove a risk flag; the schema registry is pinned.
+// whose hash is on the `translator_digests` list of an owner-signed policy or mandate runs (MIP-DEF-21); third-party code executed
+// as WASM cannot run even if its hash is on the list (MIP-XLT-13), while a closed-source, natively installed translator runs when
+// its hash is on the owner-signed list (MIP-XLT-15, MIP 1.2as); a new translator version cannot remove a risk flag; the schema
+// registry is pinned. The hash is always a measurement: for a built-in translator over its module source, for any other translator
+// over the bytes of its installed module (`modulePath`) at load; a hash the translator declares itself (`codeSha256`) is never read,
+// and a translator without a module to measure is E_TRANSLATOR_UNMEASURED (MIP-XLT-15).
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { encode } from '../cbor.js';
@@ -29,9 +33,22 @@ export const BUILTINS = Object.freeze([
   { kind: 'sql', version: '1', type: 'F1', forms: ['request', 'diff'], render: renderSql, source: './others.js' },
 ]);
 
-/** The translator hash: the 2.2 `input` digest over the array [`riftseal-xlt`, kind, version, F class, SHA-256 of the module source]. */
+/** The module measurements taken at load (translator → hex SHA-256 of the installed module bytes); only measure() writes it. */
+const MEASURED = new WeakMap();
+
+/** MIP-XLT-15: the SHA-256 of the translator module, measured by the consumption point, never declared by the translator. */
+function measure(t) {
+  if (BUILTINS.includes(t)) return src(t.source);
+  if (MEASURED.has(t)) return MEASURED.get(t);
+  if (!t.modulePath) throw new XltError('E_TRANSLATOR_UNMEASURED', `the ${t.kind}/${t.version} translator has no installed module to measure; a declared hash is not accepted (MIP-XLT-15)`);
+  const sha = createHash('sha256').update(readFileSync(t.modulePath)).digest('hex');
+  MEASURED.set(t, sha);
+  return sha;
+}
+
+/** The translator hash: the 2.2 `input` digest over the array [`riftseal-xlt`, kind, version, F class, SHA-256 of the measured module]. */
 export function translatorDigest(t) {
-  return digest('input', encode(['riftseal-xlt', t.kind, t.version, t.type, t.codeSha256 ?? src(t.source)]));
+  return digest('input', encode(['riftseal-xlt', t.kind, t.version, t.type, measure(t)]));
 }
 
 /** An element of the package `translators` list (2.1: {type, version, digest}). */
@@ -47,7 +64,8 @@ export class TranslatorRegistry {
     const allowed = new Set(signed.flatMap((p) => (p?.get('translator_digests') ?? []).map(hex)));
     this.translators = [];
     for (const t of builtins) {
-      if (t.runtime === 'wasm' || typeof t.render !== 'function' || t.thirdParty) {
+      // MIP-XLT-13 / MIP-XLT-15: the execution form decides (WASM, or no native render function), not the origin of the code
+      if (t.runtime === 'wasm' || typeof t.render !== 'function') {
         if (allowed.has(hex(translatorDigest(t)))) throw new XltError('E_TRANSLATOR_WASM', `a third-party translator (WASM) cannot run: ${t.kind} (MIP-XLT-13)`);
         continue;
       }

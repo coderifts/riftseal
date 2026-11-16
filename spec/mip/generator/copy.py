@@ -2,10 +2,10 @@
 import os, re, json, sys
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 # a réteg (gen.py): `MIP_LAYER=12ap` az 1.2ap, az alapértelmezett `12aq` az 1.2aq bírálati másolata
-LAYER = os.environ.get("MIP_LAYER", "12ar")
-# MIP 1.2ar: the English edition has no review copy; the review copies exist only for the Hungarian 1.2ap and 1.2aq editions
-if LAYER == "12ar":
-    sys.stderr.write("copy.py: MIP 1.2ar has no review copy; set MIP_LAYER=12aq or MIP_LAYER=12ap for the Hungarian editions\n")
+LAYER = os.environ.get("MIP_LAYER", "12as")
+# MIP 1.2ar, 1.2as: the English editions have no review copy; the review copies exist only for the Hungarian 1.2ap and 1.2aq editions
+if LAYER in ("12ar", "12as"):
+    sys.stderr.write(f"copy.py: MIP 1.{LAYER[1:]} has no review copy; set MIP_LAYER=12aq or MIP_LAYER=12ap for the Hungarian editions\n")
     raise SystemExit(2)
 NAMES = {"12ap": ("riftseal-mip-v1.2ap.md", "hatasengedelyezo-mip-v1.2ap-biralati.md"), "12aq": ("riftseal-mip-v1.2aq.md", "hatasengedelyezo-mip-v1.2aq-biralati.md")}[LAYER]
 SRC = os.environ.get("MIP_OUT", os.path.join(OUTDIR, NAMES[0]))

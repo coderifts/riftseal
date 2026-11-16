@@ -7,12 +7,17 @@ import statetable
 # A réteg: `MIP_LAYER=12ap` az 1.2ap bájtra azonos reprodukciója, az alapértelmezett `12aq` az 1.2aq réteg (changes12aq.py) ráépítve.
 # MIP 1.2ar (English edition): `MIP_LAYER=12ar` (default) builds the 1.2aq text in memory and composes the English base onto it
 # (changes12ar.py, base12ar.md); `12aq` and `12ap` reproduce the Hungarian editions byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12ar")
+# MIP 1.2as: `MIP_LAYER=12as` (default) builds the 1.2ar text in memory and applies the 1.2as changes onto it (changes12as.py);
+# `12ar` reproduces the English 1.2ar byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12as")
 AQ = None
 AR = None
-if LAYER == "12ar":
+AS = None
+if LAYER in ("12ar", "12as"):
     import changes12ar as AR
-if LAYER in ("12aq", "12ar"):
+if LAYER == "12as":
+    import changes12as as AS
+if LAYER in ("12aq", "12ar", "12as"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -26,7 +31,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -220,6 +225,8 @@ text = "\n".join(L)
 translated = None
 if AR:
     text, translated = AR.compose(text)
+if AS:
+    text = AS.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -233,6 +240,8 @@ stats = dict(positive_only=positive_only, positive_ok=positive_ok, rules=len(rul
              uncovered_T=uncovered, deleted_tests=[i for i, _ in DELETED], deployment_obligations=DEPLOY, changes=len(AQ.CHANGES if AQ else CHANGES), unused_tests=[tid[k] + " " + k for k in tinfo if k not in used],
              lines=text.count("\n") + 1, bytes=len(text.encode("utf-8")))
 if AR:
-    stats = dict(stats, version=AR.VERSION, translated_sections=translated)
+    stats = dict(stats, version=AS.VERSION if AS else AR.VERSION, translated_sections=translated)
+if AS:
+    stats = AS.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

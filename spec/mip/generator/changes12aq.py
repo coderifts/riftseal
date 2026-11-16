@@ -2,6 +2,7 @@
 # a tábla javaslata áll minden sorban, kivéve U-123 (b), U-131 (a), U-135 (c), U-161 (a, a MIP-CONF-338 törlésével).
 # A réteg az 1.2ap adatára (rules.py, tests.py, annex12ah.py, changes12ap.py) a generálás idején rakódik rá; az 1.2ap adat
 # változatlan, és `MIP_LAYER=12ap` mellett a generátor az 1.2ap-t bájtra reprodukálja.
+import json
 import os
 import re
 
@@ -356,13 +357,24 @@ def error_codes(root=ROOT):
     return out
 
 
+# Since 1.2as the annex of the published Hungarian 1.2aq and the English 1.2ar comes from a frozen snapshot of the grep (the src/
+# error codes as of commit 998c003, frozen/error-codes-1.2ar.json); a new or moved code in src/ changes only the 1.2as annex, so the
+# 1.2aq and 1.2ar reproduction stays byte-identical. The live grep (error_codes()) feeds the 1.2as annex and test/p11-mip-meta.test.js.
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2ar.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen snapshot, in the same form as error_codes()."""
+    return {c: (first, n) for c, (first, n) in json.load(open(path, encoding="utf-8")).items()}
+
+
 def area_of(path):
     parts = path.split("/")
     return "/".join(parts[:2]) if len(parts) > 2 else parts[0] + "/" + parts[1].split(".")[0]
 
 
 def annex_lines(main_text):
-    codes = error_codes()
+    codes = frozen_error_codes()
     groups = {}
     for c, (first, n) in codes.items(): groups.setdefault(area_of(first), []).append((c, first, n))
     L = ["## 18. Melléklet: hibakódok területenként (nem normatív)", "",
