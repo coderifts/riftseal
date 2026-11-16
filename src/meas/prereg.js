@@ -9,7 +9,8 @@ export const METRICS = Object.freeze({
   cas_conflict: 'CAS conflict', p50: 'p50 time', p95: 'p95 time',
 });
 export const REPORT_FORM = '<X% upper bound for this workflow';
-const THRESHOLD = /threshold|küszöb|limit|target/i;
+// MIP-MEAS-1: a pre-registration field whose name says threshold, limit or target is a threshold field (English names only)
+const THRESHOLD = /threshold|limit|target/i;
 
 export class PreregError extends Error {
   constructor(issues) { super(`the measurement does not start: ${issues.map((x) => `${x.code} (${x.detail})`).join('; ')}`); this.name = 'PreregError'; this.issues = issues; }

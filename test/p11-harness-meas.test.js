@@ -79,6 +79,24 @@ test('MIP-CONF-279: content check of the pre-registration file (time, no thresho
   }
 });
 
+test('MIP-MEAS-1: a threshold field is recognised by the English words threshold, limit and target only, at any depth and in any case', () => {
+  for (const key of ['auto_rate_threshold', 'p95_limit', 'false_accept_target', 'AutoRateThreshold', 'P95_LIMIT']) {
+    const top = preregIssues(prereg({ [key]: 0.9 }), { firstMeasuredAt: 2000 });
+    assert.deepEqual(top.map((x) => [x.code, x.detail]), [['E_PREREG_THRESHOLD', `threshold field: ${key}`]], key);
+    const nested = preregIssues(prereg({ plan: { stage: { [key]: 0.9 } } }), { firstMeasuredAt: 2000 });
+    assert.deepEqual(nested.map((x) => [x.code, x.detail]), [['E_PREREG_THRESHOLD', `threshold field: plan.stage.${key}`]], `nested ${key}`);
+  }
+});
+
+test('MIP-MEAS-1: the Hungarian word for threshold is not a threshold field (language decision 2026-11-15: the repository is English only)', () => {
+  // "k\u00fcsz\u00f6b" is the Hungarian word for threshold; the escape keeps the test source free of Hungarian characters
+  const hu = 'k\u00fcsz\u00f6b';
+  for (const key of [hu, `auto_rate_${hu}`, `${hu.toUpperCase()}_P95`]) {
+    assert.deepEqual(preregIssues(prereg({ [key]: 0.9 }), { firstMeasuredAt: 2000 }), [], key);
+    assert.deepEqual(startMeasurement(prereg({ [key]: 0.9 }), { firstMeasuredAt: 2000 }), { started: true, registered_at: 1000 }, key);
+  }
+});
+
 test('MIP-CONF-280: Clopper–Pearson reference vector with stratified input (two templates, two repos): per-stratum upper bound with the fixed formula, 3/n at 0 errors; the pooled number without stratification fails the test', () => {
   // known table values: 1/10 two-sided 95% CP upper = 0.4450 (α = 0.025 on one side); one-sided 95%: 0.3942; 0/10: 1 − 0.05^(1/10)
   assert.equal(clopperPearsonUpper(1, 10, 0.025).toFixed(4), '0.4450');
