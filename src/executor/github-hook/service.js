@@ -30,7 +30,8 @@ function stepOf(event, r) {
 
 /**
  * @param o { config (githubConfig live shape), clients { check, issuer, inventory, executor: GithubApp }, runtime { iss, cp,
- *   executorKey, attesting, writeReceipt(async o) }, tls { key, cert }, secret, now () => seconds, log (line) => void }
+ *   executorKey, attesting, writeReceipt(async o), bind?({ integ }) (the runtime gets the integration for the countersignature) },
+ *   tls { key, cert }, secret, now () => seconds, log (line) => void }
  * @returns { server, hook, integ, address, close() }
  */
 export async function startHostedService({ config, clients, runtime, tls, secret, now, log = () => {} }) {
@@ -43,7 +44,10 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   });
   await integ.baseline();
   await integ.inventory.refresh();
+  runtime.bind?.({ integ });
   write('service.inventory_' + integ.inventory.current());
+  // MIP-GIT-17: enforce only with an attesting (TPM) store; the mode follows from the runtime's store, not from a switch
+  write(runtime.attesting === true ? 'service.enforcement_required_check_post' : 'service.enforcement_observe_only');
   const hook = new HostedCheck({
     app: clients.check, scope, chain: scope.chain, cp: runtime.cp, executorKey: runtime.executorKey,
     reportFailure: (b) => integ.recordFailureReport(b), refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(),

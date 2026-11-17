@@ -1,0 +1,218 @@
+// The runtime of the hosted path for one process (bin/riftseal-github.js serve --runtime src/issuer/github/runtime.js): the issuer,
+// the persisted store, the consumption point and the receipt writer, built from files. Every value is required and a missing one
+// is a GithubConfigError (fail closed); the secret files get the placement, mode and owner measurement of the live configuration
+// (src/issuer/github/live.js).
+//
+// Configuration (environment):
+//   RIFTSEAL_RUNTIME_DIR             the runtime directory: policy.cose, mandate.cose, mandate-history.cose (owner-signed),
+//                                    store-reattestation.cose (the owner's signed re-attestation of the store indexes, MIP-PROTO-43),
+//                                    owner-public.pem (the pin of the owner signing key); the store under store/, the receipts under
+//                                    receipts/
+//   RIFTSEAL_RUNTIME_STORE_BACKEND   `soft`: the software store persisted to files (src/store/soft/file-store.js). It does not
+//                                    attest, so the hosted path is `enforcement: observe` (MIP-GIT-17); the service says so in its log
+//   RIFTSEAL_RUNTIME_PROFILE         `team` or `solo` (the issuer deployment data, 2.1); `solo` needs the approval origin (MIP-SOLO-9)
+//   RIFTSEAL_RUNTIME_APPROVAL_ORIGIN the https:// origin of the approver app
+//   RIFTSEAL_RUNTIME_RP_ID           the WebAuthn RP ID of the approver app
+//   RIFTSEAL_RUNTIME_WORKLOAD_ID     the SPIFFE ID of the hosted check (in the mandate's scope.workloads)
+// Keys (secret files): .coderifts/keys/issuer-signing.pem (Ed25519 or P-256), .coderifts/keys/executor-signing.pem (P-256: the
+// receipt is ESP256).
+//
+// On the first start the store directory is empty: the runtime provisions the store, writes its files, prints the counter_id and
+// chain_id the owner has to sign (store-reattestation.cose) and stops (E_REATTESTATION_REQUIRED). On every later start the store is
+// loaded and checked (E_STORE_ROLLBACK on a store file put back), and the controller continues from its epoch. The issuer state
+// (Permits, bindings, registers) lives in the process: after a restart a Permit issued before it cannot be activated (the issuer
+// does not know it), which rejects, it does not pass; the consume records and binding uniqueness persist in the store.
+import { createHash, createPublicKey, createPrivateKey, sign as cryptoSign } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { encode, decode } from '../../cbor.js';
+import { verify as coseVerify } from '../../cose.js';
+import { digest } from '../../digest.js';
+import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
+import { Issuer } from '../issuer.js';
+import { BadRequest } from '../rejection.js';
+import { LIVE_KEY_DIR, GithubConfigError } from './config.js';
+import { agentWorkdirs, secretFileIssues } from './live.js';
+import { openFileStore } from '../../store/soft/file-store.js';
+import { Controller } from '../../store/soft/controller.js';
+import { ConsumptionPoint } from '../../executor/consumption-point.js';
+import { signReceipt } from '../../executor/receipt.js';
+import { assembleBundle } from '../../executor/stub.js';
+import { hostedReceiptPayload } from '../../executor/github-hook/receipt.js';
+import { verifyBundle } from '../../verifier/index.js';
+
+export const RUNTIME_FILES = Object.freeze({
+  policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
+});
+export const RUNTIME_KEYS = Object.freeze({ issuer: `${LIVE_KEY_DIR}/issuer-signing.pem`, executor: `${LIVE_KEY_DIR}/executor-signing.pem` });
+export const STORE_ID = 'hosted-store-1';
+export const CONSUMPTION_POINT_ID = 'cp-hosted-1';
+const TIME_ERROR_BOUND = 120;
+const LEASE_SECONDS = 3600;
+
+export class RuntimeError extends Error {
+  constructor(code, message) { super(`${code}: ${message}`); this.name = 'RuntimeError'; this.code = code; }
+}
+
+const hex = (b) => Buffer.from(b).toString('hex');
+
+/** The runtime configuration from the environment; every value required. */
+export function runtimeConfig(env, baseDir) {
+  const need = (k, test, what) => {
+    const v = env[k];
+    if (!test(v)) throw new GithubConfigError(`${k} must be ${what}`);
+    return v;
+  };
+  const dir = resolve(baseDir, need('RIFTSEAL_RUNTIME_DIR', (v) => typeof v === 'string' && v.length > 0, 'the runtime directory'));
+  const backend = need('RIFTSEAL_RUNTIME_STORE_BACKEND', (v) => v === 'soft' || v === 'tpm', '"soft" or "tpm"');
+  if (backend === 'tpm') throw new GithubConfigError('RIFTSEAL_RUNTIME_STORE_BACKEND=tpm: this runtime has no TPM store yet (the hosted path enforces only with a TPM store, MIP-GIT-17); use "soft", which is observe-only');
+  const profile = need('RIFTSEAL_RUNTIME_PROFILE', (v) => v === 'team' || v === 'solo', '"team" or "solo"');
+  const approvalOrigin = need('RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v; } catch { return false; } }, 'an https:// origin');
+  const rpId = need('RIFTSEAL_RUNTIME_RP_ID', (v) => /^[a-z0-9.-]{1,253}$/i.test(v ?? ''), 'a WebAuthn RP ID (a host name)');
+  const workloadId = need('RIFTSEAL_RUNTIME_WORKLOAD_ID', (v) => /^spiffe:\/\/[^/\s]+\/\S+$/.test(v ?? ''), 'a SPIFFE ID');
+  return { dir, backend, profile, approvalOrigin, rpId, workloadId, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+}
+
+/** The files the runtime reads, with whether they are secret (mode, owner, placement) or only must exist. */
+export function runtimeFiles(rc) {
+  return [
+    ...Object.values(RUNTIME_KEYS).map((path) => ({ path, secret: true })),
+    // the re-attestation is not required up front: the first start provisions the store whose indexes the owner then signs
+    ...Object.entries(RUNTIME_FILES).filter(([k]) => k !== 'reattestation').map(([, f]) => ({ path: join(rc.dir, f), secret: false })),
+  ];
+}
+
+/** A COSE signer from a private key: Ed25519 → alg -19, P-256 → -9 (ESP256), kid = RFC 9679 thumbprint. */
+export function signerOf(privateKey) {
+  const publicKey = createPublicKey(privateKey);
+  const coseKey = coseKeyFromKeyObject(publicKey);
+  const ed = privateKey.asymmetricKeyType === 'ed25519';
+  if (!ed && !(privateKey.asymmetricKeyType === 'ec' && privateKey.asymmetricKeyDetails?.namedCurve === 'prime256v1')) throw new GithubConfigError('a signing key is Ed25519 or P-256');
+  const signRaw = ed ? (m) => new Uint8Array(cryptoSign(null, m, privateKey)) : (m) => new Uint8Array(cryptoSign('sha256', m, { key: privateKey, dsaEncoding: 'ieee-p1363' }));
+  return { alg: ed ? -19 : -9, kid: thumbprint(coseKey), signRaw, publicKey, coseKey };
+}
+
+function readKey(baseDir, path) {
+  try { return createPrivateKey(readFileSync(resolve(baseDir, path))); } catch { throw new GithubConfigError(`the key ${path} cannot be read`); }
+}
+
+/** The receipt chain of the consumption point from the receipt directory: { seq, previousCoreDigest } of the next receipt. */
+function receiptChain(receiptDir) {
+  const done = existsSync(receiptDir) ? readdirSync(receiptDir).filter((n) => /^[0-9]{8}-[0-9a-f]{64}$/.test(n)).sort() : [];
+  if (!done.length) return { seq: 0, previousCoreDigest: null };
+  const last = done.at(-1);
+  const bytes = new Uint8Array(readFileSync(join(receiptDir, last, 'receipt.cose')));
+  return { seq: Number(last.slice(0, 8)) + 1, previousCoreDigest: digest('receipt-core', decode(bytes)[2]) };
+}
+
+/**
+ * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log }
+ * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), store, enforcement, storeFresh }
+ */
+export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {} }) {
+  void clients;
+  const rc = runtimeConfig(env, baseDir);
+  const workdirs = agentWorkdirs(env);
+  const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
+  for (const d of [rc.storeDir, rc.receiptDir]) for (const w of workdirs) if (resolve(d).startsWith(`${resolve(w)}/`)) issues.push(`${d}: inside the agent or executor working directory ${w}`);
+  if (issues.length) throw new GithubConfigError(`runtime files: ${issues.join('; ')}`);
+  const read = (f) => new Uint8Array(readFileSync(join(rc.dir, f)));
+  const issuerSigner = signerOf(readKey(baseDir, RUNTIME_KEYS.issuer));
+  const executorKey = readKey(baseDir, RUNTIME_KEYS.executor);
+  if (executorKey.asymmetricKeyType !== 'ec') throw new GithubConfigError('the executor signing key is P-256 (the receipt is ESP256)');
+  const executorSigner = signerOf(executorKey);
+  let ownerKey;
+  try { ownerKey = createPublicKey(readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey))); } catch { throw new GithubConfigError(`${RUNTIME_FILES.ownerKey} is not a public key`); }
+  const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
+
+  // the issuer: deployment data, the owner-signed policy and mandate (the issuer state lives in this process)
+  const enforcement = rc.backend === 'soft' ? 'observe' : 'required_check_post';
+  const iss = new Issuer({
+    signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
+    config: {
+      aud: `${config.apps.check.appId}:${config.apps.check.installationId}`, enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
+      consumptionPoints: { [CONSUMPTION_POINT_ID]: { kind: 'hosted_check', storeId: STORE_ID } },
+    },
+  });
+  const policyBytes = read(RUNTIME_FILES.policy);
+  const mandateBytes = read(RUNTIME_FILES.mandate);
+  const historyBytes = read(RUNTIME_FILES.mandateHistory);
+  iss.loadPolicy(policyBytes);
+  iss.installMandate(mandateBytes);
+  if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
+
+  // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
+  const { store, fresh } = openFileStore({
+    dir: rc.storeDir, storeId: STORE_ID, signingKey: executorKey, now, anchorInterval: LEASE_SECONDS,
+    verifyReattestation: (b) => Boolean(iss.openReattestation(b)), evidenceVerifier: (x) => iss.verifyEvidence(x),
+  });
+  const reattestation = existsSync(join(rc.dir, RUNTIME_FILES.reattestation)) ? read(RUNTIME_FILES.reattestation) : null;
+  const r = reattestation ? iss.openReattestation(reattestation) : null;
+  const ids = store.disk.registered;
+  if (!r || hex(r.get('counter_id')) !== hex(ids.counterId) || hex(r.get('chain_id')) !== hex(ids.chainId)) {
+    throw new RuntimeError('E_REATTESTATION_REQUIRED', `${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(rc.dir, RUNTIME_FILES.reattestation)} (MIP-PROTO-43)`);
+  }
+  const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
+  controller.resume(STORE_ID, store.disk.epoch);
+  let lease = controller.acquire(STORE_ID, `hosted-writer-${process.pid}`, { store });
+  iss.registerStore({ storeId: STORE_ID, reattestation, epoch: lease.epoch });
+  const h = store.lastHead;
+  iss.setInitialAnchor(STORE_ID, { size: h.size, root: h.storeRoot, counter: h.counter, chain: h.chain });
+  log(`store ${STORE_ID}: ${fresh ? 'provisioned' : 'loaded'}, ${store.records.length} records, writer epoch ${lease.epoch}, backend ${rc.backend}, enforcement ${enforcement}`);
+
+  const targetScope = new Map([['repository_id', config.scope.repositoryId], ['installation_id', config.apps.check.installationId], ['ref', config.scope.ref], ['repository_full_name', `${config.scope.owner}/${config.scope.repo}`]]);
+  const cp = new ConsumptionPoint({
+    id: CONSUMPTION_POINT_ID, store, lease: () => { if (now() >= lease.expiresAt - TIME_ERROR_BOUND) lease = controller.acquire(STORE_ID, lease.holder, { store }); return lease; },
+    now, timeErrorBound: TIME_ERROR_BOUND, anchorGrace: iss.policy.payload.get('anchor_grace'), mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload, targetScope,
+    activate: async (m) => {
+      try { return { status: 200, body: iss.activate(m) }; } catch (e) {
+        if (e instanceof BadRequest) return { status: 400, body: null };
+        if (e.status === 503) return { status: 503, body: null };
+        throw e;
+      }
+    },
+  });
+
+  let integ = null;
+  mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
+  /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
+  const writeReceipt = async ({ permit, outcome, newTipOid, enforcement: mode, prCount, inventory }) => {
+    // display_digest: the rendering the approvers signed ([decision, package_digest, display_digest], matched by the issuer against
+    // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then
+    const approval = (permit.payload.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')));
+    const displayDigest = approval?.get('content')[2];
+    if (!(displayDigest instanceof Uint8Array && displayDigest.length === 32)) throw new RuntimeError('E_DISPLAY_DIGEST', 'the Permit carries no approval with a display_digest; this runtime writes no receipt for an automatic Permit');
+    const kss = iss.latestKeyStatus();
+    const kssId = decode(coseVerify(kss, issuerSigner.publicKey).payload).get('snapshot_id');
+    const chain = receiptChain(rc.receiptDir);
+    const payload = hostedReceiptPayload({
+      permit: permit.payload, outcome, iat: now(), displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
+      storeId: STORE_ID, writerEpoch: lease.epoch, timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
+      inventoryAtConsumption: inventory, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
+      enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)),
+    });
+    const bytes = signReceipt(payload, executorKey);
+    const cs = integ ? await integ.countersignVerified(bytes) : { countersignature: null, issuerVerified: false, paired: false };
+    const bundle = assembleBundle({
+      receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss],
+      countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [historyBytes], asOf: { value: now(), source: 'nts' },
+    });
+    const v = verifyBundle(bundle);
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
+    mkdirSync(out, { mode: 0o700 });
+    writeFileSync(join(out, 'receipt.cose'), bytes, { mode: 0o600 });
+    writeFileSync(join(out, 'permit.cose'), permit.bytes, { mode: 0o600 });
+    if (cs.countersignature) writeFileSync(join(out, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
+    writeFileSync(join(out, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
+    log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output }, path: out };
+  };
+
+  return {
+    iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh,
+    bind: (o) => { integ = o.integ; },
+  };
+}
+
+export { encode };

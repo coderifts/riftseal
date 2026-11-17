@@ -54,6 +54,17 @@ export class Controller {
     return this.#issue(st, storeId, holder, store);
   }
 
+  /**
+   * After a restart: the controller continues from the epoch the persisted store carries, so the next lease is epoch + 1 (the
+   * epoch only increases, MIP-PROTO-9). Only on a controller that has issued nothing for the store yet.
+   */
+  resume(storeId, epoch) {
+    const st = this.#state(storeId);
+    if (st.epoch !== 0) throw new LeaseError('E_LEASE_STATE', 'the controller already issued an epoch for this store');
+    if (!Number.isSafeInteger(epoch) || epoch < 0) throw new LeaseError('E_LEASE_STATE', 'the persisted epoch is not a non-negative integer');
+    st.epoch = epoch;
+  }
+
   /** Revoked epoch (MIP-PROTO-9, the issuer's signed list): the lease is not renewed, a new epoch only with re-attestation. */
   revoke(storeId, epoch) {
     const st = this.#state(storeId);

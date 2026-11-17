@@ -2331,7 +2331,7 @@ The items of this release; the class is wording, decision or test.
 
 ## 18. Annex: error codes by area (not normative)
 
-The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 386 codes, 19 areas (MIP-CONF-9).
+The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 391 codes, 19 areas (MIP-CONF-9).
 
 **src/adapter** (9)
 
@@ -2523,7 +2523,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_POLICY_SIGNATURE` | `src/git-hook/service.js` | 1 | — |
 | `E_TARGET_SCOPE` | `src/git-hook/scope.js` | 1 | — |
 
-**src/issuer** (110)
+**src/issuer** (112)
 
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
@@ -2560,6 +2560,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_CREDENTIAL` | `src/issuer/webauthn.js` | 1 | — |
 | `E_CREDENTIAL_ATTESTATION` | `src/issuer/mandate.js` | 1 | normative |
 | `E_DIGEST_MISMATCH` | `src/issuer/display.js` | 5 | normative |
+| `E_DISPLAY_DIGEST` | `src/issuer/github/runtime.js` | 1 | — |
 | `E_ECDAA` | `src/issuer/attestation.js` | 1 | — |
 | `E_EK_CERT` | `src/issuer/tpm-registration.js` | 2 | — |
 | `E_EK_CHAIN` | `src/issuer/tpm-registration.js` | 1 | — |
@@ -2606,6 +2607,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_PROJECTION_VERSION` | `src/issuer/github/integration.js` | 1 | — |
 | `E_REATTESTATION` | `src/issuer/github/integration.js` | 3 | — |
 | `E_REATTESTATION_IDS` | `src/issuer/tpm-registration.js` | 1 | — |
+| `E_REATTESTATION_REQUIRED` | `src/issuer/github/runtime.js` | 5 | — |
 | `E_RECEIPT` | `src/issuer/github/integration.js` | 1 | — |
 | `E_RECORD_FORMAT` | `src/issuer/webauthn.js` | 2 | — |
 | `E_RELEASE_IN_VETO` | `src/issuer/lease-queue.js` | 1 | — |
@@ -2666,7 +2668,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_PASSPORT_UNTESTED` | `src/sealer/passport.js` | 5 | normative |
 | `E_SALT_REPEAT` | `src/sealer/structure.js` | 1 | — |
 
-**src/store** (18)
+**src/store** (21)
 
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
@@ -2676,10 +2678,10 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_IMPORT_NOT_EMPTY` | `src/store/soft/store.js` | 1 | — |
 | `E_LEASE_EXPIRED` | `src/store/soft/store.js` | 1 | — |
 | `E_LEASE_HELD` | `src/store/soft/controller.js` | 1 | — |
+| `E_LEASE_STATE` | `src/store/soft/controller.js` | 2 | — |
 | `E_LEASE_STORE` | `src/store/soft/store.js` | 1 | — |
 | `E_PROVISIONING` | `src/store/soft/store.js` | 1 | — |
-| `E_REATTESTATION_REQUIRED` | `src/store/soft/controller.js` | 4 | — |
-| `E_RECONCILING` | `src/store/soft/store.js` | 3 | — |
+| `E_RECONCILING` | `src/store/soft/file-store.js` | 4 | — |
 | `E_RELEASE_MISMATCH` | `src/store/soft/store.js` | 1 | — |
 | `E_REPLICA` | `src/store/soft/store.js` | 1 | — |
 | `E_SCHEMA` | `src/store/soft/record.js` | 4 | — |
@@ -2687,6 +2689,9 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_SOFT_STORE_MODE` | `src/store/soft/config.js` | 1 | — |
 | `E_STALE_EPOCH` | `src/store/soft/store.js` | 1 | — |
 | `E_STORE_COUNT` | `src/store/soft/config.js` | 1 | — |
+| `E_STORE_FILE` | `src/store/soft/file-store.js` | 3 | — |
+| `E_STORE_FILES` | `src/store/soft/file-store.js` | 1 | — |
+| `E_STORE_ROLLBACK` | `src/store/soft/file-store.js` | 4 | — |
 | `E_TWO_WRITABLE_STORES` | `src/store/soft/config.js` | 1 | — |
 
 **src/time** (5)

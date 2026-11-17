@@ -173,7 +173,7 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
       assert.deepEqual(Object.keys(s).filter((k) => !HARNESS_FIELDS.includes(k)), [], 'only harness log fields');
       assert.equal(s.kind, 'step');
     }
-    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
+    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
     assert.deepEqual([...CHECK_EVENTS], ['pull_request', 'merge_group', 'push']);
   } finally {
     if (svc) await svc.close();

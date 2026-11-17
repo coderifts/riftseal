@@ -1,0 +1,53 @@
+// The commands of bin/riftseal-github.js as a function, so that the tests run the same code path against the P3 mock world. The bin
+// passes only process values: the environment, the working directory, the wall clock and SIGINT / SIGTERM; it never passes
+// `transport`, so from the command line the runner always talks to the configured https://api.github.com.
+//   preflight                    the six checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
+//   serve --runtime <module>     the webhook service until `stop` resolves; the module's default export builds the runtime
+//                                (src/issuer/github/runtime.js is the one in this repository)
+// A usage or configuration error exits with 2.
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { preflight, formatLine } from './preflight.js';
+import { githubConfig, GithubConfigError } from './config.js';
+import { appClients, readWebhookSecret, readWebhookTls } from './live.js';
+import { startHostedService } from '../../executor/github-hook/service.js';
+import { StoreError } from '../../store/soft/store.js';
+
+export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js serve --runtime <module>\n';
+
+/**
+ * @param args the arguments after the script name
+ * @param o { env, baseDir, now, uid, out (text), err (text), stop: Promise (serve stops when it resolves), transport (tests only),
+ *   onListening (svc) (tests only) }
+ * @returns the exit code
+ */
+export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {} }) {
+  const [cmd, ...rest] = args;
+  if (cmd === 'preflight' && rest.length === 0) {
+    const r = await preflight({ env, baseDir, uid, now, transport });
+    for (const l of r.lines) out(`${formatLine(l)}\n`);
+    return r.ok ? 0 : 1;
+  }
+  if (cmd !== 'serve' || rest.length !== 2 || rest[0] !== '--runtime') { err(USAGE); return 2; }
+  let svc;
+  try {
+    const config = githubConfig(env);
+    const secret = readWebhookSecret(config, baseDir);
+    const tls = readWebhookTls(config, baseDir);
+    const clients = appClients(config, { baseDir, now, transport });
+    const mod = await import(pathToFileURL(resolve(baseDir, rest[1])).href);
+    if (typeof mod.default !== 'function') { err('the runtime module has no default export function\n'); return 2; }
+    const log = (line) => out(`${line}\n`);
+    // runtime notes are free text (store state, receipt digests): stderr; stdout carries only harness-log lines
+    const runtime = await mod.default({ config, clients, env, baseDir, now, uid, log: (msg) => err(`runtime: ${msg}\n`) });
+    svc = await startHostedService({ config, clients, runtime, tls, secret, now, log });
+  } catch (e) {
+    if (e instanceof GithubConfigError) { err(`configuration: ${e.message}\n`); return 2; }
+    if (e instanceof StoreError || e?.name === 'RuntimeError') { err(`runtime: ${e.message}\n`); return 2; }
+    throw e;
+  }
+  onListening(svc);
+  await stop;
+  await svc.close();
+  return 0;
+}
