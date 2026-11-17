@@ -113,8 +113,10 @@ test('MIP-CONF-818: installation mandate: the owner is the repo admin (non-admin
 test('P3 RIFTSEAL_GITHUB_LIVE config shape: without the switch only the mock; with the switch api.github.com, App ID and installation ID from the environment, the key path under .coderifts/keys (the config does not read the key)', () => {
   assert.throws(() => githubConfig({}), GithubConfigError);
   assert.deepEqual(githubConfig({}, { baseUrl: 'https://127.0.0.1:1/', ca: 'x' }), { live: false, baseUrl: 'https://127.0.0.1:1/', ca: 'x', apps: null });
-  const env = { RIFTSEAL_GITHUB_LIVE: '1' };
-  for (const p of ['CHECK', 'ISSUER', 'INVENTORY']) Object.assign(env, { [`RIFTSEAL_GITHUB_${p}_APP_ID`]: '123', [`RIFTSEAL_GITHUB_${p}_INSTALLATION_ID`]: '456' });
+  const env = { RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: 'o', RIFTSEAL_GITHUB_REPOSITORY: 'o/r', RIFTSEAL_GITHUB_REPOSITORY_ID: '1', RIFTSEAL_GITHUB_REF: 'refs/heads/main',
+    RIFTSEAL_GITHUB_CHAIN_REPOSITORY: 'o/r-permits', RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: '2', RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin',
+    RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: '127.0.0.1:8443' };
+  for (const p of ['CHECK', 'ISSUER', 'INVENTORY', 'EXECUTOR']) Object.assign(env, { [`RIFTSEAL_GITHUB_${p}_APP_ID`]: '123', [`RIFTSEAL_GITHUB_${p}_INSTALLATION_ID`]: '456' });
   const c = githubConfig(env);
   assert.equal(c.baseUrl, LIVE_BASE_URL);
   assert.deepEqual(c.apps.check, { appId: 123, installationId: 456, keyPath: '.coderifts/keys/github-app-check.pem' });

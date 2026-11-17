@@ -28,6 +28,7 @@ const ROUTES = [
   ['POST', /^\/app\/installations\/(\d+)\/access_tokens$/, 'jwt', null, 'accessToken'],
   ['GET', /^\/app\/installations\/(\d+)$/, 'jwt', null, 'getInstallation'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/installation$/, 'jwt', null, 'repoInstallation'],
+  ['GET', /^\/installation\/repositories$/, 'token', ['metadata', 'read'], 'installationRepos'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)$/, 'token', ['metadata', 'read'], 'getRepo'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/(?:ref|refs)\/(.+)$/, 'token', ['contents', 'read'], 'getRef'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/matching-refs\/(.+)$/, 'token', ['contents', 'read'], 'matchingRefs'],
@@ -211,6 +212,14 @@ export class GithubMock {
     this.#repoOf(m);
     const inst = [...this.installations.values()].find((i) => i.appId === who.app.appId);
     return [200, { id: inst.id, app_id: inst.appId, app_slug: inst.slug, permissions: inst.permissions }];
+  }
+
+  /** The repositories the calling installation reaches (GET /installation/repositories): its selection, or every repo (null). */
+  installationRepos({ who, query }) {
+    const all = [...this.repos.values()].filter((r) => !who.inst.repos || who.inst.repos.includes(r.full_name)).sort((a, b) => a.full_name.localeCompare(b.full_name));
+    const per = Number(query.per_page ?? 30); const page = Number(query.page ?? 1);
+    const repositories = all.slice((page - 1) * per, page * per).map((r) => ({ id: r.id, full_name: r.full_name }));
+    return [200, { total_count: all.length, repository_selection: who.inst.repos ? 'selected' : 'all', repositories }];
   }
 
   getRepo({ m }) {

@@ -1,0 +1,154 @@
+// The preflight of the hosted path (bin/riftseal-github.js preflight): six checks that must all pass before the hosted check is run
+// against a real GitHub installation. 1 config: the live configuration parses and every file it names is in place (secret files
+// mode 0600, owned by this process's user, outside the agent and executor working directories); 2 permissions: per App an
+// installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail);
+// 3 installation-repositories: per App the repositories of the installation equal requiredRepos exactly; 4 inventory: the writer
+// inventory (MIP-GIT-18/19/28) is clean with no writer outside the executor (MIP-GIT-23); 5 work-ruleset: an active ruleset on the
+// protected ref with merge_queue (MERGE, 1/1) and the `riftseal` required check bound to the check App (MIP-GIT-15, MIP-GIT-17);
+// 6 chain-ruleset: an active ruleset on refs/coderifts/permits in the chain repo with non_fast_forward and deletion, and no
+// refs/coderifts/* ref in the work repo (MIP-GIT-7, MIP-GIT-8). A check that cannot run because an earlier one failed fails too.
+import { APP_NAMES, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
+import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
+import { Inventory } from './inventory.js';
+import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
+import { CHAIN_REF } from '../../executor/github-hook/permit-chain.js';
+
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset']);
+
+const pass = (check, detail) => ({ check, ok: true, detail });
+const fail = (check, detail) => ({ check, ok: false, detail });
+
+/** Permission difference: [missing or lower, extra] against the required map; levels compare exactly. */
+export function permissionDiff(have, want) {
+  const h = Object.fromEntries(Object.entries(have ?? {}).filter(([, v]) => v && v !== 'none'));
+  const missing = Object.entries(want).filter(([k, v]) => h[k] !== v).map(([k, v]) => `${k}: ${v} (has ${h[k] ?? 'none'})`);
+  const extra = Object.keys(h).filter((k) => !(k in want)).map((k) => `${k}: ${h[k]}`);
+  return { missing, extra };
+}
+
+function configCheck(env, { baseDir, uid }) {
+  let config;
+  try { config = githubConfig(env); } catch (e) { return { line: fail('config', e.message), config: null }; }
+  let workdirs;
+  try { workdirs = agentWorkdirs(env); } catch (e) { return { line: fail('config', e.message), config: null }; }
+  const issues = configFiles(config).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
+  if (!issues.length) {
+    try { readWebhookSecret(config, baseDir); } catch (e) { issues.push(e.message); }
+  }
+  if (issues.length) return { line: fail('config', issues.join('; ')), config: null };
+  return { line: pass('config', `4 Apps, ${config.scope.owner}/${config.scope.repo} ${config.scope.ref}, chain ${config.scope.chain.owner}/${config.scope.chain.repo}, ${configFiles(config).length} files in place`), config };
+}
+
+async function permissionsCheck(clients) {
+  const bad = [];
+  for (const name of APP_NAMES) {
+    const lease = await clients[name].token();
+    if (!lease) { bad.push(`${name}: no installation token`); continue; }
+    const { missing, extra } = permissionDiff(lease.permissions, REQUIRED_PERMISSIONS[name]);
+    if (missing.length) bad.push(`${name} missing ${missing.join(', ')}`);
+    if (extra.length) bad.push(`${name} extra ${extra.join(', ')}`);
+  }
+  return bad.length ? fail('permissions', bad.join('; ')) : pass('permissions', 'every App token carries exactly the required permissions');
+}
+
+async function reposCheck(clients, scope) {
+  const want = requiredRepos(scope);
+  const bad = [];
+  for (const name of APP_NAMES) {
+    const r = await clients[name].paginate('/installation/repositories', { key: 'repositories' });
+    if (!r.ok) { bad.push(`${name}: GET /installation/repositories HTTP ${r.status}`); continue; }
+    const have = r.items.map((x) => x.full_name).sort();
+    if (JSON.stringify(have) !== JSON.stringify(want[name])) bad.push(`${name} reaches [${have.join(', ')}], required [${want[name].join(', ')}]`);
+  }
+  return bad.length ? fail('installation-repositories', bad.join('; ')) : pass('installation-repositories', 'every installation reaches exactly its required repositories');
+}
+
+async function inventoryCheck(clients, config) {
+  const inv = new Inventory({
+    inventoryApp: clients.inventory, issuerApp: clients.issuer, scope: config.scope, checkAppId: config.apps.check.appId,
+    ownerLogin: config.scope.ownerLogin, executorAppIds: [config.apps.executor.appId],
+  });
+  const state = await inv.refresh();
+  if (state !== 'clean') return fail('inventory', `${state}: ${inv.tainted ?? inv.reason ?? 'no reason given'}`);
+  if (inv.writers !== 0) return fail('inventory', `${inv.writers} writer(s) outside the executor: ${inv.writerList.join(', ')}`);
+  return pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}`);
+}
+
+/** The active rulesets of a repo that apply to `ref` (exact include, ~ALL, or ~DEFAULT_BRANCH on the default branch). */
+async function rulesetsFor(app, { owner, repo }, ref) {
+  const base = `/repos/${owner}/${repo}`;
+  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  if (list.status !== 200) return { error: `GET ${base}/rulesets HTTP ${list.status}` };
+  const meta = await app.call('GET', base);
+  const defaultRef = meta.status === 200 ? `refs/heads/${meta.body.default_branch}` : null;
+  const out = [];
+  for (const s of list.body) {
+    const d = await app.call('GET', `${base}/rulesets/${s.id}`);
+    if (d.status !== 200) return { error: `GET ${base}/rulesets/${s.id} HTTP ${d.status}` };
+    const inc = d.body.conditions?.ref_name?.include ?? [];
+    const exc = d.body.conditions?.ref_name?.exclude ?? [];
+    const applies = (inc.includes(ref) || inc.includes('~ALL') || (inc.includes('~DEFAULT_BRANCH') && ref === defaultRef)) && !exc.includes(ref);
+    if (d.body.enforcement === 'active' && applies) out.push(d.body);
+  }
+  return { rulesets: out };
+}
+
+async function workRulesetCheck(clients, config) {
+  const { scope } = config;
+  const r = await rulesetsFor(clients.inventory, scope, scope.ref);
+  if (r.error) return fail('work-ruleset', r.error);
+  const rules = r.rulesets.flatMap((s) => s.rules ?? []);
+  const mq = rules.find((x) => x.type === 'merge_queue');
+  const bad = [];
+  if (!mq) bad.push(`no active merge_queue rule on ${scope.ref}`);
+  else {
+    const p = mq.parameters ?? {};
+    if (p.merge_method !== 'MERGE') bad.push(`merge_queue merge_method ${p.merge_method}, not MERGE`);
+    if (p.max_entries_to_merge !== 1 || p.max_entries_to_build !== 1) bad.push(`merge_queue max_entries_to_merge ${p.max_entries_to_merge} / max_entries_to_build ${p.max_entries_to_build}, not 1/1`);
+  }
+  const bound = rules.some((x) => x.type === 'required_status_checks' && (x.parameters?.required_status_checks ?? []).some((c) => c.context === CHECK_NAME && c.integration_id === config.apps.check.appId));
+  if (!bound) bad.push(`no required status check "${CHECK_NAME}" bound to the check App (integration_id ${config.apps.check.appId})`);
+  return bad.length ? fail('work-ruleset', bad.join('; ')) : pass('work-ruleset', `merge_queue MERGE 1/1 and required check "${CHECK_NAME}" bound to the check App on ${scope.ref}`);
+}
+
+async function chainRulesetCheck(clients, config) {
+  const { scope } = config;
+  const r = await rulesetsFor(clients.inventory, scope.chain, CHAIN_REF);
+  if (r.error) return fail('chain-ruleset', r.error);
+  const rules = r.rulesets.flatMap((s) => s.rules ?? []).map((x) => x.type);
+  const bad = [];
+  for (const t of ['non_fast_forward', 'deletion']) if (!rules.includes(t)) bad.push(`no active ${t} rule on ${CHAIN_REF} in ${scope.chain.owner}/${scope.chain.repo}`);
+  const stray = await clients.inventory.call('GET', `/repos/${scope.owner}/${scope.repo}/git/matching-refs/coderifts`);
+  if (stray.status !== 200) bad.push(`GET matching-refs/coderifts HTTP ${stray.status}`);
+  else if (stray.body.length) bad.push(`the work repo carries ${stray.body.map((x) => x.ref).join(', ')}`);
+  return bad.length ? fail('chain-ruleset', bad.join('; ')) : pass('chain-ruleset', `${CHAIN_REF} protected (non_fast_forward, deletion), no refs/coderifts/* in the work repo`);
+}
+
+/**
+ * @param o { env (process.env shape), baseDir, uid, now () => seconds, transport { baseUrl, ca } (tests only) }
+ * @returns { ok, lines: [{ check, ok, detail }] } in PREFLIGHT_CHECKS order
+ */
+export async function preflight({ env, baseDir, uid, now, transport = null }) {
+  const first = configCheck(env, { baseDir, uid });
+  const lines = [first.line];
+  if (!first.config) {
+    for (const c of PREFLIGHT_CHECKS.slice(1)) lines.push(fail(c, 'not run: the configuration is not valid'));
+    return { ok: false, lines };
+  }
+  const { config } = first;
+  let clients;
+  try { clients = appClients(config, { baseDir, now, transport }); } catch (e) {
+    lines.push(fail('permissions', e.message));
+    for (const c of PREFLIGHT_CHECKS.slice(2)) lines.push(fail(c, 'not run: an App key cannot be loaded'));
+    return { ok: false, lines };
+  }
+  lines.push(await permissionsCheck(clients));
+  lines.push(await reposCheck(clients, config.scope));
+  lines.push(await inventoryCheck(clients, config));
+  lines.push(await workRulesetCheck(clients, config));
+  lines.push(await chainRulesetCheck(clients, config));
+  return { ok: lines.every((l) => l.ok), lines };
+}
+
+/** One output line per check: `PASS <check>: <detail>` or `FAIL <check>: <reason>`. */
+export const formatLine = (l) => `${l.ok ? 'PASS' : 'FAIL'} ${l.check}: ${l.detail}`;

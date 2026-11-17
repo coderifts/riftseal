@@ -57,14 +57,14 @@ export const chainRuleset = (o = {}) => ({
 export const hostedScope = (checkApp) => M([['repository_id', SCOPE.repositoryId], ['installation_id', checkApp.installationId], ['ref', SCOPE.ref], ['repository_full_name', 'o/r']]);
 
 /**
- * @param o { store: 'soft' | 'tpm', permissions, ghec, faults, limit, setup(mock) }
+ * @param o { store: 'soft' | 'tpm', permissions, repos (the repo selection per App, overrides REPOS), ghec, faults, limit, setup(mock) }
  */
 export async function githubWorld(o = {}) {
   const apps = { check: loadGithubApp('check'), issuer: loadGithubApp('issuer'), inventory: loadGithubApp('inventory'), executor: loadGithubApp('executor') };
   const clockHolder = { now: () => 0 };
   const mock = new GithubMock({
     now: () => clockHolder.now(), ghec: o.ghec ?? false,
-    apps: Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, { appId: a.appId, installationId: a.installationId, publicKey: a.publicKey, slug: a.slug, repos: REPOS[n], permissions: { ...PERMISSIONS[n], ...(o.permissions?.[n] ?? {}) } }])),
+    apps: Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, { appId: a.appId, installationId: a.installationId, publicKey: a.publicKey, slug: a.slug, repos: o.repos?.[n] !== undefined ? o.repos[n] : REPOS[n], permissions: { ...PERMISSIONS[n], ...(o.permissions?.[n] ?? {}) } }])),
   });
   await mock.start();
   const cps = { 'cp-hosted-1': { kind: 'hosted_check', storeId: o.store === 'tpm' ? 'tpm-store-1' : 'exec-store-1' } };
@@ -124,7 +124,7 @@ export async function githubWorld(o = {}) {
 }
 
 /** The receipt (soft: observe; TPM: required_check_post, with an RFC 3161 anchor), the countersignature with its own fetch, and the verifier. */
-async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory }) {
+export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory }) {
   const { iss, K } = gw;
   const kss = iss.latestKeyStatus();
   const kssId = decode(coseVerify(kss, K.issuer.publicKey).payload).get('snapshot_id');

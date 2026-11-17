@@ -1,19 +1,81 @@
 // GitHub client configuration. By default there is no real GitHub: the tests supply the local mock (base URL, test CA, test App
-// keys). Behind the RIFTSEAL_GITHUB_LIVE=1 switch the base URL is https://api.github.com, the App ID and installation ID come from
-// the environment, the private key path is under .coderifts/keys: the configuration only records the path, the issuer process
-// reads the key at use time (the agent and the tests do not). P3 does not run this branch.
+// keys). Behind the RIFTSEAL_GITHUB_LIVE=1 switch the base URL is https://api.github.com and every value comes from the environment:
+// the four Apps (check, issuer, inventory, executor: App ID and installation ID), the scope (organization, work repo, chain repo,
+// protected ref, owner login), the webhook listen address and the path of the webhook secret file. The private keys and the TLS key
+// and certificate of the webhook server live under .coderifts/keys with fixed names: the configuration only records the paths, the
+// running process (bin/riftseal-github.js) reads them at use time (the agent and the tests do not). Every value is required and a
+// missing or malformed one is a GithubConfigError (fail closed); there is no switch that skips a value.
 export const LIVE_BASE_URL = 'https://api.github.com';
 export const LIVE_KEY_DIR = '.coderifts/keys';
+
+/** The four Apps in a fixed order, with the prefix of their environment variables. */
+export const APP_NAMES = Object.freeze(['check', 'issuer', 'inventory', 'executor']);
+const PREFIX = Object.freeze({ check: 'CHECK', issuer: 'ISSUER', inventory: 'INVENTORY', executor: 'EXECUTOR' });
+
+/**
+ * The installation permissions of the Apps, exactly (MIP-GIT-8, MIP-GIT-19, MIP-GIT-28; the endpoint → permission map of the mock,
+ * test/p3/github-mock.js). The preflight requires the token's `permissions` to equal these: a missing and an extra one both fail.
+ */
+export const REQUIRED_PERMISSIONS = Object.freeze({
+  check: Object.freeze({ metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read' }),
+  issuer: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' }),
+  inventory: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' }),
+  executor: Object.freeze({ metadata: 'read', contents: 'write' }),
+});
+
+/** The repositories each installation reaches, exactly: the executor only the chain repo (MIP-GIT-8), the others both repos. */
+export function requiredRepos(scope) {
+  const work = `${scope.owner}/${scope.repo}`;
+  const chain = `${scope.chain.owner}/${scope.chain.repo}`;
+  return { check: [work, chain].sort(), issuer: [work, chain].sort(), inventory: [work, chain].sort(), executor: [chain] };
+}
 
 export class GithubConfigError extends Error {
   constructor(message) { super(message); this.name = 'GithubConfigError'; }
 }
 
 const posInt = (s) => (/^[1-9][0-9]*$/.test(s ?? '') ? Number(s) : null);
+const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/;
+
+function required(env, key, test, what) {
+  const v = env[key];
+  const out = test(v);
+  if (out === null || out === undefined || out === false) throw new GithubConfigError(`${key} must be ${what}`);
+  return out;
+}
+
+const fullName = (v) => {
+  const m = /^([^/]+)\/([^/]+)$/.exec(v ?? '');
+  return m && NAME.test(m[1]) && NAME.test(m[2]) ? { owner: m[1], repo: m[2] } : null;
+};
+
+/** The scope of the hosted target: the work repo, its protected ref, the separate Permit chain repo (MIP-GIT-8), the owner login. */
+function scopeOf(env) {
+  const org = required(env, 'RIFTSEAL_GITHUB_ORG', (v) => (NAME.test(v ?? '') ? v : null), 'an organization login');
+  const work = required(env, 'RIFTSEAL_GITHUB_REPOSITORY', fullName, '"owner/repo"');
+  const chain = required(env, 'RIFTSEAL_GITHUB_CHAIN_REPOSITORY', fullName, '"owner/repo"');
+  if (work.owner !== org || chain.owner !== org) throw new GithubConfigError('the work repo and the chain repo must belong to RIFTSEAL_GITHUB_ORG');
+  if (work.repo === chain.repo) throw new GithubConfigError('the chain repo must be a separate repo (MIP-GIT-8)');
+  const repositoryId = required(env, 'RIFTSEAL_GITHUB_REPOSITORY_ID', posInt, 'a positive integer (decimal)');
+  const chainId = required(env, 'RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID', posInt, 'a positive integer (decimal)');
+  const ref = required(env, 'RIFTSEAL_GITHUB_REF', (v) => (/^refs\/heads\/[A-Za-z0-9._/-]+$/.test(v ?? '') ? v : null), 'a branch ref (refs/heads/...)');
+  const ownerLogin = required(env, 'RIFTSEAL_GITHUB_OWNER_LOGIN', (v) => (NAME.test(v ?? '') ? v : null), 'a GitHub login');
+  return { org, owner: work.owner, repo: work.repo, ref, repositoryId, chain: { owner: chain.owner, repo: chain.repo, repositoryId: chainId }, ownerLogin };
+}
+
+function webhookOf(env) {
+  const secretPath = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE', (v) => (typeof v === 'string' && v.length > 0 ? v : null), 'the path of the webhook secret file');
+  const listen = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_LISTEN', (v) => {
+    const m = /^([A-Za-z0-9.:-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})$/.exec(v ?? '');
+    const port = m ? Number(m[2]) : 0;
+    return m && port >= 1 && port <= 65535 ? { host: m[1].replace(/^\[|\]$/g, ''), port } : null;
+  }, '"host:port"');
+  return { secretPath, listen, tlsKeyPath: `${LIVE_KEY_DIR}/github-webhook.key.pem`, tlsCertPath: `${LIVE_KEY_DIR}/github-webhook.cert.pem` };
+}
 
 /**
  * @param env an object shaped like process.env; @param mock { baseUrl, ca } the test mock (mandatory without LIVE)
- * @returns { live, baseUrl, ca, apps: { check | issuer | inventory: { appId, installationId, keyPath } } | null }
+ * @returns { live, baseUrl, ca, apps: { check | issuer | inventory | executor: { appId, installationId, keyPath } } | null, scope, webhook }
  */
 export function githubConfig(env, mock = null) {
   if (env.RIFTSEAL_GITHUB_LIVE !== '1') {
@@ -21,11 +83,12 @@ export function githubConfig(env, mock = null) {
     return { live: false, baseUrl: mock.baseUrl, ca: mock.ca, apps: null };
   }
   const apps = {};
-  for (const [name, prefix] of [['check', 'CHECK'], ['issuer', 'ISSUER'], ['inventory', 'INVENTORY']]) {
+  for (const name of APP_NAMES) {
+    const prefix = PREFIX[name];
     const appId = posInt(env[`RIFTSEAL_GITHUB_${prefix}_APP_ID`]);
     const installationId = posInt(env[`RIFTSEAL_GITHUB_${prefix}_INSTALLATION_ID`]);
     if (!appId || !installationId) throw new GithubConfigError(`RIFTSEAL_GITHUB_${prefix}_APP_ID and _INSTALLATION_ID must be positive integers (decimal)`);
     apps[name] = { appId, installationId, keyPath: `${LIVE_KEY_DIR}/github-app-${name}.pem` };
   }
-  return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps };
+  return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps, scope: scopeOf(env), webhook: webhookOf(env) };
 }

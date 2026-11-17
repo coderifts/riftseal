@@ -3,9 +3,11 @@
 // { id, encrypted, deletionRule: { id, retention_seconds } }. Log entries carry only digests and short identifiers (request and
 // response bodies, secrets and free text are excluded); the MIP does not require this, the restriction is this implementation's (1.2aq).
 const RULE = 'MIP-PROTO-40';
-const FIELDS = Object.freeze(['at', 'kind', 'package_digest', 'jti', 'step', 'tool', 'request_digest', 'response_digest']);
+export const HARNESS_FIELDS = Object.freeze(['at', 'kind', 'package_digest', 'jti', 'step', 'tool', 'request_digest', 'response_digest']);
+const FIELDS = HARNESS_FIELDS;
 const KINDS = Object.freeze(['tool_call', 'model_call', 'step']);
-const TOKEN = /^[a-z0-9_.:-]{1,64}$/i;
+export const HARNESS_TOKEN = /^[a-z0-9_.:-]{1,64}$/i;
+const TOKEN = HARNESS_TOKEN;
 const EMAIL = /[^\s@"]+@[^\s@"]+\.[a-z]{2,}/i;
 const PHONE = /\+?\d[\d ()-]{7,}\d/;
 

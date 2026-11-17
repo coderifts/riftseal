@@ -1,6 +1,6 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-177, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-178, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
@@ -47,8 +47,8 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the eleven items "
-     "of section 17.3 (U-167…U-177), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, "
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twelve items "
+     "of section 17.3 (U-167…U-178), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, "
      "fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
@@ -62,6 +62,11 @@ EDITS = [
     # U-167: MIP-OBJ-33 says the same as MIP-WIRE-8
     ("only in the case of MIP-WIRE-8, and the receipt records the step back and its reason;",
      "only in the case of MIP-WIRE-8, and the REJECTED leaf of the store records the step back and its reason (MIP-WIRE-8);"),
+    # U-178: MIP-GIT-19, the inventory App key in the solo profile
+    ("its private key lives in an HSM or an OS keystore, and with any permission missing the result of the inventory is `unknown`. | TL; docs.github.com",
+     "its private key lives in an HSM or an OS keystore, or, in the solo profile (MIP-SOLO-8), in a file whose placement and permissions "
+     "the deployment check measures (outside the working directories of the agent and the executor, mode 0600, owned by the user of the "
+     "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
     (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859),
@@ -108,6 +113,10 @@ ITEMS_12AS = [
     ("U-177", "test", "New negative test MIP-CONF-859 (T12): the pinned module path with a render function of its own, and a copy "
      "of the loaded translator with its render replaced, are not admitted; MIP-CONF-857, -276, -369, -431, -432 load their "
      "translators from fixture modules under test/fixtures/ (test/xlt.test.js)."),
+    ("U-178", "decision", "MIP-GIT-19: in the solo profile the private key of the inventory App may be a file instead of an HSM or an OS "
+     "keystore; the deployment check measures its placement and permissions (outside the working directories of the agent and the "
+     "executor, mode 0600, owned by the user of the issuer process); code: src/issuer/github/live.js (the same measurement for every "
+     "secret file of the hosted path), src/issuer/github/preflight.js (check 1, run by bin/riftseal-github.js preflight)."),
 ]
 
 

@@ -1,0 +1,223 @@
+// Covers: no CONF row; the hosted path runner (P4a): the live configuration of the four Apps, the preflight (six checks, each with a
+// negative control) and the webhook service (src/executor/github-hook/service.js), all against the P3 mock GitHub world; the bin
+// (bin/riftseal-github.js) only on its fail-closed paths, because it always points at api.github.com and nothing here calls it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { githubConfig, GithubConfigError, LIVE_BASE_URL, APP_NAMES, REQUIRED_PERMISSIONS, requiredRepos } from '../src/issuer/github/config.js';
+import { preflight, formatLine, PREFLIGHT_CHECKS, permissionDiff } from '../src/issuer/github/preflight.js';
+import { appClients, readWebhookSecret, readWebhookTls, secretFileIssues } from '../src/issuer/github/live.js';
+import { startHostedService, logLine, CHECK_EVENTS } from '../src/executor/github-hook/service.js';
+import { HARNESS_FIELDS } from '../src/executor/harness-log.js';
+import { githubWorld, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt } from './p3/github-world.js';
+import { protectedRuleset, pem } from './p3/github-mock.js';
+
+const BIN = new URL('../bin/riftseal-github.js', import.meta.url).pathname;
+const UID = process.getuid();
+
+/** A base directory with the files of the live configuration (test App keys, test TLS pair, webhook secret), mode 0600. */
+function deployment(gw, { keyMode = 0o600 } = {}) {
+  const baseDir = mkdtempSync(join(tmpdir(), 'rs-github-'));
+  const agentDir = mkdtempSync(join(tmpdir(), 'rs-agent-'));
+  mkdirSync(join(baseDir, '.coderifts', 'keys'), { recursive: true });
+  mkdirSync(join(baseDir, 'secrets'));
+  const put = (rel, data, mode) => { writeFileSync(join(baseDir, rel), data); chmodSync(join(baseDir, rel), mode); };
+  for (const n of APP_NAMES) put(`.coderifts/keys/github-app-${n}.pem`, gw.apps[n].privateKey.export({ type: 'pkcs8', format: 'pem' }), n === 'inventory' ? keyMode : 0o600);
+  put('.coderifts/keys/github-webhook.key.pem', pem('server.key.pem'), 0o600);
+  put('.coderifts/keys/github-webhook.cert.pem', pem('server.cert.pem'), 0o644);
+  put('secrets/webhook-secret', `${WEBHOOK_SECRET}\n`, 0o600);
+  const env = {
+    RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: SCOPE.org, RIFTSEAL_GITHUB_REPOSITORY: `${SCOPE.owner}/${SCOPE.repo}`, RIFTSEAL_GITHUB_REPOSITORY_ID: String(SCOPE.repositoryId),
+    RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
+    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: '127.0.0.1:8443',
+    RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
+  };
+  for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
+  return { baseDir, agentDir, env, cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
+}
+
+/** The preflight against the mock world (the transport points the clients at the mock; the bin never does). */
+async function runPreflight(worldOptions = {}, edit = (d) => d) {
+  const gw = await githubWorld(worldOptions);
+  const d = edit(deployment(gw, worldOptions.deployment));
+  try {
+    const r = await preflight({ env: d.env, baseDir: d.baseDir, uid: UID, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
+    return { ...r, byCheck: Object.fromEntries(r.lines.map((l) => [l.check, l])) };
+  } finally { d.cleanup(); await gw.close(); }
+}
+
+test('P4a config: four Apps, the scope, the webhook secret file and listen address from the environment; every value required, fail closed', () => {
+  assert.throws(() => githubConfig({}), GithubConfigError);
+  assert.deepEqual(githubConfig({}, { baseUrl: 'https://127.0.0.1:1/', ca: 'x' }), { live: false, baseUrl: 'https://127.0.0.1:1/', ca: 'x', apps: null });
+  const gwApps = { check: { appId: 1, installationId: 11 }, issuer: { appId: 2, installationId: 12 }, inventory: { appId: 3, installationId: 13 }, executor: { appId: 4, installationId: 14 } };
+  const env = { RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: 'o', RIFTSEAL_GITHUB_REPOSITORY: 'o/r', RIFTSEAL_GITHUB_REPOSITORY_ID: '424242', RIFTSEAL_GITHUB_REF: 'refs/heads/main',
+    RIFTSEAL_GITHUB_CHAIN_REPOSITORY: 'o/r-permits', RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: '424243', RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin',
+    RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: '0.0.0.0:8443' };
+  for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gwApps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gwApps[n].installationId) });
+  const c = githubConfig(env);
+  assert.equal(c.baseUrl, LIVE_BASE_URL);
+  assert.deepEqual(Object.keys(c.apps), ['check', 'issuer', 'inventory', 'executor']);
+  assert.deepEqual(c.apps.executor, { appId: 4, installationId: 14, keyPath: '.coderifts/keys/github-app-executor.pem' });
+  assert.deepEqual(c.scope, { org: 'o', owner: 'o', repo: 'r', ref: 'refs/heads/main', repositoryId: 424242, chain: { owner: 'o', repo: 'r-permits', repositoryId: 424243 }, ownerLogin: 'owner-admin' });
+  assert.deepEqual(c.webhook, { secretPath: 'secrets/webhook-secret', listen: { host: '0.0.0.0', port: 8443 }, tlsKeyPath: '.coderifts/keys/github-webhook.key.pem', tlsCertPath: '.coderifts/keys/github-webhook.cert.pem' });
+  // every value is required: dropping any one of them is a configuration error (no default, no skip)
+  for (const k of Object.keys(env).filter((x) => x !== 'RIFTSEAL_GITHUB_LIVE')) {
+    const { [k]: _dropped, ...without } = env;
+    assert.throws(() => githubConfig(without), GithubConfigError, k);
+  }
+  for (const [k, v] of [['RIFTSEAL_GITHUB_ISSUER_APP_ID', '0x1'], ['RIFTSEAL_GITHUB_CHAIN_REPOSITORY', 'o/r'], ['RIFTSEAL_GITHUB_CHAIN_REPOSITORY', 'other/r-permits'], ['RIFTSEAL_GITHUB_REF', 'main'], ['RIFTSEAL_GITHUB_WEBHOOK_LISTEN', '8443'], ['RIFTSEAL_GITHUB_WEBHOOK_LISTEN', 'h:70000']]) {
+    assert.throws(() => githubConfig({ ...env, [k]: v }), GithubConfigError, `${k}=${v}`);
+  }
+});
+
+test('P4a config: the required permissions and repo selections are the ones the P3 world runs with', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(REQUIRED_PERMISSIONS)), JSON.parse(JSON.stringify(PERMISSIONS)));
+  const want = requiredRepos(SCOPE);
+  assert.deepEqual(want.check, [...REPOS.check].sort());
+  assert.deepEqual(want.executor, REPOS.executor);
+  assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)'], extra: ['issues: write'] });
+});
+
+test('P4a preflight: on the mock world every one of the six checks passes', async () => {
+  const r = await runPreflight();
+  assert.deepEqual(r.lines.map((l) => l.check), [...PREFLIGHT_CHECKS]);
+  assert.deepEqual(r.lines.filter((l) => !l.ok).map(formatLine), []);
+  assert.equal(r.ok, true);
+  assert.match(formatLine(r.byCheck.inventory), /^PASS inventory: clean, no writer outside the executor/);
+});
+
+test('P4a preflight negative control 1 (config): a missing App ID, an inventory key with mode 0644, a key inside the agent working directory; the later checks do not run', async () => {
+  let r = await runPreflight({}, (d) => { delete d.env.RIFTSEAL_GITHUB_EXECUTOR_APP_ID; return d; });
+  assert.match(formatLine(r.byCheck.config), /^FAIL config: RIFTSEAL_GITHUB_EXECUTOR_APP_ID and _INSTALLATION_ID must be positive integers/);
+  assert.ok(r.lines.slice(1).every((l) => !l.ok && l.detail === 'not run: the configuration is not valid'));
+  r = await runPreflight({ deployment: { keyMode: 0o644 } });
+  assert.match(r.byCheck.config.detail, /github-app-inventory\.pem: mode 0644, not 0600/);
+  assert.equal(r.ok, false);
+  r = await runPreflight({}, (d) => ({ ...d, env: { ...d.env, RIFTSEAL_GITHUB_AGENT_WORKDIRS: d.baseDir } }));
+  assert.match(r.byCheck.config.detail, /github-app-check\.pem: inside the agent or executor working directory/);
+  r = await runPreflight({}, (d) => { writeFileSync(join(d.baseDir, 'secrets/webhook-secret'), ''); return d; });
+  assert.match(r.byCheck.config.detail, /webhook secret file secrets\/webhook-secret is empty/);
+  // a key file in place with the right mode but not a key: check 2 fails with the reason, the rest do not run (no exception)
+  r = await runPreflight({}, (d) => { writeFileSync(join(d.baseDir, '.coderifts/keys/github-app-issuer.pem'), 'not a key'); return d; });
+  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: the private key of the issuer App cannot be read (.coderifts/keys/github-app-issuer.pem)');
+  assert.ok(r.lines.slice(2).every((l) => !l.ok && l.detail === 'not run: an App key cannot be loaded'));
+});
+
+test('P4a preflight negative control 2 (permissions): a missing permission and an extra permission both fail', async () => {
+  let r = await runPreflight({ permissions: { check: { pull_requests: undefined } } });
+  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: check missing pull_requests: read (has none)');
+  r = await runPreflight({ permissions: { executor: { issues: 'read' } } });
+  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: executor extra issues: read');
+  assert.equal(r.ok, false);
+});
+
+test('P4a preflight negative control 3 (installation-repositories): a repo missing from the check App installation fails', async () => {
+  const r = await runPreflight({ repos: { check: ['o/r'] } });
+  assert.equal(formatLine(r.byCheck['installation-repositories']), 'FAIL installation-repositories: check reaches [o/r], required [o/r, o/r-permits]');
+});
+
+test('P4a preflight negative control 4 (inventory): a collaborator with write permission outside the executor makes the inventory fail', async () => {
+  const r = await runPreflight({ setup: (mock) => { mock.repo.collaborators.push({ login: 'stranger', role_name: 'write', permissions: { push: true, pull: true } }); } });
+  assert.match(formatLine(r.byCheck.inventory), /^FAIL inventory: 1 writer\(s\) outside the executor: .*stranger/);
+});
+
+test('P4a preflight negative control 5 (work-ruleset): without the merge_queue rule the check fails', async () => {
+  const r = await runPreflight({ setup: (mock, apps) => {
+    const s = protectedRuleset({ checkAppId: apps.check.appId });
+    mock.putRuleset({ ...s, rules: s.rules.filter((x) => x.type !== 'merge_queue') }, { id: 1, type: 'User' });
+  } });
+  assert.equal(formatLine(r.byCheck['work-ruleset']), 'FAIL work-ruleset: no active merge_queue rule on refs/heads/main');
+});
+
+test('P4a preflight negative control 6 (chain-ruleset): a refs/coderifts/* ref in the work repo fails', async () => {
+  const r = await runPreflight({ setup: (mock) => { mock.setRef('refs/coderifts/permits', mock.ref('refs/heads/main')); } });
+  assert.match(formatLine(r.byCheck['chain-ruleset']), /^FAIL chain-ruleset: the work repo carries refs\/coderifts\/permits$/);
+});
+
+test('P4a serve: the webhook service routes the check App events to the hosted check and the inventory App events to the inventory; foreign installations are ignored; log lines have the harness log shape', async () => {
+  const gw = await githubWorld();
+  const d = deployment(gw);
+  const lines = [];
+  let svc = null;
+  try {
+    const parsed = githubConfig(d.env);
+    const config = { ...parsed, webhook: { ...parsed.webhook, listen: { host: '127.0.0.1', port: 0 } } };
+    const clients = appClients(config, { baseDir: d.baseDir, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
+    const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x) };
+    svc = await startHostedService({ config, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l) });
+    gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
+    const pr = openPr(gw);
+    const read = await deliverPr(gw, pr);
+    assert.equal(read.status, 200);
+    assert.equal(JSON.parse(read.body).result.ok, true);
+    const head = mergeGroup(gw, pr);
+    const merged = JSON.parse((await deliverMergeGroup(gw, head, pr.parent)).body);
+    assert.equal(merged.result.state, 'COMMITTED', 'the consuming check ran through the service');
+    // an event of the check App list from another installation, and an event no App of the service handles: ignored
+    const foreign = JSON.parse((await gw.mock.deliver('pull_request', { action: 'opened', pull_request: { number: 9, head: { sha: pr.prHead } }, installation: { id: gw.apps.inventory.installationId } })).body);
+    assert.deepEqual(foreign.result, { ok: false, ignored: true, reason: "the installation is not the check App's" });
+    const other = JSON.parse((await gw.mock.deliver('issues', { action: 'opened', installation: { id: gw.apps.check.installationId } })).body);
+    assert.equal(other.result.ignored, true);
+    // a ruleset event of the inventory App installation reaches the inventory (unknown until the reread, MIP-GIT-28)
+    const rs = JSON.parse((await gw.mock.deliver('repository_ruleset', { action: 'edited', repository_ruleset: { id: 1 }, installation: { id: gw.apps.inventory.installationId } })).body);
+    assert.equal(rs.result.ok, true);
+    assert.equal(svc.integ.inventory.current(), 'unknown');
+    // a wrong signature never reaches the routing
+    assert.equal((await gw.mock.deliver('pull_request', { installation: { id: gw.apps.check.installationId } }, { signWith: 'wrong-secret' })).status, 401);
+    await svc.close(); svc = null;
+    const steps = lines.map((l) => JSON.parse(l));
+    for (const s of steps) {
+      assert.deepEqual(Object.keys(s).filter((k) => !HARNESS_FIELDS.includes(k)), [], 'only harness log fields');
+      assert.equal(s.kind, 'step');
+    }
+    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
+    assert.deepEqual([...CHECK_EVENTS], ['pull_request', 'merge_group', 'push']);
+  } finally {
+    if (svc) await svc.close();
+    d.cleanup();
+    await gw.close();
+  }
+});
+
+test('P4a serve: the runtime must supply the issuer, the consumption point, the executor key and the receipt writer', async () => {
+  await assert.rejects(() => startHostedService({ config: {}, clients: {}, runtime: { iss: {} }, tls: {}, secret: 'x', now: () => 0 }), /the runtime lacks cp/);
+  assert.throws(() => logLine({ at: 1, kind: 'step', step: 'x', body: 'free text' }), /outside the harness log schema/);
+  assert.throws(() => logLine({ at: 1, kind: 'step', step: 'free text with spaces' }), /short identifier/);
+});
+
+test('P4a secret files: missing, mode, owner and placement are measured, the certificate only for presence and placement', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-secret-'));
+  try {
+    writeFileSync(join(dir, 'k.pem'), 'x'); chmodSync(join(dir, 'k.pem'), 0o640);
+    assert.deepEqual(secretFileIssues('k.pem', { baseDir: dir, uid: UID, workdirs: [] }), ['k.pem: mode 0640, not 0600']);
+    assert.deepEqual(secretFileIssues('k.pem', { baseDir: dir, uid: UID, workdirs: [], secret: false }), []);
+    chmodSync(join(dir, 'k.pem'), 0o600);
+    assert.deepEqual(secretFileIssues('k.pem', { baseDir: dir, uid: UID + 1, workdirs: [] }), [`k.pem: owner uid ${UID}, not the uid of this process (${UID + 1})`]);
+    assert.deepEqual(secretFileIssues('nope.pem', { baseDir: dir, uid: UID, workdirs: [] }), ['nope.pem: missing']);
+    assert.match(secretFileIssues('k.pem', { baseDir: dir, uid: UID, workdirs: [dir] })[0], /inside the agent or executor working directory/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('P4a bin: usage errors exit 2; preflight without a live configuration prints six FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'rs-bin-'));
+  const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
+  try {
+    for (const args of [[], ['nope'], ['preflight', 'extra'], ['serve'], ['serve', '--runtime']]) {
+      const r = run(args);
+      assert.equal(r.status, 2, args.join(' '));
+      assert.match(r.stderr, /usage: riftseal-github\.js preflight \| riftseal-github\.js serve --runtime <module>/);
+    }
+    const p = run(['preflight']);
+    assert.equal(p.status, 1);
+    const out = p.stdout.trim().split('\n');
+    assert.equal(out.length, 6);
+    assert.equal(out[0], 'FAIL config: without RIFTSEAL_GITHUB_LIVE only the local mock can be used (no base URL)');
+    assert.ok(out.slice(1).every((l) => /^FAIL [a-z-]+: not run: the configuration is not valid$/.test(l)));
+    const s = run(['serve', '--runtime', 'runtime.js']);
+    assert.equal(s.status, 2);
+    assert.match(s.stderr, /^configuration: without RIFTSEAL_GITHUB_LIVE/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
