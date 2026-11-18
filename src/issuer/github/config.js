@@ -63,13 +63,16 @@ function scopeOf(env) {
   return { org, owner: work.owner, repo: work.repo, ref, repositoryId, chain: { owner: chain.owner, repo: chain.repo, repositoryId: chainId }, ownerLogin };
 }
 
+/** A listen address "host:port" (port 1–65535; an IPv6 host in brackets), or null. */
+export function parseListen(v) {
+  const m = /^([A-Za-z0-9.:-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})$/.exec(v ?? '');
+  const port = m ? Number(m[2]) : 0;
+  return m && port >= 1 && port <= 65535 ? { host: m[1].replace(/^\[|\]$/g, ''), port } : null;
+}
+
 function webhookOf(env) {
   const secretPath = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE', (v) => (typeof v === 'string' && v.length > 0 ? v : null), 'the path of the webhook secret file');
-  const listen = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_LISTEN', (v) => {
-    const m = /^([A-Za-z0-9.:-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})$/.exec(v ?? '');
-    const port = m ? Number(m[2]) : 0;
-    return m && port >= 1 && port <= 65535 ? { host: m[1].replace(/^\[|\]$/g, ''), port } : null;
-  }, '"host:port"');
+  const listen = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_LISTEN', parseListen, '"host:port"');
   return { secretPath, listen, tlsKeyPath: `${LIVE_KEY_DIR}/github-webhook.key.pem`, tlsCertPath: `${LIVE_KEY_DIR}/github-webhook.cert.pem` };
 }
 

@@ -77,6 +77,6 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   write('service.listening');
   return {
     server, hook, integ, address: server.address(),
-    close: () => new Promise((r) => server.close(() => { write('service.stopped'); r(); })),
+    close: () => new Promise((r) => server.close(() => r())).then(() => runtime.close?.()).then(() => write('service.stopped')),
   };
 }

@@ -2,7 +2,8 @@
 // bin/riftseal-github.js (src/issuer/github/cli.js) against the P3 mock world: the first start provisions the store and stops for
 // the owner's re-attestation; then PR → merge group → COMMITTED with the receipt written to the receipt directory and the store on
 // disk; a restart keeps the store and takes a new writer epoch; a store file put back is refused (E_STORE_ROLLBACK); a missing file
-// is a configuration error; the preflight stays green. Every key is the test key material, exported here into a temporary
+// is a configuration error; the preflight stays green. P4c: the agent requests the Permit over the issuer endpoint the runtime opens
+// (mTLS, the SPIFFE URI SAN of the client certificate in the mandate scope, MIP-PROTO-7). Every key is the test key material, exported here into a temporary
 // .coderifts/ directory; nothing calls the real GitHub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,8 +17,9 @@ import { Controller } from '../src/store/soft/controller.js';
 import { generateKeyPairSync } from 'node:crypto';
 import { SoftTpm } from '../src/store/soft/soft-tpm.js';
 import { APP_NAMES } from '../src/issuer/github/config.js';
-import { RUNTIME_FILES, RUNTIME_KEYS } from '../src/issuer/github/runtime.js';
-import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
+import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/github/runtime.js';
+import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
+import { issuerClient } from '../src/executor/client.js';
 import { pem } from './p3/github-mock.js';
 import { reattestation, M } from './p2a/world.js';
 import { signObject } from '../src/fixtures/bundle-build.js';
@@ -44,6 +46,10 @@ async function deployment(gw) {
   put(join(baseDir, 'secrets/webhook-secret'), `${WEBHOOK_SECRET}\n`, 0o600);
   put(join(baseDir, RUNTIME_KEYS.issuer), pkcs8(gw.K.issuer.privateKey), 0o600);
   put(join(baseDir, RUNTIME_KEYS.executor), pkcs8(gw.K.executor.privateKey), 0o600);
+  // the issuer endpoint: the test CA's server pair, and the test CA as the CA of the agent's client certificate
+  put(join(baseDir, RUNTIME_KEYS.issuerTlsKey), pem('server.key.pem'), 0o600);
+  put(join(baseDir, ISSUER_TLS_PUBLIC.cert), pem('server.cert.pem'), 0o644);
+  put(join(baseDir, ISSUER_TLS_PUBLIC.clientCa), pem('ca.cert.pem'), 0o644);
   // the owner-signed objects of the deployment: the policy, the installation mandate and its history element
   const m = gw.iss.mandate.payload;
   const history = signObject(gw.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', m.get('mandate_version')], ['mandate_digest', gw.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
@@ -57,7 +63,7 @@ async function deployment(gw) {
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
     RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_RUNTIME_STORE_BACKEND: 'soft', RIFTSEAL_RUNTIME_PROFILE: 'solo', RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: ORIGIN,
-    RIFTSEAL_RUNTIME_RP_ID: RP_ID, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE,
+    RIFTSEAL_RUNTIME_RP_ID: RP_ID, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
   };
   for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
   return { baseDir, dir, env, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts'), cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
@@ -118,7 +124,7 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     });
     assert.equal(run1.code, 0, run1.err);
     const steps = run1.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps, ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'service.stopped']);
+    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'service.stopped']);
     assert.match(run1.err, /runtime: store hosted-store-1: loaded, 0 records, writer epoch 1, backend soft, enforcement observe/);
     // the receipt: seq 0, written with the verifier output; the store: the records of the consumption on disk
     const receipts = readdirSync(d.receiptDir);
@@ -212,3 +218,79 @@ test('P4b file store: the state codec round-trips bytes, maps and nested records
     assert.throws(() => c.resume('s', 5), /E_LEASE_STATE/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+/** An agent-side client of the issuer endpoint with one of the test CA's client certificates (or none). */
+const agent = (d, who) => {
+  const port = Number(d.env.RIFTSEAL_ISSUER_LISTEN.split(':')[1]);
+  const tls = who ? { key: pem(`${who}.key.pem`), cert: pem(`${who}.cert.pem`), ca: pem('ca.cert.pem') } : { ca: pem('ca.cert.pem') };
+  return issuerClient({ port, tls });
+};
+
+test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE ID from the mandate; it is consumed PR → merge group → COMMITTED with the receipt; without a client certificate TLS rejects, a foreign or missing SPIFFE ID is E_MANDATE_SCOPE; only the Permit and snapshot routes are open', async () => {
+  const gw = await githubWorld();
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]); // provisions the store, stops for the re-attestation
+    reattest(gw, d);
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss };
+      const prep = preparePr(shim, { number: 7 });
+      // the in-scope client: its certificate's SPIFFE URI SAN is the package workload_id and is in scope.workloads
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      const pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+      const merged = JSON.parse((await deliverMergeGroup(shim, mergeGroup(gw, pr), pr.parent)).body);
+      assert.equal(merged.result.state, 'COMMITTED', 'the Permit from the endpoint is consumed on the hosted path');
+      // a client certificate with a SPIFFE ID outside the mandate, and one without a SPIFFE URI SAN: E_MANDATE_SCOPE (MIP-PROTO-8)
+      for (const who of ['client-out-of-scope', 'client-no-san']) {
+        const r = await agent(d, who).call('POST', '/v1/permit', preparePr(shim, { number: 8 }).req);
+        assert.equal(r.status, 422, who);
+        assert.equal(r.body.get('code'), 'E_MANDATE_SCOPE', who);
+      }
+      // no client certificate: the TLS handshake is refused, no HTTP response at all
+      await assert.rejects(() => agent(d, null).call('POST', '/v1/permit', preparePr(shim, { number: 9 }).req));
+      // only the Permit route and the read-only snapshots are open; activation stays in the process
+      assert.equal((await agent(d, 'client-in-scope').call('POST', '/v1/activate', new Map())).status, 404);
+      assert.equal((await agent(d, 'client-in-scope').call('GET', '/v1/snapshots/register')).status, 200);
+    });
+    assert.equal(run.code, 0, run.err);
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(steps.map((x) => x.step), ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening',
+      'permit.issued', 'pull_request.ok', 'merge_group.committed', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
+    for (const x of steps) assert.deepEqual(Object.keys(x).sort(), ['at', 'kind', 'step'], 'no body, no secret, only the harness fields');
+    assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the consumed Permit');
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('P4c issuer endpoint: a missing issuer TLS file, a 0644 issuer TLS key and a missing RIFTSEAL_ISSUER_LISTEN are configuration errors (exit 2); the preflight stays green', async () => {
+  const gw = await githubWorld();
+  let d = null;
+  try {
+    d = await deployment(gw);
+    const pf = await cli(gw, d, ['preflight']);
+    assert.equal(pf.code, 0, pf.out);
+    unlinkSync(join(d.baseDir, ISSUER_TLS_PUBLIC.clientCa));
+    let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /^configuration: runtime files: .*\.coderifts\/keys\/issuer-client-ca\.pem: missing/);
+    writeFileSync(join(d.baseDir, ISSUER_TLS_PUBLIC.clientCa), pem('ca.cert.pem'));
+    chmodSync(join(d.baseDir, RUNTIME_KEYS.issuerTlsKey), 0o644);
+    r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /^configuration: runtime files: \.coderifts\/keys\/issuer-tls\.key\.pem: mode 0644, not 0600/);
+    chmodSync(join(d.baseDir, RUNTIME_KEYS.issuerTlsKey), 0o600);
+    const { RIFTSEAL_ISSUER_LISTEN: _dropped, ...env } = d.env;
+    r = await cli(gw, { ...d, env }, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /RIFTSEAL_ISSUER_LISTEN must be "host:port" \(the issuer endpoint\)/);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+

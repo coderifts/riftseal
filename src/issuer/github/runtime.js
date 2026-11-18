@@ -14,8 +14,13 @@
 //   RIFTSEAL_RUNTIME_APPROVAL_ORIGIN the https:// origin of the approver app
 //   RIFTSEAL_RUNTIME_RP_ID           the WebAuthn RP ID of the approver app
 //   RIFTSEAL_RUNTIME_WORKLOAD_ID     the SPIFFE ID of the hosted check (in the mandate's scope.workloads)
+//   RIFTSEAL_ISSUER_LISTEN           host:port of the issuer endpoint (HTTPS, mTLS, MIP-WIRE-18): POST /v1/permit for the agent
+//                                    and the read-only snapshot GETs; activation, countersignature, anchoring and owner objects stay
+//                                    in this process and are not opened
 // Keys (secret files): .coderifts/keys/issuer-signing.pem (Ed25519 or P-256), .coderifts/keys/executor-signing.pem (P-256: the
-// receipt is ESP256).
+// receipt is ESP256), .coderifts/keys/issuer-tls.key.pem (the endpoint's TLS key). Not secret, but required:
+// .coderifts/keys/issuer-tls.cert.pem (the endpoint certificate) and .coderifts/keys/issuer-client-ca.pem (the CA that issues the
+// agent's client certificate; the workload identity is the certificate's SPIFFE URI SAN and must be in scope.workloads, MIP-PROTO-7).
 //
 // On the first start the store directory is empty: the runtime provisions the store, writes its files, prints the counter_id and
 // chain_id the owner has to sign (store-reattestation.cose) and stops (E_REATTESTATION_REQUIRED). On every later start the store is
@@ -31,7 +36,8 @@ import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
 import { BadRequest } from '../rejection.js';
-import { LIVE_KEY_DIR, GithubConfigError } from './config.js';
+import { LIVE_KEY_DIR, GithubConfigError, parseListen } from './config.js';
+import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
 import { Controller } from '../../store/soft/controller.js';
@@ -44,7 +50,11 @@ import { verifyBundle } from '../../verifier/index.js';
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
 });
-export const RUNTIME_KEYS = Object.freeze({ issuer: `${LIVE_KEY_DIR}/issuer-signing.pem`, executor: `${LIVE_KEY_DIR}/executor-signing.pem` });
+export const RUNTIME_KEYS = Object.freeze({ issuer: `${LIVE_KEY_DIR}/issuer-signing.pem`, executor: `${LIVE_KEY_DIR}/executor-signing.pem`, issuerTlsKey: `${LIVE_KEY_DIR}/issuer-tls.key.pem` });
+/** The endpoint's certificate and the client CA: not secret, but required and placed outside the agent working directories. */
+export const ISSUER_TLS_PUBLIC = Object.freeze({ cert: `${LIVE_KEY_DIR}/issuer-tls.cert.pem`, clientCa: `${LIVE_KEY_DIR}/issuer-client-ca.pem` });
+/** The routes the hosted runtime opens: the agent's Permit request and the read-only snapshots. */
+export const OPEN_ROUTES = Object.freeze(['/v1/permit', 'snapshots']);
 export const STORE_ID = 'hosted-store-1';
 export const CONSUMPTION_POINT_ID = 'cp-hosted-1';
 const TIME_ERROR_BOUND = 120;
@@ -70,13 +80,15 @@ export function runtimeConfig(env, baseDir) {
   const approvalOrigin = need('RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v; } catch { return false; } }, 'an https:// origin');
   const rpId = need('RIFTSEAL_RUNTIME_RP_ID', (v) => /^[a-z0-9.-]{1,253}$/i.test(v ?? ''), 'a WebAuthn RP ID (a host name)');
   const workloadId = need('RIFTSEAL_RUNTIME_WORKLOAD_ID', (v) => /^spiffe:\/\/[^/\s]+\/\S+$/.test(v ?? ''), 'a SPIFFE ID');
-  return { dir, backend, profile, approvalOrigin, rpId, workloadId, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+  const issuerListen = parseListen(need('RIFTSEAL_ISSUER_LISTEN', (v) => parseListen(v) !== null, '"host:port" (the issuer endpoint)'));
+  return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
 }
 
 /** The files the runtime reads, with whether they are secret (mode, owner, placement) or only must exist. */
 export function runtimeFiles(rc) {
   return [
     ...Object.values(RUNTIME_KEYS).map((path) => ({ path, secret: true })),
+    ...Object.values(ISSUER_TLS_PUBLIC).map((path) => ({ path, secret: false })),
     // the re-attestation is not required up front: the first start provisions the store whose indexes the owner then signs
     ...Object.entries(RUNTIME_FILES).filter(([k]) => k !== 'reattestation').map(([, f]) => ({ path: join(rc.dir, f), secret: false })),
   ];
@@ -106,10 +118,11 @@ function receiptChain(receiptDir) {
 }
 
 /**
- * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log }
- * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), store, enforcement, storeFresh }
+ * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log (free text),
+ *   step (a short identifier for the harness-shaped log) }
+ * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), close(), issuerAddress, store, enforcement, storeFresh }
  */
-export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {} }) {
+export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {} }) {
   void clients;
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
@@ -173,6 +186,16 @@ export default async function runtime({ config, clients, env = process.env, base
     },
   });
 
+  // the issuer endpoint for the agent (MIP-WIRE-18, MIP-PROTO-7): mTLS with a mandatory client certificate, only the open routes
+  const readPem = (path) => { try { return readFileSync(resolve(baseDir, path)); } catch { throw new GithubConfigError(`${path} cannot be read`); } };
+  const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
+    routes: OPEN_ROUTES,
+    onPermit: (r) => step(r.ok ? 'permit.issued' : `permit.rejected.${r.code}`),
+  });
+  await new Promise((done, fail) => { issuerServer.once('error', fail); issuerServer.listen(rc.issuerListen.port, rc.issuerListen.host, done); });
+  step('issuer.listening');
+  const closeIssuer = () => new Promise((done) => issuerServer.close(() => done()));
+
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
@@ -212,6 +235,7 @@ export default async function runtime({ config, clients, env = process.env, base
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh,
     bind: (o) => { integ = o.integ; },
+    close: closeIssuer, issuerAddress: issuerServer.address(),
   };
 }
 

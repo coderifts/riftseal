@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { preflight, formatLine } from './preflight.js';
 import { githubConfig, GithubConfigError } from './config.js';
 import { appClients, readWebhookSecret, readWebhookTls } from './live.js';
-import { startHostedService } from '../../executor/github-hook/service.js';
+import { startHostedService, logLine } from '../../executor/github-hook/service.js';
 import { StoreError } from '../../store/soft/store.js';
 
 export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js serve --runtime <module>\n';
@@ -30,6 +30,7 @@ export async function runCli(args, { env, baseDir, now, uid, out, err, stop, tra
   }
   if (cmd !== 'serve' || rest.length !== 2 || rest[0] !== '--runtime') { err(USAGE); return 2; }
   let svc;
+  let runtime = null;
   try {
     const config = githubConfig(env);
     const secret = readWebhookSecret(config, baseDir);
@@ -39,9 +40,10 @@ export async function runCli(args, { env, baseDir, now, uid, out, err, stop, tra
     if (typeof mod.default !== 'function') { err('the runtime module has no default export function\n'); return 2; }
     const log = (line) => out(`${line}\n`);
     // runtime notes are free text (store state, receipt digests): stderr; stdout carries only harness-log lines
-    const runtime = await mod.default({ config, clients, env, baseDir, now, uid, log: (msg) => err(`runtime: ${msg}\n`) });
+    runtime = await mod.default({ config, clients, env, baseDir, now, uid, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
     svc = await startHostedService({ config, clients, runtime, tls, secret, now, log });
   } catch (e) {
+    await runtime?.close?.(); // the issuer endpoint the runtime opened does not outlive a failed start
     if (e instanceof GithubConfigError) { err(`configuration: ${e.message}\n`); return 2; }
     if (e instanceof StoreError || e?.name === 'RuntimeError') { err(`runtime: ${e.message}\n`); return 2; }
     throw e;

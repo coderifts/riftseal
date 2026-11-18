@@ -64,23 +64,38 @@ function anchor(iss, body) {
   return encode(out);
 }
 
-async function route(iss, req) {
+/** Every route of the issuer endpoint; a deployment may open fewer (createIssuerServer `routes`). `snapshots` is the GET family. */
+export const ISSUER_ROUTES = Object.freeze(['/v1/permit', '/v1/activate', '/v1/countersign', '/v1/anchor', '/v1/owner', 'snapshots']);
+
+/** The Permit request, with its outcome reported to `onPermit` ({ ok: true } or { ok: false, code }); the body is never passed on. */
+async function permitRoute(iss, req, onPermit) {
+  try {
+    const out = permitResponse(iss, iss.requestPermit(await cborBody(req), { workloadId: workloadIdOf(req.socket) }));
+    onPermit({ ok: true });
+    return out;
+  } catch (e) {
+    onPermit({ ok: false, code: e instanceof Rejection ? e.code : e instanceof BadRequest ? 'bad_request' : 'error' });
+    throw e;
+  }
+}
+
+async function route(iss, req, { routes, onPermit }) {
   const url = new URL(req.url, 'https://issuer');
   const p = url.pathname;
-  if (req.method === 'GET' && p.startsWith('/v1/snapshots/')) {
+  if (req.method === 'GET' && p.startsWith('/v1/snapshots/') && routes.includes('snapshots')) {
     const kind = p.slice('/v1/snapshots/'.length);
     if (!SNAPSHOTS.includes(kind)) throw new NotFound('unknown snapshot');
     return wrap('object', iss.snapshot(kind));
   }
   if (req.method !== 'POST') throw new NotFound('unknown endpoint');
   const handlers = {
-    '/v1/permit': async () => permitResponse(iss, iss.requestPermit(await cborBody(req), { workloadId: workloadIdOf(req.socket) })),
+    '/v1/permit': () => permitRoute(iss, req, onPermit),
     '/v1/activate': async () => encode(iss.activate(await cborBody(req))),
     '/v1/countersign': async () => wrap('countersignature', iss.countersign(await cborBody(req))),
     '/v1/anchor': async () => anchor(iss, await cborBody(req)),
     '/v1/owner': async () => encode(iss.ownerObject(await cborBody(req))),
   };
-  if (!handlers[p]) throw new NotFound('unknown endpoint');
+  if (!handlers[p] || !routes.includes(p)) throw new NotFound('unknown endpoint');
   return handlers[p]();
 }
 
@@ -92,10 +107,12 @@ function send(res, status, body) {
 
 /**
  * @param tls { key, cert, ca } PEM; the client certificate is mandatory (TLS-level rejection without it, MIP-PROTO-7)
+ * @param o { routes (the open routes, ISSUER_ROUTES by default), onPermit ({ ok, code? }) the outcome of each Permit request }
  */
-export function createIssuerServer(iss, tls) {
+export function createIssuerServer(iss, tls, { routes = ISSUER_ROUTES, onPermit = () => {} } = {}) {
+  for (const r of routes) if (!ISSUER_ROUTES.includes(r)) throw new Error(`unknown issuer route: ${r}`);
   return createServer({ key: tls.key, cert: tls.cert, ca: tls.ca, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3' }, (req, res) => {
-    route(iss, req).then((body) => send(res, 200, body)).catch((e) => {
+    route(iss, req, { routes, onPermit }).then((body) => send(res, 200, body)).catch((e) => {
       if (e instanceof Rejection) return send(res, REJECTION_STATUS, encode(e.toMap()));
       return send(res, e.status ?? 500, null);
     });

@@ -168,17 +168,29 @@ export function treeEntries(files) {
  * The executor (agent) steps: Permit for the base OID and the tree, activation evidence (nonce parent_oid ‖ tree_oid), the PR
  * head commit with the trailers, the PR. @returns { permit, sealed, prHead, parent, treeOid, number }
  */
-export function openPr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = SPIFFE, domain = `github:o/r#pr${number}`, publish = true } = {}) {
-  const { iss, K } = gw;
+export function openPr(gw, o = {}) {
+  const prep = preparePr(gw, o);
+  let bytes;
+  try { bytes = gw.iss.requestPermit(prep.req, { workloadId: prep.workloadId }); } catch (e) { return { rejection: e }; }
+  return finishPr(gw, prep, bytes);
+}
+
+/** The executor steps before the Permit request: the sealed package for the base OID and the tree, and the Permit request. */
+export function preparePr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = SPIFFE, domain = `github:o/r#pr${number}`, publish = true } = {}) {
+  const { iss } = gw;
   const treeOid = makeTree(files).oid;
   const sealed = sealPackage({
     bindings: [gitBinding({ repositoryId: SCOPE.repositoryId, ref: SCOPE.ref, parentOid: raw(parent), treeSha256: treeSha256(treeEntries(files)), domain })],
     policyDigest: iss.policy.digest, mandateDigest: iss.mandate.digest, workloadId, executorId: 'exec-test-1', expiresAt: gw.now() + 3600,
     commitments: [{ path: ['base_versions', 'refs/heads/main'], value: parent }],
   });
-  const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}` });
-  let bytes;
-  try { bytes = iss.requestPermit(req, { workloadId }); } catch (e) { return { rejection: e }; }
+  const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: gw.K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}` });
+  return { files, number, parent, proofOverride, workloadId, publish, treeOid, sealed, req };
+}
+
+/** The executor steps after the Permit: activation evidence, the chain publication, the PR head commit with the trailers, the PR. */
+export function finishPr(gw, { files, number, parent, proofOverride, publish, treeOid, sealed }, bytes) {
+  const { K } = gw;
   const permit = { bytes, payload: decode(coseVerify(bytes, K.issuer.publicKey).payload) };
   const jti = hex(permit.payload.get(7));
   gw.permits.set(jti, permit); gw.packages.set(hex(sealed.digest), sealed.pkg);
