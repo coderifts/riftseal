@@ -1,11 +1,12 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-180, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859 and the new code E_TRANSLATOR_UNMEASURED. MIP_LAYER=12ar keeps
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859, the new code E_TRANSLATOR_UNMEASURED and the retired
+# test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
 import re
@@ -47,9 +48,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the fourteen items "
-     "of section 17.3 (U-167…U-180), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, "
-     "fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the seventeen items "
+     "of section 17.3 (U-167…U-183), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859, and "
+     "the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -82,6 +83,35 @@ EDITS = [
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
+    # U-181: MIP-VER-24 is a deployment obligation (on the model of MIP-SOLO-2, 1.2aq U-165); MIP-CONF-212 retired
+    ("| MIP-VER-24 | MUST | The verifier rejects if the profile hash of the quote does not match that of the receipt, or the binary is "
+     "not in the register. | internal rationale |",
+     "| MIP-VER-24 | MUST | The profile hash of the runtime's quote matches that of the receipt, and the binary is in the register; "
+     "this is a deployment obligation, its measurement is not a CONF row: 2.1 has no quote object, so the verifier has no input for "
+     "it; the quote object comes into 2.1 when there is an attesting runner. | internal rationale; deployment obligation (1.2as U-181) |"),
+    ("| MIP-CONF-212 | negative | The profile hash of the quote differs from that of the receipt, or the binary is not in the register; "
+     "rejected. | T9 | internal rationale |\n", ""),
+    ("| T9 | sandbox escape (per level) | MIP-CONF-212, MIP-CONF-245 |", "| T9 | sandbox escape (per level) | MIP-CONF-245 |"),
+    ("| MIP-VER-24 | MUST | MIP-CONF-212 | — | — | T9 | verifier |",
+     "| MIP-VER-24 | MUST | — (deployment obligation, 1.2as U-181) | — | — | — | other |"),
+    ("MIP-CONF-195 (retired 1.2ap, U-97), ", "MIP-CONF-195 (retired 1.2ap, U-97), MIP-CONF-212 (retired 1.2as, U-181), "),
+    # U-182: MIP-CONF-407 is measured at the consumption point, the `pending` marking is removed
+    ("| MIP-CONF-407 | negative | Wrong pair: an approved, not dispatched request with `outcome: REQUEST_DISPATCHED`; pending — the "
+     "verifier does not measure the fact of the dispatch from the bundle; the row gets the `pending` marking in 12.9. | — | TL |",
+     "| MIP-CONF-407 | negative | Wrong pair: an approved, not dispatched request with `outcome: REQUEST_DISPATCHED`; the executor "
+     "writes `REQUEST_DISPATCHED` only after the send began, and the receipt of an approved request that was not sent has "
+     "`outcome: APPROVED_REQUEST` (or `UNCERTAIN`, MIP-WIRE-8); measured at the consumption point, not from the bundle. | — | TL; "
+     "1.2as U-182 |"),
+    ("| MIP-VER-12 | MUST | MIP-CONF-114, MIP-CONF-407 (pending) |", "| MIP-VER-12 | MUST | MIP-CONF-114, MIP-CONF-407 |"),
+    ("Test-component exception (1.2ap U-47): MIP-CONF-406 → `verifier`;",
+     "Test-component exception (1.2ap U-47, 1.2as U-182): MIP-CONF-406 → `verifier`, MIP-CONF-407 → `consumption point`;"),
+    # U-183: MIP-CONF-108 stays `pending`, with the subject of the decision
+    ("| MIP-CONF-108 | positive | (b′): the row diff within the transaction matches the approved one; commit, "
+     "`proves: resource_transition`. | — | internal rationale |",
+     "| MIP-CONF-108 | positive | (b′): the row diff within the transaction matches the approved one; commit, "
+     "`proves: resource_transition`; pending — the source of the MIP-DEF-18 statement on a DB target is a DB-side signer listed in "
+     "the policy's `trusted_servers`, not the executor (MIP-DB-12); while the deployment has no such signer the row gets the "
+     "`pending` marking in 12.9. | — | internal rationale; 1.2as U-183 |"),
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -138,6 +168,19 @@ ITEMS_12AS = [
      "takes material from the request; code: src/issuer/github/runtime.js (hostedMaterialSource), src/issuer/server.js (the material is "
      "fetched before issuance), src/xlt/pinned.js (the owner-pinned registry, shared with the approver), src/issuer/wire.js, "
      "src/executor/stub.js."),
+    ("U-181", "decision", "MIP-VER-24 is a deployment obligation, on the model of MIP-SOLO-2 (1.2aq U-165): its measurement is not "
+     "a CONF row; MIP-CONF-212 is retired (its number is not reassigned), and the 12.9 trace table (MIP-VER-24, T9) and the generated "
+     "list src/sealer/known-conf-ids.js follow it: 754 → 753 test rows. The quote object (the profile hash of the quote and the "
+     "binary register) comes into 2.1 when there is an attesting runner; until then the verifier has no input for it."),
+    ("U-182", "decision", "MIP-CONF-407 (MIP-VER-12): the component of the test is consumption point (12.9 test-component exception) "
+     "and its `pending` marking is removed: the executor writes `REQUEST_DISPATCHED` only after the send began; the receipt of an "
+     "approved request that was not sent has `APPROVED_REQUEST` (or `UNCERTAIN`, MIP-WIRE-8). Measured before the change: every effect "
+     "in src/ returns its observed outcome, but an effect result without one fell through to the store default (src/store/soft/store.js "
+     "`commit`, `outcome = 'REQUEST_DISPATCHED'`) and was committed as dispatched; code: src/executor/consumption-point.js (a result "
+     "without `REQUEST_DISPATCHED` or `TRANSITION_OBSERVED` is RECONCILING, `outcome: UNCERTAIN`); test: test/executor-outcome.test.js."),
+    ("U-183", "decision", "MIP-CONF-108 (MIP-DB-12, 1.2aq U-137) stays `pending`, and the row names the subject of the decision: the "
+     "source of the MIP-DEF-18 statement on a DB target is a DB-side signer listed in the policy's `trusted_servers`, not the "
+     "executor; the reference implementation has no such signer, so the row stays unmeasured; no code."),
 ]
 
 

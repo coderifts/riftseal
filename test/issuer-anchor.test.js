@@ -174,7 +174,13 @@ test('MIP-CONF-751: the issuer COMMITTED register restored to an older state: th
 test('MIP-CONF-752: submitted head leaf of an outcome UNCERTAIN receipt: no COMMITTED entry, the jti is RECONCILING', async () => {
   const w = makeWorld();
   const s = seal(w);
-  const p = await committed(w, s, { outcome: 'UNCERTAIN' });
+  // MIP 1.2as U-182: the consumption point no longer commits an UNCERTAIN outcome (it writes RECONCILING, test/executor-outcome.test.js),
+  // so the COMMITTED leaf with `outcome: UNCERTAIN` of a store writer that does not follow it is written at the store directly
+  const p = issue(w, s);
+  assert.ok(p.payload, p.rejection?.message);
+  w.iss.markActivated(hex(p.payload.get(7)), { storeId: 'exec-store-1', writerEpoch: w.lease.epoch });
+  w.store.attempt({ jti: p.payload.get(7), packageDigest: s.digest, bindingIndex: 0, attemptedAt: w.now(), timeErrorBound: 120, heldUntil: w.now() + 600 }, w.lease);
+  w.store.commit(p.payload.get(7), { outcome: 'UNCERTAIN' }, w.lease);
   const a = anchor(w, w.store, { receipts: new Map([[hex(p.payload.get(7)), receipt(w, p, { outcome: 'UNCERTAIN' })]]) });
   assert.equal(a.committed[0].entry, false);
   const b = w.iss.bindings.get(`${hex(s.digest)}:0`);

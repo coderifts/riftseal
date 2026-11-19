@@ -123,9 +123,10 @@ test('MIP-CONF-387: Meta: every MUST and MUST NOT rule has a test, and none has 
   const traceOf = new Map(m.trace.map((r) => [r.id, r]));
   assert.deepEqual(must.filter((r) => !traceOf.has(r.id)).map((r) => r.id), [], 'every MUST / MUST NOT is in 12.9');
   const noTest = must.filter((r) => traceOf.get(r.id).tests.length === 0);
-  // MIP 1.2aq: the deployment obligations (MIP-SEAL-27 and the new 1.2aq markings) have no test, no other MUST lacks one
+  // MIP 1.2aq: the deployment obligations (MIP-SEAL-27 and the new 1.2aq markings) have no test, no other MUST lacks one;
+  // MIP 1.2as U-181: MIP-VER-24 is one of them
   assert.deepEqual(noTest.map((r) => [r.id, /deployment obligation/.test(traceOf.get(r.id).cell)]).sort(),
-    [['MIP-DB-16', true], ['MIP-PROTO-47', true], ['MIP-SEAL-27', true], ['MIP-SOLO-11', true], ['MIP-SOLO-2', true]], 'only the deployment obligations are without a test');
+    [['MIP-DB-16', true], ['MIP-PROTO-47', true], ['MIP-SEAL-27', true], ['MIP-SOLO-11', true], ['MIP-SOLO-2', true], ['MIP-VER-24', true]], 'only the deployment obligations are without a test');
   // deciding test: negative, fault injection, measurement, meta, replay (positive and interop do not decide)
   const DECIDING = ['negative', 'fault injection', 'measurement', 'meta', 'replay'];
   const positiveOnly = must.filter((r) => { const t = traceOf.get(r.id).tests; return t.length > 0 && !t.some((id) => DECIDING.includes(m.tests.get(id))); }).map((r) => r.id);

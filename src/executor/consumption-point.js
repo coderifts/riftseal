@@ -11,6 +11,8 @@ import { Rejection } from '../issuer/rejection.js';
 const has = (list, b) => list.some((x) => same(x, b));
 
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+/** The outcomes of a COMMITTED record: the executor's observation after the send began (MIP-OBJ-39, U-182). */
+const DISPATCHED = Object.freeze(['REQUEST_DISPATCHED', 'TRANSITION_OBSERVED']);
 
 export class ConsumptionPoint {
   /**
@@ -176,6 +178,14 @@ export class ConsumptionPoint {
     if (outcome.rejected) {
       this.store.reject(permit.get(7), { reason: outcome.reason, outcome: outcome.outcome ?? 'APPROVED_REQUEST', evidence: outcome.evidence ?? null }, lease);
       return { activated: true, state: 'REJECTED', reason: outcome.reason, effect: true, detail: outcome, ...(outcome.reason === 'cas_conflict' ? { rejection: ConsumptionPoint.casRejection(outcome) } : {}) };
+    }
+    // MIP 1.2as U-182 (MIP-CONF-407): COMMITTED carries only an outcome the executor observed after the send began
+    // (REQUEST_DISPATCHED or TRANSITION_OBSERVED, MIP-OBJ-39). An effect that reports none is not taken as sent from the decision:
+    // the result is not known, so it is the MIP-WIRE-8 otherwise branch, RECONCILING with `outcome: UNCERTAIN`. Before U-182 the
+    // missing outcome fell through to the store's default and the record said REQUEST_DISPATCHED.
+    if (!DISPATCHED.includes(outcome.outcome)) {
+      this.store.reconcile(permit.get(7), lease, { crashAt: o.commitCrashAt });
+      return { activated: true, state: 'RECONCILING', outcome: 'UNCERTAIN', reason: 'no_observed_outcome', effect: outcome.dispatched ?? false, detail: outcome };
     }
     this.store.commit(permit.get(7), { outcome: outcome.outcome }, lease, { crashAt: o.commitCrashAt });
     return { activated: true, state: 'COMMITTED', outcome: outcome.outcome, effect: true, detail: outcome };
