@@ -57,6 +57,13 @@ const ROUTES = [
   ['GET', /^\/orgs\/([^/]+)\/installations$/, 'token', ['organization_administration', 'read'], 'orgInstallations'],
   ['GET', /^\/orgs\/([^/]+)\/audit-log$/, 'token', ['organization_administration', 'read'], 'auditLog'],
   ['POST', /^\/repos\/([^/]+)\/([^/]+)\/check-runs$/, 'token', ['checks', 'write'], 'createCheckRun'],
+  // P5c (the self-test as the agent, with the agent's own token): open and close a PR, list the check runs of a commit, delete a
+  // branch, and the merge queue (GraphQL enqueuePullRequest)
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, 'token', ['pull_requests', 'write'], 'createPull'],
+  ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, 'token', ['pull_requests', 'write'], 'patchPull'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/check-runs$/, 'token', ['checks', 'read'], 'listCheckRuns'],
+  ['DELETE', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs\/(.+)$/, 'token', ['contents', 'write'], 'deleteRef'],
+  ['POST', /^\/graphql$/, 'token', ['pull_requests', 'write'], 'graphql'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/check-runs\/(\d+)$/, 'token', ['checks', 'write'], 'updateCheckRun'],
 ];
 
@@ -128,7 +135,15 @@ export class GithubMock {
     return this;
   }
 
-  close() { return new Promise((r) => this.srv.close(r)); }
+  async close() {
+    await Promise.all(this.pendingDeliveries ?? []);
+    return new Promise((r) => this.srv.close(r));
+  }
+
+  /** P5c: a user token (the agent's own GitHub access, e.g. a fine-grained token) with these repository permissions. */
+  addUserToken(token, { login, permissions, repos = null }) {
+    this.userTokens = new Map([...(this.userTokens ?? []), [token, { login, permissions, repos }]]);
+  }
 
   #handle(req, res) {
     const chunks = [];
@@ -169,6 +184,8 @@ export class GithubMock {
       return { app };
     }
     const tok = /^token (.+)$/.exec(header ?? '')?.[1];
+    const u = tok && this.userTokens?.get(tok);
+    if (u) { entry.auth = 'user'; return { inst: { permissions: u.permissions, repos: u.repos ?? null }, user: u.login }; }
     const t = tok && this.tokens.get(tok);
     if (!t || this.now() >= t.expiresAt) throw new HttpError(401, 'Bad credentials');
     entry.auth = 'token'; entry.installationId = t.installationId;
@@ -281,10 +298,14 @@ export class GithubMock {
   /** Flat tree from already uploaded blobs (the mock accepts only root-level paths). */
   createTree({ m, body }) {
     const r = this.#repoOf(m);
-    const entries = body.tree.map((e) => {
+    if (body.base_tree !== undefined && !r.trees.has(body.base_tree)) throw new HttpError(422, 'base_tree');
+    const given = body.tree.map((e) => {
       if (e.path.includes('/') || !r.blobs.has(e.sha)) throw new HttpError(422, 'tree entry');
       return { path: e.path, mode: e.mode, type: 'blob', sha: e.sha, content: r.blobs.get(e.sha) };
-    }).sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+    });
+    // P5c: `base_tree` keeps the entries of that tree that the request does not name
+    const kept = body.base_tree !== undefined ? r.trees.get(body.base_tree).filter((e) => !given.some((g) => g.path === e.path)) : [];
+    const entries = [...kept, ...given].sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
     const oid = treeOid(entries);
     r.trees.set(oid, entries);
     return [201, { sha: oid }];
@@ -481,7 +502,8 @@ export class GithubMock {
   createCheckRun({ m, body, who }) {
     const r = this.#repoOf(m);
     const id = r.checkRuns.size + 1;
-    const run = { id, name: body.name, head_sha: body.head_sha, status: body.status ?? 'queued', conclusion: body.conclusion ?? null, output: body.output ?? null, app: { id: who.inst.appId } };
+    const run = { id, name: body.name, head_sha: body.head_sha, status: body.status ?? 'queued', conclusion: body.conclusion ?? null, output: body.output ?? null, app: { id: who.inst.appId }, html_url: `https://github.example/${r.full_name}/runs/${id}` };
+    this.#fault(run);
     r.checkRuns.set(id, run);
     this.#maybeMerge(run);
     return [201, run];
@@ -491,6 +513,7 @@ export class GithubMock {
     const run = this.#repoOf(m).checkRuns.get(Number(m[2]));
     if (!run || run.app.id !== who.inst.appId) throw new HttpError(404, 'Not Found');
     Object.assign(run, Object.fromEntries(Object.entries(body).filter(([k]) => ['status', 'conclusion', 'output'].includes(k))));
+    this.#fault(run);
     this.#maybeMerge(run);
     return [200, run];
   }
@@ -507,7 +530,69 @@ export class GithubMock {
     if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
     this.repo.refs.set('refs/heads/main', g.headSha);
     g.merged = true;
+    for (const n of g.prs) { const pr = this.repo.pulls.get(n); if (pr) Object.assign(pr, { merged: true, state: 'closed', merge_commit_sha: g.headSha }); }
     this.afterMerge?.(g); // P9 (MIP-CONF-716): the test can simulate the ref moving on after the merge
+  }
+
+  /** P5c negative control: a misconfigured mock that turns every failed check run into a success (`faults.failureAsSuccess`). */
+  #fault(run) {
+    if (this.faults?.failureAsSuccess && run.conclusion === 'failure') Object.assign(run, { conclusion: 'success', output: { title: 'mock: failure reported as success', summary: '' } });
+  }
+
+  // ---- P5c: the agent's PR and merge queue calls; with `automation` set, the mock sends the webhooks GitHub would send ----
+
+  createPull({ m, body, who }) {
+    const r = this.#repoOf(m);
+    const head = r.refs.get(`refs/heads/${body?.head}`);
+    const base = r.refs.get(`refs/heads/${body?.base}`);
+    if (!head || !base) throw new HttpError(422, 'Validation Failed');
+    const number = Math.max(0, ...r.pulls.keys()) + 1;
+    const pr = { number, node_id: `PR_mock_${number}`, html_url: `https://github.example/${r.full_name}/pull/${number}`, head: { sha: head, ref: body.head }, base: { ref: body.base, sha: base }, user: { login: who.user ?? 'agent' }, state: 'open', merged: false, title: body.title ?? '' };
+    r.pulls.set(number, pr);
+    this.#automate('pull_request', { action: 'opened', number, pull_request: { number, head: pr.head, base: pr.base }, repository: { id: r.id, full_name: r.full_name }, sender: { login: pr.user.login } });
+    return [201, pr];
+  }
+
+  patchPull({ m, body }) {
+    const pr = this.#repoOf(m).pulls.get(Number(m[2]));
+    if (!pr) throw new HttpError(404, 'Not Found');
+    if (body?.state === 'closed' && !pr.merged) pr.state = 'closed';
+    return [200, pr];
+  }
+
+  listCheckRuns({ m, query }) {
+    const runs = [...this.#repoOf(m).checkRuns.values()].filter((x) => x.head_sha === m[2] && (!query.check_name || x.name === query.check_name));
+    return [200, { total_count: runs.length, check_runs: runs }];
+  }
+
+  deleteRef({ m }) {
+    const r = this.#repoOf(m);
+    const ref = m[2].startsWith('refs/') ? m[2] : `refs/${m[2]}`;
+    if (!r.refs.delete(ref)) throw new HttpError(422, 'Reference does not exist');
+    return [204, null];
+  }
+
+  /** GraphQL: only `enqueuePullRequest(input: { pullRequestId })`; the group is the merge of the PR head onto the base tip. */
+  graphql({ body }) {
+    const id = body?.variables?.pullRequestId;
+    if (!/enqueuePullRequest/.test(body?.query ?? '') || typeof id !== 'string') return [200, { errors: [{ message: 'mock: only enqueuePullRequest' }] }];
+    const r = this.repo;
+    const pr = [...r.pulls.values()].find((x) => x.node_id === id);
+    if (!pr || pr.state !== 'open') return [200, { errors: [{ message: 'Could not resolve to a PullRequest' }] }];
+    const base = r.refs.get(`refs/heads/${pr.base.ref}`);
+    const tree = r.commits.get(pr.head.sha).tree;
+    const head = this.#storeCommit(r, { tree, parents: [base, pr.head.sha], message: `Merge pull request #${pr.number}` });
+    this.addMergeGroup({ headSha: head, baseSha: base, prs: [pr.number] });
+    this.#automate('merge_group', { action: 'checks_requested', merge_group: { head_sha: head, head_ref: `refs/heads/gh-readonly-queue/${pr.base.ref}/pr-${pr.number}-${head}`, base_sha: base, base_ref: `refs/heads/${pr.base.ref}` }, repository: { id: r.id, full_name: r.full_name } });
+    return [200, { data: { enqueuePullRequest: { mergeQueueEntry: { id: `MQE_mock_${pr.number}` } } } }];
+  }
+
+  /** After the response, the webhook GitHub would send to the check App installation (`automation` { installationId }). */
+  #automate(event, payload) {
+    if (!this.automation) return;
+    const p = { ...payload, installation: { id: this.automation.installationId } };
+    const done = new Promise((resolve) => setTimeout(resolve, 0)).then(() => this.deliver(event, p)).catch(() => {});
+    this.pendingDeliveries = [...(this.pendingDeliveries ?? []), done];
   }
 
   // ---- webhook ----

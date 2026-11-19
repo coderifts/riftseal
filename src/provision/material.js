@@ -62,6 +62,19 @@ export function serverCertificate(ca, subject, host, now) {
   return toPem(der);
 }
 
+/**
+ * The self-signed webhook server certificate (serverAuth) of the origin behind the tunnel; SAN: the host of
+ * RIFTSEAL_GITHUB_WEBHOOK_LISTEN, 127.0.0.1 and localhost. GitHub does not see it (it sees the tunnel's certificate); the webhook is
+ * authenticated by the X-Hub-Signature-256 HMAC, not by this certificate.
+ */
+export function webhookCertificate(key, host, now) {
+  const seen = new Set();
+  const san = [/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ? { ip: host } : { dns: host }, { ip: '127.0.0.1' }, { dns: 'localhost' }]
+    .filter((n) => { const k = JSON.stringify(n); if (seen.has(k)) return false; seen.add(k); return true; });
+  const self = name([ORG, [OIDS.cn, `RiftSeal webhook ${host}`]]);
+  return toPem(buildCertificate({ serial: serial(), issuer: self, subject: self, notBefore: now - 60, notAfter: now + LEAF_VALIDITY, subjectKey: key, issuerKey: key, ca: false, eku: [OIDS.serverAuth], san }));
+}
+
 /** An agent client certificate (clientAuth), the workload identity in the SPIFFE URI SAN (MIP-PROTO-7). */
 export function clientCertificate(ca, subjectPoint, spiffeId, now) {
   const subjectKey = { point: subjectPoint.point, spki: subjectPoint.spki };

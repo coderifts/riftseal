@@ -37,19 +37,21 @@ export function policyPayload({ now }) {
 }
 
 /**
- * The credential list from the approver side: [{ role ('approver' | 'owner'), credential_id_hex, aaguid_hex, public_key_pem }].
+ * The credential list from the approver side: [{ role ('approver' | 'owner'), credential_id_hex, aaguid_hex, public_key_pem,
+ * key_class? ('A' device-bound, verified attestation at registration (the default); 'B' software key, MIP-OBJ-19) }].
  * @returns the MIP-OBJ-19 entries
  */
 export function credentialEntries(list, now) {
   if (!Array.isArray(list) || list.length === 0) throw new ProvisionError('E_CREDENTIALS', 'the credentials file is a non-empty JSON array');
   return list.map((c, i) => {
     if (!['approver', 'owner'].includes(c?.role)) throw new ProvisionError('E_CREDENTIALS', `credentials[${i}].role is approver or owner`);
+    if (c.key_class !== undefined && !['A', 'B'].includes(c.key_class)) throw new ProvisionError('E_CREDENTIALS', `credentials[${i}].key_class is A (device-bound) or B (software key), MIP-OBJ-19`);
     if (!/^([0-9a-f]{2}){16,}$/.test(c.credential_id_hex ?? '') || !/^[0-9a-f]{32}$/.test(c.aaguid_hex ?? '')) throw new ProvisionError('E_CREDENTIALS', `credentials[${i}]: credential_id_hex (at least 16 bytes) and aaguid_hex (16 bytes) are lowercase hex`);
     let key;
     try { key = createPublicKey(c.public_key_pem); } catch { throw new ProvisionError('E_CREDENTIALS', `credentials[${i}].public_key_pem is not a public key`); }
     if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new ProvisionError('E_CREDENTIALS', `credentials[${i}] is a P-256 (ES256) WebAuthn key`);
     return M([
-      ['credential_id', new Uint8Array(Buffer.from(c.credential_id_hex, 'hex'))], ['public_key', coseKeyFromKeyObject(key)], ['key_class', 'A'],
+      ['credential_id', new Uint8Array(Buffer.from(c.credential_id_hex, 'hex'))], ['public_key', coseKeyFromKeyObject(key)], ['key_class', c.key_class ?? 'A'],
       ['aaguid', new Uint8Array(Buffer.from(c.aaguid_hex, 'hex'))], ['attestation_format', 'packed'], ['attestation_type', 'basic_full'],
       ['role', c.role], ['registered_at', now],
     ]);

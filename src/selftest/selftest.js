@@ -1,0 +1,252 @@
+// `riftseal selftest`: the onboarding acceptance run of the hosted solo profile, next to a running `riftseal-github serve`, in the role
+// of the agent. It reads the deployment from the provisioned environment file and performs a real merge in the work repository:
+//   (a) a canary tree pushed to the work repo with the agent's own GitHub access (RIFTSEAL_SELFTEST_GITHUB_TOKEN; never logged);
+//   (b) the issuer nonce (POST /v1/approval), two approvals from the software authenticator over the rendering of the sealed binding,
+//       and the Permit request over mTLS with the agent certificate;
+//   (c) the Permit published to the chain repo (executor App), the PR with the trailers, the hosted check's run on the PR head, the PR
+//       enqueued into the merge queue (GraphQL enqueuePullRequest), the merge;
+//   (d) the receipt from the runtime's receipt directory, verified here (the bundle from the runtime files and the issuer snapshots);
+//   (e) replay: a second PR with the same Permit must be refused by the hosted check (the code is printed);
+//   (f) the summary: one PASS / FAIL line per step, the URLs and the receipt digest; exit 0 only if every line is PASS.
+// Every wait has one deadline (default 10 minutes in all) and fails closed on it.
+import { createHash, createPrivateKey, createPublicKey, randomBytes, X509Certificate } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { decode } from '../cbor.js';
+import { verify as coseVerify } from '../cose.js';
+import { digest } from '../digest.js';
+import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
+import { githubConfig, GithubConfigError } from '../issuer/github/config.js';
+import { appClients } from '../issuer/github/live.js';
+import { restClient } from '../issuer/github/rest.js';
+import { CONSUMPTION_POINT_ID, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
+import { targetScopeHash } from '../issuer/activation.js';
+import { sealPackage, gitBinding } from '../executor/package.js';
+import { permitRequest, assembleBundle } from '../executor/stub.js';
+import { activationEvidence } from '../executor/receipt.js';
+import { issuerClient } from '../executor/client.js';
+import { trailerBlock } from '../executor/github-hook/trailers.js';
+import { publishPermit, permitDigest } from '../executor/github-hook/permit-chain.js';
+import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
+import { CHECK_NAME } from '../executor/github-hook/hosted-check.js';
+import { approverRequest } from '../approver/approval.js';
+import { pinnedRegistry } from '../xlt/pinned.js';
+import { BUILTINS, descriptorOf } from '../xlt/registry.js';
+import { TestAuthenticator } from '../ui/test-authenticator.js';
+import { verifyBundle } from '../verifier/index.js';
+import { loadSoftwareAuthenticator, SOFTWARE_MARKER } from '../provision/software-authenticator.js';
+
+export const TOKEN_ENV = 'RIFTSEAL_SELFTEST_GITHUB_TOKEN';
+export const DEFAULT_TIMEOUT_S = 600;
+export const DEFAULT_POLL_S = 3;
+const CANARY_FILE = 'riftseal-selftest.txt';
+const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
+const M = (e) => new Map(e);
+const hex = (b) => Buffer.from(b).toString('hex');
+const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+
+export class SelftestError extends Error {
+  constructor(message) { super(message); this.name = 'SelftestError'; }
+}
+
+/** The environment file of the provisioning (KEY=value lines, `#` comments). */
+export function readEnvFile(path) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch { throw new SelftestError(`the environment file ${path} cannot be read`); }
+  return Object.fromEntries(text.split('\n').filter((l) => l && !l.startsWith('#') && l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+}
+
+/** The deployment as the agent and the executor on this machine see it. */
+function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv, transport, now }) {
+  const env = readEnvFile(resolve(baseDir, envFile));
+  let config; let rc;
+  try { config = githubConfig(env); rc = runtimeConfig(env, baseDir); } catch (e) {
+    if (e instanceof GithubConfigError) throw new SelftestError(`environment file: ${e.message}`);
+    throw e;
+  }
+  const token = processEnv[TOKEN_ENV];
+  if (!token) throw new SelftestError(`${TOKEN_ENV} is not set: the agent pushes the canary tree and opens the PR with its own GitHub access`);
+  const read = (p) => { try { return readFileSync(p); } catch { throw new SelftestError(`${p} cannot be read`); } };
+  const ownerKey = createPublicKey(read(join(rc.dir, RUNTIME_FILES.ownerKey)));
+  const open = (f, typ) => { const bytes = new Uint8Array(read(join(rc.dir, f))); const o = coseVerify(bytes, ownerKey, { expectedTyp: typ }); return { bytes, raw: o.payload, payload: decode(o.payload) }; };
+  const policy = open(RUNTIME_FILES.policy, 'application/vnd.riftseal.policy.v1+cwt');
+  const mandate = open(RUNTIME_FILES.mandate, 'application/vnd.riftseal.mandate.v1+cwt');
+  const executorKey = createPrivateKey(read(join(baseDir, RUNTIME_KEYS.executor)));
+  const issuerPublic = createPublicKey(createPrivateKey(read(join(baseDir, RUNTIME_KEYS.issuer))));
+  const cert = read(join(agentDir, 'agent.cert.pem'));
+  const workloadId = /URI:(spiffe:\/\/[^,\s]+)/.exec(new X509Certificate(cert).subjectAltName ?? '')?.[1];
+  if (!workloadId) throw new SelftestError('the agent certificate has no SPIFFE URI SAN');
+  const listen = /^(.*):(\d+)$/.exec(env.RIFTSEAL_ISSUER_LISTEN);
+  const rest = restClient({ baseUrl: transport?.baseUrl ?? config.baseUrl, ca: transport?.ca ?? config.ca });
+  const agentGh = { call: (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` }) };
+  return {
+    env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh,
+    clients: appClients(config, { baseDir, now, transport }),
+    issuer: issuerClient({ host: listen[1], port: Number(listen[2]), tls: { key: read(join(agentDir, 'agent.key.pem')), cert, ca: read(join(agentDir, 'issuer-ca.pem')) } }),
+    creds: loadSoftwareAuthenticator(authenticatorPath),
+    ownerPin: { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) },
+    issuerPin: { kid: thumbprint(coseKeyFromKeyObject(issuerPublic)), coseKey: coseKeyFromKeyObject(issuerPublic) },
+    historyBytes: new Uint8Array(read(join(rc.dir, RUNTIME_FILES.mandateHistory))),
+  };
+}
+
+/** One deadline for every wait; `until` polls `probe` until it returns a value (not undefined) or the deadline passes (fail closed). */
+function clock({ timeoutS, pollS, sleep }) {
+  const deadline = Date.now() + timeoutS * 1000;
+  return async function until(what, probe) {
+    for (;;) {
+      const v = await probe();
+      if (v !== undefined) return v;
+      if (Date.now() >= deadline) throw new SelftestError(`timeout waiting for ${what} (the self-test waits at most ${timeoutS} s in all)`);
+      await sleep(pollS * 1000);
+    }
+  };
+}
+
+const ok = (s, what) => { if (s.status < 200 || s.status > 299) throw new SelftestError(`${what}: HTTP ${s.status}${s.body?.message ? ` (${s.body.message})` : ''}`); return s.body; };
+
+async function checkRun(d, until, sha, what) {
+  const { owner, repo } = d.config.scope;
+  return until(what, async () => {
+    const r = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs`, { query: { check_name: CHECK_NAME } });
+    const run = r.status === 200 ? (r.body.check_runs ?? []).find((x) => x.status === 'completed') : null;
+    return run ?? undefined;
+  });
+}
+
+/** A commit with the Permit trailers on `parent`, a branch for it, and the PR. */
+async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
+  const { owner, repo, ref } = d.config.scope;
+  const base = `/repos/${owner}/${repo}`;
+  const commit = ok(await d.agentGh.call('POST', `${base}/git/commits`, { body: { message: `${title}\n\n${trailers}\n`, tree: treeOid, parents: [parent] } }), 'commit');
+  ok(await d.agentGh.call('POST', `${base}/git/refs`, { body: { ref: `refs/heads/${branch}`, sha: commit.sha } }), 'branch');
+  const pr = ok(await d.agentGh.call('POST', `${base}/pulls`, { body: { title, head: branch, base: ref.replace(/^refs\/heads\//, '') } }), 'pull request');
+  return { head: commit.sha, pr };
+}
+
+/**
+ * @param o { envFile, baseDir, agentDir, authenticatorPath, yes, ask, out, processEnv, now () => s, transport (tests only),
+ *   timeoutS, pollS, sleep (ms) => Promise } @returns { rows, exitCode }
+ */
+export async function runSelftest(o) {
+  const rows = [];
+  const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
+  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))) });
+  const d = deployment(o);
+  const { owner, repo, ref, repositoryId } = d.config.scope;
+  const base = `/repos/${owner}/${repo}`;
+  o.out(`The self-test performs a real merge into ${owner}/${repo} ${ref}: a canary file ${CANARY_FILE}, a PR and a merge queue entry, approved by the ${SOFTWARE_MARKER}.\n`);
+  if (!o.yes && (await o.ask('Type "yes" to run it: ')).trim() !== 'yes') { o.out('not run: the answer was not "yes"\n'); return { rows, exitCode: 1 }; }
+  const stamp = `${o.now()}-${randomBytes(3).toString('hex')}`;
+  const ctx = {};
+  const steps = [
+    ['(a) canary tree in the work repo', async () => {
+      const head = ok(await d.agentGh.call('GET', `${base}/git/ref/${ref.replace(/^refs\//, '')}`), 'protected ref');
+      ctx.parent = head.object.sha;
+      const parentCommit = ok(await d.agentGh.call('GET', `${base}/git/commits/${ctx.parent}`), 'base commit');
+      const blob = ok(await d.agentGh.call('POST', `${base}/git/blobs`, { body: { content: Buffer.from(`riftseal selftest ${stamp}\n`).toString('base64'), encoding: 'base64' } }), 'blob');
+      ctx.treeOid = ok(await d.agentGh.call('POST', `${base}/git/trees`, { body: { base_tree: parentCommit.tree.sha, tree: [{ path: CANARY_FILE, mode: '100644', type: 'blob', sha: blob.sha }] } }), 'tree').sha;
+      ctx.treeSha256 = treeSha256(await fetchTree(d.agentGh, { owner, repo }, ctx.treeOid));
+      return `tree ${ctx.treeOid} on ${ctx.parent}`;
+    }],
+    ['(b) approvals and the Permit over mTLS', async () => {
+      const targetScope = M([['repository_id', repositoryId], ['installation_id', d.config.apps.check.installationId], ['ref', ref], ['repository_full_name', `${owner}/${repo}`]]);
+      ctx.targetScope = targetScope;
+      ctx.sealed = sealPackage({
+        bindings: [gitBinding({ repositoryId, ref, parentOid: raw(ctx.parent), treeSha256: ctx.treeSha256, domain: `github:${owner}/${repo}#selftest-${stamp}` })],
+        policyDigest: digest('policy-digest', d.policy.raw), mandateDigest: digest('mandate-digest', d.mandate.raw), workloadId: d.workloadId, executorId: 'riftseal-selftest',
+        expiresAt: o.now() + 3600, commitments: [{ path: ['base_versions', ref], value: ctx.parent }], translators: [GIT],
+      });
+      const material = { kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: ctx.parent, tree_sha256: hex(ctx.treeSha256) } };
+      const registry = pinnedRegistry({ policy: d.policy.payload, mandate: d.mandate.payload });
+      const recs = []; let shown = null;
+      for (const who of ['approver1', 'approver2']) {
+        const n = await d.issuer.call('POST', '/v1/approval', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
+        if (n.status !== 200) throw new SelftestError(`approval nonce: HTTP ${n.status}`);
+        const a = approverRequest({ pkg: ctx.sealed.pkg, bindingIndex: 0, material, policy: d.policy.payload, mandate: d.mandate.payload, nonce: n.body.get('nonce') });
+        const device = new TestAuthenticator({ cred: d.creds[who], registry, schemas: {}, now: o.now, rpId: d.env.RIFTSEAL_RUNTIME_RP_ID, origin: d.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN });
+        recs.push(device.sign(a.request, { pkg: ctx.sealed.pkg, material }));
+        shown = a.displayDigest;
+      }
+      const req = permitRequest({ pkg: ctx.sealed.pkg, aud: `${d.config.apps.check.appId}:${d.config.apps.check.installationId}`, executorKid: thumbprint(coseKeyFromKeyObject(createPublicKey(d.executorKey))), targetScope, approvals: recs, displayDigest: shown, taskId: `selftest-${stamp}`, gitTreeOid: raw(ctx.treeOid) });
+      const r = await d.issuer.call('POST', '/v1/permit', req);
+      if (r.status !== 200) throw new SelftestError(`Permit refused: ${r.body?.get?.('code') ?? `HTTP ${r.status}`} ${r.body?.get?.('hint') ?? ''}`.trim());
+      ctx.permitBytes = r.body.get('permit');
+      ctx.permit = decode(coseVerify(ctx.permitBytes, d.issuerPublic).payload);
+      return `jti ${hex(ctx.permit.get(7))}, display_digest ${hex(shown)}`;
+    }],
+    ['(c) PR, the hosted check on the PR head', async () => {
+      const proof = activationEvidence({ jti: ctx.permit.get(7), aud: ctx.permit.get(3), iat: o.now(), packageDigest: ctx.sealed.digest, consumptionPointId: CONSUMPTION_POINT_ID, targetScopeHash: targetScopeHash(ctx.targetScope), nonce: new Uint8Array(Buffer.concat([raw(ctx.parent), raw(ctx.treeOid)])) }, d.executorKey);
+      await publishPermit(d.clients.executor, d.config.scope.chain, { permitBytes: ctx.permitBytes, packagePayload: ctx.sealed.pkg });
+      ctx.trailers = trailerBlock({ jti: hex(ctx.permit.get(7)), packageDigest: hex(ctx.sealed.digest), permitDigest: hex(permitDigest(ctx.permitBytes)), proof });
+      ctx.branch = `riftseal-selftest-${stamp}`;
+      const p = await pullRequest(d, { parent: ctx.parent, treeOid: ctx.treeOid, trailers: ctx.trailers, branch: ctx.branch, title: `riftseal selftest ${stamp}` });
+      ctx.pr = p.pr;
+      const run = await checkRun(d, until, p.head, 'the hosted check on the PR head');
+      ctx.prCheckUrl = run.html_url;
+      if (run.conclusion !== 'success') throw new SelftestError(`the hosted check concluded ${run.conclusion}: ${run.output?.title ?? ''} ${run.output?.summary ?? ''}`.trim());
+      return `PR ${p.pr.html_url}, check run ${run.html_url}`;
+    }],
+    ['(c) merge queue and merge', async () => {
+      const q = ok(await d.agentGh.call('POST', '/graphql', { body: { query: 'mutation($pullRequestId: ID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId }) { mergeQueueEntry { id } } }', variables: { pullRequestId: ctx.pr.node_id } } }), 'enqueue');
+      if (q.errors?.length) throw new SelftestError(`enqueue: ${q.errors.map((e) => e.message).join('; ')}`);
+      const merged = await until('the merge', async () => {
+        const p = ok(await d.agentGh.call('GET', `${base}/pulls/${ctx.pr.number}`), 'pull request');
+        return p.merged ? p : undefined;
+      });
+      ctx.mergeSha = merged.merge_commit_sha;
+      const run = await checkRun(d, until, ctx.mergeSha, 'the hosted check on the merge group');
+      ctx.mergeCheckUrl = run.html_url;
+      if (run.conclusion !== 'success') throw new SelftestError(`the merge group check concluded ${run.conclusion}`);
+      return `merged as ${ctx.mergeSha}, check run ${run.html_url}`;
+    }],
+    ['(d) receipt verified', async () => {
+      const dir = d.rc.receiptDir;
+      const found = await until('the receipt of the Permit', async () => {
+        if (!existsSync(dir)) return undefined;
+        const hit = readdirSync(dir).sort().reverse().find((n) => { try { return Buffer.compare(readFileSync(join(dir, n, 'permit.cose')), Buffer.from(ctx.permitBytes)) === 0; } catch { return false; } });
+        return hit ?? undefined;
+      });
+      const at = (f) => join(dir, found, f);
+      const receipt = new Uint8Array(readFileSync(at('receipt.cose')));
+      const snap = async (kind) => {
+        const r = await d.issuer.call('GET', `/v1/snapshots/${kind}`);
+        if (r.status !== 200) throw new SelftestError(`snapshot ${kind}: HTTP ${r.status}`);
+        return r.body.get('object');
+      };
+      const bundle = assembleBundle({
+        receipt, permit: ctx.permitBytes, mandateBytes: d.mandate.bytes, policyBytes: d.policy.bytes, register: await snap('register'), revocation: await snap('revocation'),
+        keyStatus: [await snap('key-status')], countersignature: existsSync(at('countersignature.cose')) ? new Uint8Array(readFileSync(at('countersignature.cose'))) : null,
+        owner: d.ownerPin, issuer: d.issuerPin, mandateHistory: [d.historyBytes], asOf: { value: o.now(), source: 'nts' },
+      });
+      const v = verifyBundle(bundle);
+      ctx.receiptDigest = createHash('sha256').update(receipt).digest('hex');
+      if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest}`);
+      return `receipt sha256 ${ctx.receiptDigest}, verifier exit 0, proves ${v.output.proves}, countersign ${v.output.countersign}`;
+    }],
+    ['(e) replay of the same Permit refused', async () => {
+      // the same Permit and evidence on a new commit with the same parent and tree (only the message differs), so the hosted check's
+      // commit-shape check (MIP-GIT-11) passes and the second activation itself is what is refused
+      const p = await pullRequest(d, { parent: ctx.parent, treeOid: ctx.treeOid, trailers: ctx.trailers, branch: `${ctx.branch}-replay`, title: `riftseal selftest ${stamp} replay` });
+      ctx.replay = p;
+      const run = await checkRun(d, until, p.head, 'the hosted check on the replay PR');
+      if (run.conclusion === 'success') throw new SelftestError(`the second use of the Permit was accepted (check run ${run.html_url})`);
+      return `refused (${run.conclusion}): ${run.output?.summary ?? run.output?.title ?? 'no reason given'}; check run ${run.html_url}`;
+    }],
+  ];
+  for (const [name, fn] of steps) {
+    // fail closed: any error of a step is its FAIL line (a SelftestError carries the measured reason, anything else its message)
+    try { row(name, true, await fn()); } catch (e) {
+      row(name, false, e instanceof SelftestError ? e.message : `${e?.name ?? 'Error'}: ${e?.message ?? e}`);
+      break; // the later steps need the earlier ones
+    }
+  }
+  // cleanup: the replay PR is closed and the self-test branches deleted (informative; the merge stays in the history)
+  if (ctx.replay) await d.agentGh.call('PATCH', `${base}/pulls/${ctx.replay.pr.number}`, { body: { state: 'closed' } });
+  for (const b of [ctx.branch, ctx.branch && `${ctx.branch}-replay`].filter(Boolean)) await d.agentGh.call('DELETE', `${base}/git/refs/heads/${b}`);
+  const all = rows.length === steps.length && rows.every((r) => r.pass);
+  o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? (r.pass ? 'PASS' : 'FAIL') : 'SKIP'} ${name}`; }),
+    `PR: ${ctx.pr?.html_url ?? '—'}`, `check runs: ${[ctx.prCheckUrl, ctx.mergeCheckUrl].filter(Boolean).join(', ') || '—'}`, `receipt: ${ctx.receiptDigest ?? '—'}`,
+    `approver credentials: ${SOFTWARE_MARKER}`, all ? 'selftest: PASS' : 'selftest: FAIL', ''].join('\n'));
+  return { rows, exitCode: all ? 0 : 1 };
+}

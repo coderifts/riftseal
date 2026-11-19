@@ -11,7 +11,10 @@ export class DeviceError extends Error {
 }
 
 export class TestAuthenticator {
-  /** @param o { cred (the conformance/keys test key with webauthn data), registry, schemas, now } */
+  /**
+   * @param o { cred (a test key with webauthn data: the conformance/keys material or a provisioned software authenticator), registry,
+   *   schemas, now, rpId, origin (the deployment RP ID and approver origin; default the conformance test values) }
+   */
   constructor(o) { Object.assign(this, o); }
 
   /** @param request the approval.js request; @param o { pkg, material } the canonical material */
@@ -21,6 +24,6 @@ export class TestAuthenticator {
     const content = request.get('content');
     if (!sameBytes(content[2], r.displayDigest) || !sameBytes(content[1], request.get('package_digest'))) throw new DeviceError('E_CONTENT', 'the content is not for the displayed package');
     if (challengeOf(request.get('nonce'), content) !== request.get('challenge')) throw new DeviceError('E_CHALLENGE', 'the challenge is not the hash of the nonce and the content (MIP-DEF-20)');
-    return assertionRecord(this.cred, content, { nonce: request.get('nonce'), iat: this.now() });
+    return assertionRecord(this.cred, content, { nonce: request.get('nonce'), iat: this.now(), ...(this.rpId ? { rpId: this.rpId } : {}), ...(this.origin ? { origin: this.origin } : {}) });
   }
 }

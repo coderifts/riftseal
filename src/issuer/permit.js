@@ -224,7 +224,7 @@ function buildPermit(iss, req, d, st) {
     ['enforcement', iss.config.enforcement], ['mip_version', MIP_VERSION],
   ]);
   const bytes = signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.permit, payload: encode(payload) }, iss.signer.signRaw);
-  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(st) : null });
+  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(st, iss.mandate?.payload ?? null) : null });
   return bytes;
 }
 

@@ -105,6 +105,8 @@ export class HostedCheck {
     if (x.error) return this.#deny(head, x.error, { jti: x.t?.jti ?? null });
     if (x.commit.parents.length !== 1 || x.commit.parents[0].sha !== x.parent || x.commit.tree.sha !== x.tree) return this.#deny(head, 'the parent list of the PR head commit is not [parent_oid], or its tree is not the tree_oid (MIP-GIT-11)', { jti: x.t.jti });
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'read', runId: `pr-${payload.pull_request.number}-${head}`, git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
+    // an already consumed jti (the store has its record): the Permit is single-use, a second PR with it is refused by name
+    if (r.idempotent) return this.#deny(head, `the Permit is already consumed (jti ${x.t.jti}, state ${r.record.get('state')}): a Permit is used once (MIP-PROTO-9)`, { jti: x.t.jti, kind: 'activation_denied' });
     if (!r.activated) return this.#deny(head, `reading activation rejected (${r.reason}, retry: ${r.retry})`, { jti: x.t.jti, kind: 'activation_denied' });
     await this.#checkRun(head, { conclusion: 'success', title: 'RiftSeal: reading check', summary: 'the Permit is valid; the reading check does not consume, consumption happens on the merge_group check (MIP-GIT-17)' });
     return { ok: true, read: true };

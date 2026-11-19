@@ -76,14 +76,18 @@ export const SOLO_SUBSTITUTES = Object.freeze(['second_hardware_key', 'timelock'
 /**
  * MIP-SOLO-8 (MIP 1.2aq U-164): the substitutes used for a solo-profile Permit issuance, for the receipt `solo` field: the second
  * hardware key (two approvals, or on the break-glass path the second owner assertion; `credential_id` is the second assertion's),
- * the time lock (break-glass) and the sampling post-check (always).
- * @param st the issuer state of the package (`approvals`, `breakGlassAssertions`, `breakGlassDuration`) @returns Map
+ * the time lock (break-glass) and the sampling post-check (always). The second key counts as a hardware key only if its mandate
+ * entry is `key_class` A (MIP-OBJ-19: B is a software key); a `key_class` B second credential is named by `credential_id` but the
+ * descriptor does not claim `second_hardware_key`.
+ * @param st the issuer state of the package (`approvals`, `breakGlassAssertions`, `breakGlassDuration`) @param mandate the payload
+ * @returns Map
  */
-export function soloDescriptorFor(st) {
+export function soloDescriptorFor(st, mandate = null) {
   const records = st.breakGlassDuration ? (st.breakGlassAssertions ?? []) : (st.approvals ?? []);
   const second = records.length >= 2 ? records[1].get('assertion').get('credential_id') : null;
+  const entry = second && mandate ? (mandate.get('credentials') ?? []).find((c) => Buffer.compare(Buffer.from(c.get('credential_id')), Buffer.from(second)) === 0) : null;
   const used = new Set(['sampling']);
-  if (second) used.add('second_hardware_key');
+  if (second && (!mandate || entry?.get('key_class') === 'A')) used.add('second_hardware_key');
   if (st.breakGlassDuration) used.add('timelock');
   return new Map([['profile', 'solo'], ['substitutes', SOLO_SUBSTITUTES.filter((x) => used.has(x))], ['credential_id', second]]);
 }

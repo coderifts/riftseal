@@ -1,0 +1,129 @@
+// Covers: no CONF row; `riftseal selftest` (src/selftest/, bin/riftseal-selftest.js) against the P3 mock world, next to the provisioned
+// hosted runtime: the agent's own token pushes the canary tree and opens the PRs, the software authenticator approves, the Permit is
+// requested over mTLS, the mock merge queue merges, the receipt is verified, the replay of the same Permit is refused; every line
+// PASS and exit 0. Negative controls: a mock that reports the refused replay as a success gives a FAIL on the replay line; no
+// webhooks (the hosted check never runs) gives a FAIL on the timeout, exit 1. Also P5c in the provisioning: the webhook TLS pair is
+// generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { decode } from '../src/cbor.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { X509Certificate } from 'node:crypto';
+import { runSelftestCli } from '../src/selftest/cli.js';
+import { JOURNAL_FILE } from '../src/provision/journal.js';
+import { ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
+import { SOFTWARE_MARKER } from '../src/provision/software-authenticator.js';
+import { githubWorld } from './p3/github-world.js';
+import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
+
+const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
+const TOKEN = 'github_pat_selftest_agent_token_value';
+
+async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes' } = {}) {
+  let out = ''; let err = '';
+  const code = await runSelftestCli(['--env', join('runtime', ENV_FILE), '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
+    baseDir: m.baseDir, processEnv: { RIFTSEAL_SELFTEST_GITHUB_TOKEN: TOKEN }, now: gw.now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+  });
+  return { code, out, err };
+}
+
+test('selftest: provisioned with the software authenticator and a generated webhook pair; every step PASS against the mock (exit 0); the replay FAILs on a mock that accepts it; no webhooks → timeout FAIL (exit 1)', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw, { webhook: false });
+  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
+  const statePath = join(stateDir, 'software-authenticator.json');
+  try {
+    const keys = await provision(gw, m, ['keys', '--owner-key', m.ownerKey]);
+    assert.equal(keys.code, 0, keys.err);
+    assert.match(keys.out, /webhook TLS pair generated \(self-signed\)/);
+    const cert = new X509Certificate(readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)));
+    assert.equal(cert.issuer, cert.subject, 'self-signed');
+    assert.match(cert.subjectAltName, /IP Address:127\.0\.0\.1/);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    // the software authenticator: refused inside the runtime directory, then written outside it, marked everywhere
+    const inside = await provision(gw, m, ['credentials', '--software-authenticator', '--state', join(m.runtimeDir, 'sa.json')]);
+    assert.equal(inside.code, 1);
+    assert.match(inside.err, /E_OPERATOR_INPUT: authenticator_state_path: the authenticator state is not kept in the runtime directory/);
+    const cr = await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath]);
+    assert.equal(cr.code, 0, cr.err);
+    const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(run.code, 0, run.err);
+    assert.match(run.out, /key_class: "B"[\s\S]*key_class: "B"[\s\S]*key_class: "B"/, 'the three software credentials are key_class B in the mandate');
+    const journal = JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8'));
+    assert.equal(journal.steps.credentials.result.marker, SOFTWARE_MARKER);
+    assert.equal(journal.steps.sign.result.credentials, SOFTWARE_MARKER);
+    assert.match((await provision(gw, m, ['status'])).out, new RegExp(`approver credentials: ${SOFTWARE_MARKER}`));
+    assert.match(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8'), new RegExp(`^# approver credentials: ${SOFTWARE_MARKER}`, 'm'));
+    // the agent's own GitHub access (a user token on the work repo) and the GitHub behaviour of the mock: webhooks are sent
+    gw.mock.addUserToken(TOKEN, { login: 'agent', permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read' } });
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    const env = envFile(m);
+    const results = {};
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async () => {
+      // not confirmed: nothing runs
+      results.no = await selftest(gw, m, statePath, [], { ask: async () => 'no' });
+      results.ok = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      gw.mock.faults = { failureAsSuccess: true };
+      results.replay = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      gw.mock.faults = {};
+      gw.mock.automation = null;
+      results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05']);
+    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    assert.equal(serve.code, 0, serve.err);
+    assert.equal(results.no.code, 1);
+    assert.match(results.no.out, /performs a real merge into o\/r refs\/heads\/main[\s\S]*not run: the answer was not "yes"/);
+    // every step PASS
+    const ok = results.ok;
+    assert.equal(ok.code, 0, ok.out + ok.err);
+    for (const step of ['(a) canary tree', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(d) receipt verified', '(e) replay of the same Permit refused']) {
+      assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
+    }
+    assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
+    assert.match(ok.out, /PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti [0-9a-f]{32}, state COMMITTED\): a Permit is used once \(MIP-PROTO-9\)/);
+    assert.match(ok.out, /PR: https:\/\/github\.example\/o\/r\/pull\/\d+/);
+    assert.match(ok.out, /selftest: PASS$/m);
+    assert.equal(`${ok.out}${ok.err}`.includes(TOKEN), false, 'the agent token is never printed');
+    // the receipt names the solo profile, but with key_class B approvers it does not claim a second hardware key (MIP-SOLO-8, MIP-OBJ-19)
+    const [first] = readdirSync(join(m.runtimeDir, 'receipts')).sort();
+    const receipt = decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', first, 'receipt.cose'))))[2]);
+    assert.deepEqual(receipt.get('solo').get('substitutes'), ['sampling']);
+    assert.ok(receipt.get('solo').get('credential_id') instanceof Uint8Array, 'the second credential is still named');
+    // the replay accepted by a misconfigured mock: FAIL on that line, exit 1
+    assert.equal(results.replay.code, 1);
+    assert.match(results.replay.out, /^FAIL \(e\) replay of the same Permit refused: the second use of the Permit was accepted/m);
+    assert.match(results.replay.out, /selftest: FAIL$/m);
+    // no webhooks: the hosted check never runs; the wait times out and fails closed
+    assert.equal(results.timeout.code, 1);
+    assert.match(results.timeout.out, /^FAIL \(c\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head/m);
+    assert.match(results.timeout.out, /^SKIP \(d\) receipt verified$/m);
+  } finally {
+    m.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
+    await gw.close();
+  }
+});
+
+test('selftest: usage and an unreadable deployment exit 2; a missing agent token is named, its value is never needed for the message', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    for (const args of [[], ['--env', 'x'], ['--env', 'x', '--agent-dir', 'y', '--authenticator', 'z', '--timeout', '0'], ['--bogus']]) {
+      let err = '';
+      const code = await runSelftestCli(args, { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
+      assert.equal(code, 2, args.join(' '));
+      assert.match(err, /usage|positive number/);
+    }
+    let err = '';
+    const code = await runSelftestCli(['--env', 'missing.env', '--agent-dir', m.agentHome, '--authenticator', 'none.json', '--yes'], { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
+    assert.equal(code, 2);
+    assert.match(err, /the environment file .*missing\.env cannot be read/);
+  } finally {
+    m.cleanup();
+    await gw.close();
+  }
+});

@@ -78,13 +78,13 @@ export const RENDER = M([['summary', 'PATCH refs/heads/main on o/r'], ['sections
 
 // ---- DEF-20 assertion record (synthetic WebAuthn) ----
 
-export function assertionRecord(cred, content, { nonce, uv = true, signCount = 1, iat = T0 }) {
+export function assertionRecord(cred, content, { nonce, uv = true, signCount = 1, iat = T0, rpId = RP_ID, origin = ORIGIN }) {
   const challenge = sha256(new Uint8Array(Buffer.concat([nonce, encode(content)])));
   const clientDataJSON = new TextEncoder().encode(JSON.stringify({
-    type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin: ORIGIN, crossOrigin: false,
+    type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin, crossOrigin: false,
   }));
   const flags = 0x01 | (uv ? 0x04 : 0x00); // UP | UV (MIP-OBJ-18)
-  const authenticatorData = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(RP_ID)), Buffer.from([flags]), Buffer.from([0, 0, 0, signCount])]));
+  const authenticatorData = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(rpId)), Buffer.from([flags]), Buffer.from([0, 0, 0, signCount])]));
   const signature = p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([authenticatorData, sha256(clientDataJSON)]))));
   return M([
     ['assertion', M([
