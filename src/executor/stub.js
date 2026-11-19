@@ -10,13 +10,16 @@ import { activationEvidence, observeReceiptPayload, signReceipt } from './receip
 const hex = (b) => Buffer.from(b).toString('hex');
 
 /** The Permit request body (the P2a shape, fixed by 1.2an). */
-export function permitRequest({ pkg, bindingIndex = 0, aud, executorKid, targetScope, approvals, displayDigest, taskId, interactive = null, breakGlass = null, mipVersion = 'riftseal-mip/1.0' }) {
-  return new Map([
+export function permitRequest({ pkg, bindingIndex = 0, aud, executorKid, targetScope, approvals, displayDigest, taskId, interactive = null, breakGlass = null, mipVersion = 'riftseal-mip/1.0', gitTreeOid = null }) {
+  const req = new Map([
     ['mip_version', mipVersion], ['package', pkg], ['binding_index', bindingIndex], ['aud', aud], ['cnf', new Map([[3, executorKid]])],
     ['target_scope', targetScope], ['secret_ref', new Map([['secret_id', 'gh-token'], ['secret_version', '3']])],
     ['broker_transform', new Map([['transform_id', 'bt-github-rest'], ['transform_version', '1']])],
     ['approvals', approvals], ['display_digest', displayDigest], ['task_id', taskId], ['interactive', interactive], ['break_glass', breakGlass],
   ]);
+  // MIP 1.2as U-180: the hosted git path names the candidate tree the issuer fetches itself (absent elsewhere)
+  if (gitTreeOid) req.set('git_tree_oid', gitTreeOid);
+  return req;
 }
 
 export async function requestPermitOverTls(client, req, issuerPublicKey) {

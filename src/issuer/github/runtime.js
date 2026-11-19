@@ -46,6 +46,8 @@ import { signReceipt } from '../../executor/receipt.js';
 import { assembleBundle } from '../../executor/stub.js';
 import { hostedReceiptPayload } from '../../executor/github-hook/receipt.js';
 import { verifyBundle } from '../../verifier/index.js';
+import { pinnedRegistry } from '../../xlt/pinned.js';
+import { fetchTree, treeSha256 } from '../../executor/github-hook/tree.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -118,12 +120,49 @@ function receiptChain(receiptDir) {
 }
 
 /**
+ * MIP-XLT-10 on the hosted git path (U-180): the issuer recomputes the rendering of the binding from material it fetches itself. The
+ * registry is the owner-pinned one (the same helper as the approver's); the material of a git binding (MIP-GIT-9 preimage) is
+ * { repository_id, ref } of the runtime's own scope, the current head of the protected ref as `parent_oid`, and the `tree_sha256`
+ * computed from the tree the issuer reads through the check App by the request's `git_tree_oid`. That OID is a pointer, not material:
+ * a pointer to another tree gives another tree_sha256, and the render's material check against the sealed action_digest fails
+ * (E_DIGEST_MISMATCH). Without a pointer, or when a fetch fails, there is no material and the issuance stops (E_NO_TRANSLATOR).
+ */
+export function hostedMaterialSource({ iss, config, clients }) {
+  const registry = pinnedRegistry({ policy: iss.policy.payload, mandate: iss.mandate.payload });
+  const fetched = new Map();
+  const { owner, repo, ref, repositoryId } = config.scope;
+  return {
+    registry, schemas: {},
+    /** One-shot: the material prefetched for this request (package digest, binding index). */
+    material: (packageDigest, bindingIndex) => {
+      const k = `${hex(packageDigest)}:${bindingIndex}`;
+      const m = fetched.get(k) ?? null;
+      fetched.delete(k);
+      return m;
+    },
+    prefetch: async (body) => {
+      if (!(body instanceof Map) || !(body.get('package') instanceof Map) || !Number.isSafeInteger(body.get('binding_index'))) return;
+      const tree = body.get('git_tree_oid');
+      if (!(tree instanceof Uint8Array) || tree.length !== 20) return;
+      let packageDigest;
+      try { packageDigest = digest('package-hash', encode(body.get('package'))); } catch { return; }
+      const head = await clients.check.call('GET', `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`);
+      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') return;
+      let entries;
+      try { entries = await fetchTree(clients.check, { owner, repo }, hex(tree)); } catch { return; }
+      fetched.set(`${hex(packageDigest)}:${body.get('binding_index')}`, {
+        kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: head.body.object.sha, tree_sha256: hex(treeSha256(entries)) },
+      });
+    },
+  };
+}
+
+/**
  * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log (free text),
  *   step (a short identifier for the harness-shaped log) }
  * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), close(), issuerAddress, store, enforcement, storeFresh }
  */
 export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {} }) {
-  void clients;
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
   const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
@@ -152,6 +191,7 @@ export default async function runtime({ config, clients, env = process.env, base
   const historyBytes = read(RUNTIME_FILES.mandateHistory);
   iss.loadPolicy(policyBytes);
   iss.installMandate(mandateBytes);
+  iss.config.xlt = hostedMaterialSource({ iss, config, clients });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation

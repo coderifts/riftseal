@@ -81,7 +81,11 @@ function approvalNonce(iss, body) {
 /** The Permit request, with its outcome reported to `onPermit` ({ ok: true } or { ok: false, code }); the body is never passed on. */
 async function permitRoute(iss, req, onPermit) {
   try {
-    const out = permitResponse(iss, iss.requestPermit(await cborBody(req), { workloadId: workloadIdOf(req.socket) }));
+    const body = await cborBody(req);
+    // MIP-XLT-10 with an asynchronous material source (the hosted runtime's own GitHub fetch, U-180): the material is fetched before
+    // the synchronous issuance reads it through `iss.config.xlt.material`; a fetch that fails leaves no material (E_NO_TRANSLATOR)
+    if (iss.config.xlt?.prefetch) await iss.config.xlt.prefetch(body);
+    const out = permitResponse(iss, iss.requestPermit(body, { workloadId: workloadIdOf(req.socket) }));
     onPermit({ ok: true });
     return out;
   } catch (e) {

@@ -237,6 +237,14 @@ export class GithubMock {
     return this.#storeCommit(r, { tree: tree.oid, parents, message });
   }
 
+  /** P4e (U-180): the git objects of a tree without a commit (the candidate tree the agent pushes before the Permit request). @returns oid */
+  addTree(files, r = this.repo) {
+    const tree = makeTree(files);
+    for (const e of tree.entries) if (e.content) r.blobs.set(e.sha, e.content);
+    r.trees.set(tree.oid, tree.entries);
+    return tree.oid;
+  }
+
   #storeCommit(r, { tree, parents, message }) {
     this.timeCounter += 1;
     const sha = commitOid({ tree, parents, message, time: this.timeCounter });

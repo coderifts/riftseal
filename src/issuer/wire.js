@@ -8,6 +8,7 @@ const T = {
   bool: (v) => typeof v === 'boolean',
   bstr: (v) => v instanceof Uint8Array,
   bstr16: (v) => v instanceof Uint8Array && v.length === 16,
+  bstr20: (v) => v instanceof Uint8Array && v.length === 20,
   bstr32: (v) => v instanceof Uint8Array && v.length === 32,
   map: (v) => v instanceof Map,
   array: (v) => Array.isArray(v),
@@ -37,6 +38,9 @@ export const PERMIT_REQUEST = {
   mip_version: 'tstr', package: 'map', binding_index: 'uint', aud: 'tstr', cnf: 'map', target_scope: 'map',
   secret_ref: 'map', broker_transform: 'map', approvals: 'array', display_digest: 'bstr32', task_id: 'tstr',
   interactive: 'map?', break_glass: 'map?',
+  // MIP 1.2as U-180: on the hosted git path, the OID of the candidate tree in the work repo; a pointer for the issuer's own fetch of
+  // the binding material (MIP-XLT-10), not material: the issuer reads the tree itself and the render checks it against action_digest
+  git_tree_oid: ['bstr20', 'optional'],
 };
 
 /** Activation request (POST /v1/activate). `permit` and `evidence` are the unchanged COSE bytes. */

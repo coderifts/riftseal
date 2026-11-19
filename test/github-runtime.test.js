@@ -21,6 +21,8 @@ import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/gi
 import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
 import { issuerClient } from '../src/executor/client.js';
 import { runApproveCli } from '../src/approver/cli.js';
+import { approverRequest } from '../src/approver/approval.js';
+import { assertionRecord } from '../src/fixtures/build.js';
 import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
 import { translatorDigests } from '../src/fixtures/render-cases.js';
 import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
@@ -100,10 +102,39 @@ function reattest(gw, d) {
 }
 
 /** PR → merge group through the service; the Permit comes from the runtime's issuer (svc.integ.iss). */
-async function prToCommit(gw, svc, number) {
+/** The owner policy of the hosted runtime tests: the real translator hashes (MIP-XLT-9), so the issuer can render (MIP-XLT-10). */
+const PINNED_POLICY = (p) => { p.set('translator_digests', translatorDigests()); return p; };
+const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
+
+/**
+ * A Permit request the issuer can check (MIP-XLT-10): the package lists the git translator, the two approvers' records sign the
+ * display_digest of the binding's rendering (the approver library over the owner-pinned registry), on nonces from POST /v1/approval.
+ * `display` overrides the signed and requested display_digest (negative cases).
+ */
+async function approvedPrep(gw, d, shim, number, { files, display = null } = {}) {
+  const prep = preparePr(shim, { number, translators: [GIT], ...(files ? { files } : {}) });
+  const client = agent(d, 'client-in-scope');
+  const recs = []; let shown = null;
+  for (const who of ['approver1', 'approver2']) {
+    const r = await client.call('POST', '/v1/approval', new Map([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
+    assert.equal(r.status, 200);
+    const nonce = r.body.get('nonce');
+    const a = approverRequest({ pkg: prep.sealed.pkg, bindingIndex: 0, material: prep.material, policy: shim.iss.policy.payload, mandate: shim.iss.mandate.payload, nonce });
+    shown = a.displayDigest;
+    const content = display ? ['approve', prep.sealed.digest, display] : a.request.get('content');
+    recs.push(assertionRecord(gw.K[who], content, { nonce, iat: gw.now() }));
+  }
+  prep.req.set('approvals', recs);
+  prep.req.set('display_digest', display ?? shown);
+  return { prep, shown };
+}
+
+async function prToCommit(gw, d, svc, number) {
   const shim = { ...gw, iss: svc.integ.iss };
-  const pr = openPr(shim, { number });
-  assert.ok(pr.permit, `Permit from the runtime issuer: ${pr.rejection?.message}`);
+  const { prep } = await approvedPrep(gw, d, shim, number);
+  const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+  assert.equal(res.status, 200, `Permit from the runtime issuer: ${res.body?.get?.('code')} ${res.body?.get?.('hint')}`);
+  const pr = finishPr(shim, prep, res.body.get('permit'));
   const read = JSON.parse((await deliverPr(shim, pr)).body);
   assert.equal(read.result.ok, true, 'the reading check');
   const head = mergeGroup(gw, pr);
@@ -112,7 +143,7 @@ async function prToCommit(gw, svc, number) {
 }
 
 test('P4b runtime: first start provisions the store and stops for the owner re-attestation; then PR → merge group → COMMITTED, the receipt in the receipt directory, the store on disk; a restart keeps the store with a new writer epoch', async () => {
-  const gw = await githubWorld();
+  const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;
   try {
     d = await deployment(gw);
@@ -125,12 +156,12 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     let before = null;
     const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
       before = readFileSync(join(d.storeDir, STORE_FILES.disk), 'utf8');
-      const r = await prToCommit(gw, svc, 1);
+      const r = await prToCommit(gw, d, svc, 1);
       assert.equal(r.state, 'COMMITTED');
     });
     assert.equal(run1.code, 0, run1.err);
     const steps = run1.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'service.stopped']);
+    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.committed', 'service.stopped']);
     assert.match(run1.err, /runtime: store hosted-store-1: loaded, 0 records, writer epoch 1, backend soft, enforcement observe/);
     // the receipt: seq 0, written with the verifier output; the store: the records of the consumption on disk
     const receipts = readdirSync(d.receiptDir);
@@ -146,7 +177,7 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     // restart: the store is loaded with its records, the writer epoch goes up, a second consumption chains the receipts
     const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
       assert.equal(svc.integ.iss.permits.size, 0, 'the issuer state is per process');
-      const r = await prToCommit(gw, svc, 2);
+      const r = await prToCommit(gw, d, svc, 2);
       assert.equal(r.state, 'COMMITTED');
     });
     assert.equal(run2.code, 0, run2.err);
@@ -167,7 +198,7 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
 });
 
 test('P4b runtime: a missing or misplaced runtime file is a configuration error (fail closed); TPM is refused by name; the preflight stays green', async () => {
-  const gw = await githubWorld();
+  const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;
   try {
     d = await deployment(gw);
@@ -233,7 +264,7 @@ const agent = (d, who) => {
 };
 
 test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE ID from the mandate; it is consumed PR → merge group → COMMITTED with the receipt; without a client certificate TLS rejects, a foreign or missing SPIFFE ID is E_MANDATE_SCOPE; only the Permit and snapshot routes are open', async () => {
-  const gw = await githubWorld();
+  const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;
   try {
     d = await deployment(gw);
@@ -241,7 +272,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
     reattest(gw, d);
     const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
       const shim = { ...gw, iss: svc.integ.iss };
-      const prep = preparePr(shim, { number: 7 });
+      const { prep } = await approvedPrep(gw, d, shim, 7);
       // the in-scope client: its certificate's SPIFFE URI SAN is the package workload_id and is in scope.workloads
       const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
       assert.equal(res.status, 200);
@@ -274,7 +305,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
 });
 
 test('P4c issuer endpoint: a missing issuer TLS file, a 0644 issuer TLS key and a missing RIFTSEAL_ISSUER_LISTEN are configuration errors (exit 2); the preflight stays green', async () => {
-  const gw = await githubWorld();
+  const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;
   try {
     d = await deployment(gw);
@@ -423,3 +454,47 @@ test('P4d approver tool: usage errors exit 2, an assertion over another challeng
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+
+test('P4e MIP-XLT-10 on the hosted path: the issuer renders from its own GitHub fetch; a display_digest it does not compute, a tree on GitHub that is not the sealed one, and a request without the tree pointer are rejected', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss };
+      const client = agent(d, 'client-in-scope');
+      // control: the approved request is issued (the issuer's own rendering equals the one the approvers signed)
+      const ok = await approvedPrep(gw, d, shim, 41);
+      assert.equal((await client.call('POST', '/v1/permit', ok.prep.req)).status, 200);
+      // (1) the approvals and the request agree on a display_digest that is not the issuer's rendering: E_DIGEST_MISMATCH at display_digest
+      const other = new Uint8Array(32).fill(7);
+      const bad = await approvedPrep(gw, d, shim, 42, { display: other });
+      const r1 = await client.call('POST', '/v1/permit', bad.prep.req);
+      assert.equal(r1.status, 422);
+      assert.deepEqual([r1.body.get('code'), r1.body.get('field_path')], ['E_DIGEST_MISMATCH', 'display_digest']);
+      // (2) the request's display_digest is the one the approvers saw for the sealed package, but the tree the pointer names on
+      // GitHub is another one: the issuer's material does not match the sealed action_digest
+      const swapped = await approvedPrep(gw, d, shim, 43);
+      const otherTree = gw.mock.addTree([{ path: 'README.md', content: 'riftseal\n' }, { path: 'app.js', content: 'export const x = 2;\n' }]);
+      swapped.prep.req.set('git_tree_oid', new Uint8Array(Buffer.from(otherTree, 'hex')));
+      const r2 = await client.call('POST', '/v1/permit', swapped.prep.req);
+      assert.equal(r2.status, 422);
+      assert.deepEqual([r2.body.get('code'), r2.body.get('field_path')], ['E_DIGEST_MISMATCH', 'package']);
+      assert.match(r2.body.get('hint'), /E_MATERIAL_MISMATCH/);
+      // (3) no tree pointer: no material from the issuer's own source, the issuance stops (the agent's material is never taken)
+      const none = await approvedPrep(gw, d, shim, 44);
+      none.prep.req.delete('git_tree_oid');
+      const r3 = await client.call('POST', '/v1/permit', none.prep.req);
+      assert.equal(r3.status, 422);
+      assert.deepEqual([r3.body.get('code'), r3.body.get('field_path')], ['E_NO_TRANSLATOR', 'package']);
+    });
+    assert.equal(run.code, 0, run.err);
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step);
+    assert.deepEqual(steps.filter((x) => x.startsWith('permit.')), ['permit.issued', 'permit.rejected.E_DIGEST_MISMATCH', 'permit.rejected.E_DIGEST_MISMATCH', 'permit.rejected.E_NO_TRANSLATOR']);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});

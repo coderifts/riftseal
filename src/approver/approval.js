@@ -17,7 +17,7 @@ import { encode, decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { digest } from '../digest.js';
 import { TYP } from '../issuer/constants.js';
-import { BUILTINS, TranslatorRegistry } from '../xlt/registry.js';
+import { pinnedRegistry } from '../xlt/pinned.js';
 import { renderBinding } from '../xlt/render.js';
 import { approvalRequest, challengeOf, displayText } from '../ui/approval.js';
 
@@ -49,7 +49,7 @@ export function ownerObjects({ policyBytes, mandateBytes, ownerKey }) {
 export function approverRequest({ pkg, bindingIndex, material, policy, mandate, translators = [], nonce, decision = 'approve', schemaPins = [], schemas = {} }) {
   if (!DECISIONS.includes(decision)) throw new ApproverError('E_APPROVER_INPUT', 'the decision is approve or veto (MIP-OBJ-17)');
   if (!(nonce instanceof Uint8Array) || nonce.length < MIN_NONCE) throw new ApproverError('E_APPROVAL_NONCE', 'the issuer nonce is at least 16 bytes (MIP-DEF-20)');
-  const registry = new TranslatorRegistry({ signed: [policy, mandate], builtins: [...BUILTINS, ...translators], schemaPins });
+  const registry = pinnedRegistry({ policy, mandate, translators, schemaPins });
   const rendered = renderBinding({ pkg, bindingIndex, material, registry, schemas });
   if (!rendered.approvable) throw new ApproverError('E_NOT_APPROVABLE', `the ${rendered.level} rendering cannot be approved (MIP-XLT-2)`);
   const request = approvalRequest({ packageDigest: digest('package-hash', encode(pkg)), bindingIndex, rendered, nonce, decision });

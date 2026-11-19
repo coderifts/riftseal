@@ -184,9 +184,11 @@ export function preparePr(gw, { files = FILES, number = 1, parent = gw.mock.ref(
     policyDigest: iss.policy.digest, mandateDigest: iss.mandate.digest, workloadId, executorId: 'exec-test-1', expiresAt: gw.now() + 3600,
     commitments: [{ path: ['base_versions', 'refs/heads/main'], value: parent }], translators,
   });
+  // P4e (U-180): the agent pushes the candidate tree to the work repo before the request and names it (a pointer for the issuer's fetch)
+  gw.mock.addTree(files);
   // P4d: the canonical material of the git binding (the action_digest preimage, MIP-GIT-9), for the approver's rendering
   const material = { kind: 'git', body: { repository_id: SCOPE.repositoryId, ref: SCOPE.ref, parent_oid: parent, tree_sha256: hex(treeSha256(treeEntries(files))) } };
-  const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: gw.K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}` });
+  const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: gw.K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}`, gitTreeOid: raw(treeOid) });
   return { files, number, parent, proofOverride, workloadId, publish, treeOid, sealed, req, material };
 }
 
