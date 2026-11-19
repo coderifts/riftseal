@@ -1,0 +1,82 @@
+// The provisioning journal (`provision-journal.json` in the runtime directory): the state of each `riftseal provision` step, so that
+// a rerun adopts what is done and restarts what is not. A step is `started` before it writes anything and `done` only after every
+// file it produces is in place; a rerun skips a done step ("adopt existing") and runs a started one again from its beginning (every
+// step overwrites its own outputs, so a half-written step leaves nothing that the rerun keeps). The journal itself is written
+// atomically (a temporary file in the same directory, then rename) with mode 0600; it holds no secret, only paths, identifiers,
+// fingerprints and the non-secret answers of the operator.
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const JOURNAL_FILE = 'provision-journal.json';
+export const JOURNAL_FORMAT = 'riftseal-provision-journal/1';
+/** The steps in their order; `agents` is the list of approved agents, not a step state. */
+export const STEPS = Object.freeze(['keys', 'apps', 'sign', 'store', 'env']);
+
+export class ProvisionError extends Error {
+  constructor(code, message) { super(`${code}: ${message}`); this.name = 'ProvisionError'; this.code = code; }
+}
+
+/** Writes `data` to `path` atomically: a temporary file next to it (same directory, so the rename is atomic), then rename. */
+export function writeAtomic(path, data, mode = 0o600, { beforeRename = () => {} } = {}) {
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, data, { mode });
+    beforeRename(tmp);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true }); // nothing partial stays behind: the target is the old file or the new one
+    throw e;
+  }
+}
+
+export class Journal {
+  /** @param runtimeDir the absolute runtime directory (created with mode 0700 if missing) */
+  constructor(runtimeDir) {
+    this.dir = runtimeDir;
+    this.path = join(runtimeDir, JOURNAL_FILE);
+    mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+    this.data = existsSync(this.path) ? Journal.#parse(readFileSync(this.path, 'utf8'), this.path) : { format: JOURNAL_FORMAT, steps: {}, agents: [], answers: {} };
+  }
+
+  static #parse(text, path) {
+    let d;
+    try { d = JSON.parse(text); } catch { throw new ProvisionError('E_JOURNAL', `${path} is not JSON`); }
+    if (d?.format !== JOURNAL_FORMAT || typeof d.steps !== 'object' || !Array.isArray(d.agents) || typeof d.answers !== 'object') throw new ProvisionError('E_JOURNAL', `${path} is not a ${JOURNAL_FORMAT} journal`);
+    return d;
+  }
+
+  #save() { writeAtomic(this.path, `${JSON.stringify(this.data, null, 2)}\n`); }
+
+  state(step) { return this.data.steps[step]?.state ?? 'pending'; }
+  result(step) { return this.data.steps[step]?.result ?? null; }
+  done(step) { return this.state(step) === 'done'; }
+
+  begin(step, at) {
+    this.data = { ...this.data, steps: { ...this.data.steps, [step]: { state: 'started', at } } };
+    this.#save();
+  }
+
+  finish(step, at, result) {
+    this.data = { ...this.data, steps: { ...this.data.steps, [step]: { state: 'done', at, result } } };
+    this.#save();
+  }
+
+  /** A non-secret answer of the operator, kept so that a rerun does not ask again. */
+  answer(key) { return this.data.answers[key]; }
+  remember(answers) {
+    this.data = { ...this.data, answers: { ...this.data.answers, ...answers } };
+    this.#save();
+  }
+
+  agents() { return this.data.agents; }
+  addAgent(entry) {
+    this.data = { ...this.data, agents: [...this.data.agents.filter((a) => a.spiffe_id !== entry.spiffe_id), entry] };
+    this.#save();
+  }
+
+  /** The step order: every earlier step is done. @throws ProvisionError E_STEP_ORDER */
+  requireBefore(step) {
+    const missing = STEPS.slice(0, STEPS.indexOf(step)).filter((s) => !this.done(s));
+    if (missing.length) throw new ProvisionError('E_STEP_ORDER', `${step} needs ${missing.join(', ')} done first (riftseal-provision status)`);
+  }
+}

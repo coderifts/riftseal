@@ -113,14 +113,17 @@ export function signerOf(privateKey) {
  * can measure: the owner pin file holds a public key only (a private key PEM there also yields the public key, and the runtime
  * would run with the owner's private key beside it), and no private key this process is configured with (the issuer, executor and
  * issuer TLS keys, the four App keys, the webhook TLS key) is the owner key. A key file that cannot be read is an issue (fail closed).
+ * The runtime directory holds no private key at all (`scanDirs`: every regular file at its top level is read; a PEM private key
+ * block in any of them is an issue, whoever's key it is), so the owner key copied next to the owner-signed objects is caught too.
  * Not measured: other files of the machine, the agent's machine, and whether the owner key lives in an HSM or an OS key store.
- * @param o { ownerPem (the bytes of owner-public.pem), ownerKey (its public KeyObject), keyFiles ([path] relative to baseDir), baseDir }
+ * @param o { ownerPem (the bytes of owner-public.pem), ownerKey (its public KeyObject), keyFiles ([path] relative to baseDir), baseDir,
+ *   scanDirs ([absolute directory]: the runtime directory) }
  * @returns [string] the issues (empty: none of the measured places holds the owner key)
  */
-export function ownerKeyIssues({ ownerPem, ownerKey, keyFiles, baseDir }) {
+export function ownerKeyIssues({ ownerPem, ownerKey, keyFiles, baseDir, scanDirs = [] }) {
   const out = [];
   const text = Buffer.from(ownerPem).toString('utf8');
-  let privateInPin = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text);
+  let privateInPin = PRIVATE_PEM.test(text);
   if (!privateInPin) { try { createPrivateKey(text); privateInPin = true; } catch { /* a public key only: expected */ } }
   if (privateInPin) out.push(`${RUNTIME_FILES.ownerKey} holds a private key: the owner signing key is on the executor machine`);
   const spki = (k) => k.export({ type: 'spki', format: 'der' });
@@ -130,8 +133,17 @@ export function ownerKeyIssues({ ownerPem, ownerKey, keyFiles, baseDir }) {
     try { pub = createPublicKey(createPrivateKey(readFileSync(resolve(baseDir, path)))); } catch { out.push(`${path}: the key cannot be read`); continue; }
     if (pub.asymmetricKeyType === ownerKey.asymmetricKeyType && Buffer.compare(spki(pub), owner) === 0) out.push(`${path} is the owner signing key`);
   }
+  for (const dir of scanDirs) {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile() || e.name === RUNTIME_FILES.ownerKey) continue;
+      let body;
+      try { body = readFileSync(join(dir, e.name)); } catch { out.push(`${join(dir, e.name)}: cannot be read`); continue; }
+      if (PRIVATE_PEM.test(body.toString('latin1'))) out.push(`${join(dir, e.name)} holds a private key: the runtime directory holds no private key`);
+    }
+  }
   return out;
 }
+const PRIVATE_PEM = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 
 function readKey(baseDir, path) {
   try { return createPrivateKey(readFileSync(resolve(baseDir, path))); } catch { throw new GithubConfigError(`the key ${path} cannot be read`); }
@@ -200,7 +212,7 @@ export default async function runtime({ config, clients, env = process.env, base
   try { ownerKey = createPublicKey(readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey))); } catch { throw new GithubConfigError(`${RUNTIME_FILES.ownerKey} is not a public key`); }
   // MIP-DIV-21 before any key of the process is used: the owner signing key is neither in the pin file nor one of these keys
   const keyFiles = [...Object.values(RUNTIME_KEYS), ...APP_NAMES.map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath];
-  const ownerIssues = ownerKeyIssues({ ownerPem: readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey)), ownerKey, keyFiles, baseDir });
+  const ownerIssues = ownerKeyIssues({ ownerPem: readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey)), ownerKey, keyFiles, baseDir, scanDirs: [rc.dir] });
   if (ownerIssues.length) throw new GithubConfigError(`owner signing key (MIP-DIV-21): ${ownerIssues.join('; ')}`);
   const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
   const issuerSigner = signerOf(readKey(baseDir, RUNTIME_KEYS.issuer));

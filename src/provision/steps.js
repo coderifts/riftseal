@@ -1,0 +1,299 @@
+// The steps of `riftseal provision` for the hosted solo profile, in their order: keys, apps, (agent approve), sign, store, env; and
+// status. Each step is journaled (src/provision/journal.js): a done step is adopted on a rerun, a started one runs again from its
+// beginning. The files are the ones the hosted runtime reads (src/issuer/github/runtime.js) and the P4a configuration
+// (src/issuer/github/config.js); the placement, mode and owner of every file get the P4a measurement (secretFileIssues), and the
+// owner signing key gets the MIP-DIV-21 / MIP-CONF-768 measurement (ownerKeyIssues) before the step is done.
+import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { decode } from '../cbor.js';
+import { verify as coseVerify } from '../cose.js';
+import { checkPayload } from '../verifier/schema.js';
+import { openMandate } from '../issuer/mandate.js';
+import { TYP } from '../issuer/constants.js';
+import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, githubConfig, parseListen } from '../issuer/github/config.js';
+import { agentWorkdirs, appClients, configFiles, secretFileIssues } from '../issuer/github/live.js';
+import { installationMandate } from '../issuer/github/integration.js';
+import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
+import { openFileStore } from '../store/soft/file-store.js';
+import { ProvisionError, STEPS, writeAtomic } from './journal.js';
+import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex } from './material.js';
+import { checkEnrollRequest, SPIFFE_ID } from './agent.js';
+import { credentialEntries, describe, historyPayload, mandateBase, mandateDigestOf, policyDigestOf, policyPayload, signObject } from './objects.js';
+
+/** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
+export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
+export const RECOVERY_PUBLIC = 'recovery-public.pem';
+export const ENV_FILE = 'riftseal.env';
+
+const M = (e) => new Map(e);
+const hex = (b) => Buffer.from(b).toString('hex');
+const inside = (path, dir) => { const r = relative(resolve(dir), resolve(path)); return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r)); };
+
+/** The P4a configuration values the apps step adopts (the environment names of src/issuer/github/config.js). */
+export const GITHUB_KEYS = Object.freeze([
+  ['RIFTSEAL_GITHUB_ORG', 'GitHub organization login'],
+  ['RIFTSEAL_GITHUB_REPOSITORY', 'work repository (owner/repo)'],
+  ['RIFTSEAL_GITHUB_REPOSITORY_ID', 'work repository ID (decimal)'],
+  ['RIFTSEAL_GITHUB_REF', 'protected branch ref (refs/heads/...)'],
+  ['RIFTSEAL_GITHUB_CHAIN_REPOSITORY', 'Permit chain repository (owner/repo)'],
+  ['RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID', 'Permit chain repository ID (decimal)'],
+  ['RIFTSEAL_GITHUB_OWNER_LOGIN', 'GitHub login of the owner (a repository admin)'],
+  ['RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE', 'webhook secret file (relative to the base directory)'],
+  ['RIFTSEAL_GITHUB_WEBHOOK_LISTEN', 'webhook listen address (host:port)'],
+  ['RIFTSEAL_GITHUB_AGENT_WORKDIRS', 'working directories of the agent and the executor (absolute, colon-separated)'],
+  ...APP_NAMES.flatMap((n) => [[`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`, `${n} App ID`], [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`, `${n} App installation ID`]]),
+]);
+
+/**
+ * A value of the operator: a command-line option, the environment, the journal (an earlier answer), or the question. The answer is
+ * checked with `valid` (a message on failure) and kept in the journal; nothing secret goes through here.
+ */
+async function value(ctx, key, question, valid = () => null) {
+  const v = ctx.options[key] ?? ctx.env[key] ?? ctx.journal.answer(key) ?? (await ctx.ask(`${question}: `)).trim();
+  const problem = valid(v);
+  if (problem) throw new ProvisionError('E_OPERATOR_INPUT', `${key}: ${problem}`);
+  ctx.journal.remember({ [key]: v });
+  return v;
+}
+
+const adopt = (ctx, step) => { ctx.out(`${step}: done (${ctx.journal.data.steps[step].at}), adopting the existing result\n`); return ctx.journal.result(step); };
+/** Tests only: `faults.at(point)` may throw at a named point inside a step (an interrupted run). */
+const crash = (ctx, point) => ctx.faults?.at?.(point);
+const rel = (ctx, p) => relative(ctx.baseDir, p) || '.';
+const put = (path, data, mode) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeAtomic(path, data, mode); };
+
+function workdirsOf(ctx) {
+  const v = ctx.options.RIFTSEAL_GITHUB_AGENT_WORKDIRS ?? ctx.env.RIFTSEAL_GITHUB_AGENT_WORKDIRS ?? ctx.journal.answer('RIFTSEAL_GITHUB_AGENT_WORKDIRS');
+  return v ? agentWorkdirs({ RIFTSEAL_GITHUB_AGENT_WORKDIRS: v }) : [];
+}
+
+function ownerSigner(ctx) {
+  const path = ctx.journal.result('keys')?.owner_key_path;
+  let key;
+  try { key = createPrivateKey(readFileSync(path)); } catch { throw new ProvisionError('E_OWNER_KEY', `the owner signing key ${path} cannot be read (it is needed to sign; bring it back to this path for the step)`); }
+  return signerOf(key);
+}
+
+/** The owner pin and the measurement of the key files against it (P4a placement + MIP-CONF-768). */
+function measure(ctx, { secrets = [], publics = [], keyFiles = [] }) {
+  const workdirs = workdirsOf(ctx);
+  const issues = [
+    ...secrets.flatMap((p) => secretFileIssues(p, { baseDir: ctx.baseDir, uid: ctx.uid, workdirs })),
+    ...publics.flatMap((p) => secretFileIssues(p, { baseDir: ctx.baseDir, uid: ctx.uid, workdirs, secret: false })),
+  ];
+  const pinPath = join(ctx.runtimeDir, RUNTIME_FILES.ownerKey);
+  const pin = readFileSync(pinPath);
+  issues.push(...ownerKeyIssues({ ownerPem: pin, ownerKey: createPublicKey(pin), keyFiles, baseDir: ctx.baseDir, scanDirs: [ctx.runtimeDir] }));
+  return issues;
+}
+
+// ---- keys ----
+
+export async function keysStep(ctx) {
+  const { journal } = ctx;
+  if (journal.done('keys')) return adopt(ctx, 'keys');
+  const restarting = journal.state('keys') === 'started';
+  const ownerPath = resolve(await value(ctx, 'owner_key_path', 'Path of the owner signing key file (absolute, outside the runtime directory and the key directory; mode 0600)', (v) => {
+    if (!isAbsolute(v ?? '')) return 'an absolute path';
+    if (inside(v, ctx.runtimeDir)) return 'the owner signing key is not kept in the runtime directory (MIP-DIV-21)';
+    if (inside(v, join(ctx.baseDir, LIVE_KEY_DIR))) return 'the owner signing key is not kept with the runtime keys (MIP-DIV-21)';
+    return null;
+  }));
+  if (existsSync(ownerPath) && !restarting) throw new ProvisionError('E_OWNER_KEY_EXISTS', `${ownerPath} exists; this provisioning does not overwrite a key it did not write (choose another path)`);
+  const listen = await value(ctx, 'RIFTSEAL_ISSUER_LISTEN', 'Issuer endpoint listen address for the agents (host:port)', (v) => (parseListen(v) ? null : '"host:port"'));
+  const now = ctx.now();
+  journal.begin('keys', now);
+  const owner = ed25519();
+  put(ownerPath, privatePem(owner.privateKey), 0o600);
+  put(join(ctx.runtimeDir, RUNTIME_FILES.ownerKey), publicPem(owner.publicKey), 0o644);
+  crash(ctx, 'keys:after-owner');
+  const recovery = ed25519();
+  put(join(ctx.runtimeDir, RECOVERY_PUBLIC), publicPem(recovery.publicKey), 0o644);
+  const issuer = ed25519(); const executor = p256(); const tls = p256(); const ca = p256();
+  const at = (p) => join(ctx.baseDir, p);
+  put(at(RUNTIME_KEYS.issuer), privatePem(issuer.privateKey), 0o600);
+  put(at(RUNTIME_KEYS.executor), privatePem(executor.privateKey), 0o600);
+  put(at(RUNTIME_KEYS.issuerTlsKey), privatePem(tls.privateKey), 0o600);
+  put(at(CA_KEY), privatePem(ca.privateKey), 0o600);
+  put(at(ISSUER_TLS_PUBLIC.clientCa), caCertificate(ca.material, now), 0o644);
+  put(at(ISSUER_TLS_PUBLIC.cert), serverCertificate(ca.material, tls.material, parseListen(listen).host, now), 0o644);
+  const issues = [
+    ...secretFileIssues(ownerPath, { baseDir: ctx.baseDir, uid: ctx.uid, workdirs: workdirsOf(ctx) }),
+    ...measure(ctx, { secrets: [...Object.values(RUNTIME_KEYS), CA_KEY], publics: Object.values(ISSUER_TLS_PUBLIC), keyFiles: [...Object.values(RUNTIME_KEYS), CA_KEY] }),
+  ];
+  if (issues.length) throw new ProvisionError('E_KEY_PLACEMENT', issues.join('; '));
+  const result = {
+    owner_key_path: ownerPath, owner_fingerprint: fingerprint(owner.publicKey), recovery_fingerprint: fingerprint(recovery.publicKey),
+    issuer_fingerprint: fingerprint(issuer.publicKey), executor_fingerprint: fingerprint(executor.publicKey), ca_fingerprint: fingerprint(ca.publicKey), issuer_listen: listen,
+  };
+  ctx.out(`owner signing key: ${ownerPath} (0600), fingerprint ${result.owner_fingerprint}\n`);
+  ctx.out(`recovery key fingerprint ${result.recovery_fingerprint}; its private key, shown once and written nowhere (write it down offline):\n`);
+  ctx.out(`  ${ed25519SeedHex(recovery.privateKey)}\n`);
+  ctx.out(`runtime keys under ${LIVE_KEY_DIR}/ (0600): issuer ${result.issuer_fingerprint}, executor ${result.executor_fingerprint}, deployment CA ${result.ca_fingerprint}\n`);
+  journal.finish('keys', ctx.now(), result);
+  return result;
+}
+
+// ---- apps ----
+
+export async function appsStep(ctx) {
+  const { journal } = ctx;
+  if (journal.done('apps')) return adopt(ctx, 'apps');
+  journal.requireBefore('apps');
+  const answers = {};
+  for (const [key, question] of GITHUB_KEYS) answers[key] = await value(ctx, key, question);
+  let config;
+  try { config = githubConfig({ ...answers, RIFTSEAL_GITHUB_LIVE: '1' }); agentWorkdirs(answers); } catch (e) {
+    if (e instanceof GithubConfigError) throw new ProvisionError('E_APPS', e.message);
+    throw e;
+  }
+  journal.begin('apps', ctx.now());
+  const files = configFiles(config);
+  const issues = measure(ctx, { secrets: files.filter((f) => f.secret).map((f) => f.path), publics: files.filter((f) => !f.secret).map((f) => f.path), keyFiles: [...APP_NAMES.map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath] });
+  if (issues.length) throw new ProvisionError('E_APPS', `the existing App and webhook files: ${issues.join('; ')}`);
+  const result = { apps: Object.fromEntries(APP_NAMES.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}` };
+  ctx.out(`apps: the four existing App installations adopted (${APP_NAMES.join(', ')}); key files and webhook files measured\n`);
+  journal.finish('apps', ctx.now(), result);
+  return result;
+}
+
+// ---- agent approve ----
+
+export async function agentApprove(ctx, { requestPath, code, outDir }) {
+  const { journal } = ctx;
+  if (!journal.done('keys')) throw new ProvisionError('E_STEP_ORDER', 'agent approve needs keys done first');
+  if (journal.done('sign') || journal.state('sign') === 'started') throw new ProvisionError('E_MANDATE_SIGNED', 'the mandate is signed: a new agent needs a new mandate version (not in this provisioning)');
+  let request;
+  try { request = JSON.parse(readFileSync(resolve(ctx.baseDir, requestPath), 'utf8')); } catch { throw new ProvisionError('E_ENROLL_REQUEST', `${requestPath} is not a readable JSON enrollment request`); }
+  const pairing = code ?? (await ctx.ask(`Pairing code shown on the agent for ${request?.spiffe_id ?? 'the request'}: `)).trim();
+  const r = checkEnrollRequest(request, pairing);
+  const caKey = createPrivateKey(readFileSync(join(ctx.baseDir, CA_KEY)));
+  const now = ctx.now();
+  const cert = clientCertificate(materialOf(caKey), r.point, r.spiffeId, now);
+  const out = resolve(ctx.baseDir, outDir);
+  put(join(out, 'agent.cert.pem'), cert, 0o644);
+  put(join(out, 'issuer-ca.pem'), readFileSync(join(ctx.baseDir, ISSUER_TLS_PUBLIC.clientCa)), 0o644);
+  journal.addAgent({ spiffe_id: r.spiffeId, key_fingerprint: fingerprint(r.publicKey), cert_sha256: sha256Hex(cert), approved_at: now });
+  ctx.out(`agent ${r.spiffeId} approved: ${join(out, 'agent.cert.pem')} and ${join(out, 'issuer-ca.pem')} go back to the agent; it joins scope.workloads when the mandate is signed\n`);
+  return { spiffeId: r.spiffeId };
+}
+
+// ---- sign ----
+
+export async function signStep(ctx, { credentialsPath, m } = {}) {
+  const { journal } = ctx;
+  if (journal.done('sign')) return adopt(ctx, 'sign');
+  journal.requireBefore('sign');
+  const workloadId = await value(ctx, 'RIFTSEAL_RUNTIME_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_RUNTIME_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
+  const credFile = credentialsPath ?? journal.answer('credentials_path') ?? (await ctx.ask('Credentials file of the approvers and the owner (JSON): ')).trim();
+  let list;
+  try { list = JSON.parse(readFileSync(resolve(ctx.baseDir, credFile), 'utf8')); } catch { throw new ProvisionError('E_CREDENTIALS', `${credFile} is not a readable JSON file`); }
+  journal.remember({ credentials_path: credFile });
+  const now = ctx.now();
+  const owner = ownerSigner(ctx);
+  const policy = policyPayload({ now });
+  const config = githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), RIFTSEAL_GITHUB_LIVE: '1' });
+  const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
+  const agents = journal.agents().map((a) => a.spiffe_id);
+  const base = mandateBase({ now, policyDigest: policyDigestOf(policy), credentials: credentialEntries(list, now), m, mandateId: `solo-${config.scope.owner}-${config.scope.repo}` });
+  let mandate;
+  try { mandate = await installationMandate(clients.issuer, { scope: config.scope, adminLogin: config.scope.ownerLogin, workloads: [workloadId, ...agents.filter((a) => a !== workloadId)], base }); } catch (e) {
+    if (e?.name === 'GithubError') throw new ProvisionError('E_MANDATE', e.message);
+    throw e;
+  }
+  const history = historyPayload(mandate, mandateDigestOf(mandate));
+  ctx.out(['The owner signs these three objects (MIP 2.1). Read them in full:', '', 'POLICY', ...describe(policy), '', 'MANDATE', ...describe(mandate), '', 'MANDATE HISTORY (first element)', ...describe(history), ''].join('\n') + '\n');
+  if (!agents.length) ctx.out('note: no agent is approved; only the hosted check is in scope.workloads, so no agent can request a Permit with this mandate\n');
+  const yes = (await ctx.ask('Type "yes" to sign the policy, the mandate and the mandate history with the owner signing key: ')).trim();
+  if (yes !== 'yes') throw new ProvisionError('E_NOT_CONFIRMED', 'not signed: the answer was not "yes"');
+  journal.begin('sign', now);
+  const policyBytes = signObject(owner, 'policy', policy);
+  put(join(ctx.runtimeDir, RUNTIME_FILES.policy), policyBytes, 0o644);
+  crash(ctx, 'sign:after-policy');
+  const mandateBytes = signObject(owner, 'mandate', mandate);
+  put(join(ctx.runtimeDir, RUNTIME_FILES.mandate), mandateBytes, 0o644);
+  put(join(ctx.runtimeDir, RUNTIME_FILES.mandateHistory), signObject(owner, 'mandate-history', history), 0o644);
+  // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile
+  checkPayload('policy', decode(coseVerify(policyBytes, owner.publicKey, { expectedTyp: TYP.policy }).payload));
+  openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile: 'solo' });
+  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')] };
+  ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')})\n`);
+  journal.finish('sign', ctx.now(), result);
+  return result;
+}
+
+// ---- store ----
+
+export async function storeStep(ctx) {
+  const { journal } = ctx;
+  if (journal.done('store')) return adopt(ctx, 'store');
+  journal.requireBefore('store');
+  const storeDir = join(ctx.runtimeDir, 'store');
+  if (existsSync(storeDir) && journal.state('store') !== 'started') throw new ProvisionError('E_STORE_EXISTS', `${storeDir} exists and was not provisioned by this journal; a store is not re-attested blindly (MIP-PROTO-43)`);
+  const owner = ownerSigner(ctx);
+  const executorKey = createPrivateKey(readFileSync(join(ctx.baseDir, RUNTIME_KEYS.executor)));
+  const now = ctx.now();
+  journal.begin('store', now);
+  const { store, fresh } = openFileStore({ dir: storeDir, storeId: STORE_ID, signingKey: executorKey, now: ctx.now });
+  crash(ctx, 'store:after-provision');
+  const ids = store.disk.registered;
+  const reattestation = signObject(owner, 'owner-reattestation', M([[6, now], ['counter_id', ids.counterId], ['chain_id', ids.chainId], ['predecessor_chain_id', null]]));
+  put(join(ctx.runtimeDir, RUNTIME_FILES.reattestation), reattestation, 0o644);
+  const result = { store_id: STORE_ID, counter_id: hex(ids.counterId), chain_id: hex(ids.chainId), provisioned_now: fresh };
+  ctx.out(`store ${STORE_ID} ${fresh ? 'provisioned' : 'adopted from the interrupted run'}; the owner re-attestation of counter_id ${result.counter_id} and chain_id ${result.chain_id} is in ${RUNTIME_FILES.reattestation} (MIP-PROTO-43)\n`);
+  journal.finish('store', ctx.now(), result);
+  return result;
+}
+
+// ---- env ----
+
+export async function envStep(ctx) {
+  const { journal } = ctx;
+  if (journal.done('env')) return adopt(ctx, 'env');
+  journal.requireBefore('env');
+  const origin = await value(ctx, 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', 'https:// origin of the approver app', (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? null : 'an https:// origin'; } catch { return 'an https:// origin'; } });
+  const rpId = await value(ctx, 'RIFTSEAL_RUNTIME_RP_ID', 'WebAuthn RP ID of the approver app (its host name)', (v) => (/^[a-z0-9.-]{1,253}$/i.test(v ?? '') ? null : 'a host name'));
+  const vars = [
+    ['RIFTSEAL_GITHUB_LIVE', '1'],
+    ...GITHUB_KEYS.map(([k]) => [k, journal.answer(k)]),
+    ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
+    ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
+    ['RIFTSEAL_RUNTIME_WORKLOAD_ID', journal.answer('RIFTSEAL_RUNTIME_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+  ];
+  const env = Object.fromEntries(vars);
+  // the whole set is checked as the runner and the runtime read it, before anything is written
+  try { githubConfig(env); runtimeConfig(env, ctx.baseDir); agentWorkdirs(env); } catch (e) {
+    if (e instanceof GithubConfigError) throw new ProvisionError('E_ENV', e.message);
+    throw e;
+  }
+  for (const [k, v] of vars) if (/[\s"'$`\\]/.test(v)) throw new ProvisionError('E_ENV', `${k}: the value holds a space, quote, $, backtick or backslash`);
+  journal.begin('env', ctx.now());
+  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision (source it with: set -a; . <this file>; set +a)', ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
+  writeAtomic(join(ctx.runtimeDir, ENV_FILE), text, 0o600, { beforeRename: () => crash(ctx, 'env:before-rename') });
+  ctx.out(`environment: ${rel(ctx, join(ctx.runtimeDir, ENV_FILE))} (${vars.length} variables)\n`);
+  journal.finish('env', ctx.now(), { file: rel(ctx, join(ctx.runtimeDir, ENV_FILE)), variables: vars.length });
+  return { env };
+}
+
+// ---- status ----
+
+export const MANUAL_STEPS = Object.freeze([
+  'Tunnel: expose RIFTSEAL_GITHUB_WEBHOOK_LISTEN and set that URL as the webhook URL of the check App (and of the inventory App for the ruleset events)',
+  'Apps: this provisioning adopts four existing Apps; creating them from a manifest is not part of it (P5b)',
+  'Passkeys: the approvers enroll their passkeys on the approver side; this provisioning signed the credential list it was given',
+  'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
+  'Selftest: node bin/riftseal-github.js preflight (six PASS), then serve --runtime with the environment file sourced',
+]);
+
+export function status(ctx) {
+  const { journal } = ctx;
+  const lines = STEPS.map((s) => `${s}: ${journal.state(s)}`);
+  const agents = journal.agents();
+  lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
+  const next = STEPS.find((s) => !journal.done(s));
+  lines.push(next ? `next step: ${next}` : 'all steps done');
+  lines.push('manual steps (outside this provisioning):', ...MANUAL_STEPS.map((x) => `  - ${x}`));
+  ctx.out(`${lines.join('\n')}\n`);
+  return { next: next ?? null, states: Object.fromEntries(STEPS.map((s) => [s, journal.state(s)])), agents };
+}

@@ -1,0 +1,72 @@
+// The commands of bin/riftseal-provision.js as a function (the tests run the same code). The operator's local steps of the hosted solo
+// profile, journaled in the runtime directory; every step is a subcommand, `run` runs keys, apps, sign, store and env in order and
+// adopts the done ones. Values come from an option, the environment, an earlier answer in the journal, or a question.
+//   keys    [--owner-key <absolute path>]          owner + recovery key, runtime keys, deployment CA, issuer endpoint certificate
+//   apps                                          adopt the four existing GitHub Apps (P4a environment names or questions)
+//   agent approve --request <file> --out <dir> [--code <6 digits>]   check the pairing code, issue the agent client certificate
+//   sign    [--credentials <file>] [--m <n>]      policy, mandate, mandate history: shown in full, signed after an explicit "yes"
+//   store                                          provision the store and sign its re-attestation (MIP-PROTO-43)
+//   env                                            the environment file of the runner and the runtime, written atomically
+//   status                                         the journal and the manual steps left
+//   run                                            keys, apps, sign, store, env
+// Common: --base <dir> (default: the working directory), --runtime-dir <dir> (relative to the base, default `runtime`).
+// Exit: 0 done, 1 a provisioning check failed (ProvisionError), 2 usage.
+import { resolve } from 'node:path';
+import { Journal, ProvisionError } from './journal.js';
+import { agentApprove, appsStep, envStep, keysStep, signStep, status, storeStep } from './steps.js';
+
+export const USAGE = 'usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | agent approve --request <file> --out <dir> [--code <digits>] | sign [--credentials <file>] [--m <n>] | store | env | status | run\n';
+
+class UsageError extends Error {}
+
+const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm' };
+
+function parse(args) {
+  const o = {}; const words = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const k = SINGLE[args[i]];
+    if (k) {
+      if (args[i + 1] === undefined || k in o) throw new UsageError(`${args[i]} needs one value`);
+      o[k] = args[i + 1]; i += 1;
+    } else if (args[i].startsWith('--')) throw new UsageError(`unknown option ${args[i]}`);
+    else words.push(args[i]);
+  }
+  return { o, words };
+}
+
+/**
+ * @param o { baseDir (default of --base), env, now () => seconds, uid, out, err, ask (question) => Promise<answer>, transport (tests
+ *   only: the GitHub mock), faults (tests only) } @returns the exit code
+ */
+export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, ask, transport = null, faults = null }) {
+  let parsed;
+  try { parsed = parse(args); } catch (e) { err(`${e.message}\n${USAGE}`); return 2; }
+  const { o, words } = parsed;
+  const base = resolve(baseDir, o.base ?? '.');
+  const runtimeRel = o.runtimeDir ?? 'runtime';
+  if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
+  const cmd = words.join(' ');
+  const known = ['keys', 'apps', 'agent approve', 'sign', 'store', 'env', 'status', 'run'];
+  if (!known.includes(cmd)) { err(USAGE); return 2; }
+  if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
+  try {
+    const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, transport, faults, options: o.owner_key_path ? { owner_key_path: o.owner_key_path } : {} };
+    const sign = () => signStep(ctx, { credentialsPath: o.credentials, m: o.m ? Number(o.m) : undefined });
+    if (cmd === 'keys') await keysStep(ctx);
+    else if (cmd === 'apps') await appsStep(ctx);
+    else if (cmd === 'agent approve') await agentApprove(ctx, { requestPath: o.request, code: o.code, outDir: o.out });
+    else if (cmd === 'sign') await sign();
+    else if (cmd === 'store') await storeStep(ctx);
+    else if (cmd === 'env') await envStep(ctx);
+    else if (cmd === 'status') status(ctx);
+    else {
+      await keysStep(ctx); await appsStep(ctx); await sign(); await storeStep(ctx); await envStep(ctx);
+      status(ctx);
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof ProvisionError) { err(`${e.message}\n`); return 1; }
+    if (e?.code === 'ENOENT' || e?.code === 'EACCES') { err(`cannot read or write ${e.path}\n`); return 1; }
+    throw e;
+  }
+}
