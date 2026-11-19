@@ -101,8 +101,11 @@ async function inventoryCheck(clients, config, { env, baseDir }) {
   return pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}`);
 }
 
-/** The active rulesets of a repo that apply to `ref` (exact include, ~ALL, or ~DEFAULT_BRANCH on the default branch). */
-async function rulesetsFor(app, { owner, repo }, ref) {
+/**
+ * The active rulesets of a repo that apply to `ref` (exact include, ~ALL, or ~DEFAULT_BRANCH on the default branch). `app` is any
+ * client with `call(method, path, { query })` (an App installation here; the self-test reads the same with the agent's token).
+ */
+export async function rulesetsFor(app, { owner, repo }, ref) {
   const base = `/repos/${owner}/${repo}`;
   const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
   if (list.status !== 200) return { error: `GET ${base}/rulesets HTTP ${list.status}` };
@@ -118,6 +121,15 @@ async function rulesetsFor(app, { owner, repo }, ref) {
     if (d.body.enforcement === 'active' && applies) out.push(d.body);
   }
   return { rulesets: out };
+}
+
+/** The required status checks of the rulesets: [{ context, integration_id }], once each. */
+export function requiredChecksOf(rulesets) {
+  const seen = new Map();
+  for (const c of rulesets.flatMap((s) => s.rules ?? []).filter((x) => x.type === 'required_status_checks').flatMap((x) => x.parameters?.required_status_checks ?? [])) {
+    seen.set(`${c.context}\u0000${c.integration_id ?? ''}`, { context: c.context, integration_id: c.integration_id ?? null });
+  }
+  return [...seen.values()];
 }
 
 async function workRulesetCheck(clients, config) {

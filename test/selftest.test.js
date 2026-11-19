@@ -16,10 +16,17 @@ import { JOURNAL_FILE } from '../src/provision/journal.js';
 import { ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
 import { SOFTWARE_MARKER } from '../src/provision/software-authenticator.js';
 import { githubWorld } from './p3/github-world.js';
+import { protectedRuleset } from './p3/github-mock.js';
 import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const TOKEN = 'github_pat_selftest_agent_token_value';
+/**
+ * The two other required checks of the ruleset; `gate` is the contract-gate conclusion. On the PR head they finish after the hosted
+ * check (as measured live); on the merge group they finish before it (mergeGroupDelayMs 0): the hosted check reads the ref back right
+ * after its own success and records the transition only if GitHub merged by then (see the report: an open point).
+ */
+const FOREIGN = (gate) => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 0 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: 'skipped', delayMs: 160, mergeGroupDelayMs: 0 }];
 
 async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE) } = {}) {
   let out = ''; let err = '';
@@ -33,7 +40,16 @@ async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes',
 test('selftest: provisioned with the software authenticator and a generated webhook pair; every step PASS against the mock (exit 0); the replay FAILs on a mock that accepts it; no webhooks → timeout FAIL (exit 1)', async () => {
   // U-188: a SaaS App in the organization with contents: write on other repositories only; without the owner-signed writer
   // baseline it would count as a writer of the work repo and suspend the writes, with it the self-test runs through
-  const gw = await githubWorld({ setup: (mock) => { mock.otherInstallations.push({ id: 7201, app_id: 720001, app_slug: 'saas-elsewhere', permissions: { contents: 'write' }, repository_selection: 'selected', repos: [], updated_at: '2026-11-19T09:00:00Z' }); } });
+  // live 2 (2026-11-19): the ruleset requires two more checks besides the hosted check: an Actions workflow and another App, which
+  // finish after it (success, and skipped, which GitHub counts as satisfied)
+  const gw = await githubWorld({ setup: (mock, apps) => {
+    mock.otherInstallations.push({ id: 7201, app_id: 720001, app_slug: 'saas-elsewhere', permissions: { contents: 'write' }, repository_selection: 'selected', repos: [], updated_at: '2026-11-19T09:00:00Z' });
+    const s = protectedRuleset({ checkAppId: apps.check.appId });
+    const req = s.rules.find((x) => x.type === 'required_status_checks').parameters.required_status_checks;
+    req.push({ context: 'CodeRifts / contract-gate', integration_id: 15368 }, { context: 'CodeRifts / issuer', integration_id: 2860592 });
+    mock.putRuleset(s, { id: 1, type: 'User' });
+  } });
+  gw.mock.foreignChecks = FOREIGN('success');
   const m = await machine(gw, { webhook: false });
   const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
   const statePath = join(stateDir, 'software-authenticator.json');
@@ -66,7 +82,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match((await provision(gw, m, ['status'])).out, new RegExp(`approver credentials: ${SOFTWARE_MARKER}`));
     assert.match(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8'), new RegExp(`^# approver credentials: ${SOFTWARE_MARKER}`, 'm'));
     // the agent's own GitHub access (a user token on the work repo) and the GitHub behaviour of the mock: webhooks are sent
-    gw.mock.addUserToken(TOKEN, { login: 'agent', permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read' } });
+    gw.mock.addUserToken(TOKEN, { login: 'agent', permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' } });
     gw.mock.automation = { installationId: gw.apps.check.installationId };
     const env = envFile(m);
     const results = {};
@@ -78,6 +94,10 @@ test('selftest: provisioned with the software authenticator and a generated webh
       gw.mock.setRef('refs/heads/side', gw.mock.ref('refs/heads/main'));
       writeFileSync(join(m.baseDir, 'side.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace('RIFTSEAL_GITHUB_REF=refs/heads/main', 'RIFTSEAL_GITHUB_REF=refs/heads/side'));
       results.refused = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { env: 'side.env' });
+      // an other required check fails: the self-test names it and does not enqueue
+      gw.mock.foreignChecks = FOREIGN('failure');
+      results.gateFails = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      gw.mock.foreignChecks = FOREIGN('success');
       gw.mock.faults = { failureAsSuccess: true };
       results.replay = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
       gw.mock.faults = {};
@@ -96,6 +116,13 @@ test('selftest: provisioned with the software authenticator and a generated webh
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
     }
     assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
+    // every required check closed before the enqueue, and on the merge group (names and conclusions on the PASS lines)
+    assert.match(ok.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
+    assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
+    // a failing other required check: FAIL with its name and conclusion, no enqueue
+    assert.equal(results.gateFails.code, 1);
+    assert.match(results.gateFails.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "CodeRifts \/ contract-gate" concluded failure on [0-9a-f]{40}/m);
+    assert.match(results.gateFails.out, /^SKIP \(c\) merge queue and merge$/m);
     assert.match(ok.out, /PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti [0-9a-f]{32}, state COMMITTED\): a Permit is used once \(MIP-PROTO-9\)/);
     assert.match(ok.out, /PR: https:\/\/github\.example\/o\/r\/pull\/\d+/);
     assert.match(ok.out, /selftest: PASS$/m);

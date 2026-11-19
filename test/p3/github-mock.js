@@ -62,6 +62,7 @@ const ROUTES = [
   ['POST', /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, 'token', ['pull_requests', 'write'], 'createPull'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, 'token', ['pull_requests', 'write'], 'patchPull'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/check-runs$/, 'token', ['checks', 'read'], 'listCheckRuns'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/status$/, 'token', ['statuses', 'read'], 'combinedStatus'],
   ['DELETE', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs\/(.+)$/, 'token', ['contents', 'write'], 'deleteRef'],
   ['POST', /^\/graphql$/, 'token', ['pull_requests', 'write'], 'graphql'],
   // U-188: the repositories of an installation, readable only with a user token (an App installation token gets 403)
@@ -551,15 +552,37 @@ export class GithubMock {
     return [200, run];
   }
 
+  /** The required status checks of the protected branch's rulesets: [{ context, integration_id }]. */
+  #requiredChecks() {
+    return [...this.repo.rulesets.values()].flatMap((s) => s.rules.filter((x) => x.type === 'required_status_checks').flatMap((x) => x.parameters.required_status_checks));
+  }
+
   /**
-   * The merge queue: the required check (from the App with the ruleset `integration_id`) completed with `success` on the
-   * merge_group head → the protected branch moves to the group head if the group base is still the tip (`neutral` is not enough, MIP-GIT-16).
+   * Whether every required check is satisfied on a commit: a completed run of that name (from the ruleset's `integration_id`, when
+   * set) with `success` or `skipped` (GitHub counts a skipped required check as satisfied, measured 2026-11-19); `neutral` is not
+   * enough (MIP-GIT-16). @returns { satisfied, notSucceeded, expected } (the counts of GitHub's enqueue message)
+   */
+  #requiredState(sha) {
+    const req = this.#requiredChecks();
+    const runs = [...this.repo.checkRuns.values()].filter((x) => x.head_sha === sha);
+    let notSucceeded = 0; let expected = 0;
+    for (const c of req) {
+      const mine = runs.filter((x) => x.name === c.context && (c.integration_id == null || x.app.id === c.integration_id));
+      if (!mine.length) { expected += 1; notSucceeded += 1; continue; }
+      if (!mine.some((x) => x.status === 'completed' && ['success', 'skipped'].includes(x.conclusion))) notSucceeded += 1;
+    }
+    return { satisfied: notSucceeded === 0, notSucceeded, expected, total: req.length };
+  }
+
+  /**
+   * The merge queue: every required check (from the App with the ruleset `integration_id`) satisfied on the merge_group head → the
+   * protected branch moves to the group head if the group base is still the tip (`neutral` is not enough, MIP-GIT-16).
    */
   #maybeMerge(run) {
     const g = this.mergeGroups.get(run.head_sha);
-    if (!g || g.merged || run.status !== 'completed' || run.conclusion !== 'success') return;
-    const required = [...this.repo.rulesets.values()].flatMap((s) => s.rules.filter((x) => x.type === 'required_status_checks').flatMap((x) => x.parameters.required_status_checks));
-    if (!required.some((c) => c.context === run.name && c.integration_id === run.app.id)) return;
+    if (!g || g.merged || run.status !== 'completed' || !['success', 'skipped'].includes(run.conclusion)) return;
+    if (!this.#requiredChecks().some((c) => c.context === run.name && c.integration_id === run.app.id)) return;
+    if (!this.#requiredState(g.headSha).satisfied) return;
     if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
     this.repo.refs.set('refs/heads/main', g.headSha);
     g.merged = true;
@@ -582,6 +605,7 @@ export class GithubMock {
     const number = Math.max(0, ...r.pulls.keys()) + 1;
     const pr = { number, node_id: `PR_mock_${number}`, html_url: `https://github.example/${r.full_name}/pull/${number}`, head: { sha: head, ref: body.head }, base: { ref: body.base, sha: base }, user: { login: who.user ?? 'agent' }, state: 'open', merged: false, title: body.title ?? '' };
     r.pulls.set(number, pr);
+    if (this.automation) this.#foreignChecks(head);
     this.#automate('pull_request', { action: 'opened', number, pull_request: { number, head: pr.head, base: pr.base }, repository: { id: r.id, full_name: r.full_name }, sender: { login: pr.user.login } });
     return [201, pr];
   }
@@ -595,7 +619,34 @@ export class GithubMock {
 
   listCheckRuns({ m, query }) {
     const runs = [...this.#repoOf(m).checkRuns.values()].filter((x) => x.head_sha === m[2] && (!query.check_name || x.name === query.check_name));
-    return [200, { total_count: runs.length, check_runs: runs }];
+    const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+    return [200, { total_count: runs.length, check_runs: runs.slice((page - 1) * per, page * per) }];
+  }
+
+  /** GET …/commits/{sha}/status: the combined commit status (the mock's checks are check runs; the statuses list is empty). */
+  combinedStatus({ m }) {
+    this.#repoOf(m);
+    return [200, { state: 'pending', sha: m[2], total_count: 0, statuses: [] }];
+  }
+
+  /**
+   * P5c live 2: the other required checks of the ruleset (an Actions workflow, another App) run on a PR head and on a merge group
+   * head too, independent of the hosted check. `foreignChecks`: [{ name, appId, conclusion, delayMs, mergeGroupDelayMs }]; the run is
+   * in progress at once and completes after the delay (on a merge group head after `mergeGroupDelayMs`, default `delayMs`; 0 there
+   * completes it at once, before the hosted check runs: the case where the hosted check is the last required check to finish).
+   */
+  #foreignChecks(sha, { mergeGroup = false } = {}) {
+    for (const f of this.foreignChecks ?? []) {
+      const r = this.repo;
+      const id = r.checkRuns.size + 1;
+      const run = { id, name: f.name, head_sha: sha, status: 'in_progress', conclusion: null, output: null, app: { id: f.appId }, html_url: `https://github.example/${r.full_name}/runs/${id}` };
+      r.checkRuns.set(id, run);
+      const complete = () => { Object.assign(run, { status: 'completed', conclusion: f.conclusion }); this.#maybeMerge(run); };
+      const delay = mergeGroup ? (f.mergeGroupDelayMs ?? f.delayMs ?? 0) : (f.delayMs ?? 0);
+      if (mergeGroup && delay === 0) { complete(); continue; }
+      const done = new Promise((resolve) => setTimeout(resolve, delay)).then(complete);
+      this.pendingDeliveries = [...(this.pendingDeliveries ?? []), done];
+    }
   }
 
   deleteRef({ m }) {
@@ -612,10 +663,14 @@ export class GithubMock {
     const r = this.repo;
     const pr = [...r.pulls.values()].find((x) => x.node_id === id);
     if (!pr || pr.state !== 'open') return [200, { errors: [{ message: 'Could not resolve to a PullRequest' }] }];
+    // GitHub refuses the enqueue while a required check of the PR head has not succeeded (measured 2026-11-19, the message form)
+    const st = this.#requiredState(pr.head.sha);
+    if (!st.satisfied) return [200, { errors: [{ message: `Pull request ${st.notSucceeded} of ${st.total} required status checks have not succeeded: ${st.expected} expected` }] }];
     const base = r.refs.get(`refs/heads/${pr.base.ref}`);
     const tree = r.commits.get(pr.head.sha).tree;
     const head = this.#storeCommit(r, { tree, parents: [base, pr.head.sha], message: `Merge pull request #${pr.number}` });
     this.addMergeGroup({ headSha: head, baseSha: base, prs: [pr.number] });
+    if (this.automation) this.#foreignChecks(head, { mergeGroup: true });
     this.#automate('merge_group', { action: 'checks_requested', merge_group: { head_sha: head, head_ref: `refs/heads/gh-readonly-queue/${pr.base.ref}/pr-${pr.number}-${head}`, base_sha: base, base_ref: `refs/heads/${pr.base.ref}` }, repository: { id: r.id, full_name: r.full_name } });
     return [200, { data: { enqueuePullRequest: { mergeQueueEntry: { id: `MQE_mock_${pr.number}` } } } }];
   }

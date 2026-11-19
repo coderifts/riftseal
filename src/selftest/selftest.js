@@ -30,6 +30,7 @@ import { publishPermit, permitDigest } from '../executor/github-hook/permit-chai
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
 import { CHECK_NAME } from '../executor/github-hook/hosted-check.js';
 import { approverRequest } from '../approver/approval.js';
+import { rulesetsFor, requiredChecksOf } from '../issuer/github/preflight.js';
 import { pinnedRegistry } from '../xlt/pinned.js';
 import { BUILTINS, descriptorOf } from '../xlt/registry.js';
 import { TestAuthenticator } from '../ui/test-authenticator.js';
@@ -123,6 +124,59 @@ async function checkRun(d, until, sha, what) {
   });
 }
 
+/** The conclusions of a required check that count as closed for the merge (GitHub counts a skipped required check as satisfied). */
+export const CHECK_PASSED = Object.freeze(['success', 'skipped', 'neutral']);
+export const CHECK_FAILED = Object.freeze(['failure', 'cancelled', 'timed_out', 'action_required']);
+
+/** The required checks of the protected branch, from the work repo's rulesets (the preflight's source), read with the agent token. */
+async function requiredChecks(d) {
+  const r = await rulesetsFor(d.agentGh, d.config.scope, d.config.scope.ref);
+  if (r.error) throw new SelftestError(`the work repo rulesets: ${r.error}`);
+  return requiredChecksOf(r.rulesets);
+}
+
+/** Every page of a commit's check runs. */
+async function checkRunsOf(d, sha) {
+  const { owner, repo } = d.config.scope;
+  const out = [];
+  for (let page = 1; ; page += 1) {
+    const r = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs`, { query: { per_page: 100, page } });
+    if (r.status !== 200) throw new SelftestError(`check runs of ${sha}: HTTP ${r.status}`);
+    out.push(...(r.body.check_runs ?? []));
+    if ((r.body.check_runs ?? []).length < 100) return out;
+  }
+}
+
+/**
+ * Waits until every required check of `sha` is closed: a check run of that name (from the ruleset's integration_id, when set) or a
+ * commit status of that context. success, skipped, neutral: closed; failure, cancelled, timed_out, action_required (or a status
+ * failure / error): a FAIL naming the check; any other state (in progress, stale): wait. @returns [{ name, conclusion }]
+ */
+async function requiredChecksClosed(d, until, sha, required, what) {
+  const { owner, repo } = d.config.scope;
+  return until(what, async () => {
+    const runs = await checkRunsOf(d, sha);
+    const st = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/status`);
+    if (st.status !== 200) throw new SelftestError(`commit statuses of ${sha}: HTTP ${st.status}`);
+    const out = [];
+    for (const c of required) {
+      const mine = runs.filter((x) => x.name === c.context && (c.integration_id == null || x.app?.id === c.integration_id));
+      const done = mine.filter((x) => x.status === 'completed');
+      const bad = done.find((x) => CHECK_FAILED.includes(x.conclusion));
+      if (bad) throw new SelftestError(`the required check "${c.context}" concluded ${bad.conclusion} on ${sha}${bad.html_url ? ` (${bad.html_url})` : ''}`);
+      const good = done.find((x) => CHECK_PASSED.includes(x.conclusion));
+      if (good) { out.push({ name: c.context, conclusion: good.conclusion }); continue; }
+      const status = c.integration_id == null ? (st.body.statuses ?? []).find((x) => x.context === c.context) : null;
+      if (status && ['failure', 'error'].includes(status.state)) throw new SelftestError(`the required check "${c.context}" (commit status) is ${status.state} on ${sha}`);
+      if (status?.state === 'success') { out.push({ name: c.context, conclusion: 'success (status)' }); continue; }
+      return undefined; // not yet closed: wait
+    }
+    return out;
+  });
+}
+
+const checkList = (l) => l.map((c) => `${c.name} ${c.conclusion}`).join(', ');
+
 /** A commit with the Permit trailers on `parent`, a branch for it, and the PR. */
 async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
   const { owner, repo, ref } = d.config.scope;
@@ -194,7 +248,11 @@ export async function runSelftest(o) {
       const run = await checkRun(d, until, p.head, 'the hosted check on the PR head');
       ctx.prCheckUrl = run.html_url;
       if (run.conclusion !== 'success') throw new SelftestError(`the hosted check concluded ${run.conclusion}: ${run.output?.title ?? ''} ${run.output?.summary ?? ''}`.trim());
-      return `PR ${p.pr.html_url}, check run ${run.html_url}`;
+      // live 2026-11-19: the enqueue right after the hosted check was refused while the ruleset's other required checks were still
+      // running ("2 of 3 required status checks have not succeeded"); every required check of the PR head is closed first
+      ctx.required = await requiredChecks(d);
+      const closed = await requiredChecksClosed(d, until, p.head, ctx.required, 'the required checks on the PR head');
+      return `PR ${p.pr.html_url}, check run ${run.html_url}; required checks: ${checkList(closed)}`;
     }],
     ['(c) merge queue and merge', async () => {
       const q = ok(await d.agentGh.call('POST', '/graphql', { body: { query: 'mutation($pullRequestId: ID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId }) { mergeQueueEntry { id } } }', variables: { pullRequestId: ctx.pr.node_id } } }), 'enqueue');
@@ -207,7 +265,8 @@ export async function runSelftest(o) {
       const run = await checkRun(d, until, ctx.mergeSha, 'the hosted check on the merge group');
       ctx.mergeCheckUrl = run.html_url;
       if (run.conclusion !== 'success') throw new SelftestError(`the merge group check concluded ${run.conclusion}`);
-      return `merged as ${ctx.mergeSha}, check run ${run.html_url}`;
+      const closed = await requiredChecksClosed(d, until, ctx.mergeSha, ctx.required, 'the required checks on the merge group');
+      return `merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}`;
     }],
     ['(d) receipt verified', async () => {
       const dir = d.rc.receiptDir;
