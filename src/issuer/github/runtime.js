@@ -14,8 +14,8 @@
 //   RIFTSEAL_RUNTIME_APPROVAL_ORIGIN the https:// origin of the approver app
 //   RIFTSEAL_RUNTIME_RP_ID           the WebAuthn RP ID of the approver app
 //   RIFTSEAL_RUNTIME_WORKLOAD_ID     the SPIFFE ID of the hosted check (in the mandate's scope.workloads)
-//   RIFTSEAL_ISSUER_LISTEN           host:port of the issuer endpoint (HTTPS, mTLS, MIP-WIRE-18): POST /v1/permit for the agent
-//                                    and the read-only snapshot GETs; activation, countersignature, anchoring and owner objects stay
+//   RIFTSEAL_ISSUER_LISTEN           host:port of the issuer endpoint (HTTPS, mTLS, MIP-WIRE-18): POST /v1/permit for the agent,
+//                                    POST /v1/approval (the approval nonce, U-179) and the read-only snapshot GETs; activation, countersignature, anchoring and owner objects stay
 //                                    in this process and are not opened
 // Keys (secret files): .coderifts/keys/issuer-signing.pem (Ed25519 or P-256), .coderifts/keys/executor-signing.pem (P-256: the
 // receipt is ESP256), .coderifts/keys/issuer-tls.key.pem (the endpoint's TLS key). Not secret, but required:
@@ -53,8 +53,8 @@ export const RUNTIME_FILES = Object.freeze({
 export const RUNTIME_KEYS = Object.freeze({ issuer: `${LIVE_KEY_DIR}/issuer-signing.pem`, executor: `${LIVE_KEY_DIR}/executor-signing.pem`, issuerTlsKey: `${LIVE_KEY_DIR}/issuer-tls.key.pem` });
 /** The endpoint's certificate and the client CA: not secret, but required and placed outside the agent working directories. */
 export const ISSUER_TLS_PUBLIC = Object.freeze({ cert: `${LIVE_KEY_DIR}/issuer-tls.cert.pem`, clientCa: `${LIVE_KEY_DIR}/issuer-client-ca.pem` });
-/** The routes the hosted runtime opens: the agent's Permit request and the read-only snapshots. */
-export const OPEN_ROUTES = Object.freeze(['/v1/permit', 'snapshots']);
+/** The routes the hosted runtime opens: the agent's Permit request, the approval nonce (U-179) and the read-only snapshots. */
+export const OPEN_ROUTES = Object.freeze(['/v1/permit', '/v1/approval', 'snapshots']);
 export const STORE_ID = 'hosted-store-1';
 export const CONSUMPTION_POINT_ID = 'cp-hosted-1';
 const TIME_ERROR_BOUND = 120;

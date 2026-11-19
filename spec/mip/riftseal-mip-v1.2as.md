@@ -2,7 +2,7 @@
 
 RiftSeal Minimal Integration Profile (MIP) — version 1.2as — wire identifier riftseal-mip/1.0 — supersedes 1.2ar
 
-MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twelve items of section 17.3 (U-167…U-178), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, fields and codes are those of 1.2ar. The 1.2aq release from 1.2ap: the 44 items of the decision table (U-123…U-166; decision: the proposal of the table, except U-123 (b), U-131 (a), U-135 (c), U-161 (a)): the wording of the DB adapter, the transport identity, the policy tables, the harness log, the measurement plan and the solo profile, three new optional fields (the policy `db_servers` and `model_provider_hosts`, the receipt `solo`), the adapter passport object, the enum projection of the closed enums, four new rules (MIP-DB-16, MIP-PROTO-47, MIP-SOLO-11, MIP-CONF-9), seven new conformance tests (MIP-CONF-850…856), three retired (MIP-CONF-338, MIP-CONF-267, MIP-CONF-252), and the non-normative Annex 18 (error codes by area); item by item: 17. Change log.
+MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the thirteen items of section 17.3 (U-167…U-179), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, fields and codes are those of 1.2ar. The 1.2aq release from 1.2ap: the 44 items of the decision table (U-123…U-166; decision: the proposal of the table, except U-123 (b), U-131 (a), U-135 (c), U-161 (a)): the wording of the DB adapter, the transport identity, the policy tables, the harness log, the measurement plan and the solo profile, three new optional fields (the policy `db_servers` and `model_provider_hosts`, the receipt `solo`), the adapter passport object, the enum projection of the closed enums, four new rules (MIP-DB-16, MIP-PROTO-47, MIP-SOLO-11, MIP-CONF-9), seven new conformance tests (MIP-CONF-850…856), three retired (MIP-CONF-338, MIP-CONF-267, MIP-CONF-252), and the non-normative Annex 18 (error codes by area); item by item: 17. Change log.
 
 ## 0. Scope, version, keywords, identifiers, references
 
@@ -637,6 +637,7 @@ The issuer endpoints are reachable over HTTPS with mTLS (MIP-PROTO-7); the reque
 | Endpoint | Request body | Response body | Rule |
 |---|---|---|---|
 | `POST /v1/permit` | {`mip_version` tstr, `package` map (2.1 EffectPackage), `binding_index` uint, `aud` tstr, `cnf` map {3: kid}, `target_scope` map (MIP-OBJ-40), `secret_ref` map, `broker_transform` map, `approvals` array (MIP-DEF-20 records), `display_digest` bstr 32, `task_id` tstr (MIP-PROTO-32), `interactive` map / null {`pattern` tstr, `kind` tstr}, `break_glass` map / null {`reason_code` tstr, `duration` uint, `assertions` array}} | 200: {`permit` bstr (the Permit COSE_Sign1), `mip_version` [, `solo` map: in the solo profile, outside the signed Permit, informative, MIP-SOLO-8]}; 422: the MIP-PROTO-8 map {`code`, `field_path`, `hint`, `retryable`, `next_action`, `mip_version` [, `retry_after` uint]} | MIP-PROTO-6, MIP-PROTO-7, MIP-PROTO-8, MIP-PROTO-35 |
+| `POST /v1/approval` | {`mip_version`, `kind` ∈ {`nonce`}} | {`nonce` bstr 16, `mip_version`} (the single-use nonce of the approver assertion record, MIP-DEF-20; the issuer consumes it when it verifies the approvals of a Permit request) | MIP-OBJ-17, MIP-DEF-20 (1.2as U-179) |
 | `POST /v1/activate` | {`mip_version`, `permit` bstr, `evidence` bstr (2.1 activation evidence), `package_digest` bstr 32, `store_id` tstr, `writer_epoch` uint, `check` tstr ∈ {`consume`, `read`}, `run_id` tstr / null, `git` map / null {`parent_oid`, `new_tip_oid` \| `tree_oid`}} | {`activated` true, `retry` `none`, `mip_version`}, or {`activated` false, `reason` `activation_denied`, `retry` ∈ {`allowed`, `none`}, `mip_version`}; a request without a jti and valid evidence gets no activation response, only HTTP 400 (MIP-PROTO-16); HTTP 503 without a decision | MIP-PROTO-42, MIP-PROTO-16, MIP-OBJ-42 |
 | `POST /v1/countersign` | {`mip_version`, `receipt` bstr (the COSE_Sign1 of the executor)} | {`countersignature` bstr (COSE_Sign1), `mip_version`} | MIP-OBJ-21 |
 | `POST /v1/anchor` | {`mip_version`, `kind` ∈ {`nonce`, `submit`}, `store_id` tstr, `submission` map (only for `submit`: the 2.1 head submission row)} | `nonce`: {`nonce` bstr 16, `mip_version`}; `submit`: {`accepted` bool, `compromised` bool, `reconciling` bool, [`reason` tstr], `mip_version`} | MIP-PROTO-44 |
@@ -2328,10 +2329,11 @@ The items of this release; the class is wording, decision or test.
 | U-176 | decision | MIP-XLT-15: the consumption point loads the translator from the measured module and uses the render function that module exports; a render function supplied apart from the measured module is not accepted; code: src/xlt/registry.js (`TranslatorRegistry.load(modulePath)` hashes the module bytes, imports the same module and takes the translator from its default export, frozen; the constructor admits a translator outside the built-ins only if the loader returned it, otherwise E_TRANSLATOR_UNMEASURED). |
 | U-177 | test | New negative test MIP-CONF-859 (T12): the pinned module path with a render function of its own, and a copy of the loaded translator with its render replaced, are not admitted; MIP-CONF-857, -276, -369, -431, -432 load their translators from fixture modules under test/fixtures/ (test/xlt.test.js). |
 | U-178 | decision | MIP-GIT-19: in the solo profile the private key of the inventory App may be a file instead of an HSM or an OS keystore; the deployment check measures its placement and permissions (outside the working directories of the agent and the executor, mode 0600, owned by the user of the issuer process); code: src/issuer/github/live.js (the same measurement for every secret file of the hosted path), src/issuer/github/preflight.js (check 1, run by bin/riftseal-github.js preflight). |
+| U-179 | decision | 2.3: new endpoint POST /v1/approval (`kind` = `nonce`) for the issuer's single-use nonce of the approver assertion record; MIP-DEF-20 has the issuer issue the nonce, and 2.3 had no network form for it, so an approver outside the issuer process could not obtain one; code: src/issuer/server.js and src/issuer/wire.js (APPROVAL_REQUEST), opened by the hosted runtime (src/issuer/github/runtime.js); the approver tool src/approver/ and bin/riftseal-approve.js. |
 
 ## 18. Annex: error codes by area (not normative)
 
-The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 391 codes, 19 areas (MIP-CONF-9).
+The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 394 codes, 20 areas (MIP-CONF-9).
 
 **src/adapter** (9)
 
@@ -2371,6 +2373,15 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_ANCHOR_SIGNATURE` | `src/anchor-tsa.js` | 3 | — |
 | `E_ANCHOR_SOURCE` | `src/anchor-tsa.js` | 2 | — |
 | `E_TSA_IMPRINT` | `src/anchor-tsa.js` | 2 | — |
+
+**src/approver** (4)
+
+| Code | First file | Occurrences | MIP |
+|---|---|---|---|
+| `E_APPROVAL_NONCE` | `src/approver/approval.js` | 3 | — |
+| `E_APPROVER_INPUT` | `src/approver/approval.js` | 5 | — |
+| `E_ASSERTION_MISMATCH` | `src/approver/approval.js` | 6 | — |
+| `E_NOT_APPROVABLE` | `src/approver/approval.js` | 1 | — |
 
 **src/broker** (40)
 
@@ -2636,7 +2647,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_UNKNOWN_AUTHENTICATOR` | `src/issuer/attestation.js` | 1 | — |
 | `E_UNKNOWN_KEY` | `src/issuer/key-register.js` | 1 | — |
 | `E_UNRESOLVED` | `src/issuer/github/integration.js` | 1 | — |
-| `E_UNSUPPORTED_VERSION` | `src/issuer/permit.js` | 2 | normative |
+| `E_UNSUPPORTED_VERSION` | `src/issuer/permit.js` | 3 | normative |
 | `E_UV` | `src/issuer/webauthn.js` | 1 | — |
 | `E_WORKLOADS` | `src/issuer/github/integration.js` | 1 | — |
 
@@ -2713,7 +2724,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_FIXED_OUTCOME` | `src/ui/interactive.js` | 1 | — |
 | `E_UNSUPPORTED` | `src/ui/interactive.js` | 1 | — |
 
-**src/verifier** (88)
+**src/verifier** (87)
 
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
@@ -2726,7 +2737,6 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_APPROVAL_DISPLAY` | `src/verifier/approvals.js` | 1 | — |
 | `E_APPROVAL_FORMAT` | `src/verifier/approvals.js` | 3 | — |
 | `E_APPROVAL_KEY_CLASS` | `src/verifier/approvals.js` | 1 | — |
-| `E_APPROVAL_NONCE` | `src/verifier/approvals.js` | 1 | — |
 | `E_APPROVAL_PACKAGE` | `src/verifier/approvals.js` | 1 | — |
 | `E_APPROVAL_ROLE` | `src/verifier/approvals.js` | 1 | — |
 | `E_APPROVAL_SIGNATURE` | `src/verifier/approvals.js` | 1 | — |

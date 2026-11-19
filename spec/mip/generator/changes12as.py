@@ -1,6 +1,6 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-178, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-179, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
@@ -47,8 +47,8 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twelve items "
-     "of section 17.3 (U-167…U-178), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, "
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the thirteen items "
+     "of section 17.3 (U-167…U-179), with the new rule MIP-XLT-15 (MAY) and the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859; the other rules, tests, "
      "fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
@@ -62,6 +62,11 @@ EDITS = [
     # U-167: MIP-OBJ-33 says the same as MIP-WIRE-8
     ("only in the case of MIP-WIRE-8, and the receipt records the step back and its reason;",
      "only in the case of MIP-WIRE-8, and the REJECTED leaf of the store records the step back and its reason (MIP-WIRE-8);"),
+    # U-179: 2.3, the network form of the approval nonce (MIP-DEF-20: the nonce is issued by the issuer)
+    ("| `POST /v1/activate` | {`mip_version`, `permit` bstr",
+     "| `POST /v1/approval` | {`mip_version`, `kind` ∈ {`nonce`}} | {`nonce` bstr 16, `mip_version`} (the single-use nonce of the "
+     "approver assertion record, MIP-DEF-20; the issuer consumes it when it verifies the approvals of a Permit request) | MIP-OBJ-17, "
+     "MIP-DEF-20 (1.2as U-179) |\n| `POST /v1/activate` | {`mip_version`, `permit` bstr"),
     # U-178: MIP-GIT-19, the inventory App key in the solo profile
     ("its private key lives in an HSM or an OS keystore, and with any permission missing the result of the inventory is `unknown`. | TL; docs.github.com",
      "its private key lives in an HSM or an OS keystore, or, in the solo profile (MIP-SOLO-8), in a file whose placement and permissions "
@@ -117,6 +122,10 @@ ITEMS_12AS = [
      "keystore; the deployment check measures its placement and permissions (outside the working directories of the agent and the "
      "executor, mode 0600, owned by the user of the issuer process); code: src/issuer/github/live.js (the same measurement for every "
      "secret file of the hosted path), src/issuer/github/preflight.js (check 1, run by bin/riftseal-github.js preflight)."),
+    ("U-179", "decision", "2.3: new endpoint POST /v1/approval (`kind` = `nonce`) for the issuer's single-use nonce of the approver "
+     "assertion record; MIP-DEF-20 has the issuer issue the nonce, and 2.3 had no network form for it, so an approver outside the "
+     "issuer process could not obtain one; code: src/issuer/server.js and src/issuer/wire.js (APPROVAL_REQUEST), opened by the hosted "
+     "runtime (src/issuer/github/runtime.js); the approver tool src/approver/ and bin/riftseal-approve.js."),
 ]
 
 

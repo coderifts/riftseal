@@ -7,7 +7,7 @@ import { createServer } from 'node:https';
 import { encode, decode } from '../cbor.js';
 import { CONTENT_TYPE, MIP_VERSION } from './constants.js';
 import { Rejection, BadRequest, NotFound } from './rejection.js';
-import { checkBody, ANCHOR_REQUEST } from './wire.js';
+import { checkBody, ANCHOR_REQUEST, APPROVAL_REQUEST } from './wire.js';
 import { submissionFromWire } from '../store/soft/codec.js';
 
 export const MAX_BODY = 1 << 20;
@@ -65,7 +65,18 @@ function anchor(iss, body) {
 }
 
 /** Every route of the issuer endpoint; a deployment may open fewer (createIssuerServer `routes`). `snapshots` is the GET family. */
-export const ISSUER_ROUTES = Object.freeze(['/v1/permit', '/v1/activate', '/v1/countersign', '/v1/anchor', '/v1/owner', 'snapshots']);
+export const ISSUER_ROUTES = Object.freeze(['/v1/permit', '/v1/approval', '/v1/activate', '/v1/countersign', '/v1/anchor', '/v1/owner', 'snapshots']);
+
+/**
+ * The approval nonce (POST /v1/approval, MIP 1.2as U-179): the issuer's single-use nonce on which the approver's authenticator
+ * signs the MIP-DEF-20 record of the approval (MIP-OBJ-17); the issuer consumes it when it verifies the approvals of the request.
+ */
+function approvalNonce(iss, body) {
+  const req = checkBody(body, APPROVAL_REQUEST, 'approval nonce');
+  if (req.get('mip_version') !== MIP_VERSION) throw new Rejection('E_UNSUPPORTED_VERSION', { fieldPath: 'mip_version', hint: `the issuer speaks ${MIP_VERSION} (MIP-PROTO-34)` });
+  if (req.get('kind') !== 'nonce') throw new BadRequest('approval: kind must be nonce');
+  return encode(new Map([['nonce', iss.nonces.issue('approval')], ['mip_version', MIP_VERSION]]));
+}
 
 /** The Permit request, with its outcome reported to `onPermit` ({ ok: true } or { ok: false, code }); the body is never passed on. */
 async function permitRoute(iss, req, onPermit) {
@@ -90,6 +101,7 @@ async function route(iss, req, { routes, onPermit }) {
   if (req.method !== 'POST') throw new NotFound('unknown endpoint');
   const handlers = {
     '/v1/permit': () => permitRoute(iss, req, onPermit),
+    '/v1/approval': async () => approvalNonce(iss, await cborBody(req)),
     '/v1/activate': async () => encode(iss.activate(await cborBody(req))),
     '/v1/countersign': async () => wrap('countersignature', iss.countersign(await cborBody(req))),
     '/v1/anchor': async () => anchor(iss, await cborBody(req)),

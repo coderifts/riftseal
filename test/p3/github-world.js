@@ -57,7 +57,7 @@ export const chainRuleset = (o = {}) => ({
 export const hostedScope = (checkApp) => M([['repository_id', SCOPE.repositoryId], ['installation_id', checkApp.installationId], ['ref', SCOPE.ref], ['repository_full_name', 'o/r']]);
 
 /**
- * @param o { store: 'soft' | 'tpm', permissions, repos (the repo selection per App, overrides REPOS), ghec, faults, limit, setup(mock) }
+ * @param o { store: 'soft' | 'tpm', permissions, repos (the repo selection per App, overrides REPOS), policy ((p) => p, the owner policy), ghec, faults, limit, setup(mock) }
  */
 export async function githubWorld(o = {}) {
   const apps = { check: loadGithubApp('check'), issuer: loadGithubApp('issuer'), inventory: loadGithubApp('inventory'), executor: loadGithubApp('executor') };
@@ -74,7 +74,7 @@ export async function githubWorld(o = {}) {
     tw = await tpmWorld({ world: { config } });
     w = tw; store = tw.tpmStore; lease = () => tw.tpmLease;
   } else {
-    w = makeWorld({ config });
+    w = makeWorld({ config, policy: o.policy });
     store = w.store; lease = () => w.lease;
   }
   clockHolder.now = w.now;
@@ -176,16 +176,18 @@ export function openPr(gw, o = {}) {
 }
 
 /** The executor steps before the Permit request: the sealed package for the base OID and the tree, and the Permit request. */
-export function preparePr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = SPIFFE, domain = `github:o/r#pr${number}`, publish = true } = {}) {
+export function preparePr(gw, { files = FILES, number = 1, parent = gw.mock.ref('refs/heads/main'), proofOverride, workloadId = SPIFFE, domain = `github:o/r#pr${number}`, publish = true, translators } = {}) {
   const { iss } = gw;
   const treeOid = makeTree(files).oid;
   const sealed = sealPackage({
     bindings: [gitBinding({ repositoryId: SCOPE.repositoryId, ref: SCOPE.ref, parentOid: raw(parent), treeSha256: treeSha256(treeEntries(files)), domain })],
     policyDigest: iss.policy.digest, mandateDigest: iss.mandate.digest, workloadId, executorId: 'exec-test-1', expiresAt: gw.now() + 3600,
-    commitments: [{ path: ['base_versions', 'refs/heads/main'], value: parent }],
+    commitments: [{ path: ['base_versions', 'refs/heads/main'], value: parent }], translators,
   });
+  // P4d: the canonical material of the git binding (the action_digest preimage, MIP-GIT-9), for the approver's rendering
+  const material = { kind: 'git', body: { repository_id: SCOPE.repositoryId, ref: SCOPE.ref, parent_oid: parent, tree_sha256: hex(treeSha256(treeEntries(files))) } };
   const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: gw.K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}` });
-  return { files, number, parent, proofOverride, workloadId, publish, treeOid, sealed, req };
+  return { files, number, parent, proofOverride, workloadId, publish, treeOid, sealed, req, material };
 }
 
 /** The executor steps after the Permit: activation evidence, the chain publication, the PR head commit with the trailers, the PR. */

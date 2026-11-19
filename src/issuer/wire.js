@@ -51,5 +51,8 @@ export const COUNTERSIGN_REQUEST = { mip_version: 'tstr', receipt: 'bstr' };
 /** Head submission (POST /v1/anchor): `kind: nonce` for a fresh issuer nonce, `kind: submit` for the submission. */
 export const ANCHOR_REQUEST = { mip_version: 'tstr', kind: 'tstr', store_id: 'tstr', submission: ['map', 'optional'] };
 
+/** Approval nonce (POST /v1/approval, MIP 1.2as U-179): `kind` = nonce; the issuer's single-use nonce of the approver record (MIP-DEF-20). */
+export const APPROVAL_REQUEST = { mip_version: 'tstr', kind: 'tstr' };
+
 /** Owner object (POST /v1/owner): `kind` ∈ {nonce, release_binding, delete_committed_entry}; `record` is the MIP-DEF-20 assertion record. */
 export const OWNER_REQUEST = { mip_version: 'tstr', kind: 'tstr', record: ['map', 'optional'], object: ['bstr', 'optional'] };

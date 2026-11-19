@@ -20,8 +20,14 @@ import { APP_NAMES } from '../src/issuer/github/config.js';
 import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/github/runtime.js';
 import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
 import { issuerClient } from '../src/executor/client.js';
+import { runApproveCli } from '../src/approver/cli.js';
+import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
+import { translatorDigests } from '../src/fixtures/render-cases.js';
+import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
+import { encode, decode } from '../src/cbor.js';
+import { createHash } from 'node:crypto';
 import { pem } from './p3/github-mock.js';
-import { reattestation, M } from './p2a/world.js';
+import { reattestation, M, keys, DISPLAY } from './p2a/world.js';
 import { signObject } from '../src/fixtures/bundle-build.js';
 import { RP_ID, ORIGIN } from '../src/fixtures/build.js';
 
@@ -292,5 +298,128 @@ test('P4c issuer endpoint: a missing issuer TLS file, a 0644 issuer TLS key and 
     d?.cleanup();
     await gw.close();
   }
+});
+
+const sha = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
+/** A software authenticator over the fixture credential (the same signing as src/fixtures/build.js assertionRecord). */
+function authenticate(cred, challenge, { origin = ORIGIN, rpId = RP_ID, backupEligible = false } = {}) {
+  const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin, crossOrigin: false }));
+  const flags = 0x01 | 0x04 | (backupEligible ? 0x08 : 0); // UP | UV [| BE]
+  const authenticatorData = Buffer.concat([sha(Buffer.from(rpId)), Buffer.from([flags]), Buffer.from([0, 0, 0, 1])]);
+  const signature = Buffer.from(p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([authenticatorData, sha(clientDataJSON)])))));
+  const b = (x) => Buffer.from(x).toString('base64url');
+  return { authenticatorData: b(authenticatorData), clientDataJSON: b(clientDataJSON), signature: b(signature), credentialId: b(Buffer.from(cred.webauthn.credential_id_hex, 'hex')) };
+}
+
+/** The approver tool (the bin's code) in a working directory: run it with files, return { code, json, err }. */
+async function approve(dir, args) {
+  let out = ''; let err = '';
+  const code = await runApproveCli(args, { readFile: (p) => readFileSync(join(dir, p)), baseDir: dir, out: (t) => { out += t; }, err: (t) => { err += t; } });
+  return { code, json: out ? JSON.parse(out) : null, err };
+}
+
+test('P4d approver: the approver tool renders the binding through the owner-pinned translator, the records it builds on the issuer nonce (POST /v1/approval) issue the Permit, which is consumed with the receipt; the display_digest is the rendered text\'s; wrong origin, wrong RP ID and BE = 1 are rejected (MIP-SOLO-9)', async () => {
+  // the owner policy pins the real translator hashes (MIP-XLT-9), so the approver's registry admits the built-in git translator
+  const gw = await githubWorld({ policy: (p) => { p.set('translator_digests', translatorDigests()); return p; } });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const work = join(d.baseDir, 'approver');
+    mkdirSync(work);
+    writeFileSync(join(work, 'policy.cose'), gw.policyBytes);
+    writeFileSync(join(work, 'mandate.cose'), gw.mandateBytes);
+    writeFileSync(join(work, 'owner.pem'), gw.K.owner.publicKey.export({ type: 'spki', format: 'pem' }));
+    const git = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
+    let shownDigest = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss };
+      const client = agent(d, 'client-in-scope');
+      const nonceOf = async () => {
+        const r = await client.call('POST', '/v1/approval', new Map([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
+        assert.equal(r.status, 200);
+        return Buffer.from(r.body.get('nonce')).toString('hex');
+      };
+      /** Two approvers (m = 2 in the mandate): challenge through the tool, sign, record through the tool. */
+      const approveAll = async (prep, sign = (cred, ch) => authenticate(cred, ch)) => {
+        writeFileSync(join(work, 'pkg.cbor'), encode(prep.sealed.pkg));
+        writeFileSync(join(work, 'material.json'), JSON.stringify(prep.material));
+        const recs = []; let shown = null;
+        for (const who of ['approver1', 'approver2']) {
+          const nonce = await nonceOf();
+          const c = await approve(work, ['challenge', '--package', 'pkg.cbor', '--binding', '0', '--material', 'material.json', '--policy', 'policy.cose', '--mandate', 'mandate.cose', '--owner-key', 'owner.pem', '--nonce', nonce]);
+          assert.equal(c.code, 0, c.err);
+          shown = c.json;
+          writeFileSync(join(work, 'assertion.json'), JSON.stringify(sign(gw.K[who], c.json.challenge)));
+          const r = await approve(work, ['record', '--nonce', nonce, '--content', c.json.content, '--assertion', 'assertion.json', '--origin', ORIGIN, '--rp-id', RP_ID, '--profile', 'solo', '--iat', String(gw.now())]);
+          recs.push(r);
+        }
+        return { recs, shown };
+      };
+      // the approved path
+      const prep = preparePr(shim, { number: 21, translators: [git] });
+      const { recs, shown } = await approveAll(prep);
+      assert.ok(recs.every((r) => r.code === 0), recs.map((r) => r.err).join(' '));
+      assert.match(shown.text, /git: repository 424242, refs\/heads\/main/, 'the shown text is the rendering of the sealed binding');
+      assert.equal(shown.translator, 'git/1');
+      assert.notEqual(shown.display_digest, Buffer.from(DISPLAY).toString('hex'), 'not the fixture constant');
+      shownDigest = shown.display_digest;
+      prep.req.set('approvals', recs.map((r) => decode(new Uint8Array(Buffer.from(r.json.record, 'hex')))));
+      prep.req.set('display_digest', new Uint8Array(Buffer.from(shown.display_digest, 'hex')));
+      const res = await client.call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200, res.body?.get?.('hint'));
+      const pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+      const merged = JSON.parse((await deliverMergeGroup(shim, mergeGroup(gw, pr), pr.parent)).body);
+      assert.equal(merged.result.state, 'COMMITTED');
+      // MIP-SOLO-9 on the approver side (the tool refuses to build the record) and on the issuer side (a record built without the tool)
+      for (const [label, opts, issuerCode] of [['origin', { origin: 'https://evil.example' }, 'E_ORIGIN'], ['rp id', { rpId: 'evil.example' }, 'E_RP_ID'], ['BE = 1', { backupEligible: true }, 'E_BACKUP_ELIGIBLE']]) {
+        const bad = preparePr(shim, { number: 30 + recs.length, translators: [git] });
+        const tool = await approveAll(bad, (cred, ch) => authenticate(cred, ch, opts));
+        assert.ok(tool.recs.every((r) => r.code === 1 && /E_ASSERTION_MISMATCH/.test(r.err)), `${label}: the approver tool refuses`);
+        const direct = [];
+        for (const who of ['approver1', 'approver2']) {
+          const nonce = new Uint8Array(Buffer.from(await nonceOf(), 'hex'));
+          const content = ['approve', bad.sealed.digest, new Uint8Array(Buffer.from(tool.shown.display_digest, 'hex'))];
+          const a = authenticate(gw.K[who], Buffer.from(sha(nonce, encode(content))).toString('base64url'), opts);
+          const u = (x) => new Uint8Array(Buffer.from(x, 'base64url'));
+          direct.push(new Map([['assertion', new Map([['authenticatorData', u(a.authenticatorData)], ['clientDataJSON', u(a.clientDataJSON)], ['signature', u(a.signature)], ['credential_id', u(a.credentialId)]])], ['nonce', nonce], ['content', content], ['iat', gw.now()]]));
+        }
+        bad.req.set('approvals', direct);
+        bad.req.set('display_digest', new Uint8Array(Buffer.from(tool.shown.display_digest, 'hex')));
+        const r = await client.call('POST', '/v1/permit', bad.req);
+        assert.equal(r.status, 422, label);
+        assert.equal(r.body.get('code'), 'E_HUMAN_PENDING', label);
+        assert.match(r.body.get('hint'), new RegExp(issuerCode), `${label}: the issuer rejects with ${issuerCode}`);
+      }
+    });
+    assert.equal(run.code, 0, run.err);
+    // the receipt mirrors the rendered display_digest (MIP-OBJ-17, MIP-OBJ-23)
+    const [dir] = readdirSync(d.receiptDir);
+    const payload = decode(decode(new Uint8Array(readFileSync(join(d.receiptDir, dir, 'receipt.cose'))))[2]);
+    assert.equal(Buffer.from(payload.get('display_digest')).toString('hex'), shownDigest);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('P4d approver tool: usage errors exit 2, an assertion over another challenge is refused before the record leaves the approver', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-approver-'));
+  try {
+    for (const args of [[], ['nope'], ['challenge'], ['record', '--nonce', 'zz'], ['challenge', '--package', 'missing.cbor', '--binding', '0', '--material', 'm', '--policy', 'p', '--mandate', 'm2', '--owner-key', 'k', '--nonce', '00']]) {
+      const r = await approve(dir, args);
+      assert.equal(r.code, 2, args.join(' '));
+    }
+    // an assertion over another challenge than the approval content: refused (exit 1)
+    const K = keys();
+    const nonce = 'ab'.repeat(16);
+    const content = ['approve', new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)];
+    writeFileSync(join(dir, 'a.json'), JSON.stringify(authenticate(K.approver1, 'not-the-challenge')));
+    const r = await approve(dir, ['record', '--nonce', nonce, '--content', Buffer.from(encode(content)).toString('hex'), '--assertion', 'a.json', '--origin', ORIGIN, '--rp-id', RP_ID, '--profile', 'solo', '--iat', '1']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /E_ASSERTION_MISMATCH: the assertion signs another challenge than this approval/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
