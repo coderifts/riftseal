@@ -20,6 +20,8 @@ import { machine, provision } from './p5/provisioned.js';
 const M = (e) => new Map(e);
 const T1 = '2026-11-19T09:00:00Z';
 const T2 = '2026-11-19T10:30:00Z';
+// the messages give both updated_at values in ISO UTC (U-188: compared as an instant)
+const iso = (t) => new Date(Date.parse(t)).toISOString();
 const SAAS = { id: 7001, app_id: 700001, app_slug: 'saas-linter', permissions: { contents: 'write' }, repository_selection: 'selected', repos: ['o/elsewhere'], updated_at: T1 };
 
 function baseline(K, entries, { signer = K.owner } = {}) {
@@ -39,7 +41,7 @@ async function writersOf(gw, writerBaseline) {
   return { list: inv.writerList, apps: inv.appWriters };
 }
 
-test('MIP-CONF-861: a selected App installation is a writer without a baseline, with a changed updated_at, and when the baseline records it as reaching the work repo; with the owner-signed baseline and an unchanged updated_at it is not; repository_selection all is always a writer; a baseline not signed by the owner is rejected', async () => {
+test('MIP-CONF-861: a selected App installation is a writer without a baseline, with a changed updated_at, and when the baseline records it as reaching the work repo; with the owner-signed baseline and an unchanged updated_at (compared as an instant: +01:00 and Z of the same instant are equal, one second apart or an unparseable value is a writer) it is not; repository_selection all is always a writer; a baseline not signed by the owner is rejected', async () => {
   const gw = await githubWorld();
   try {
     const K = gw.K;
@@ -53,13 +55,23 @@ test('MIP-CONF-861: a selected App installation is a writer without a baseline, 
     const good = open(baseline(K, [SAAS]));
     w = await writersOf(gw, good);
     assert.deepEqual(w.list, []);
+    // updated_at as an instant (measured 2026-11-19: a user token gets the user's time zone, an App token UTC): the same instant
+    // written as +01:00 in the baseline and read as Z by the inventory's App token is not a change
+    w = await writersOf(gw, open(baseline(K, [{ ...SAAS, updated_at: '2026-11-19T10:00:00.000+01:00' }])));
+    assert.deepEqual(w.list, [], 'the same instant in +01:00 and in Z');
+    // one second apart: a writer; the message gives both values in ISO UTC
+    w = await writersOf(gw, open(baseline(K, [{ ...SAAS, updated_at: '2026-11-19T10:00:01+01:00' }])));
+    assert.deepEqual([w.list, w.apps[0].reason], [['app:700001'], 'updated_at changed since the writer baseline (2026-11-19T09:00:01.000Z → 2026-11-19T09:00:00.000Z)']);
+    // an updated_at that is not a timestamp: a writer (fail closed)
+    w = await writersOf(gw, open(baseline(K, [{ ...SAAS, updated_at: 'yesterday-ish' }])));
+    assert.deepEqual([w.list, w.apps[0].reason], [['app:700001'], 'updated_at changed since the writer baseline (unparseable "yesterday-ish" → 2026-11-19T09:00:00.000Z)']);
     // the baseline records it as reaching the work repo: a writer
     w = await writersOf(gw, open(baseline(K, [{ ...SAAS, work: true }])));
     assert.deepEqual([w.list, w.apps[0].reason], [['app:700001'], 'the writer baseline records it as reaching the work repo']);
     // the installation's repository selection changes, so does updated_at: a writer again until the owner measures and signs again
     gw.mock.setInstallationRepos(SAAS.id, ['o/elsewhere', 'o/r'], T2);
     w = await writersOf(gw, good);
-    assert.deepEqual([w.list, w.apps[0].reason], [['app:700001'], `updated_at changed since the writer baseline (${T1} → ${T2})`]);
+    assert.deepEqual([w.list, w.apps[0].reason], [['app:700001'], `updated_at changed since the writer baseline (${iso(T1)} → ${iso(T2)})`]);
     // repository_selection all: a writer, whatever the baseline says
     gw.mock.setInstallationRepos(SAAS.id, 'all', T1);
     w = await writersOf(gw, good);
@@ -98,6 +110,8 @@ test('U-188 provision writers: measured with the owner token and signed; the pre
     const baselineFile = join(m.runtimeDir, WRITER_BASELINE_FILE);
     const opened = openWriterBaseline(new Uint8Array(readFileSync(baselineFile)), { ownerKey: createPublicKey(readFileSync(join(m.runtimeDir, 'owner-public.pem'))), scope: SCOPE });
     assert.deepEqual(opened.payload.get('installations').map((e) => [e.get('app_slug'), e.get('repository_selection'), e.get('reaches_work_repo'), e.get('reaches_chain_repo')]), [['saas-linter', 'selected', false, false], ['saas-deployer', 'all', true, true]]);
+    // the baseline keeps updated_at as the owner's token got it (the user's time zone); the inventory reads Z with its App token
+    assert.deepEqual(opened.payload.get('installations').map((e) => e.get('updated_at')), ['2026-11-19T10:00:00.000+01:00', '2026-11-19T10:00:00.000+01:00']);
     assert.match((await provision(gw, m, ['status'])).out, /writer baseline: signed by the owner \(runtime\/writer-baseline\.cose, digest [0-9a-f]{64}; writers: saas-deployer\)/);
     // the preflight with the baseline: saas-deployer (all) is still a writer, named by slug with the fix; saas-linter is not
     gw.mock.otherInstallations.splice(gw.mock.otherInstallations.findIndex((x) => x.id === 7003), 1);
@@ -105,7 +119,7 @@ test('U-188 provision writers: measured with the owner token and signed; the pre
     const pf = async () => formatLine((await preflight({ env, baseDir: m.baseDir, uid: process.getuid(), now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } })).lines.find((l) => l.check === 'inventory'));
     assert.equal(await pf(), 'PASS inventory: clean, no writer outside the executor, mode enforce, writer baseline signed by the owner');
     gw.mock.setInstallationRepos(SAAS.id, ['o/elsewhere', 'o/r'], T2);
-    assert.equal(await pf(), `FAIL inventory: 1 writer(s) outside the executor. App writers: saas-linter (repository_selection selected: updated_at changed since the writer baseline (${T1} → ${T2})). Narrow each installation to "Only select repositories" without the work repository at https://github.com/organizations/o/settings/installations, then run riftseal-provision writers again.`);
+    assert.equal(await pf(), `FAIL inventory: 1 writer(s) outside the executor. App writers: saas-linter (repository_selection selected: updated_at changed since the writer baseline (${iso(T1)} → ${iso(T2)})). Narrow each installation to "Only select repositories" without the work repository at https://github.com/organizations/o/settings/installations, then run riftseal-provision writers again.`);
     // a baseline file that this journal did not write is not replaced
     const fresh = await machine(gw);
     try {

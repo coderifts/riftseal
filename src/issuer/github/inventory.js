@@ -65,7 +65,8 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
       collaborators: collab.body.filter((c) => c.permissions?.push || c.permissions?.admin || c.permissions?.maintain).map((c) => ({ login: c.login, role_name: c.role_name, permissions: c.permissions })),
       teams: teams.body.filter((t) => WRITE_TEAM.includes(t.permission)).map((t) => ({ slug: t.slug, permission: t.permission })),
       keys: keys.body.map((k) => ({ id: k.id, title: k.title, read_only: k.read_only })),
-      // U-188: the repository selection and its updated_at, for the owner-signed writer baseline (writer-baseline.js)
+      // U-188: the repository selection and its updated_at, for the owner-signed writer baseline (writer-baseline.js); updated_at is
+      // kept as GitHub gives it (UTC to this App token) and compared as an instant against the baseline (the owner's time zone)
       installations: inst.body.installations.filter((i) => i.permissions?.contents === 'write').map((i) => ({ id: i.id, app_id: i.app_id, app_slug: i.app_slug, repository_selection: i.repository_selection ?? null, updated_at: i.updated_at ?? null })),
       head: head.body.object.sha,
     },

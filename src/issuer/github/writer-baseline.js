@@ -6,6 +6,9 @@
 // counts an installation with `repository_selection: selected` as not a writer only if the baseline names it as not reaching the work
 // repo and its `updated_at` is unchanged (the field moves when the installation's repository selection changes). Everything else is a
 // writer: `all`, a changed or unknown `updated_at`, an installation the baseline does not name, and a missing baseline.
+// `updated_at` is compared as an instant (Date.parse), not as text: GitHub returns it in the user's time zone to a user token (the
+// owner's measurement) and in UTC to an App token (the inventory), measured 2026-11-19 (2026-11-19T20:16:01.000+01:00 and
+// 2026-11-19T19:16:01.000Z for the same installation). The baseline keeps the text GitHub gave; an unparseable value is a writer.
 //
 // The object: COSE_Sign1 (the owner signing key, typ application/vnd.riftseal.writer-baseline.v1+cwt), deterministic CBOR payload
 // { 6: iat, work_repository_id, chain_repository_id, installations: [{ installation_id, app_id, app_slug, repository_selection,
@@ -67,6 +70,16 @@ export function loadWriterBaseline(dir, { ownerKey, scope }) {
   return openWriterBaseline(new Uint8Array(readFileSync(path)), { ownerKey, scope });
 }
 
+const instant = (v) => (typeof v === 'string' ? Date.parse(v) : NaN);
+/** An `updated_at` in ISO UTC for the messages, or the unparseable text as given. */
+const isoUtc = (v) => (Number.isFinite(instant(v)) ? new Date(instant(v)).toISOString() : `unparseable ${JSON.stringify(v ?? null)}`);
+
+/** U-188: two `updated_at` values are the same instant (both parse; Date.parse is millisecond-exact). */
+export function sameInstant(a, b) {
+  const x = instant(a); const y = instant(b);
+  return Number.isFinite(x) && Number.isFinite(y) && x === y;
+}
+
 /**
  * The writer rule of an App installation with `contents: write` that is not one of the deployment's own Apps (U-188):
  * `all` is a writer; `selected` is not a writer only when the baseline names the installation as not reaching the repository and
@@ -78,7 +91,7 @@ export function installationWriter(i, baseline, which = 'work') {
   if (!baseline) return { writer: true, reason: 'no owner-signed writer baseline' };
   const e = baseline.byInstallation.get(i.id);
   if (!e) return { writer: true, reason: 'not in the writer baseline' };
-  if (typeof i.updated_at !== 'string' || e.get('updated_at') !== i.updated_at) return { writer: true, reason: `updated_at changed since the writer baseline (${e.get('updated_at')} → ${i.updated_at ?? 'none'})` };
+  if (!sameInstant(e.get('updated_at'), i.updated_at)) return { writer: true, reason: `updated_at changed since the writer baseline (${isoUtc(e.get('updated_at'))} → ${isoUtc(i.updated_at)})` };
   if (e.get(which === 'chain' ? 'reaches_chain_repo' : 'reaches_work_repo')) return { writer: true, reason: `the writer baseline records it as reaching the ${which} repo` };
   return { writer: false, reason: 'selected, not reaching the repo per the writer baseline, updated_at unchanged' };
 }

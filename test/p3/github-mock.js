@@ -83,6 +83,16 @@ export function protectedRuleset({ id = 1, checkAppId, enforcement = 'active', s
   };
 }
 
+/** The same instant in another time zone (offset in minutes; 0 is `Z`), in GitHub's millisecond form; an unparseable value as given. */
+export function inZone(v, offset) {
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t)) return v;
+  const local = new Date(t + offset * 60000).toISOString().slice(0, 23);
+  if (offset === 0) return `${local}Z`;
+  const h = String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0'); const mm = String(Math.abs(offset) % 60).padStart(2, '0');
+  return `${local}${offset < 0 ? '-' : '+'}${h}:${mm}`;
+}
+
 export class GithubMock {
   /**
    * @param o { now, apps: { name: { appId, installationId, publicKey, permissions, slug } }, org, repo, repoId, ghec, owner (admin login) }
@@ -481,10 +491,12 @@ export class GithubMock {
   deployKeys({ m }) { return [200, structuredClone(this.#repoOf(m).keys)]; }
   teams({ m }) { return [200, structuredClone(this.#repoOf(m).teams)]; }
 
-  orgInstallations({ m }) {
+  orgInstallations({ m, who }) {
     if (m[0] !== this.org) throw new HttpError(404, 'Not Found');
     const own = [...this.installations.values()].map((i) => ({ id: i.id, app_id: i.appId, app_slug: i.slug, permissions: i.permissions, repository_selection: 'selected', updated_at: i.updatedAt ?? '2026-11-01T00:00:00Z' }));
     const all = [...own, ...structuredClone(this.otherInstallations)];
+    // GitHub's behaviour (measured 2026-11-19): a user token gets updated_at in the user's time zone (here +01:00), an App token in UTC
+    for (const i of all) i.updated_at = who.user ? inZone(i.updated_at, 60) : inZone(i.updated_at, 0);
     return [200, { total_count: all.length, installations: all }];
   }
 

@@ -46,7 +46,8 @@ CONF_860 = ("| MIP-CONF-860 | negative | A mandate entry whose attestation does 
             "| T13 | TL; 1.2as U-186 |")
 CONF_861 = ("| MIP-CONF-861 | negative | An App installation with `contents: write` outside the deployment's own Apps and the owner-signed "
             "writer baseline: without a baseline it is a writer; with the baseline recording it as not reaching the work repo and an "
-            "unchanged `updated_at` it is not; with a changed `updated_at` it is; with `reaches_work_repo` true it is; with "
+            "unchanged `updated_at` (compared as an instant, since GitHub returns the field in the user's time zone to a user token and "
+            "in UTC to an App token (measured 2026-11-19)) it is not; with a changed `updated_at` it is; with `reaches_work_repo` true it is; with "
             "`repository_selection: all` it is; a baseline not signed by the owner key is rejected (E_WRITER_BASELINE_SIGNATURE). | T45, T58 | "
             "TL; 1.2as U-188 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
@@ -146,7 +147,8 @@ EDITS = [
     ("the `writers_outside_executor` counts these too, and with the absence of the force-push or deletion prohibition",
      "the `writers_outside_executor` counts these too (an App installation with `repository_selection: all` is a writer; one with "
      "`selected` is not a writer only when the owner-signed writer baseline records it as not reaching the work repository and its "
-     "`updated_at` is unchanged; everything else, including a missing baseline, counts as a writer; the writer baseline is the owner's "
+     "`updated_at` is unchanged (compared as an instant, since GitHub returns the field in the user's time zone to a user token and in UTC to an App token (measured 2026-11-19)); everything else, including a missing baseline, counts as a writer; "
+     "the writer baseline is the owner's "
      "COSE_Sign1 over {`iat`, `work_repository_id`, `chain_repository_id`, `installations`: [{`installation_id`, `app_id`, `app_slug`, "
      "`repository_selection`, `updated_at`, `reaches_work_repo`, `reaches_chain_repo`}]}, measured with the owner's own token, 1.2as "
      "U-188), and with the absence of the force-push or deletion prohibition"),
@@ -246,7 +248,8 @@ ITEMS_12AS = [
      "installation is readable only with the user's own token on GET /user/installations/{installation_id}/repositories (with an App token "
      "HTTP 403); in the response of GET /orgs/{org}/installations the `updated_at` field moves when the installation's repository selection "
      "changes. The rule: an App installation with `repository_selection` all is a writer; one with selected is not a writer only when the "
-     "owner-signed writer baseline records it as not reaching the work repository and its `updated_at` is unchanged; everything else, "
+     "owner-signed writer baseline records it as not reaching the work repository and its `updated_at` is unchanged (compared as an instant, since GitHub returns the field in the user's time zone to a user token and in UTC to an App token (measured 2026-11-19)); "
+     "everything else, "
      "including a missing baseline, counts as a writer. New negative test MIP-CONF-861 (T45, T58); new codes E_WRITER_BASELINE, "
      "E_WRITER_BASELINE_EXISTS, E_WRITER_BASELINE_SIGNATURE, E_WRITER_BASELINE_SCHEMA, E_WRITER_BASELINE_SCOPE; code: "
      "src/issuer/github/writer-baseline.js, src/issuer/github/inventory.js (writerKeys, appWriters), src/issuer/github/preflight.js and "
