@@ -39,6 +39,8 @@ import { loadSoftwareAuthenticator, SOFTWARE_MARKER } from '../provision/softwar
 export const TOKEN_ENV = 'RIFTSEAL_SELFTEST_GITHUB_TOKEN';
 export const DEFAULT_TIMEOUT_S = 600;
 export const DEFAULT_POLL_S = 3;
+/** The Permit request waits for the issuer's own GitHub fetch (MIP-XLT-10): at most 120 s and never more than --timeout. */
+export const PERMIT_TIMEOUT_S = 120;
 const CANARY_FILE = 'riftseal-selftest.txt';
 const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
 const M = (e) => new Map(e);
@@ -103,6 +105,13 @@ function clock({ timeoutS, pollS, sleep }) {
   };
 }
 
+/** An issuer refusal as the response gives it: the HTTP status, and the MIP-PROTO-8 code, field_path and hint when the body has them. */
+function refusal(what, r) {
+  const g = (k) => (r.body instanceof Map ? r.body.get(k) : undefined);
+  const parts = [`HTTP ${r.status}`, g('code'), g('field_path') !== undefined ? `field_path ${g('field_path') || '(empty)'}` : null].filter(Boolean);
+  return `${what} refused: ${parts.join(' ')}${g('hint') ? `: ${g('hint')}` : ''}`;
+}
+
 const ok = (s, what) => { if (s.status < 200 || s.status > 299) throw new SelftestError(`${what}: HTTP ${s.status}${s.body?.message ? ` (${s.body.message})` : ''}`); return s.body; };
 
 async function checkRun(d, until, sha, what) {
@@ -162,15 +171,15 @@ export async function runSelftest(o) {
       const recs = []; let shown = null;
       for (const who of ['approver1', 'approver2']) {
         const n = await d.issuer.call('POST', '/v1/approval', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
-        if (n.status !== 200) throw new SelftestError(`approval nonce: HTTP ${n.status}`);
+        if (n.status !== 200) throw new SelftestError(refusal('approval nonce', n));
         const a = approverRequest({ pkg: ctx.sealed.pkg, bindingIndex: 0, material, policy: d.policy.payload, mandate: d.mandate.payload, nonce: n.body.get('nonce') });
         const device = new TestAuthenticator({ cred: d.creds[who], registry, schemas: {}, now: o.now, rpId: d.env.RIFTSEAL_RUNTIME_RP_ID, origin: d.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN });
         recs.push(device.sign(a.request, { pkg: ctx.sealed.pkg, material }));
         shown = a.displayDigest;
       }
       const req = permitRequest({ pkg: ctx.sealed.pkg, aud: `${d.config.apps.check.appId}:${d.config.apps.check.installationId}`, executorKid: thumbprint(coseKeyFromKeyObject(createPublicKey(d.executorKey))), targetScope, approvals: recs, displayDigest: shown, taskId: `selftest-${stamp}`, gitTreeOid: raw(ctx.treeOid) });
-      const r = await d.issuer.call('POST', '/v1/permit', req);
-      if (r.status !== 200) throw new SelftestError(`Permit refused: ${r.body?.get?.('code') ?? `HTTP ${r.status}`} ${r.body?.get?.('hint') ?? ''}`.trim());
+      const r = await d.issuer.call('POST', '/v1/permit', req, { timeoutMs: Math.min(PERMIT_TIMEOUT_S, o.timeoutS ?? DEFAULT_TIMEOUT_S) * 1000 });
+      if (r.status !== 200) throw new SelftestError(refusal('Permit request', r));
       ctx.permitBytes = r.body.get('permit');
       ctx.permit = decode(coseVerify(ctx.permitBytes, d.issuerPublic).payload);
       return `jti ${hex(ctx.permit.get(7))}, display_digest ${hex(shown)}`;

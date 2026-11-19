@@ -283,7 +283,11 @@ export default async function runtime({ config, clients, env = process.env, base
   const readPem = (path) => { try { return readFileSync(resolve(baseDir, path)); } catch { throw new GithubConfigError(`${path} cannot be read`); } };
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
     routes: OPEN_ROUTES,
-    onPermit: (r) => step(r.ok ? 'permit.issued' : `permit.rejected.${r.code}`),
+    onPermit: (r) => {
+      step(r.ok ? 'permit.issued' : `permit.rejected.${r.code}`);
+      // the reason stays on the issuer side, in the runtime's free-text log (not the harness log): code, field_path and hint only
+      if (!r.ok) log(`permit rejected: ${r.code}${r.fieldPath ? ` field_path ${r.fieldPath}` : ''}${r.hint ? `: ${r.hint}` : ''}`);
+    },
   });
   await new Promise((done, fail) => { issuerServer.once('error', fail); issuerServer.listen(rc.issuerListen.port, rc.issuerListen.host, done); });
   step('issuer.listening');

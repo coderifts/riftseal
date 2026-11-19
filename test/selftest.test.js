@@ -6,7 +6,7 @@
 // generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { decode } from '../src/cbor.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,9 +21,9 @@ import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const TOKEN = 'github_pat_selftest_agent_token_value';
 
-async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes' } = {}) {
+async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE) } = {}) {
   let out = ''; let err = '';
-  const code = await runSelftestCli(['--env', join('runtime', ENV_FILE), '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
+  const code = await runSelftestCli(['--env', env, '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
     baseDir: m.baseDir, processEnv: { RIFTSEAL_SELFTEST_GITHUB_TOKEN: TOKEN }, now: gw.now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
     transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
   });
@@ -74,6 +74,10 @@ test('selftest: provisioned with the software authenticator and a generated webh
       // not confirmed: nothing runs
       results.no = await selftest(gw, m, statePath, [], { ask: async () => 'no' });
       results.ok = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      // an issuer refusal: the self-test's environment names a branch outside the mandate scope (E_MANDATE_SCOPE, target_scope)
+      gw.mock.setRef('refs/heads/side', gw.mock.ref('refs/heads/main'));
+      writeFileSync(join(m.baseDir, 'side.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace('RIFTSEAL_GITHUB_REF=refs/heads/main', 'RIFTSEAL_GITHUB_REF=refs/heads/side'));
+      results.refused = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { env: 'side.env' });
       gw.mock.faults = { failureAsSuccess: true };
       results.replay = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
       gw.mock.faults = {};
@@ -101,6 +105,11 @@ test('selftest: provisioned with the software authenticator and a generated webh
     const receipt = decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', first, 'receipt.cose'))))[2]);
     assert.deepEqual(receipt.get('solo').get('substitutes'), ['sampling']);
     assert.ok(receipt.get('solo').get('credential_id') instanceof Uint8Array, 'the second credential is still named');
+    // the issuer's refusal as the response gives it (status, code, field_path, hint), and the reason in the runtime's own log
+    assert.equal(results.refused.code, 1);
+    assert.match(results.refused.out, /^FAIL \(b\) approvals and the Permit over mTLS: Permit request refused: HTTP 422 E_MANDATE_SCOPE field_path target_scope: the ref is outside the mandate scope\.branch \(MIP-PROTO-46\)$/m);
+    assert.match(serve.err, /^runtime: permit rejected: E_MANDATE_SCOPE field_path target_scope: the ref is outside the mandate scope\.branch \(MIP-PROTO-46\)$/m);
+    assert.match(serve.out, /"step":"permit\.rejected\.E_MANDATE_SCOPE"/, 'the harness log keeps its step form');
     // the replay accepted by a misconfigured mock: FAIL on that line, exit 1
     assert.equal(results.replay.code, 1);
     assert.match(results.replay.out, /^FAIL \(e\) replay of the same Permit refused: the second use of the Permit was accepted/m);

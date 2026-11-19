@@ -78,18 +78,25 @@ function approvalNonce(iss, body) {
   return encode(new Map([['nonce', iss.nonces.issue('approval')], ['mip_version', MIP_VERSION]]));
 }
 
-/** The Permit request, with its outcome reported to `onPermit` ({ ok: true } or { ok: false, code }); the body is never passed on. */
+/**
+ * The Permit request, with its outcome reported to `onPermit` ({ ok: true } or { ok: false, code, fieldPath, hint }); the body is
+ * never passed on, and the outcome carries no jti and no task_id.
+ */
 async function permitRoute(iss, req, onPermit) {
+  // the workload identity of the TLS client is read before any await (MIP-PROTO-7): measured live 2026-11-19, the hosted runtime's
+  // GitHub prefetch took about 6 s, the client gave up at 5 s, and getPeerCertificate() of the destroyed socket returned null, so
+  // the issuance saw no SPIFFE ID and answered E_MANDATE_SCOPE (workload_id) to a request it would otherwise have judged
+  const workloadId = workloadIdOf(req.socket);
   try {
     const body = await cborBody(req);
     // MIP-XLT-10 with an asynchronous material source (the hosted runtime's own GitHub fetch, U-180): the material is fetched before
     // the synchronous issuance reads it through `iss.config.xlt.material`; a fetch that fails leaves no material (E_NO_TRANSLATOR)
     if (iss.config.xlt?.prefetch) await iss.config.xlt.prefetch(body);
-    const out = permitResponse(iss, iss.requestPermit(body, { workloadId: workloadIdOf(req.socket) }));
+    const out = permitResponse(iss, iss.requestPermit(body, { workloadId }));
     onPermit({ ok: true });
     return out;
   } catch (e) {
-    onPermit({ ok: false, code: e instanceof Rejection ? e.code : e instanceof BadRequest ? 'bad_request' : 'error' });
+    onPermit(e instanceof Rejection ? { ok: false, code: e.code, fieldPath: e.fieldPath, hint: e.hint } : { ok: false, code: e instanceof BadRequest ? 'bad_request' : 'error' });
     throw e;
   }
 }
