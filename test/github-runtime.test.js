@@ -1,4 +1,4 @@
-// Covers: no CONF row; the hosted path runtime from files (P4b, src/issuer/github/runtime.js) through the command code of
+// Covers: MIP-CONF-768 (the owner signing key on the executor machine, MIP-DIV-21); the hosted path runtime from files (P4b, src/issuer/github/runtime.js) through the command code of
 // bin/riftseal-github.js (src/issuer/github/cli.js) against the P3 mock world: the first start provisions the store and stops for
 // the owner's re-attestation; then PR → merge group → COMMITTED with the receipt written to the receipt directory and the store on
 // disk; a restart keeps the store and takes a new writer epoch; a store file put back is refused (E_STORE_ROLLBACK); a missing file
@@ -231,6 +231,46 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     writeFileSync(join(d.storeDir, STORE_FILES.counter), encodeState({ hostSeed: new Uint8Array(32), counter: 1, chain: new Uint8Array(32), written: { counter: true, chain: true } }));
     r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.match(r.err, /runtime: E_STORE_FILES: the store directory has counter\.json without disk\.json/);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('MIP-CONF-768: the owner signing key (MIP-DEF-21) on the machine of the executor is a rejected deployment (MIP-DIV-21): the owner private key in the owner pin file, or as one of the private keys of the runtime process, stops the start with a configuration error; the preflight stays green', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    const pf = await cli(gw, d, ['preflight']);
+    assert.equal(pf.code, 0, pf.out);
+    const ownerPrivate = gw.K.owner.privateKey.export({ type: 'pkcs8', format: 'pem' });
+    const ownerPublic = gw.K.owner.publicKey.export({ type: 'spki', format: 'pem' });
+    const pin = join(d.dir, RUNTIME_FILES.ownerKey);
+    const swap = async (path, data, mode, re) => {
+      const before = readFileSync(path);
+      writeFileSync(path, data); chmodSync(path, mode);
+      try {
+        const r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+        assert.equal(r.code, 2, r.err);
+        assert.match(r.err, re);
+        assert.equal(existsSync(d.storeDir), false, 'rejected before the store is provisioned');
+      } finally { writeFileSync(path, before); chmodSync(path, mode); }
+    };
+    // the owner private key in the pin file (createPublicKey would accept it and derive the pin from it)
+    await swap(pin, ownerPrivate, 0o644, /^configuration: owner signing key \(MIP-DIV-21\): owner-public\.pem holds a private key/);
+    // the public key and the private key side by side in the pin file
+    await swap(pin, `${ownerPublic}${ownerPrivate}`, 0o644, /owner-public\.pem holds a private key/);
+    // the owner key (Ed25519) as the issuer signing key, as the executor signing key (rejected as the owner key before the P-256
+    // check), as the issuer TLS key and as an App key
+    await swap(join(d.baseDir, RUNTIME_KEYS.issuer), ownerPrivate, 0o600, /owner signing key \(MIP-DIV-21\): \.coderifts\/keys\/issuer-signing\.pem is the owner signing key/);
+    await swap(join(d.baseDir, RUNTIME_KEYS.executor), ownerPrivate, 0o600, /\.coderifts\/keys\/executor-signing\.pem is the owner signing key/);
+    await swap(join(d.baseDir, RUNTIME_KEYS.issuerTlsKey), ownerPrivate, 0o600, /\.coderifts\/keys\/issuer-tls\.key\.pem is the owner signing key/);
+    await swap(join(d.baseDir, '.coderifts/keys/github-app-inventory.pem'), ownerPrivate, 0o600, /\.coderifts\/keys\/github-app-inventory\.pem is the owner signing key/);
+    // control: with the public pin and the runtime's own keys the first start provisions the store (and stops for the re-attestation)
+    const r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.doesNotMatch(r.err, /owner signing key/);
+    assert.match(r.err, /E_REATTESTATION_REQUIRED/);
   } finally {
     d?.cleanup();
     await gw.close();

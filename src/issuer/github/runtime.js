@@ -21,6 +21,8 @@
 // receipt is ESP256), .coderifts/keys/issuer-tls.key.pem (the endpoint's TLS key). Not secret, but required:
 // .coderifts/keys/issuer-tls.cert.pem (the endpoint certificate) and .coderifts/keys/issuer-client-ca.pem (the CA that issues the
 // agent's client certificate; the workload identity is the certificate's SPIFFE URI SAN and must be in scope.workloads, MIP-PROTO-7).
+// The owner signing key is not one of them (MIP-DIV-21, MIP-CONF-768): owner-public.pem holds a public key only, and no private key
+// of this process is the owner key (ownerKeyIssues); otherwise the start is a configuration error.
 //
 // On the first start the store directory is empty: the runtime provisions the store, writes its files, prints the counter_id and
 // chain_id the owner has to sign (store-reattestation.cose) and stops (E_REATTESTATION_REQUIRED). On every later start the store is
@@ -36,7 +38,7 @@ import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
 import { BadRequest } from '../rejection.js';
-import { LIVE_KEY_DIR, GithubConfigError, parseListen } from './config.js';
+import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
@@ -106,6 +108,31 @@ export function signerOf(privateKey) {
   return { alg: ed ? -19 : -9, kid: thumbprint(coseKey), signRaw, publicKey, coseKey };
 }
 
+/**
+ * MIP-DIV-21 (MIP-CONF-768): the owner signing key is not on the machine of the executor, which is this process. What the process
+ * can measure: the owner pin file holds a public key only (a private key PEM there also yields the public key, and the runtime
+ * would run with the owner's private key beside it), and no private key this process is configured with (the issuer, executor and
+ * issuer TLS keys, the four App keys, the webhook TLS key) is the owner key. A key file that cannot be read is an issue (fail closed).
+ * Not measured: other files of the machine, the agent's machine, and whether the owner key lives in an HSM or an OS key store.
+ * @param o { ownerPem (the bytes of owner-public.pem), ownerKey (its public KeyObject), keyFiles ([path] relative to baseDir), baseDir }
+ * @returns [string] the issues (empty: none of the measured places holds the owner key)
+ */
+export function ownerKeyIssues({ ownerPem, ownerKey, keyFiles, baseDir }) {
+  const out = [];
+  const text = Buffer.from(ownerPem).toString('utf8');
+  let privateInPin = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text);
+  if (!privateInPin) { try { createPrivateKey(text); privateInPin = true; } catch { /* a public key only: expected */ } }
+  if (privateInPin) out.push(`${RUNTIME_FILES.ownerKey} holds a private key: the owner signing key is on the executor machine`);
+  const spki = (k) => k.export({ type: 'spki', format: 'der' });
+  const owner = spki(ownerKey);
+  for (const path of keyFiles) {
+    let pub;
+    try { pub = createPublicKey(createPrivateKey(readFileSync(resolve(baseDir, path)))); } catch { out.push(`${path}: the key cannot be read`); continue; }
+    if (pub.asymmetricKeyType === ownerKey.asymmetricKeyType && Buffer.compare(spki(pub), owner) === 0) out.push(`${path} is the owner signing key`);
+  }
+  return out;
+}
+
 function readKey(baseDir, path) {
   try { return createPrivateKey(readFileSync(resolve(baseDir, path))); } catch { throw new GithubConfigError(`the key ${path} cannot be read`); }
 }
@@ -169,13 +196,17 @@ export default async function runtime({ config, clients, env = process.env, base
   for (const d of [rc.storeDir, rc.receiptDir]) for (const w of workdirs) if (resolve(d).startsWith(`${resolve(w)}/`)) issues.push(`${d}: inside the agent or executor working directory ${w}`);
   if (issues.length) throw new GithubConfigError(`runtime files: ${issues.join('; ')}`);
   const read = (f) => new Uint8Array(readFileSync(join(rc.dir, f)));
+  let ownerKey;
+  try { ownerKey = createPublicKey(readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey))); } catch { throw new GithubConfigError(`${RUNTIME_FILES.ownerKey} is not a public key`); }
+  // MIP-DIV-21 before any key of the process is used: the owner signing key is neither in the pin file nor one of these keys
+  const keyFiles = [...Object.values(RUNTIME_KEYS), ...APP_NAMES.map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath];
+  const ownerIssues = ownerKeyIssues({ ownerPem: readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey)), ownerKey, keyFiles, baseDir });
+  if (ownerIssues.length) throw new GithubConfigError(`owner signing key (MIP-DIV-21): ${ownerIssues.join('; ')}`);
+  const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
   const issuerSigner = signerOf(readKey(baseDir, RUNTIME_KEYS.issuer));
   const executorKey = readKey(baseDir, RUNTIME_KEYS.executor);
   if (executorKey.asymmetricKeyType !== 'ec') throw new GithubConfigError('the executor signing key is P-256 (the receipt is ESP256)');
   const executorSigner = signerOf(executorKey);
-  let ownerKey;
-  try { ownerKey = createPublicKey(readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey))); } catch { throw new GithubConfigError(`${RUNTIME_FILES.ownerKey} is not a public key`); }
-  const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
 
   // the issuer: deployment data, the owner-signed policy and mandate (the issuer state lives in this process)
   const enforcement = rc.backend === 'soft' ? 'observe' : 'required_check_post';
