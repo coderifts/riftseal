@@ -3,6 +3,7 @@
 // beginning. The files are the ones the hosted runtime reads (src/issuer/github/runtime.js) and the P4a configuration
 // (src/issuer/github/config.js); the placement, mode and owner of every file get the P4a measurement (secretFileIssues), and the
 // owner signing key gets the MIP-DIV-21 / MIP-CONF-768 measurement (ownerKeyIssues) before the step is done.
+import { execFileSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -16,6 +17,8 @@ import { agentWorkdirs, appClients, configFiles, secretFileIssues } from '../iss
 import { installationMandate } from '../issuer/github/integration.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
 import { openFileStore } from '../store/soft/file-store.js';
+import { restClient } from '../issuer/github/rest.js';
+import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '../issuer/github/writer-baseline.js';
 import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
 import { SOFTWARE_MARKER, softwareAuthenticator } from './software-authenticator.js';
@@ -194,6 +197,90 @@ export async function agentApprove(ctx, { requestPath, code, outDir }) {
   return { spiffeId: r.spiffeId };
 }
 
+// ---- writers (the owner-signed writer baseline, MIP 1.2as U-188) ----
+
+export const TOKEN_SCOPE_FIX = 'gh auth refresh -h github.com -s read:user';
+
+/** The owner's own GitHub token: GH_TOKEN, else the output of `gh auth token`; never printed, never stored. */
+function ownerToken(ctx) {
+  if (ctx.env.GH_TOKEN) return ctx.env.GH_TOKEN;
+  try {
+    const t = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...ctx.env, GH_PROMPT_DISABLED: '1' } }).trim();
+    if (t) return t;
+  } catch { /* no gh, or not logged in: the message below */ }
+  throw new ProvisionError('E_WRITER_BASELINE', 'no owner GitHub token: set GH_TOKEN, or log in with `gh auth login` (the token is read once and never stored)');
+}
+
+/** Every page of a GitHub list (per_page 100) under `key`; a non-200 page is returned as { status }. */
+async function allPages(call, path, key) {
+  const out = [];
+  for (let page = 1; ; page += 1) {
+    const r = await call('GET', path, { query: { per_page: 100, page } });
+    if (r.status !== 200) return { status: r.status };
+    const items = r.body?.[key] ?? [];
+    out.push(...items);
+    if (items.length < 100) return { status: 200, items: out };
+  }
+}
+
+/**
+ * Measures, with the owner's own token, which other Apps' `contents: write` installations reach the work repo and the chain repo,
+ * and signs the result as the writer baseline (runtime/writer-baseline.cose). Every run measures again (after the owner narrows an
+ * installation, the step is run again); a baseline file that this journal did not write is not overwritten.
+ */
+export async function writersStep(ctx) {
+  const { journal } = ctx;
+  if (!journal.done('keys') || !journal.done('apps')) throw new ProvisionError('E_STEP_ORDER', 'writers needs keys and apps done first');
+  const file = join(ctx.runtimeDir, WRITER_BASELINE_FILE);
+  if (existsSync(file) && journal.state('writers') === 'pending') throw new ProvisionError('E_WRITER_BASELINE_EXISTS', `${file} exists and this journal did not write it; it is not replaced`);
+  const config = githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), RIFTSEAL_GITHUB_LIVE: '1' });
+  const { scope } = config;
+  const token = ownerToken(ctx);
+  const rest = restClient({ baseUrl: ctx.transport?.baseUrl ?? config.baseUrl, ca: ctx.transport?.ca ?? config.ca });
+  const call = (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` });
+  const org = await allPages(call, `/orgs/${scope.org}/installations`, 'installations');
+  if (org.status !== 200) throw new ProvisionError('E_WRITER_BASELINE', `GET /orgs/${scope.org}/installations with the owner token: HTTP ${org.status} (the owner must be an owner of the organization)`);
+  const own = APP_NAMES.map((n) => config.apps[n].appId);
+  const entries = [];
+  for (const i of org.items.filter((x) => x.permissions?.contents === 'write' && !own.includes(x.app_id))) {
+    let work = true; let chain = true;
+    if (i.repository_selection === 'selected') {
+      const r = await allPages(call, `/user/installations/${i.id}/repositories`, 'repositories');
+      if (r.status === 403) throw new ProvisionError('E_WRITER_BASELINE', `GET /user/installations/${i.id}/repositories (${i.app_slug}): HTTP 403; the owner token needs the read:user scope: ${TOKEN_SCOPE_FIX}`);
+      if (r.status !== 200) throw new ProvisionError('E_WRITER_BASELINE', `GET /user/installations/${i.id}/repositories (${i.app_slug}): HTTP ${r.status}`);
+      const ids = r.items.map((x) => x.id);
+      work = ids.includes(scope.repositoryId); chain = ids.includes(scope.chain.repositoryId);
+    }
+    entries.push(new Map([
+      ['installation_id', i.id], ['app_id', i.app_id], ['app_slug', String(i.app_slug)], ['repository_selection', i.repository_selection === 'selected' ? 'selected' : 'all'],
+      ['updated_at', String(i.updated_at ?? '')], ['reaches_work_repo', work], ['reaches_chain_repo', chain],
+    ]));
+  }
+  const payload = new Map([[6, ctx.now()], ['work_repository_id', scope.repositoryId], ['chain_repository_id', scope.chain.repositoryId], ['installations', entries]]);
+  const owner = ownerSigner(ctx);
+  journal.begin('writers', ctx.now());
+  const bytes = signObject(owner, 'writer-baseline', payload);
+  const opened = openWriterBaseline(bytes, { ownerKey: owner.publicKey, scope });
+  put(file, bytes, 0o644);
+  const verdict = entries.map((e) => ({ slug: e.get('app_slug'), ...installationWriter({ id: e.get('installation_id'), repository_selection: e.get('repository_selection'), updated_at: e.get('updated_at') }, opened, 'work') }));
+  const writers = verdict.filter((v) => v.writer).map((v) => v.slug);
+  const others = verdict.filter((v) => !v.writer).map((v) => v.slug);
+  ctx.out([
+    `writer baseline (the owner signs it): ${entries.length} other App installation(s) with contents: write in ${scope.org}`,
+    ...verdict.map((v) => `  ${v.writer ? 'writer    ' : 'not writer'} ${v.slug}: ${v.reason}`),
+    `signed by the owner: ${rel(ctx, file)} (digest ${hex(opened.digest)})`, '',
+  ].join('\n'));
+  journal.finish('writers', ctx.now(), { file: rel(ctx, file), digest: hex(opened.digest), installations: entries.length, writers, not_writers: others });
+  return { writers, notWriters: others };
+}
+
+/** Whether the deployment has a writer baseline, as status and env name it. */
+export function writerBaselineMarker(ctx) {
+  const r = ctx.journal.result('writers');
+  if (r && existsSync(join(ctx.runtimeDir, WRITER_BASELINE_FILE))) return `signed by the owner (${r.file}, digest ${r.digest}; writers: ${r.writers.length ? r.writers.join(', ') : 'none'})`;
+  return 'none (every App installation with contents: write counts as a writer)';
+}
+
 // ---- credentials (software authenticator) ----
 
 /**
@@ -322,9 +409,10 @@ export async function envStep(ctx) {
   for (const [k, v] of vars) if (/[\s"'$`\\]/.test(v)) throw new ProvisionError('E_ENV', `${k}: the value holds a space, quote, $, backtick or backslash`);
   journal.begin('env', ctx.now());
   const marker = credentialsMarker(journal);
-  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision (source it with: set -a; . <this file>; set +a)', `# approver credentials: ${marker}`, ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
+  const baseline = writerBaselineMarker(ctx);
+  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision (source it with: set -a; . <this file>; set +a)', `# approver credentials: ${marker}`, `# writer baseline: ${baseline}`, ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
   writeAtomic(join(ctx.runtimeDir, ENV_FILE), text, 0o600, { beforeRename: () => crash(ctx, 'env:before-rename') });
-  ctx.out(`environment: ${rel(ctx, join(ctx.runtimeDir, ENV_FILE))} (${vars.length} variables); approver credentials: ${marker}\n`);
+  ctx.out(`environment: ${rel(ctx, join(ctx.runtimeDir, ENV_FILE))} (${vars.length} variables); approver credentials: ${marker}; writer baseline: ${baseline}\n`);
   journal.finish('env', ctx.now(), { file: rel(ctx, join(ctx.runtimeDir, ENV_FILE)), variables: vars.length });
   return { env };
 }
@@ -352,6 +440,7 @@ export function status(ctx) {
   const agents = journal.agents();
   lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
   lines.push(`approver credentials: ${credentialsMarker(journal)}`);
+  lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   const next = STEPS.find((s) => !journal.done(s));
   lines.push(next ? `next step: ${next}` : 'all steps done');
   lines.push('manual steps (outside this provisioning):', ...MANUAL_STEPS.map((x) => `  - ${x}`));

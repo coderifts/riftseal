@@ -11,6 +11,7 @@ import { INVENTORY_EVENTS } from '../../issuer/github/inventory.js';
 import { HARNESS_FIELDS, HARNESS_TOKEN } from '../harness-log.js';
 import { HostedCheck } from './hosted-check.js';
 import { createWebhookServer } from './webhook.js';
+import { writerAdvice } from '../../issuer/github/writer-baseline.js';
 
 export const CHECK_EVENTS = Object.freeze(['pull_request', 'merge_group', 'push']);
 
@@ -40,10 +41,13 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   const write = (step) => log(logLine({ at: now(), kind: 'step', step }));
   const integ = new GithubIntegration({
     iss: runtime.iss, issuerApp: clients.issuer, inventoryApp: clients.inventory, checkApp: apps.check, scope,
-    ownerLogin: scope.ownerLogin, executorAppIds: [apps.executor.appId],
+    ownerLogin: scope.ownerLogin, executorAppIds: [apps.executor.appId], writerBaseline: runtime.writerBaseline ?? null,
   });
   await integ.baseline();
   await integ.inventory.refresh();
+  // MIP 1.2as U-188: App writers in the start log of the runtime (free text, not the harness log), with the owner's fix
+  const advice = writerAdvice({ org: scope.org, appWriters: integ.inventory.appWriters ?? [], baseline: runtime.writerBaseline ?? null });
+  if (advice) runtime.note?.(`inventory: ${advice}`);
   runtime.bind?.({ integ });
   write('service.inventory_' + integ.inventory.current());
   // MIP-GIT-17: enforce only with an attesting (TPM) store; the mode follows from the runtime's store, not from a switch

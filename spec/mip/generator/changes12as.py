@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186 and U-187, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187 and U-188, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 and MIP-CONF-860 (U-186), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186) and MIP-CONF-861 (U-188), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -44,6 +44,11 @@ CONF_860 = ("| MIP-CONF-860 | negative | A mandate entry whose attestation does 
             "`key_class: B` (software key) entry with an attestation other than `attestation_format: none` and `attestation_type: none` (for "
             "example `packed` / `basic_full`), or a `key_class: A` entry with `none`; the mandate is not opened (E_CREDENTIAL_ATTESTATION). "
             "| T13 | TL; 1.2as U-186 |")
+CONF_861 = ("| MIP-CONF-861 | negative | An App installation with `contents: write` outside the deployment's own Apps and the owner-signed "
+            "writer baseline: without a baseline it is a writer; with the baseline recording it as not reaching the work repo and an "
+            "unchanged `updated_at` it is not; with a changed `updated_at` it is; with `reaches_work_repo` true it is; with "
+            "`repository_selection: all` it is; a baseline not signed by the owner key is rejected (E_WRITER_BASELINE_SIGNATURE). | T45, T58 | "
+            "TL; 1.2as U-188 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -52,9 +57,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the nineteen items "
-     "of section 17.3 (U-167…U-183, U-186, U-187), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 "
-     "and MIP-CONF-860, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860 and MIP-CONF-861, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -83,7 +88,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -137,6 +142,20 @@ EDITS = [
      "| MIP-CONF-393 | negative | An explicit `git fetch origin refs/heads/coderifts/permits:refs/x` from the sandbox"),
     ("the ruleset of `refs/coderifts/permits`; measured only on the mock GitHub",
      "the ruleset of `refs/heads/coderifts/permits` (1.2as U-187); measured only on the mock GitHub"),
+    # U-188: the owner-signed writer baseline of the inventory (MIP-GIT-18)
+    ("the `writers_outside_executor` counts these too, and with the absence of the force-push or deletion prohibition",
+     "the `writers_outside_executor` counts these too (an App installation with `repository_selection: all` is a writer; one with "
+     "`selected` is not a writer only when the owner-signed writer baseline records it as not reaching the work repository and its "
+     "`updated_at` is unchanged; everything else, including a missing baseline, counts as a writer; the writer baseline is the owner's "
+     "COSE_Sign1 over {`iat`, `work_repository_id`, `chain_repository_id`, `installations`: [{`installation_id`, `app_id`, `app_slug`, "
+     "`repository_selection`, `updated_at`, `reaches_work_repo`, `reaches_chain_repo`}]}, measured with the owner's own token, 1.2as "
+     "U-188), and with the absence of the force-push or deletion prohibition"),
+    ("| MIP-GIT-18 | MUST | MIP-CONF-225, MIP-CONF-226, MIP-CONF-323, MIP-CONF-324, MIP-CONF-416, MIP-CONF-417, MIP-CONF-418, MIP-CONF-436, "
+     "MIP-CONF-476, MIP-CONF-477, MIP-CONF-545, MIP-CONF-550, MIP-CONF-571, MIP-CONF-590, MIP-CONF-591, MIP-CONF-611 |",
+     "| MIP-GIT-18 | MUST | MIP-CONF-225, MIP-CONF-226, MIP-CONF-323, MIP-CONF-324, MIP-CONF-416, MIP-CONF-417, MIP-CONF-418, MIP-CONF-436, "
+     "MIP-CONF-476, MIP-CONF-477, MIP-CONF-545, MIP-CONF-550, MIP-CONF-571, MIP-CONF-590, MIP-CONF-591, MIP-CONF-611, MIP-CONF-861 |"),
+    ("| T45 | rulesets `bypass_actors` and integration auto-merge | ", "append:MIP-CONF-861"),
+    ("| T58 | writer after the inventory | ", "append:MIP-CONF-861"),
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -221,6 +240,18 @@ ITEMS_12AS = [
      "MIP-CONF-393 name the branch; code: src/executor/github-hook/permit-chain.js (CHAIN_REF, the single definition, and "
      "workRepoReservedRefs), src/issuer/github/inventory.js and src/issuer/github/preflight.js (check 6), src/git-hook/service.js (the "
      "self-hosted hook refuses a push of that branch to the work repo)."),
+    ("U-188", "decision (wording, test)", "MIP-GIT-18: an owner-signed writer baseline for the work repo inventory. Measured 2026-11-19: the "
+     "inventory counts every `contents: write` installation of GET /orgs/{org}/installations as a writer, whatever its repository selection; "
+     "the GitHub REST API has no endpoint that lists the installations of one repository, and the repository list of another App's "
+     "installation is readable only with the user's own token on GET /user/installations/{installation_id}/repositories (with an App token "
+     "HTTP 403); in the response of GET /orgs/{org}/installations the `updated_at` field moves when the installation's repository selection "
+     "changes. The rule: an App installation with `repository_selection` all is a writer; one with selected is not a writer only when the "
+     "owner-signed writer baseline records it as not reaching the work repository and its `updated_at` is unchanged; everything else, "
+     "including a missing baseline, counts as a writer. New negative test MIP-CONF-861 (T45, T58); new codes E_WRITER_BASELINE, "
+     "E_WRITER_BASELINE_EXISTS, E_WRITER_BASELINE_SIGNATURE, E_WRITER_BASELINE_SCHEMA, E_WRITER_BASELINE_SCOPE; code: "
+     "src/issuer/github/writer-baseline.js, src/issuer/github/inventory.js (writerKeys, appWriters), src/issuer/github/preflight.js and "
+     "src/issuer/github/runtime.js (the baseline from the runtime directory; the slug and the owner's fix in the inventory line and the "
+     "start log), src/provision/steps.js (`writers`: measured with the owner's token, signed)."),
 ]
 
 

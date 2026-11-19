@@ -42,6 +42,7 @@ import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, parseListen } from './confi
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
+import { loadWriterBaseline, WriterBaselineError, WRITER_BASELINE_FILE } from './writer-baseline.js';
 import { Controller } from '../../store/soft/controller.js';
 import { ConsumptionPoint } from '../../executor/consumption-point.js';
 import { signReceipt } from '../../executor/receipt.js';
@@ -215,6 +216,15 @@ export default async function runtime({ config, clients, env = process.env, base
   const ownerIssues = ownerKeyIssues({ ownerPem: readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey)), ownerKey, keyFiles, baseDir, scanDirs: [rc.dir] });
   if (ownerIssues.length) throw new GithubConfigError(`owner signing key (MIP-DIV-21): ${ownerIssues.join('; ')}`);
   const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
+  // MIP 1.2as U-188: the owner-signed writer baseline of the inventory (none: every selected installation counts as a writer; an
+  // invalid one stops the start)
+  let writerBaseline;
+  try { writerBaseline = loadWriterBaseline(rc.dir, { ownerKey, scope: config.scope }); } catch (e) {
+    if (e instanceof WriterBaselineError) throw new GithubConfigError(`${WRITER_BASELINE_FILE}: ${e.message}`);
+    throw e;
+  }
+  // the baseline digest has no field in a signed object (2.1, schemas/ unchanged): it is in this start log only
+  log(writerBaseline ? `writer baseline: signed by the owner, ${writerBaseline.payload.get('installations').length} installation(s), digest ${hex(writerBaseline.digest)}` : 'writer baseline: none (every App installation with contents: write counts as a writer)');
   const issuerSigner = signerOf(readKey(baseDir, RUNTIME_KEYS.issuer));
   const executorKey = readKey(baseDir, RUNTIME_KEYS.executor);
   if (executorKey.asymmetricKeyType !== 'ec') throw new GithubConfigError('the executor signing key is P-256 (the receipt is ESP256)');
@@ -316,7 +326,7 @@ export default async function runtime({ config, clients, env = process.env, base
   };
 
   return {
-    iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh,
+    iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
     bind: (o) => { integ = o.integ; },
     close: closeIssuer, issuerAddress: issuerServer.address(),
   };

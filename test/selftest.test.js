@@ -31,7 +31,9 @@ async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes' 
 }
 
 test('selftest: provisioned with the software authenticator and a generated webhook pair; every step PASS against the mock (exit 0); the replay FAILs on a mock that accepts it; no webhooks → timeout FAIL (exit 1)', async () => {
-  const gw = await githubWorld();
+  // U-188: a SaaS App in the organization with contents: write on other repositories only; without the owner-signed writer
+  // baseline it would count as a writer of the work repo and suspend the writes, with it the self-test runs through
+  const gw = await githubWorld({ setup: (mock) => { mock.otherInstallations.push({ id: 7201, app_id: 720001, app_slug: 'saas-elsewhere', permissions: { contents: 'write' }, repository_selection: 'selected', repos: [], updated_at: '2026-11-19T09:00:00Z' }); } });
   const m = await machine(gw, { webhook: false });
   const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
   const statePath = join(stateDir, 'software-authenticator.json');
@@ -53,6 +55,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.equal(cr.code, 0, cr.err);
     const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(run.code, 0, run.err);
+    assert.match(run.out, /not writer saas-elsewhere: selected, not reaching the repo per the writer baseline, updated_at unchanged/);
     assert.match(run.out, /key_class: "B"[\s\S]*key_class: "B"[\s\S]*key_class: "B"/, 'the three software credentials are key_class B in the mandate');
     // U-186: a software key carries no attestation; the three entries are none / none, no packed in the mandate text
     assert.equal(run.out.match(/attestation_format: "none"\n {6}attestation_type: "none"/g)?.length, 3);
@@ -78,6 +81,8 @@ test('selftest: provisioned with the software authenticator and a generated webh
       results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05']);
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
+    assert.match(serve.err, /runtime: writer baseline: signed by the owner, 1 installation\(s\), digest [0-9a-f]{64}/);
+    assert.doesNotMatch(serve.err, /inventory: App writers/, 'with the baseline the SaaS App is not a writer');
     assert.equal(results.no.code, 1);
     assert.match(results.no.out, /performs a real merge into o\/r refs\/heads\/main[\s\S]*not run: the answer was not "yes"/);
     // every step PASS

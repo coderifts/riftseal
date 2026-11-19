@@ -64,6 +64,8 @@ const ROUTES = [
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/check-runs$/, 'token', ['checks', 'read'], 'listCheckRuns'],
   ['DELETE', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs\/(.+)$/, 'token', ['contents', 'write'], 'deleteRef'],
   ['POST', /^\/graphql$/, 'token', ['pull_requests', 'write'], 'graphql'],
+  // U-188: the repositories of an installation, readable only with a user token (an App installation token gets 403)
+  ['GET', /^\/user\/installations\/(\d+)\/repositories$/, 'token', null, 'userInstallationRepos'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/check-runs\/(\d+)$/, 'token', ['checks', 'write'], 'updateCheckRun'],
 ];
 
@@ -481,9 +483,28 @@ export class GithubMock {
 
   orgInstallations({ m }) {
     if (m[0] !== this.org) throw new HttpError(404, 'Not Found');
-    const own = [...this.installations.values()].map((i) => ({ id: i.id, app_id: i.appId, app_slug: i.slug, permissions: i.permissions }));
+    const own = [...this.installations.values()].map((i) => ({ id: i.id, app_id: i.appId, app_slug: i.slug, permissions: i.permissions, repository_selection: 'selected', updated_at: i.updatedAt ?? '2026-11-01T00:00:00Z' }));
     const all = [...own, ...structuredClone(this.otherInstallations)];
     return [200, { total_count: all.length, installations: all }];
+  }
+
+  /** U-188: the repository selection of another App's installation changes, and with it its `updated_at` (GitHub's behaviour). */
+  setInstallationRepos(id, repos, updatedAt) {
+    const i = this.otherInstallations.find((x) => x.id === id);
+    Object.assign(i, { repository_selection: repos === 'all' ? 'all' : 'selected', repos: repos === 'all' ? undefined : repos, updated_at: updatedAt });
+  }
+
+  /** GET /user/installations/{id}/repositories: the installation's repositories, paginated; user token only (App token: 403). */
+  userInstallationRepos({ m, query, who }) {
+    if (!who.user) throw new HttpError(403, 'Resource not accessible by integration');
+    const id = Number(m[0]);
+    const other = this.otherInstallations.find((x) => x.id === id);
+    const ownInst = this.installations.get(id);
+    if (!other && !ownInst) throw new HttpError(404, 'Not Found');
+    const names = other ? (other.repository_selection === 'selected' ? other.repos ?? [] : [...this.repos.keys()]) : (ownInst.repos ?? [...this.repos.keys()]);
+    const list = names.map((n) => this.repos.get(n)).filter(Boolean).map((r) => ({ id: r.id, full_name: r.full_name }));
+    const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+    return [200, { total_count: list.length, repositories: list.slice((page - 1) * per, page * per) }];
   }
 
   /** GET /orgs/{org}/audit-log: only on a GitHub Enterprise Cloud organization (MIP-GIT-29). */

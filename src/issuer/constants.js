@@ -22,6 +22,8 @@ export const TYP = Object.freeze({
   'activation-evidence': 'application/vnd.riftseal.activation-evidence.v1+cwt',
   'canary-blocklist': 'application/vnd.riftseal.canary-blocklist.v1+cwt',
   'owner-reattestation': 'application/vnd.riftseal.owner-reattestation.v1+cwt',
+  // MIP 1.2as U-188: the owner-signed writer baseline of the work repo inventory (MIP-GIT-18)
+  'writer-baseline': 'application/vnd.riftseal.writer-baseline.v1+cwt',
   mandate: 'application/vnd.riftseal.mandate.v1+cwt',
   policy: 'application/vnd.riftseal.policy.v1+cwt',
   receipt: 'application/vnd.riftseal.receipt.v1+cwt',

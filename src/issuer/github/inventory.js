@@ -10,6 +10,7 @@
 // non-fast-forward between two inventories (or disappeared), the inventory is tainted.
 import { isDeepStrictEqual } from 'node:util';
 import { CHAIN_REF, walkChain, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
+import { installationWriter } from './writer-baseline.js';
 
 const WRITE_TEAM = ['push', 'maintain', 'admin'];
 /** The events that make the inventory `unknown` (MIP-GIT-28): `repository_ruleset.*` and `protected_branch.*` (branch_protection_rule). */
@@ -64,7 +65,8 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
       collaborators: collab.body.filter((c) => c.permissions?.push || c.permissions?.admin || c.permissions?.maintain).map((c) => ({ login: c.login, role_name: c.role_name, permissions: c.permissions })),
       teams: teams.body.filter((t) => WRITE_TEAM.includes(t.permission)).map((t) => ({ slug: t.slug, permission: t.permission })),
       keys: keys.body.map((k) => ({ id: k.id, title: k.title, read_only: k.read_only })),
-      installations: inst.body.installations.filter((i) => i.permissions?.contents === 'write').map((i) => ({ id: i.id, app_id: i.app_id, app_slug: i.app_slug })),
+      // U-188: the repository selection and its updated_at, for the owner-signed writer baseline (writer-baseline.js)
+      installations: inst.body.installations.filter((i) => i.permissions?.contents === 'write').map((i) => ({ id: i.id, app_id: i.app_id, app_slug: i.app_slug, repository_selection: i.repository_selection ?? null, updated_at: i.updated_at ?? null })),
       head: head.body.object.sha,
     },
   };
@@ -130,14 +132,23 @@ export function protections(s, { ref, checkAppId }) {
  * read-only deploy keys, other `contents: write` Apps. MIP 1.2ap U-72 (MIP-GIT-23): the mandate owner identity (`ownerLogin`,
  * identified by name in the inventory) is excluded as a collaborator; as a bypass actor (on the `bypass_actors` list) it still counts.
  */
-export function writerKeys(s, { ownAppIds, ownerLogin = null }) {
+export function writerKeys(s, { ownAppIds, ownerLogin = null, baseline = null }) {
   return [
     ...s.rulesets.flatMap((r) => r.bypass_actors.map((b, i) => `bypass:${r.id}:${b.actor_type ?? ''}:${b.actor_id ?? i}:${b.bypass_mode ?? ''}`)),
     ...s.collaborators.filter((c) => c.login !== ownerLogin).map((c) => `collaborator:${c.login}`),
     ...s.teams.map((t) => `team:${t.slug ?? t.name}`),
     ...s.keys.filter((k) => !k.read_only).map((k) => `key:${k.id}`),
-    ...s.installations.filter((i) => !ownAppIds.includes(i.app_id)).map((i) => `app:${i.app_id}`),
+    ...appWriters(s, { ownAppIds, baseline }).map((i) => `app:${i.app_id}`),
   ];
+}
+
+/**
+ * MIP 1.2as U-188: the other Apps' `contents: write` installations that count as writers of the work repo: `repository_selection`
+ * all always; selected unless the owner-signed writer baseline records the installation as not reaching the work repo with an
+ * unchanged `updated_at` (writer-baseline.js installationWriter). @returns [{ ...installation, reason }]
+ */
+export function appWriters(s, { ownAppIds, baseline = null }) {
+  return s.installations.filter((i) => !ownAppIds.includes(i.app_id)).map((i) => ({ ...i, ...installationWriter(i, baseline, 'work') })).filter((i) => i.writer);
 }
 
 export function writersOutsideExecutor(s, o) { return writerKeys(s, o).length; }
@@ -158,9 +169,10 @@ export class Inventory {
   /**
    * @param o { inventoryApp, issuerApp, scope { org, owner, repo, ref }, checkAppId, onAlert(kind, detail), faults { omit(snapshot) } }
    */
-  constructor({ inventoryApp, issuerApp, scope, checkAppId, onAlert = () => {}, faults = {}, verifyReattestation, ownerLogin = null, executorAppIds = [] }) {
+  constructor({ inventoryApp, issuerApp, scope, checkAppId, onAlert = () => {}, faults = {}, verifyReattestation, ownerLogin = null, executorAppIds = [], writerBaseline = null }) {
     // executorAppIds: the executor's own Apps (for example the Permit chain publishing App, MIP-GIT-8): not writers outside the executor
-    Object.assign(this, { inventoryApp, issuerApp, scope, checkAppId, onAlert, faults, verifyReattestation, ownerLogin, executorAppIds });
+    // writerBaseline: the opened owner-signed writer baseline (U-188, writer-baseline.js) or null; both App reads use the same one
+    Object.assign(this, { inventoryApp, issuerApp, scope, checkAppId, onAlert, faults, verifyReattestation, ownerLogin, executorAppIds, writerBaseline });
     this.state = 'unknown'; this.reason = 'no inventory';
     this.tainted = null; this.pendingEvents = 0;
     this.prevReport = null; this.prevOwn = null; this.seenVersions = new Set();
@@ -195,7 +207,9 @@ export class Inventory {
     // MIP 1.2ap U-73: removing merge_queue mid-run raises an alert to the owner (the target is observe)
     if (prevProtections?.merge_queue && !this.protections.merge_queue) this.onAlert('merge_queue_removed', { ref: this.scope.ref, repository: `${this.scope.owner}/${this.scope.repo}` });
     this.mode = this.protections.mode;
-    this.writerList = writerKeys(own.snapshot, { ownAppIds: [this.checkAppId, this.inventoryApp.appId, this.issuerApp.appId, ...this.executorAppIds], ownerLogin: this.ownerLogin });
+    const ownAppIds = [this.checkAppId, this.inventoryApp.appId, this.issuerApp.appId, ...this.executorAppIds];
+    this.writerList = writerKeys(own.snapshot, { ownAppIds, ownerLogin: this.ownerLogin, baseline: this.writerBaseline });
+    this.appWriters = appWriters(own.snapshot, { ownAppIds, baseline: this.writerBaseline });
     this.writers = this.writerList.length;
     this.#set('clean', null);
     return this.current();

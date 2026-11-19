@@ -8,9 +8,14 @@
 // 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
 // A check that cannot run because an earlier one failed fails too.
+import { createPublicKey } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { APP_NAMES, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
 import { Inventory } from './inventory.js';
+import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-baseline.js';
+import { RUNTIME_FILES } from './runtime.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 
@@ -64,15 +69,36 @@ async function reposCheck(clients, scope) {
   return bad.length ? fail('installation-repositories', bad.join('; ')) : pass('installation-repositories', 'every installation reaches exactly its required repositories');
 }
 
-async function inventoryCheck(clients, config) {
+/**
+ * MIP 1.2as U-188: the owner-signed writer baseline from the runtime directory (RIFTSEAL_RUNTIME_DIR), checked with the owner pin
+ * there; none: null; an invalid one: { error }.
+ */
+export function preflightBaseline(env, baseDir, scope) {
+  if (!env.RIFTSEAL_RUNTIME_DIR) return { baseline: null };
+  const dir = resolve(baseDir, env.RIFTSEAL_RUNTIME_DIR);
+  let ownerKey;
+  try { ownerKey = createPublicKey(readFileSync(join(dir, RUNTIME_FILES.ownerKey))); } catch { return { baseline: null }; }
+  try { return { baseline: loadWriterBaseline(dir, { ownerKey, scope }) }; } catch (e) {
+    if (e instanceof WriterBaselineError) return { error: e.message };
+    throw e;
+  }
+}
+
+async function inventoryCheck(clients, config, { env, baseDir }) {
+  const b = preflightBaseline(env, baseDir, config.scope);
+  if (b.error) return fail('inventory', `the writer baseline is rejected: ${b.error}`);
   const inv = new Inventory({
     inventoryApp: clients.inventory, issuerApp: clients.issuer, scope: config.scope, checkAppId: config.apps.check.appId,
-    ownerLogin: config.scope.ownerLogin, executorAppIds: [config.apps.executor.appId],
+    ownerLogin: config.scope.ownerLogin, executorAppIds: [config.apps.executor.appId], writerBaseline: b.baseline,
   });
   const state = await inv.refresh();
   if (state !== 'clean') return fail('inventory', `${state}: ${inv.tainted ?? inv.reason ?? 'no reason given'}`);
-  if (inv.writers !== 0) return fail('inventory', `${inv.writers} writer(s) outside the executor: ${inv.writerList.join(', ')}`);
-  return pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}`);
+  if (inv.writers !== 0) {
+    const others = inv.writerList.filter((k) => !k.startsWith('app:'));
+    const advice = writerAdvice({ org: config.scope.org, appWriters: inv.appWriters, baseline: b.baseline });
+    return fail('inventory', `${inv.writers} writer(s) outside the executor${others.length ? `: ${others.join(', ')}` : ''}${advice ? `${others.length ? '; ' : '. '}${advice}` : ''}`);
+  }
+  return pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}`);
 }
 
 /** The active rulesets of a repo that apply to `ref` (exact include, ~ALL, or ~DEFAULT_BRANCH on the default branch). */
@@ -145,7 +171,7 @@ export async function preflight({ env, baseDir, uid, now, transport = null }) {
   }
   lines.push(await permissionsCheck(clients));
   lines.push(await reposCheck(clients, config.scope));
-  lines.push(await inventoryCheck(clients, config));
+  lines.push(await inventoryCheck(clients, config, { env, baseDir }));
   lines.push(await workRulesetCheck(clients, config));
   lines.push(await chainRulesetCheck(clients, config));
   return { ok: lines.every((l) => l.ok), lines };

@@ -179,7 +179,10 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     assert.equal(existsSync(join(m.runtimeDir, RUNTIME_FILES.mandate)), true);
     assert.equal(envFile(m).RIFTSEAL_RUNTIME_PROFILE, 'solo');
     const st = JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8'));
-    assert.deepEqual(Object.values(st.steps).map((x) => x.state), ['done', 'done', 'done', 'done', 'done']);
+    assert.deepEqual(Object.fromEntries(Object.entries(st.steps).map(([k, x]) => [k, x.state])), { keys: 'done', apps: 'done', writers: 'done', sign: 'done', store: 'done', env: 'done' });
+    // U-188: writers is not adopted, it measures again on every run (after the owner narrows an installation)
+    assert.doesNotMatch(run.out, /writers: done .*adopting/);
+    assert.match(run.out, /writer baseline \(the owner signs it\): 0 other App installation\(s\)/);
     // a new agent after the mandate is signed needs a new mandate version: refused
     const late = await enroll({ ...m, agentHome: mkdtempSync(join(tmpdir(), 'rs-late-')) }, 'spiffe://riftseal.test/workload/wl-late');
     const r = await provision(gw, m, ['agent', 'approve', '--request', late.request, '--code', late.pairing, '--out', m.agentHome]);
@@ -207,9 +210,12 @@ test('MIP-CONF-768: the owner signing key in the runtime directory: the provisio
     assert.equal(r.code, 2, r.err);
     assert.match(r.err, /^configuration: owner signing key \(MIP-DIV-21\): .*runtime\/owner\.pem holds a private key: the runtime directory holds no private key/);
     rmSync(join(m.runtimeDir, 'owner.pem'));
-    // control: without the copy the provisioned runtime starts
+    // control: without the copy the provisioned runtime starts; U-188: an App writer found by the inventory is in the start log,
+    // by slug and repository selection, with the owner's fix
+    gw.mock.otherInstallations.push({ id: 7301, app_id: 730001, app_slug: 'saas-everywhere', permissions: { contents: 'write' }, repository_selection: 'all', updated_at: '2026-11-19T09:00:00Z' });
     const ok = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env);
     assert.equal(ok.code, 0, ok.err);
+    assert.match(ok.err, /runtime: inventory: App writers: saas-everywhere \(repository_selection all: repository_selection all\)\. Narrow each installation to "Only select repositories" without the work repository at https:\/\/github\.com\/organizations\/o\/settings\/installations, then run riftseal-provision writers again\./);
   } finally {
     m.cleanup();
     await gw.close();

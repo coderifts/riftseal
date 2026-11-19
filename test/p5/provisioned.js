@@ -18,6 +18,7 @@ import { SPIFFE } from '../p2a/world.js';
 import { pem } from '../p3/github-mock.js';
 
 const UID = process.getuid();
+export const OWNER_TOKEN = 'gho_owner_test_token_for_the_mock';
 export const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 /** A software WebAuthn credential in the form of the conformance test authenticator (P-256, RFC 6979 signatures). */
@@ -57,7 +58,10 @@ export async function machine(gw, { webhook = true } = {}) {
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
     RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: ORIGIN, RIFTSEAL_RUNTIME_RP_ID: RP_ID,
+    // U-188: the owner's own GitHub token for `provision writers` (a user token of the mock; the test never runs `gh auth token`)
+    GH_TOKEN: OWNER_TOKEN,
   };
+  gw.mock.addUserToken(OWNER_TOKEN, { login: 'owner-admin', permissions: { metadata: 'read', organization_administration: 'read' } });
   for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
   const m = {
     baseDir, ownerKey: join(ownerDir, 'owner-signing.pem'), agentHome, env, creds, runtimeDir: join(baseDir, 'runtime'),

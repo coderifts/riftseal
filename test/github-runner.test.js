@@ -133,6 +133,12 @@ test('P4a preflight negative control 5 (work-ruleset): without the merge_queue r
   assert.equal(formatLine(r.byCheck['work-ruleset']), 'FAIL work-ruleset: no active merge_queue rule on refs/heads/main');
 });
 
+test('U-188 preflight inventory: an App writer is named by slug and repository selection with the fix; without a writer baseline the line says so', async () => {
+  const r = await runPreflight({ setup: (mock) => { mock.otherInstallations.push({ id: 7101, app_id: 710001, app_slug: 'saas-bot', permissions: { contents: 'write' }, repository_selection: 'selected', repos: [], updated_at: '2026-11-19T09:00:00Z' }); } });
+  assert.equal(formatLine(r.byCheck.inventory), 'FAIL inventory: 1 writer(s) outside the executor. App writers: saas-bot (repository_selection selected: no owner-signed writer baseline). Narrow each installation to "Only select repositories" without the work repository at https://github.com/organizations/o/settings/installations, then run riftseal-provision writers again. There is no owner-signed writer baseline (writer-baseline.cose in the runtime directory): run riftseal-provision writers.');
+  assert.doesNotMatch(formatLine(r.byCheck.inventory), /710001/, 'the slug, not the App ID');
+});
+
 test('P4a preflight negative control 6 (chain-ruleset): a refs/coderifts/* ref, or a branch with the chain ref name (U-187), in the work repo fails', async () => {
   for (const ref of [CHAIN_REF, 'refs/coderifts/permits']) {
     const r = await runPreflight({ setup: (mock) => { mock.setRef(ref, mock.ref('refs/heads/main')); } });

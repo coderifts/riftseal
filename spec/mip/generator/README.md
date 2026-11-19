@@ -54,7 +54,7 @@ No external dependency: Python 3 and its standard library.
 - Before every MIP release the generator reproduces the previous release byte for byte from unchanged data: the sha256 of
   the output equals that of the published file, and `cmp` agrees. Only then may the data change.
 - The current expected values:
-  - `MIP_LAYER=12as`: `riftseal-mip-v1.2as.md` `3e2a7f22e16d7e7053cadef29fe40576a9e3aa4a790aa1200dd7999595290d2f`
+  - `MIP_LAYER=12as`: `riftseal-mip-v1.2as.md` `e9130e1e002f45a1aa51268f5c0143f00775dc92d726ca509c4d995f42673faf`
     (pinned as `MIP_AS_SHA256`);
   - `MIP_LAYER=12ar`: `riftseal-mip-v1.2ar.md` `ca40ca18314b2b5964d5e4a1835c5df1fe2ae0f36e59444e1d4a733a430450f7`
     (pinned as `MIP_AR_SHA256`);

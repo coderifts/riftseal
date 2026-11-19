@@ -26,12 +26,12 @@ export class GithubIntegration {
    * @param o { iss, issuerApp, inventoryApp, checkApp: { appId, installationId }, scope { org, owner, repo, ref, repositoryId },
    *   limit (the GIT-29 policy limit), ghec, faults }
    */
-  constructor({ iss, issuerApp, inventoryApp, checkApp, scope, limit = 1000, ghec = false, faults = {}, ownerLogin = null, executorAppIds = [] }) {
+  constructor({ iss, issuerApp, inventoryApp, checkApp, scope, limit = 1000, ghec = false, faults = {}, ownerLogin = null, executorAppIds = [], writerBaseline = null }) {
     Object.assign(this, { iss, issuerApp, checkApp, scope, limit, ghec, faults, ownerLogin });
     // MIP 1.2ap U-72 (MIP-GIT-22): writers acknowledged by the owner's signed reattestation; any other writer: writes_suspended
     this.acknowledgedWriters = new Set();
     this.inventory = new Inventory({
-      inventoryApp, issuerApp, scope, checkAppId: checkApp.appId, faults: faults.inventory ?? {}, ownerLogin, executorAppIds,
+      inventoryApp, issuerApp, scope, checkAppId: checkApp.appId, faults: faults.inventory ?? {}, ownerLogin, executorAppIds, writerBaseline,
       onAlert: (kind, detail) => iss.alert(kind, detail), verifyReattestation: (b) => Boolean(iss.openReattestation(b)),
     });
     this.receipted = new Map(); // commit OID → jti
