@@ -1,4 +1,6 @@
-// The Permit chain (MIP-GIT-7, MIP-GIT-8, P3b): the append-only `refs/coderifts/permits` chain ref in a repo SEPARATE from the work repo.
+// The Permit chain (MIP-GIT-7, MIP-GIT-8, P3b): the append-only chain ref CHAIN_REF, the branch `refs/heads/coderifts/permits`, in a
+// repo SEPARATE from the work repo. It is a branch because GitHub rulesets protect only refs/heads/ and refs/tags/ patterns (MIP 1.2as
+// U-187: a ruleset with the include pattern refs/coderifts/permits is refused, HTTP 422 "Invalid target patterns", measured 2026-11-19).
 // Each chain element is a commit whose flat tree has three files: `permit.cose` (the Permit COSE_Sign1 bytes), `package.cbor`
 // (the deterministic CBOR of the EffectPackage) and `previous` (the previous element's 40-hex OID, empty for the first element); the
 // commit's single parent is the previous element. Only the executor's publishing App can write (Contents write only on this repo); the
@@ -6,7 +8,23 @@
 import { decode, encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
 
-export const CHAIN_REF = 'refs/coderifts/permits';
+/** The single definition of the chain ref (the inventory, the preflight and the self-hosted hook import it). */
+export const CHAIN_REF = 'refs/heads/coderifts/permits';
+/** The namespace that does not exist in the work repo either (MIP-GIT-8). */
+export const RESERVED_NAMESPACE = 'refs/coderifts/';
+
+/**
+ * The refs the work repo must not hold (MIP-GIT-8, U-187): anything under refs/coderifts/ and a branch with the chain ref's name.
+ * @returns { ok: true, refs: [ref] } or { ok: false, error }
+ */
+export async function workRepoReservedRefs(app, repo) {
+  const base = `/repos/${repo.owner}/${repo.repo}/git`;
+  const ns = await app.call('GET', `${base}/matching-refs/coderifts`);
+  if (ns.status !== 200) return { ok: false, error: `GET matching-refs/coderifts HTTP ${ns.status}` };
+  const branch = await app.call('GET', `${base}/ref/${CHAIN_REF.replace(/^refs\//, '')}`);
+  if (branch.status !== 200 && branch.status !== 404) return { ok: false, error: `GET ref/${CHAIN_REF.replace(/^refs\//, '')} HTTP ${branch.status}` };
+  return { ok: true, refs: [...ns.body.map((x) => x.ref), ...(branch.status === 200 ? [CHAIN_REF] : [])].sort() };
+}
 export const CHAIN_FILES = Object.freeze({ permit: 'permit.cose', package: 'package.cbor', previous: 'previous' });
 /** The upper bound of the chain walk in elements: beyond it the search is "not found" (the check rejects, it returns no wrong Permit). */
 export const CHAIN_WALK_MAX = 1000;

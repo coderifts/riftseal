@@ -3,6 +3,7 @@
 // (bin/riftseal-github.js) only on its fail-closed paths, because it always points at api.github.com and nothing here calls it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { CHAIN_REF } from '../src/executor/github-hook/permit-chain.js';
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -132,9 +133,11 @@ test('P4a preflight negative control 5 (work-ruleset): without the merge_queue r
   assert.equal(formatLine(r.byCheck['work-ruleset']), 'FAIL work-ruleset: no active merge_queue rule on refs/heads/main');
 });
 
-test('P4a preflight negative control 6 (chain-ruleset): a refs/coderifts/* ref in the work repo fails', async () => {
-  const r = await runPreflight({ setup: (mock) => { mock.setRef('refs/coderifts/permits', mock.ref('refs/heads/main')); } });
-  assert.match(formatLine(r.byCheck['chain-ruleset']), /^FAIL chain-ruleset: the work repo carries refs\/coderifts\/permits$/);
+test('P4a preflight negative control 6 (chain-ruleset): a refs/coderifts/* ref, or a branch with the chain ref name (U-187), in the work repo fails', async () => {
+  for (const ref of [CHAIN_REF, 'refs/coderifts/permits']) {
+    const r = await runPreflight({ setup: (mock) => { mock.setRef(ref, mock.ref('refs/heads/main')); } });
+    assert.equal(formatLine(r.byCheck['chain-ruleset']), `FAIL chain-ruleset: the work repo carries ${ref}`, ref);
+  }
 });
 
 test('P4a serve: the webhook service routes the check App events to the hosted check and the inventory App events to the inventory; foreign installations are ignored; log lines have the harness log shape', async () => {

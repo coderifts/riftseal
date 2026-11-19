@@ -6,6 +6,7 @@
 // ConsumptionPoint, and the post-receive writes COMMITTED and the receipt. Never runs on the riftseal repository's own hooks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { CHAIN_REF } from '../src/executor/github-hook/permit-chain.js';
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 import { join } from 'node:path';
@@ -213,7 +214,7 @@ test('P7 2.2: the current value of the ref is not the parent_oid (CAS, MIP-GIT-1
   });
 });
 
-test('P7 2.2: rejection without a trailer, with a malformed trailer, with a Permit not found on the chain, on deleting the protected ref and for a refs/coderifts/* ref written to the work repo; no consumption, `check_rejected`', async () => {
+test('P7 2.2: rejection without a trailer, with a malformed trailer, with a Permit not found on the chain, on deleting the protected ref and for a refs/coderifts/* ref or a branch with the chain ref name (U-187) written to the work repo; no consumption, `check_rejected`', async () => {
   await withWorld({}, async (hw) => {
     const noTrailer = preparePush(hw, { trailers: 'Signed-off-by: x <x@x>' });
     await rejectedWithoutConsumption(hw, noTrailer, await push(hw, noTrailer), 'check_rejected');
@@ -229,17 +230,21 @@ test('P7 2.2: rejection without a trailer, with a malformed trailer, with a Perm
     assert.match(del.stderr, /deleting the protected ref \(.*\) is forbidden/);
     const reserved = await gitAsync(hw, ['push', '--porcelain', 'origin', `HEAD:refs/coderifts/permits`]);
     assert.notEqual(reserved.code, 0);
-    assert.deepEqual(hw.service.audit.map((a) => a.reason), Array(5).fill('check_rejected'));
+    // U-187: the chain ref is the branch refs/heads/coderifts/permits of the Permit repo; the work repo holds no branch of that name
+    const chainBranch = await gitAsync(hw, ['push', '--porcelain', 'origin', `HEAD:${CHAIN_REF}`]);
+    assert.notEqual(chainBranch.code, 0);
+    assert.match(chainBranch.stderr, /refs\/heads\/coderifts\/permits cannot exist in the work repo: it is the chain ref of the Permit repo/);
+    assert.deepEqual(hw.service.audit.map((a) => a.reason), Array(6).fill('check_rejected'));
     // malformed chain element (two parents): the hook rejects with check_rejected, not with a generic error; the chain ref does not accept a force push
-    const head = git(hw, ['rev-parse', 'refs/coderifts/permits'], { cwd: hw.permits });
+    const head = git(hw, ['rev-parse', CHAIN_REF], { cwd: hw.permits });
     const empty = git(hw, ['mktree'], { cwd: hw.permits, input: '' });
     const bad = git(hw, ['commit-tree', empty, '-p', head, '-p', head, '-m', 'bad'], { cwd: hw.permits });
-    git(hw, ['update-ref', 'refs/coderifts/permits', bad, head], { cwd: hw.permits });
+    git(hw, ['update-ref', CHAIN_REF, bad, head], { cwd: hw.permits });
     const afterBad = preparePush(hw, { publish: false });
     const rb = await push(hw, afterBad);
     await rejectedWithoutConsumption(hw, afterBad, rb, 'check_rejected');
     assert.match(rb.stderr, /the Permit chain is malformed/);
-    const forcePermits = await gitAsync(hw, ['push', '--porcelain', hw.permits, `+${head}:refs/coderifts/permits`]);
+    const forcePermits = await gitAsync(hw, ['push', '--porcelain', hw.permits, `+${head}:${CHAIN_REF}`]);
     assert.notEqual(forcePermits.code, 0, 'receive.denyNonFastForwards');
   });
 });
@@ -407,7 +412,7 @@ test('MIP-CONF-221, MIP-CONF-393, MIP-CONF-445, MIP-CONF-447: on the work repo `
   await withWorld({}, async (hw) => {
     const p = preparePush(hw);
     assert.equal((await push(hw, p)).code, 0);
-    const permitOid = git(hw, ['rev-parse', 'refs/coderifts/permits'], { cwd: hw.permits });
+    const permitOid = git(hw, ['rev-parse', CHAIN_REF], { cwd: hw.permits });
     const srv = await gitHttpServer({ root: hw.home, repos: { 'work.git': { auth: null }, 'permits.git': { auth: 'executor:s3cret' } }, mirror: { auth: 'executor:s3cret' } });
     try {
       const sandbox = (args) => gitAsync(hw, args, { cwd: hw.home, env: { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '/usr/bin/false' } });
@@ -415,17 +420,17 @@ test('MIP-CONF-221, MIP-CONF-393, MIP-CONF-445, MIP-CONF-447: on the work repo `
       const ls = await sandbox(['ls-remote', srv.url('work.git'), 'refs/coderifts/*']);
       assert.deepEqual([ls.code, ls.stdout.trim()], [0, '']);
       const all = await sandbox(['ls-remote', srv.url('work.git')]);
-      assert.ok(all.stdout.includes('refs/heads/main') && !all.stdout.includes('refs/coderifts'));
+      assert.ok(all.stdout.includes('refs/heads/main') && !all.stdout.includes('refs/coderifts') && !all.stdout.includes(CHAIN_REF));
       // 221 / 393: the Permit repo gives the sandbox identity 401 without authentication, 403 with another identity
       const refsUrl = `${srv.url('permits.git')}/info/refs?service=git-upload-pack`;
       assert.equal(await httpStatus(refsUrl), 401);
       assert.equal(await httpStatus(refsUrl, 'sandbox:x'), 403);
       // 393: explicit fetch from the sandbox
-      const fetchPermits = await sandbox(['-C', hw.wc, 'fetch', srv.url('permits.git'), 'refs/coderifts/permits:refs/x']);
+      const fetchPermits = await sandbox(['-C', hw.wc, 'fetch', srv.url('permits.git'), `${CHAIN_REF}:refs/x`]);
       assert.notEqual(fetchPermits.code, 0);
       assert.match(fetchPermits.stderr, /could not read Username/);
       assert.deepEqual(states(hw, p.jti), ['ATTEMPTED', 'COMMITTED']);
-      const fetchWork = await sandbox(['-C', hw.wc, 'fetch', srv.url('work.git'), 'refs/coderifts/permits:refs/x']);
+      const fetchWork = await sandbox(['-C', hw.wc, 'fetch', srv.url('work.git'), `${CHAIN_REF}:refs/x`]);
       assert.notEqual(fetchWork.code, 0);
       assert.match(fetchWork.stderr, /couldn't find remote ref/);
       // 445: OID-based fetch of a Permit object on the work repo: the object is not in the work repo
@@ -448,7 +453,10 @@ test('MIP-CONF-446: REST matching-refs for `refs/coderifts/` on a public work re
   try {
     const r = await gw.gh.check.call('GET', '/repos/o/r/git/matching-refs/coderifts/');
     assert.deepEqual([r.status, r.body], [200, []]);
-    const chain = await gw.gh.check.call('GET', '/repos/o/r-permits/git/matching-refs/coderifts/');
+    // U-187: the chain ref is a branch of the separate repo; the work repo has no branch of that name
+    const work = await gw.gh.check.call('GET', `/repos/o/r/git/matching-refs/${CHAIN_REF.replace(/^refs\//, '')}`);
+    assert.deepEqual([work.status, work.body], [200, []]);
+    const chain = await gw.gh.check.call('GET', `/repos/o/r-permits/git/matching-refs/${CHAIN_REF.replace(/^refs\//, '')}`);
     assert.equal(chain.status, 200, 'the chain lives in the separate repo');
   } finally { await gw.close(); }
 });

@@ -1,6 +1,6 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183 and U-186, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186 and U-187, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
@@ -52,8 +52,8 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the eighteen items "
-     "of section 17.3 (U-167…U-183, U-186), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 "
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the nineteen items "
+     "of section 17.3 (U-167…U-183, U-186, U-187), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 "
      "and MIP-CONF-860, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
@@ -128,6 +128,15 @@ EDITS = [
     ("| MIP-OBJ-19 | MUST | MIP-CONF-133, MIP-CONF-433, MIP-CONF-474, MIP-CONF-757, MIP-CONF-758 |",
      "| MIP-OBJ-19 | MUST | MIP-CONF-133, MIP-CONF-433, MIP-CONF-474, MIP-CONF-757, MIP-CONF-758, MIP-CONF-860 |"),
     ("| T13 | control of the approver app by the agent | ", "append:MIP-CONF-860"),  # the T13 row: MIP-CONF-860 appended
+    # U-187: the chain ref is the branch refs/heads/coderifts/permits (GitHub rulesets protect only refs/heads/ and refs/tags/ patterns)
+    ("| MIP-GIT-7 | MUST | On this path the append-only `refs/coderifts/permits` chain ref is mandatory",
+     "| MIP-GIT-7 | MUST | On this path the append-only `refs/heads/coderifts/permits` chain ref (a branch of the Permit repo, 1.2as U-187) is mandatory"),
+    ("| MIP-CONF-821 | positive | The Permit and the package on the `refs/coderifts/permits` chain of the Permit repo",
+     "| MIP-CONF-821 | positive | The Permit and the package on the `refs/heads/coderifts/permits` chain of the Permit repo"),
+    ("| MIP-CONF-393 | negative | An explicit `git fetch origin refs/coderifts/permits:refs/x` from the sandbox",
+     "| MIP-CONF-393 | negative | An explicit `git fetch origin refs/heads/coderifts/permits:refs/x` from the sandbox"),
+    ("the ruleset of `refs/coderifts/permits`; measured only on the mock GitHub",
+     "the ruleset of `refs/heads/coderifts/permits` (1.2as U-187); measured only on the mock GitHub"),
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -204,6 +213,14 @@ ITEMS_12AS = [
      "table and schemas/ keep the 1.2ar text); MIP-OBJ-19 says it; new negative test MIP-CONF-860 (T13); code: src/issuer/mandate.js (openMandate checks the attestation by the "
      "entry's key_class, E_CREDENTIAL_ATTESTATION), src/issuer/solo.js (the descriptor names `second_hardware_key` only for a key_class A "
      "second credential), src/provision/ (the software authenticator writes key_class B with none / none)."),
+    ("U-187", "decision (wording)", "The chain ref is the branch `refs/heads/coderifts/permits` of the Permit repository, because GitHub "
+     "rulesets protect only `refs/heads/` and `refs/tags/` patterns (measured 2026-11-19: a ruleset with the include pattern "
+     "`refs/coderifts/permits` is refused, HTTP 422, \"Invalid target patterns\"); the chain stays append-only in a separate repository "
+     "with the executor as its only writer and a ruleset with `non_fast_forward` and `deletion` on the branch; the work repository holds "
+     "no branch named `coderifts/permits` and no ref under `refs/coderifts/`. MIP-GIT-7, MIP-GIT-8 (its reference), MIP-CONF-821 and "
+     "MIP-CONF-393 name the branch; code: src/executor/github-hook/permit-chain.js (CHAIN_REF, the single definition, and "
+     "workRepoReservedRefs), src/issuer/github/inventory.js and src/issuer/github/preflight.js (check 6), src/git-hook/service.js (the "
+     "self-hosted hook refuses a push of that branch to the work repo)."),
 ]
 
 

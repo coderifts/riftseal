@@ -5,13 +5,14 @@
 // 3 installation-repositories: per App the repositories of the installation equal requiredRepos exactly; 4 inventory: the writer
 // inventory (MIP-GIT-18/19/28) is clean with no writer outside the executor (MIP-GIT-23); 5 work-ruleset: an active ruleset on the
 // protected ref with merge_queue (MERGE, 1/1) and the `riftseal` required check bound to the check App (MIP-GIT-15, MIP-GIT-17);
-// 6 chain-ruleset: an active ruleset on refs/coderifts/permits in the chain repo with non_fast_forward and deletion, and no
-// refs/coderifts/* ref in the work repo (MIP-GIT-7, MIP-GIT-8). A check that cannot run because an earlier one failed fails too.
+// 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
+// with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
+// A check that cannot run because an earlier one failed fails too.
 import { APP_NAMES, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
 import { Inventory } from './inventory.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
-import { CHAIN_REF } from '../../executor/github-hook/permit-chain.js';
+import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 
 export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset']);
 
@@ -118,10 +119,10 @@ async function chainRulesetCheck(clients, config) {
   const rules = r.rulesets.flatMap((s) => s.rules ?? []).map((x) => x.type);
   const bad = [];
   for (const t of ['non_fast_forward', 'deletion']) if (!rules.includes(t)) bad.push(`no active ${t} rule on ${CHAIN_REF} in ${scope.chain.owner}/${scope.chain.repo}`);
-  const stray = await clients.inventory.call('GET', `/repos/${scope.owner}/${scope.repo}/git/matching-refs/coderifts`);
-  if (stray.status !== 200) bad.push(`GET matching-refs/coderifts HTTP ${stray.status}`);
-  else if (stray.body.length) bad.push(`the work repo carries ${stray.body.map((x) => x.ref).join(', ')}`);
-  return bad.length ? fail('chain-ruleset', bad.join('; ')) : pass('chain-ruleset', `${CHAIN_REF} protected (non_fast_forward, deletion), no refs/coderifts/* in the work repo`);
+  const stray = await workRepoReservedRefs(clients.inventory, scope);
+  if (!stray.ok) bad.push(stray.error);
+  else if (stray.refs.length) bad.push(`the work repo carries ${stray.refs.join(', ')}`);
+  return bad.length ? fail('chain-ruleset', bad.join('; ')) : pass('chain-ruleset', `${CHAIN_REF} protected (non_fast_forward, deletion), no refs/coderifts/* and no ${CHAIN_REF} in the work repo`);
 }
 
 /**

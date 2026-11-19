@@ -1,4 +1,4 @@
-// P3b, Permit delivery on the hosted path and the failure report against the mock: the `refs/coderifts/permits` chain ref in the
+// P3b, Permit delivery on the hosted path and the failure report against the mock: the chain ref (the branch CHAIN_REF, U-187) in the
 // separate repo (MIP-GIT-7, MIP-GIT-8), the check reads from the chain by Permit digest; the force push ban on the chain is part of the
 // inventory; the check's own rejections before activation are `check_rejected` (the 1.2ao OBJ-42 enum extension); a signed failure
 // report after a failed target check (MIP-GIT-17), which the issuer files next to the receipt records and the verifier names in the
@@ -23,14 +23,15 @@ async function withGw(o, fn) {
 
 const chainCalls = (gw, appName) => gw.mock.log.filter((e) => e.installationId === gw.apps[appName].installationId && e.path.startsWith('/repos/o/r-permits/'));
 
-test('MIP-CONF-821: chain ref: the executor appends the Permit and the package to the refs/coderifts/permits chain of the separate repo; each element is a commit (permit.cose, package.cbor, previous), the elements build on each other; the check reads from the chain by Permit digest, and the consumption is COMMITTED with it', async () => {
+test('MIP-CONF-821: chain ref: the executor appends the Permit and the package to the refs/heads/coderifts/permits chain of the separate repo; each element is a commit (permit.cose, package.cbor, previous), the elements build on each other; the check reads from the chain by Permit digest, and the consumption is COMMITTED with it', async () => {
   await withGw({}, async (gw) => {
     const pr1 = openPr(gw, { number: 1 });
     const pr2 = openPr(gw, { number: 2, domain: 'github:o/r#pr2' });
     await settled(gw);
     const head = gw.mock.ref(CHAIN_REF, gw.chainRepo);
     assert.ok(head);
-    assert.equal(gw.mock.repo.refs.has(CHAIN_REF), false); // no refs/coderifts/* in the work repo (MIP-GIT-8)
+    assert.equal(gw.mock.repo.refs.has(CHAIN_REF), false); // no chain ref branch in the work repo (MIP-GIT-8, U-187)
+    assert.equal(CHAIN_REF, 'refs/heads/coderifts/permits');
     const e2 = gw.chainRepo.commits.get(head);
     const e1 = gw.chainRepo.commits.get(e2.parents[0]);
     assert.deepEqual([e2.parents.length, e1.parents.length], [1, 0]);
@@ -74,13 +75,13 @@ test('MIP-CONF-822: chain ref: the publishing App of the executor writes only th
     assert.ok(Math.max(ra.attempts, rb.attempts) >= 2, `attempts ${ra.attempts}/${rb.attempts}`);
     for (const p of [a, b]) assert.ok(await findPermit(gw.gh.check, CHAIN, hex(permitDigest(p.permit.bytes))));
     // on the empty chain both would create the ref (POST git/refs); the loser gets 422 and retries on top of the new head
-    const refWrites = [...gw.mock.calls('POST', /^\/repos\/o\/r-permits\/git\/refs$/), ...gw.mock.calls('PATCH', /^\/repos\/o\/r-permits\/git\/refs\/coderifts\/permits$/)];
+    const refWrites = [...gw.mock.calls('POST', /^\/repos\/o\/r-permits\/git\/refs$/), ...gw.mock.calls('PATCH', /^\/repos\/o\/r-permits\/git\/refs\/heads\/coderifts\/permits$/)];
     assert.equal(refWrites.filter((e) => e.status === 422).length, 1);
     assert.equal(refWrites.filter((e) => e.status === 200 || e.status === 201).length, 2);
   });
 });
 
-test('MIP-CONF-823: chain ref: the force push and deletion ban on the chain ref is part of the inventory (without it the target is observe); a non-fast-forward step of the chain ref between two inventories makes the inventory tainted; refs/coderifts/* in the work repo means observe', async () => {
+test('MIP-CONF-823: chain ref: the force push and deletion ban on the chain ref is part of the inventory (without it the target is observe); a non-fast-forward step of the chain ref between two inventories makes the inventory tainted; refs/coderifts/* or a chain-ref branch (U-187) in the work repo means observe', async () => {
   await withGw({ chainRuleset: false }, async (gw) => {
     assert.equal(gw.integ.inventory.current(), 'clean');
     assert.deepEqual([gw.integ.inventory.protections.chain_non_fast_forward, gw.integ.inventory.mode], [false, 'observe']);
@@ -94,7 +95,7 @@ test('MIP-CONF-823: chain ref: the force push and deletion ban on the chain ref 
     gw.mock.setRef(CHAIN_REF, orphan, gw.chainRepo); // force push on the chain ref (the admin in the mock)
     await gw.integ.inventory.refresh();
     assert.equal(gw.integ.inventory.current(), 'tainted');
-    assert.match(gw.integ.inventory.tainted.reason, /the chain ref \(refs\/coderifts\/permits\) history is not fast-forward: [0-9a-f]{40} → [0-9a-f]{40} \(diverged\)/);
+    assert.match(gw.integ.inventory.tainted.reason, /the chain ref \(refs\/heads\/coderifts\/permits\) history is not fast-forward: [0-9a-f]{40} → [0-9a-f]{40} \(diverged\)/);
   });
   await withGw({}, async (gw) => {
     openPr(gw, { number: 1 });
@@ -108,11 +109,14 @@ test('MIP-CONF-823: chain ref: the force push and deletion ban on the chain ref 
     assert.equal(gw.integ.inventory.current(), 'tainted');
     assert.match(gw.integ.inventory.tainted.reason, /integrity is broken: the "previous" field of the chain element \([0-9a-f]{40}\) is not the commit's single parent/);
   });
-  await withGw({}, async (gw) => {
-    gw.mock.setRef('refs/coderifts/permits', gw.mock.ref('refs/heads/main'));
-    await gw.integ.inventory.refresh();
-    assert.deepEqual([gw.integ.inventory.protections.work_repo_coderifts_refs, gw.integ.inventory.mode], [1, 'observe']);
-  });
+  // the work repo carries a branch with the chain ref name (U-187), or a ref under refs/coderifts/: observe
+  for (const ref of [CHAIN_REF, 'refs/coderifts/permits']) {
+    await withGw({}, async (gw) => {
+      gw.mock.setRef(ref, gw.mock.ref('refs/heads/main'));
+      await gw.integ.inventory.refresh();
+      assert.deepEqual([gw.integ.inventory.protections.work_repo_coderifts_refs, gw.integ.inventory.mode], [1, 'observe'], ref);
+    });
+  }
 });
 
 test('MIP-CONF-824, MIP-CONF-220: check_rejected: the three rejections before activation (missing trailer, foreign aud, Permit not found on the chain) are check_rejected in the OBJ-42 record; no request goes to the issuer; a rejection by the issuer stays activation_denied', async () => {

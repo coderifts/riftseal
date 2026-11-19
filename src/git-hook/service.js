@@ -14,14 +14,14 @@ import { gitActionDigest } from '../executor/package.js';
 import { gitReader, GitError, ZERO_OID } from './git.js';
 import { parseRefLines, pushOptions, proofFromOptions, ReceiveError, CERT_STATUSES } from './receive.js';
 import { findPermitByJti } from './chain.js';
-import { ChainError } from '../executor/github-hook/permit-chain.js';
+import { ChainError, CHAIN_REF, RESERVED_NAMESPACE } from '../executor/github-hook/permit-chain.js';
 import { applyModeChange } from './mode.js';
 import { openMandate, MandateError } from '../issuer/mandate.js';
 import { workRepoViolations } from './install.js';
 import { verify as coseVerify } from '../cose.js';
 import { TYP } from '../issuer/constants.js';
 
-export const RESERVED_PREFIX = 'refs/coderifts/';
+export const RESERVED_PREFIX = RESERVED_NAMESPACE;
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -114,6 +114,8 @@ export class HookService {
     const missing = this.faults?.skipInstallCheck ? [] : workRepoViolations(this.repo);
     if (missing.length) return this.#deny('check_rejected', `hook installation rejected: missing on the work repo: ${missing.join(', ')} (MIP-GIT-13)`);
     if (lines.some((l) => l.ref.startsWith(RESERVED_PREFIX))) return this.#deny('check_rejected', `${RESERVED_PREFIX}* cannot exist in the work repo (MIP-GIT-8)`);
+    // MIP 1.2as U-187: the chain ref is a branch of the Permit repo; a branch of that name does not exist in the work repo either
+    if (lines.some((l) => l.ref === CHAIN_REF)) return this.#deny('check_rejected', `${CHAIN_REF} cannot exist in the work repo: it is the chain ref of the Permit repo (MIP-GIT-8, U-187)`);
     if (!lines.some((l) => l.ref === this.ref)) return { exit: 0, stderr: '', passthrough: true };
     if (lines.length !== 1) return this.#deny('check_rejected', `a push contains exactly one ref line on the protected ref (${lines.length} received, MIP-GIT-2)`);
     const line = lines[0];

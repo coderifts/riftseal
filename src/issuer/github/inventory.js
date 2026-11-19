@@ -5,12 +5,11 @@
 // re-read, means `unknown`; `tainted` recovers only with the owner's signed reattestation. The webhook is secondary: a delivery
 // failure does not relax anything.
 // P3b (MIP-GIT-7, MIP-GIT-8): the ruleset of the separate Permit chain repo is also part of the inventory (without force push and
-// deletion prohibitions on `refs/coderifts/permits` the target is observe), the work repo must not hold `refs/coderifts/*`
-// (otherwise observe), and if the chain ref moved non-fast-forward between two inventories (or disappeared), the inventory is tainted.
+// deletion prohibitions on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), the target is observe), the work
+// repo must not hold `refs/coderifts/*` or a branch with the chain ref's name (otherwise observe), and if the chain ref moved
+// non-fast-forward between two inventories (or disappeared), the inventory is tainted.
 import { isDeepStrictEqual } from 'node:util';
-import { walkChain } from '../../executor/github-hook/permit-chain.js';
-
-export const CHAIN_REF = 'refs/coderifts/permits';
+import { CHAIN_REF, walkChain, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 
 const WRITE_TEAM = ['push', 'maintain', 'admin'];
 /** The events that make the inventory `unknown` (MIP-GIT-28): `repository_ruleset.*` and `protected_branch.*` (branch_protection_rule). */
@@ -71,7 +70,7 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
   };
 }
 
-/** The rulesets of the Permit chain repo, the chain ref head and the work repo `refs/coderifts/*` refs (MIP-GIT-7, MIP-GIT-8). */
+/** The rulesets of the Permit chain repo, the chain ref head and the reserved refs of the work repo (MIP-GIT-7, MIP-GIT-8, U-187). */
 async function readChain(app, work, chain) {
   const base = `/repos/${chain.owner}/${chain.repo}`;
   const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
@@ -84,9 +83,9 @@ async function readChain(app, work, chain) {
   }
   const head = await app.call('GET', `${base}/git/ref/${CHAIN_REF.replace(/^refs\//, '')}`);
   if (![200, 404].includes(head.status)) return fail(`chain ref: HTTP ${head.status}`);
-  const stray = await app.call('GET', `/repos/${work.owner}/${work.repo}/git/matching-refs/coderifts`);
-  if (stray.status !== 200) return fail(`work repo refs/coderifts/* fetch: HTTP ${stray.status}`);
-  return { ok: true, value: { rulesets: rulesets.sort((a, b) => a.id - b.id), head: head.status === 200 ? head.body.object.sha : null, workRefs: stray.body.map((x) => x.ref).sort() } };
+  const stray = await workRepoReservedRefs(app, work);
+  if (!stray.ok) return fail(`work repo reserved refs fetch: ${stray.error}`);
+  return { ok: true, value: { rulesets: rulesets.sort((a, b) => a.id - b.id), head: head.status === 200 ? head.body.object.sha : null, workRefs: stray.refs } };
 }
 
 /** The comparable items of a snapshot (without history and tip): `<part>:<id>` → value. */
@@ -118,7 +117,8 @@ export function protections(s, { ref, checkAppId }) {
   const requiredCheck = rules.some((x) => x.type === 'required_status_checks' && x.parameters.required_status_checks.some((c) => c.integration_id === checkAppId));
   const bypass = active.reduce((n, r) => n + r.bypass_actors.length, 0);
   const out = { non_fast_forward: has('non_fast_forward'), deletion: has('deletion'), merge_queue: mergeQueue, required_check: requiredCheck, bypass_actors: bypass };
-  // P3b: force push and deletion prohibitions on the chain ref (in the chain repo), and no refs/coderifts/* in the work repo (MIP-GIT-8)
+  // P3b: force push and deletion prohibitions on the chain ref (in the chain repo), and no refs/coderifts/* and no chain-ref branch in
+  // the work repo (MIP-GIT-8, U-187)
   const chainRules = (s.chain?.rulesets ?? []).filter((r) => r.enforcement === 'active' && r.conditions?.ref_name?.include?.includes(CHAIN_REF) && r.bypass_actors.length === 0).flatMap((r) => r.rules.map((x) => x.type));
   const chain = s.chain ? { chain_non_fast_forward: chainRules.includes('non_fast_forward'), chain_deletion: chainRules.includes('deletion'), work_repo_coderifts_refs: s.chain.workRefs.length } : {};
   const chainOk = !s.chain || (chain.chain_non_fast_forward && chain.chain_deletion && chain.work_repo_coderifts_refs === 0);
