@@ -33,10 +33,18 @@ export function openMandate(bytes, { ownerKey, policy, profile = null }) {
   const mofn = payload.get('m_of_n');
   const m = mofn.get('m');
   if (mofn.get('n') !== n || !Number.isSafeInteger(m) || m < 1 || m > n) throw new MandateError('E_M_OF_N', `invalid M-of-N (m = ${m}, n = ${mofn.get('n')}, approver = ${n}; MIP-DEF-21)`);
+  // MIP 1.2as U-186: the entry's key_class decides. key_class A (device-bound): verified attestation from the MIP-SOLO-1 allow
+  // list (`packed`, `basic_full` / `attca`). key_class B (software key): `none` / `none` and no other value, so a software key never
+  // carries an attestation it does not have (a solo deployment with a key_class B approver is not MIP-SOLO-1 conformant; the receipt
+  // `solo` descriptor shows it, src/issuer/solo.js). Any other key_class is rejected.
   for (const [i, c] of payload.get('credentials').entries()) {
     if (c.get('role') !== 'owner' && profile !== 'solo') continue;
-    if (c.get('attestation_format') !== ALLOWED_FORMAT || !ALLOWED_TYPES.includes(c.get('attestation_type'))) {
-      throw new MandateError('E_CREDENTIAL_ATTESTATION', `the attestation of credentials[${i}] (${c.get('role')}) (${c.get('attestation_format')}, ${c.get('attestation_type')}) is outside the MIP-SOLO-1 allow list`);
+    const kc = c.get('key_class');
+    const fmt = c.get('attestation_format'); const typ = c.get('attestation_type');
+    const ok = kc === 'A' ? fmt === ALLOWED_FORMAT && ALLOWED_TYPES.includes(typ) : kc === 'B' && fmt === 'none' && typ === 'none';
+    if (!ok) {
+      const rule = kc === 'A' ? 'outside the MIP-SOLO-1 allow list' : kc === 'B' ? 'not none / none, the only attestation of a key_class B (software) entry (U-186)' : `of an entry whose key_class is not A or B (${kc})`;
+      throw new MandateError('E_CREDENTIAL_ATTESTATION', `the attestation of credentials[${i}] (${c.get('role')}, key_class ${kc}) (${fmt}, ${typ}) is ${rule}`);
     }
   }
   const workloads = payload.get('scope').get('workloads');

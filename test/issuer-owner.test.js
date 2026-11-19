@@ -67,14 +67,14 @@ test('MIP-CONF-729: the challenge is not SHA-256(nonce ‖ the deterministic CBO
 });
 
 test('MIP-CONF-735: owner revocation assertion with an authenticator whose mandate entry is key_class B (software key): not acceptable', async () => {
-  const w = makeWorld({ mandate: (m) => { for (const c of m.get('credentials')) if (c.get('role') === 'owner') c.set('key_class', 'B'); return m; } });
+  const w = makeWorld({ mandate: (m) => { for (const c of m.get('credentials')) if (c.get('role') === 'owner') { c.set('key_class', 'B'); c.set('attestation_format', 'none'); c.set('attestation_type', 'none'); } return m; } }); // a key_class B entry carries none / none (MIP 1.2as U-186)
   const { s, p } = await rejectedBinding(w);
   assert.equal(send(w, 'release_binding', ownerRecord(w, releaseContent(p))).get('reason'), 'E_KEY_CLASS');
   assert.ok(issue(w, s).rejection);
 });
 
 test('MIP-CONF-755: owner object of a credential with a key_class B mandate entry (the record itself carries no key_class): no effect', async () => {
-  const w = makeWorld({ mandate: (m) => { for (const c of m.get('credentials')) if (c.get('role') === 'owner') c.set('key_class', 'B'); return m; } });
+  const w = makeWorld({ mandate: (m) => { for (const c of m.get('credentials')) if (c.get('role') === 'owner') { c.set('key_class', 'B'); c.set('attestation_format', 'none'); c.set('attestation_type', 'none'); } return m; } }); // a key_class B entry carries none / none (MIP 1.2as U-186)
   const { p } = await rejectedBinding(w);
   const rec = ownerRecord(w, releaseContent(p));
   assert.equal(rec.has('key_class'), false);

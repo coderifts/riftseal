@@ -54,6 +54,9 @@ test('selftest: provisioned with the software authenticator and a generated webh
     const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(run.code, 0, run.err);
     assert.match(run.out, /key_class: "B"[\s\S]*key_class: "B"[\s\S]*key_class: "B"/, 'the three software credentials are key_class B in the mandate');
+    // U-186: a software key carries no attestation; the three entries are none / none, no packed in the mandate text
+    assert.equal(run.out.match(/attestation_format: "none"\n {6}attestation_type: "none"/g)?.length, 3);
+    assert.doesNotMatch(run.out, /attestation_format: "packed"/);
     const journal = JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8'));
     assert.equal(journal.steps.credentials.result.marker, SOFTWARE_MARKER);
     assert.equal(journal.steps.sign.result.credentials, SOFTWARE_MARKER);

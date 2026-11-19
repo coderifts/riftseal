@@ -1,12 +1,12 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183 and U-186, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859, the new code E_TRANSLATOR_UNMEASURED and the retired
-# test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 and MIP-CONF-860 (U-186), the new code
+# E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
 import re
@@ -40,6 +40,10 @@ CONF_858 = ("| MIP-CONF-858 | negative | A natively installed translator declare
             "installed module differs; it is not admitted (the built-in translator of the kind stays, and with the package translators "
             "list E_NO_TRANSLATOR); a translator with a declared hash and no module is E_TRANSLATOR_UNMEASURED (MIP-XLT-15). "
             "| T12 | TL; 1.2as U-175 |")
+CONF_860 = ("| MIP-CONF-860 | negative | A mandate entry whose attestation does not match its `key_class`: in the solo profile a "
+            "`key_class: B` (software key) entry with an attestation other than `attestation_format: none` and `attestation_type: none` (for "
+            "example `packed` / `basic_full`), or a `key_class: A` entry with `none`; the mandate is not opened (E_CREDENTIAL_ATTESTATION). "
+            "| T13 | TL; 1.2as U-186 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -48,9 +52,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the seventeen items "
-     "of section 17.3 (U-167…U-183), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858 and MIP-CONF-859, and "
-     "the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the eighteen items "
+     "of section 17.3 (U-167…U-183, U-186), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 "
+     "and MIP-CONF-860, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -79,7 +83,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -112,6 +116,18 @@ EDITS = [
      "`proves: resource_transition`; pending — the source of the MIP-DEF-18 statement on a DB target is a DB-side signer listed in "
      "the policy's `trusted_servers`, not the executor (MIP-DB-12); while the deployment has no such signer the row gets the "
      "`pending` marking in 12.9. | — | internal rationale; 1.2as U-183 |"),
+    # U-186: the attestation of a mandate entry follows its key_class (A: the MIP-SOLO-1 allow list; B: none / none)
+    ("attestation format and type (per the MIP-SOLO-1 allow list), role",
+     "attestation format and type (for a `key_class` A entry from the MIP-SOLO-1 allow list; a `key_class` B entry carries "
+     "`attestation_format` none and `attestation_type` none, and no other value, 1.2as U-186), role"),
+    ("in the solo profile that of every entry (E_CREDENTIAL_ATTESTATION).",
+     "in the solo profile that of every entry (E_CREDENTIAL_ATTESTATION); for a `key_class` B entry the attestation is `none` / `none`, a "
+     "solo deployment with any approver entry of `key_class` B is not MIP-SOLO-1 conformant, and the receipt `solo` descriptor shows it "
+     "(its `substitutes` does not name `second_hardware_key`, 1.2as U-186)."),
+    # (the 2.1 table stays byte-identical to 1.2ar, test/schema-mirror.test.js: the schemas/ provenance does not move; MIP-OBJ-19 carries U-186)
+    ("| MIP-OBJ-19 | MUST | MIP-CONF-133, MIP-CONF-433, MIP-CONF-474, MIP-CONF-757, MIP-CONF-758 |",
+     "| MIP-OBJ-19 | MUST | MIP-CONF-133, MIP-CONF-433, MIP-CONF-474, MIP-CONF-757, MIP-CONF-758, MIP-CONF-860 |"),
+    ("| T13 | control of the approver app by the agent | ", "append:MIP-CONF-860"),  # the T13 row: MIP-CONF-860 appended
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -181,6 +197,13 @@ ITEMS_12AS = [
     ("U-183", "decision", "MIP-CONF-108 (MIP-DB-12, 1.2aq U-137) stays `pending`, and the row names the subject of the decision: the "
      "source of the MIP-DEF-18 statement on a DB target is a DB-side signer listed in the policy's `trusted_servers`, not the "
      "executor; the reference implementation has no such signer, so the row stays unmeasured; no code."),
+    ("U-186", "decision (wording, test)", "A solo profile mandate entry with `key_class` B carries `attestation_format` none and "
+     "`attestation_type` none, and no other value; an entry with `key_class` A carries verified attestation as before (the MIP-SOLO-1 "
+     "allow list); a solo deployment with any approver entry of `key_class` B is not MIP-SOLO-1 conformant, and the receipt's `solo` "
+     "descriptor shows it, because `substitutes` does not name `second_hardware_key`. MIP-SOLO-1 and the 2.1 table are unchanged (the 2.1 "
+     "table and schemas/ keep the 1.2ar text); MIP-OBJ-19 says it; new negative test MIP-CONF-860 (T13); code: src/issuer/mandate.js (openMandate checks the attestation by the "
+     "entry's key_class, E_CREDENTIAL_ATTESTATION), src/issuer/solo.js (the descriptor names `second_hardware_key` only for a key_class A "
+     "second credential), src/provision/ (the software authenticator writes key_class B with none / none)."),
 ]
 
 
@@ -231,10 +254,16 @@ def apply(ar_text):
     for old, new in EDITS:
         n = text.count(old)
         assert n == 1, f"changes12as: {n} occurrences of {old[:70]!r}"
-        if new is None:
+        if new is None or new.startswith("append:"):
             i = text.index(old)
             j = text.index("\n", i)
-            text = text[:i] + t12_row(text[i:j]) + text[j:]
+            line = text[i:j]
+            if new is None:
+                line = t12_row(line)
+            else:
+                assert line.endswith(" |") and new[7:] not in line
+                line = line[:-2] + ", " + new[7:] + " |"
+            text = text[:i] + line + text[j:]
         else:
             text = text.replace(old, new)
     return text

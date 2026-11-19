@@ -1,8 +1,9 @@
 // The software authenticator of the hosted solo deployment's self-test: the credential form of the conformance test authenticator
 // (src/ui/test-authenticator.js: P-256, RFC 6979 signatures, a synthetic WebAuthn assertion with UP | UV), with keys generated here
-// and kept in a state file. It is a software key, not a passkey: its mandate entries are `key_class` B (MIP-OBJ-19) and its AAGUID is
-// all zeros; MIP-SOLO-1 asks for a hardware security key in the solo profile, so a deployment approved with it has no hardware
-// second key (the receipt's `solo` descriptor then does not claim `second_hardware_key`, src/issuer/solo.js).
+// and kept in a state file. It is a software key, not a passkey: its mandate entries are `key_class` B (MIP-OBJ-19) with
+// `attestation_format` none and `attestation_type` none (MIP 1.2as U-186: it has no attestation) and an all-zero AAGUID; MIP-SOLO-1
+// asks for a hardware security key in the solo profile, so a deployment approved with it is not MIP-SOLO-1 conformant, and the
+// receipt's `solo` descriptor shows it (it does not claim `second_hardware_key`, src/issuer/solo.js).
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { signP256, scalarFromJwk } from '../fixtures/ecdsa-p256.js';
@@ -21,7 +22,7 @@ export function softwareAuthenticator() {
   });
   return {
     state: { format: STATE_FORMAT, warning: `${SOFTWARE_MARKER}: these private keys sign approvals; keep this file 0600, outside the runtime directory`, credentials: creds.map(({ name, role, credential_id_hex, private_jwk }) => ({ name, role, credential_id_hex, private_jwk })) },
-    entries: creds.map(({ role, credential_id_hex, public_key_pem }) => ({ role, credential_id_hex, aaguid_hex: ZERO_AAGUID, public_key_pem, key_class: 'B' })),
+    entries: creds.map(({ role, credential_id_hex, public_key_pem }) => ({ role, credential_id_hex, aaguid_hex: ZERO_AAGUID, public_key_pem, key_class: 'B', attestation_format: 'none', attestation_type: 'none' })),
   };
 }
 

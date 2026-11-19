@@ -52,10 +52,24 @@ export function credentialEntries(list, now) {
     if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new ProvisionError('E_CREDENTIALS', `credentials[${i}] is a P-256 (ES256) WebAuthn key`);
     return M([
       ['credential_id', new Uint8Array(Buffer.from(c.credential_id_hex, 'hex'))], ['public_key', coseKeyFromKeyObject(key)], ['key_class', c.key_class ?? 'A'],
-      ['aaguid', new Uint8Array(Buffer.from(c.aaguid_hex, 'hex'))], ['attestation_format', 'packed'], ['attestation_type', 'basic_full'],
+      ['aaguid', new Uint8Array(Buffer.from(c.aaguid_hex, 'hex'))], ...attestationOf(c, i),
       ['role', c.role], ['registered_at', now],
     ]);
   });
+}
+
+/**
+ * The attestation fields of an entry (MIP 1.2as U-186): a key_class A credential from the approver side carries the verified
+ * attestation of its registration (`packed` / `basic_full`, the conformance test authenticator form); a key_class B credential carries
+ * `none` / `none`. An explicit pair in the list must be the one its key_class allows.
+ */
+function attestationOf(c, i) {
+  const kc = c.key_class ?? 'A';
+  const want = kc === 'B' ? ['none', 'none'] : ['packed', c.attestation_type ?? 'basic_full'];
+  if (c.attestation_format !== undefined && c.attestation_format !== want[0]) throw new ProvisionError('E_CREDENTIALS', `credentials[${i}]: attestation_format ${c.attestation_format} is not the one of key_class ${kc} (${want[0]}, U-186)`);
+  if (kc === 'B' && c.attestation_type !== undefined && c.attestation_type !== 'none') throw new ProvisionError('E_CREDENTIALS', `credentials[${i}]: a key_class B entry has attestation_type none (U-186)`);
+  if (kc === 'A' && !['basic_full', 'attca'].includes(want[1])) throw new ProvisionError('E_CREDENTIALS', `credentials[${i}]: attestation_type is basic_full or attca (MIP-SOLO-1)`);
+  return [['attestation_format', want[0]], ['attestation_type', want[1]]];
 }
 
 /** The base of the installation mandate; installationMandate (src/issuer/github/integration.js) sets repo, branch and workloads. */
