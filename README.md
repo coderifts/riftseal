@@ -78,6 +78,11 @@ is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor.
 
 Install list for the self-test and the hosted service:
 
+- The check App installation: Checks read and write, Contents read-only, Metadata read-only, Pull requests read-only and Merge
+  queues read-only, with the `pull_request`, `merge_group` and `push` events. GitHub delivers `merge_group` only to an App with
+  Merge queues read access (measured 2026-11-20: without it the queue built the group and no event arrived); the preflight and
+  `riftseal-provision apps` name a missing permission with the App's slug, its settings path and the acceptance on the
+  installation.
 - `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's fine-grained personal access token, on the work repository only, with Contents
   read and write, Pull requests read and write, Metadata read-only and Commit statuses read-only. A fine-grained token has no
   Checks permission; the check runs of a public repository are readable without one. The self-test counts another App's required
@@ -88,7 +93,9 @@ Install list for the self-test and the hosted service:
   event on the protected ref, the `merge_group` `destroyed` event with reason `merged`, or a conditional poll of the ref (ETag,
   every `POLL_S` seconds). A group destroyed for any other reason is REJECTED; nothing observed within `WINDOW_S` seconds of the
   activation is RECONCILING, never REJECTED. Pending observations are kept in `observations.json` in the store directory, and a
-  restarted `serve` resumes them with the rest of their window.
+  restarted `serve` resumes them with the rest of their window; the store's ATTEMPTED records decide what is pending, the file
+  only carries the receipt ingredients. A receipt that fails to write after COMMITTED stays `receipt_pending` and is retried on
+  every poll and after a restart. The writer epoch steps only after the service's listen succeeds.
 
 ## Deployment obligations
 

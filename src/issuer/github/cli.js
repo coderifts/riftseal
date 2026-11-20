@@ -46,6 +46,8 @@ export async function runCli(args, { env, baseDir, now, uid, out, err, stop, tra
     await runtime?.close?.(); // the issuer endpoint the runtime opened does not outlive a failed start
     if (e instanceof GithubConfigError) { err(`configuration: ${e.message}\n`); return 2; }
     if (e instanceof StoreError || e?.name === 'RuntimeError') { err(`runtime: ${e.message}\n`); return 2; }
+    // live-5: a listen that fails (the port is taken) is a start failure with exit 2; the runtime log says the epoch stayed
+    if (e?.syscall === 'listen') { err(`listen: ${e.code ?? 'error'} ${e.address ?? ''}:${e.port ?? ''}: the service did not start\n`); return 2; }
     throw e;
   }
   onListening(svc);

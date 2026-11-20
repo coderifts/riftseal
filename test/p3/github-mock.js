@@ -543,7 +543,7 @@ export class GithubMock {
   createCheckRun({ m, body, who }) {
     const r = this.#repoOf(m);
     const id = r.checkRuns.size + 1;
-    const run = { id, name: body.name, head_sha: body.head_sha, status: body.status ?? 'queued', conclusion: body.conclusion ?? null, output: body.output ?? null, app: { id: who.inst.appId }, html_url: `https://github.example/${r.full_name}/runs/${id}` };
+    const run = { id, name: body.name, head_sha: body.head_sha, status: body.status ?? 'queued', conclusion: body.conclusion ?? null, output: body.output ?? null, app: { id: who.inst.appId }, html_url: `https://github.example/${r.full_name}/runs/${id}`, completed_at: body.status === 'completed' ? iso(this.now()) : null };
     this.#fault(run);
     r.checkRuns.set(id, run);
     this.#maybeMerge(run);
@@ -554,6 +554,7 @@ export class GithubMock {
     const run = this.#repoOf(m).checkRuns.get(Number(m[2]));
     if (!run || run.app.id !== who.inst.appId) throw new HttpError(404, 'Not Found');
     Object.assign(run, Object.fromEntries(Object.entries(body).filter(([k]) => ['status', 'conclusion', 'output'].includes(k))));
+    if (run.status === 'completed' && !run.completed_at) run.completed_at = iso(this.now());
     this.#fault(run);
     this.#maybeMerge(run);
     return [200, run];
@@ -758,6 +759,12 @@ export class GithubMock {
   /** Webhook delivery: POST to the receiver URL, X-Hub-Signature-256 = "sha256=" ‖ hex(HMAC-SHA256(secret, body)). */
   async deliver(event, payload, { lose = false, signWith = null } = {}) {
     if (lose) { this.lostDeliveries += 1; return { lost: true }; }
+    // GitHub sends merge_group only to an App with read access to Merge queues (docs, measured live 2026-11-20 on PR #40)
+    const perms = this.installations.get(payload?.installation?.id)?.permissions ?? {};
+    if (event === 'merge_group' && !['read', 'write'].includes(perms.merge_queues)) {
+      this.undelivered = [...(this.undelivered ?? []), { event, action: payload?.action ?? null, reason: 'the installation has no merge_queues permission' }];
+      return { status: 0, body: '', undelivered: true };
+    }
     const { url, secret, ca } = this.webhook;
     const body = Buffer.from(JSON.stringify(payload));
     const sig = `sha256=${createHmac('sha256', signWith ?? secret).update(body).digest('hex')}`;

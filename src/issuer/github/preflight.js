@@ -1,7 +1,8 @@
 // The preflight of the hosted path (bin/riftseal-github.js preflight): six checks that must all pass before the hosted check is run
 // against a real GitHub installation. 1 config: the live configuration parses and every file it names is in place (secret files
 // mode 0600, owned by this process's user, outside the agent and executor working directories); 2 permissions: per App an
-// installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail);
+// installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail;
+// a missing one is named with the App slug and the owner's fix: the App settings path, then the acceptance on the installation);
 // 3 installation-repositories: per App the repositories of the installation equal requiredRepos exactly; 4 inventory: the writer
 // inventory (MIP-GIT-18/19/28) is clean with no writer outside the executor (MIP-GIT-23); 5 work-ruleset: an active ruleset on the
 // protected ref with merge_queue (MERGE, 1/1) and the `riftseal` required check bound to the check App (MIP-GIT-15, MIP-GIT-17);
@@ -45,15 +46,44 @@ function configCheck(env, { baseDir, uid }) {
   return { line: pass('config', `4 Apps, ${config.scope.owner}/${config.scope.repo} ${config.scope.ref}, chain ${config.scope.chain.owner}/${config.scope.chain.repo}, ${configFiles(config).length} files in place`), config };
 }
 
-async function permissionsCheck(clients) {
+/** The names of the permissions on the App settings page (Repository permissions; `organization_*`: Organization permissions). */
+const PERMISSION_LABELS = Object.freeze({
+  metadata: 'Metadata', contents: 'Contents', checks: 'Checks', pull_requests: 'Pull requests', merge_queues: 'Merge queues',
+  administration: 'Administration', organization_administration: 'Administration',
+});
+const LEVEL_LABELS = Object.freeze({ read: 'Read-only', write: 'Read and write' });
+
+/** The owner's fix for missing permissions: the App settings path by slug, then the acceptance on the installation. */
+export function permissionFix({ org, slug, installationId, missing }) {
+  const keys = Object.keys(missing);
+  const group = (orgLevel) => keys.filter((k) => k.startsWith('organization_') === orgLevel).map((k) => `${PERMISSION_LABELS[k] ?? k}: ${LEVEL_LABELS[missing[k]] ?? missing[k]}`);
+  const parts = [['Repository permissions', group(false)], ['Organization permissions', group(true)]].filter(([, l]) => l.length).map(([h, l]) => `${h}, ${l.join(', ')}`);
+  return `in the settings of the App ${slug} (https://github.com/organizations/${org}/settings/apps/${slug}/permissions) set ${parts.join('; ')}, then accept the new permissions on the installation (https://github.com/organizations/${org}/settings/installations/${installationId})`;
+}
+
+/**
+ * Per App: the installation token's permissions against REQUIRED_PERMISSIONS (a missing and an extra permission both count); a
+ * missing one is named with the App slug (from GET /app/installations/{id}) and the owner's fix. @returns [issue text]
+ */
+export async function permissionIssues(clients, org) {
   const bad = [];
   for (const name of APP_NAMES) {
     const lease = await clients[name].token();
     if (!lease) { bad.push(`${name}: no installation token`); continue; }
     const { missing, extra } = permissionDiff(lease.permissions, REQUIRED_PERMISSIONS[name]);
-    if (missing.length) bad.push(`${name} missing ${missing.join(', ')}`);
+    if (missing.length) {
+      const inst = await clients[name].appCall('GET', `/app/installations/${clients[name].installationId}`);
+      const slug = inst.status === 200 && typeof inst.body?.app_slug === 'string' ? inst.body.app_slug : clients[name].slug;
+      const want = Object.fromEntries(Object.entries(REQUIRED_PERMISSIONS[name]).filter(([k]) => missing.some((m) => m.startsWith(`${k}:`))));
+      bad.push(`${name} missing ${missing.join(', ')}; fix: ${permissionFix({ org, slug, installationId: clients[name].installationId, missing: want })}`);
+    }
     if (extra.length) bad.push(`${name} extra ${extra.join(', ')}`);
   }
+  return bad;
+}
+
+async function permissionsCheck(clients, org) {
+  const bad = await permissionIssues(clients, org);
   return bad.length ? fail('permissions', bad.join('; ')) : pass('permissions', 'every App token carries exactly the required permissions');
 }
 
@@ -181,7 +211,7 @@ export async function preflight({ env, baseDir, uid, now, transport = null }) {
     for (const c of PREFLIGHT_CHECKS.slice(2)) lines.push(fail(c, 'not run: an App key cannot be loaded'));
     return { ok: false, lines };
   }
-  lines.push(await permissionsCheck(clients));
+  lines.push(await permissionsCheck(clients, config.scope.org));
   lines.push(await reposCheck(clients, config.scope));
   lines.push(await inventoryCheck(clients, config, { env, baseDir }));
   lines.push(await workRulesetCheck(clients, config));

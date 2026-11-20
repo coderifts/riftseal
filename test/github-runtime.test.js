@@ -161,7 +161,7 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     });
     assert.equal(run1.code, 0, run1.err);
     const steps = run1.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'service.stopped']);
+    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'service.stopped']);
     assert.match(run1.err, /runtime: store hosted-store-1: loaded, 0 records, writer epoch 1, backend soft, enforcement observe/);
     // the receipt: seq 0, written with the verifier output; the store: the records of the consumption on disk
     const receipts = readdirSync(d.receiptDir);
@@ -242,10 +242,108 @@ test('MIP 1.2as U-190 serve restart: a pending activation (ATTEMPTED, the queue 
     assert.deepEqual([final.state, final.outcome, final.observedBy], ['COMMITTED', 'TRANSITION_OBSERVED', 'poll']);
     assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the observed transition');
     const steps = run2.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps.filter((x) => /^(service\.observation|transition\.)/.test(x)), ['service.observation_resumed', 'transition.committed']);
+    assert.deepEqual(steps.filter((x) => /^(service\.observation|transition\.)/.test(x)), ['service.observation_resumed', 'transition.committed', 'transition.receipt_written']);
     assert.match(run2.err, /transition observation: 1 pending activation\(s\) resumed with the rest of the 600 s window/);
     assert.deepEqual(JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8')), [], 'nothing pending');
   } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+/** A serve run in which the queue does not merge: the activation stays ATTEMPTED. @returns { head, jti } */
+async function pendingActivation(gw, d, number) {
+  gw.mock.faults = { neverMerge: true };
+  let head = null; let jti = null;
+  const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+    const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+    const { prep } = await approvedPrep(gw, d, shim, number);
+    const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+    assert.equal(res.status, 200);
+    const pr = finishPr(shim, prep, res.body.get('permit'));
+    assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+    head = mergeGroup(gw, pr);
+    assert.equal(JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result.state, 'ATTEMPTED');
+    jti = pr.jti;
+  });
+  assert.equal(run.code, 0, run.err);
+  gw.mock.faults = null;
+  return { head, jti };
+}
+
+test('live-5 serve restart with an unreadable observations.json: the step service.observation_file_unreadable and the log; the store\'s ATTEMPTED record is observed through the ref, the merge gives COMMITTED with receipt_pending (the ingredients are missing), no receipt', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    d.env.RIFTSEAL_GITHUB_OBSERVE_POLL_S = '600';
+    d.env.RIFTSEAL_GITHUB_OBSERVE_WINDOW_S = '600';
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const { head, jti } = await pendingActivation(gw, d, 62);
+    writeFileSync(join(d.storeDir, 'observations.json'), 'garbage');
+    gw.mock.setRef('refs/heads/main', head);
+    let final = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      await svc.hook.observer.poll();
+      final = svc.hook.observer.resultOfHead(head);
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.deepEqual([final.state, final.receiptPending], ['COMMITTED', true]);
+    const steps = run2.out.trim().split('\n').map((l) => JSON.parse(l).step);
+    assert.deepEqual(steps.filter((x) => /^(service\.observation|transition\.)/.test(x)), ['service.observation_file_unreadable', 'service.observation_resumed', 'transition.committed', 'transition.receipt_pending']);
+    assert.match(run2.err, /observations\.json is unreadable \(.+\); the pending observations come from the store's ATTEMPTED records/);
+    assert.match(run2.err, new RegExp(`transition: ${jti} \\(${head}\\) COMMITTED; the receipt ingredients are missing`));
+    assert.equal(readdirSync(d.receiptDir).length, 0, 'no receipt without its ingredients; the file keeps the entry visible');
+    assert.deepEqual(JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8')).map((e) => [e.jti, e.phase]), [[jti, 'receipt_pending']]);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('live-5 writer epoch: a serve whose webhook or issuer listen fails (EADDRINUSE) exits 2 and does not step the writer epoch, the log says so; the next successful serve takes epoch + 1', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  const blockers = [];
+  const occupy = async (listen) => {
+    const [host, port] = listen.split(':');
+    const b = createServer();
+    await new Promise((r) => b.listen(Number(port), host, r));
+    blockers.push(b);
+    return b;
+  };
+  const epochOnDisk = () => decodeState(readFileSync(join(d.storeDir, STORE_FILES.disk), 'utf8')).epoch;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const ok1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(ok1.code, 0, ok1.err);
+    const e1 = epochOnDisk();
+    // the webhook port taken
+    const w = await occupy(d.env.RIFTSEAL_GITHUB_WEBHOOK_LISTEN);
+    const busy = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(busy.code, 2);
+    assert.match(busy.err, new RegExp(`runtime: store hosted-store-1: writer epoch stays ${e1} \\(the webhook listen on 127\\.0\\.0\\.1:\\d+ failed: EADDRINUSE\\)`));
+    assert.match(busy.err, /listen: EADDRINUSE .*: the service did not start/);
+    assert.doesNotMatch(busy.err, /writer epoch \d+, backend/, 'no lease was taken');
+    assert.equal(epochOnDisk(), e1);
+    await new Promise((r) => w.close(r));
+    // the issuer endpoint port taken
+    const i = await occupy(d.env.RIFTSEAL_ISSUER_LISTEN);
+    const busy2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(busy2.code, 2);
+    assert.match(busy2.err, new RegExp(`runtime: store hosted-store-1: writer epoch stays ${e1} \\(the issuer endpoint listen on 127\\.0\\.0\\.1:\\d+ failed: EADDRINUSE\\)`));
+    assert.equal(epochOnDisk(), e1);
+    await new Promise((r) => i.close(r));
+    blockers.length = 0;
+    const ok2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(ok2.code, 0, ok2.err);
+    assert.match(ok2.err, new RegExp(`writer epoch ${e1 + 1}, backend soft`));
+    assert.equal(epochOnDisk(), e1 + 1);
+  } finally {
+    for (const b of blockers) await new Promise((r) => b.close(r));
     d?.cleanup();
     await gw.close();
   }
@@ -389,7 +487,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
     assert.equal(run.code, 0, run.err);
     const steps = run.out.trim().split('\n').map((l) => JSON.parse(l));
     assert.deepEqual(steps.map((x) => x.step), ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening',
-      'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
+      'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
     for (const x of steps) assert.deepEqual(Object.keys(x).sort(), ['at', 'kind', 'step'], 'no body, no secret, only the harness fields');
     assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the consumed Permit');
   } finally {

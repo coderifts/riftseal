@@ -79,7 +79,7 @@ test('P4a config: the required permissions and repo selections are the ones the 
   const want = requiredRepos(SCOPE);
   assert.deepEqual(want.check, [...REPOS.check].sort());
   assert.deepEqual(want.executor, REPOS.executor);
-  assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)'], extra: ['issues: write'] });
+  assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)', 'merge_queues: read (has none)'], extra: ['issues: write'] });
 });
 
 test('P4a preflight: on the mock world every one of the six checks passes', async () => {
@@ -109,10 +109,25 @@ test('P4a preflight negative control 1 (config): a missing App ID, an inventory 
 
 test('P4a preflight negative control 2 (permissions): a missing permission and an extra permission both fail', async () => {
   let r = await runPreflight({ permissions: { check: { pull_requests: undefined } } });
-  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: check missing pull_requests: read (has none)');
+  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: check missing pull_requests: read (has none); fix: in the settings of the App riftseal-check (https://github.com/organizations/o/settings/apps/riftseal-check/permissions) set Repository permissions, Pull requests: Read-only, then accept the new permissions on the installation (https://github.com/organizations/o/settings/installations/920001)');
   r = await runPreflight({ permissions: { executor: { issues: 'read' } } });
   assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: executor extra issues: read');
   assert.equal(r.ok, false);
+});
+
+test('live-5 preflight negative control (merge_queues): a check App without Merge queues read fails with the slug, the App settings path and the acceptance on the installation; the mock does not deliver merge_group to it, as GitHub', async () => {
+  const r = await runPreflight({ permissions: { check: { merge_queues: undefined } } });
+  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: check missing merge_queues: read (has none); fix: in the settings of the App riftseal-check (https://github.com/organizations/o/settings/apps/riftseal-check/permissions) set Repository permissions, Merge queues: Read-only, then accept the new permissions on the installation (https://github.com/organizations/o/settings/installations/920001)');
+  assert.equal(r.ok, false);
+  const gw = await githubWorld({ permissions: { check: { merge_queues: undefined } } });
+  try {
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200, 'pull_request is delivered');
+    const res = await deliverMergeGroup(gw, mergeGroup(gw, pr), pr.parent);
+    assert.deepEqual([res.status, res.undelivered], [0, true]);
+    assert.deepEqual(gw.mock.undelivered, [{ event: 'merge_group', action: 'checks_requested', reason: 'the installation has no merge_queues permission' }]);
+    assert.equal(gw.results.filter((x) => x.event === 'merge_group').length, 0, 'the hosted check never saw the merge group');
+  } finally { await gw.close(); }
 });
 
 test('P4a preflight negative control 3 (installation-repositories): a repo missing from the check App installation fails', async () => {
@@ -155,7 +170,8 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
     const parsed = githubConfig(d.env);
     const config = { ...parsed, webhook: { ...parsed.webhook, listen: { host: '127.0.0.1', port: 0 } } };
     const clients = appClients(config, { baseDir: d.baseDir, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
-    const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x) };
+    const notes = [];
+    const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x), note: (m) => notes.push(m) };
     svc = await startHostedService({ config, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l) });
     gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
     const pr = openPr(gw);
@@ -165,6 +181,16 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
     const head = mergeGroup(gw, pr);
     const merged = JSON.parse((await deliverMergeGroup({ ...gw, observer: svc.hook.observer }, head, pr.parent)).body);
     assert.equal(merged.result.state, 'COMMITTED', 'the consuming check ran through the service');
+    // live-5: the shape of the first merge_group delivery (key names only), once; a destroyed one with whether `reason` exists
+    const destroyed = { action: 'destroyed', reason: 'merged', merge_group: { head_sha: head, base_sha: pr.parent, secret_like: 'v' }, repository: { id: 1 }, installation: { id: gw.apps.check.installationId } };
+    await gw.mock.deliver('merge_group', destroyed);
+    await gw.mock.deliver('merge_group', destroyed);
+    const shapes = notes.filter((n) => n.startsWith('merge_group payload shape'));
+    assert.deepEqual(shapes, [
+      'merge_group payload shape (first live delivery of this kind, key names only): action checks_requested; keys: action, installation, merge_group, repository; merge_group keys: base_ref, base_sha, head_ref, head_sha',
+      'merge_group payload shape (first live delivery of this kind, key names only): action destroyed; keys: action, installation, merge_group, reason, repository; merge_group keys: base_sha, head_sha, secret_like; reason key: present',
+    ]);
+    assert.equal(shapes.join('\n').includes(head), false, 'no value besides the action');
     // an event of the check App list from another installation, and an event no App of the service handles: ignored
     const foreign = JSON.parse((await gw.mock.deliver('pull_request', { action: 'opened', pull_request: { number: 9, head: { sha: pr.prHead } }, installation: { id: gw.apps.inventory.installationId } })).body);
     assert.deepEqual(foreign.result, { ok: false, ignored: true, reason: "the installation is not the check App's" });
@@ -182,7 +208,7 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
       assert.deepEqual(Object.keys(s).filter((k) => !HARNESS_FIELDS.includes(k)), [], 'only harness log fields');
       assert.equal(s.kind, 'step');
     }
-    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
+    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'merge_group.destroyed', 'merge_group.destroyed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
     assert.deepEqual([...CHECK_EVENTS], ['pull_request', 'merge_group', 'push']);
   } finally {
     if (svc) await svc.close();

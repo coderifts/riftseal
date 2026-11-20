@@ -212,10 +212,8 @@ export class HostedCheck {
       return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: merged.id };
     }
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
-    const enforce = this.attesting && prCount === 1 && this.enforceAllowed();
-    const receipt = await this.writeReceipt({ permit: x.permit, outcome: r.outcome, newTipOid: raw(mg.head_sha), enforcement: enforce ? 'required_check_post' : 'observe', prCount, inventory });
-    const digestHex = createHash('sha256').update(receipt.bytes).digest('hex');
-    return { ok: true, state: 'COMMITTED', outcome: r.outcome, receipt, prCount, enforce, inventory, checkRunId: merged.id, receiptDigest: digestHex, observedBy: 'readback' };
+    // the readback saw the group head: COMMITTED is written; the receipt goes through the observer (a failure stays receipt_pending)
+    return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
   }
 
   /** The final result of a merge group activation: immediately, or when the observer decides (a pending result). */

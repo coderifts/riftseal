@@ -1,0 +1,65 @@
+// The persisted side of the transition observer (MIP 1.2as U-190, live-5): the pending observations file next to the store, and
+// the store's ATTEMPTED records, which are the truth after a restart (the file only carries the receipt ingredients), and the head
+// discovery for an ATTEMPTED record without a file entry: the merge result commit on the protected ref whose PR head (second
+// parent) carries the record's jti in its CodeRifts-Permit trailer.
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { permitTrailers } from './trailers.js';
+
+export const OBSERVE_FILE = 'observations.json';
+/** How far back on the first-parent chain of the ref the head of an entry without a file entry is searched. */
+export const HEAD_SEARCH_DEPTH = 50;
+const hex = (b) => Buffer.from(b).toString('hex');
+
+/** The pending observations file: { list, state: 'ok' | 'missing' | 'unreadable', error }. */
+export function readObservations(file) {
+  if (!file || !existsSync(file)) return { list: [], state: 'missing', error: null };
+  try {
+    const list = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(list) || !list.every((e) => e && typeof e.jti === 'string')) return { list: [], state: 'unreadable', error: 'not a list of observation entries' };
+    return { list, state: 'ok', error: null };
+  } catch (err) {
+    return { list: [], state: 'unreadable', error: err.message };
+  }
+}
+
+/** Atomic write of the pending observations (0600). */
+export function writeObservations(file, entries) {
+  if (!file) return;
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+/** The last record per jti in the store: Map jti hex → record. */
+export function lastRecords(store) {
+  const out = new Map();
+  for (const r of store.records ?? []) out.set(hex(r.get('jti')), r);
+  return out;
+}
+
+/**
+ * The merge result commit of `jtiHex` on the first-parent chain from `sha` (at most HEAD_SEARCH_DEPTH commits): a two-parent commit
+ * whose second parent's message carries `CodeRifts-Permit: <jti>`. `cache` (sha → jti or null) spares the repeated reads.
+ * @returns the commit sha, or null
+ */
+export async function findHeadOf(app, scope, sha, jtiHex, cache = new Map()) {
+  const base = `/repos/${scope.owner}/${scope.repo}/git/commits`;
+  let at = sha;
+  for (let i = 0; at && i < HEAD_SEARCH_DEPTH; i += 1) {
+    if (!cache.has(at)) {
+      const c = await app.call('GET', `${base}/${at}`);
+      if (c.status !== 200) return null;
+      let jti = null;
+      if (c.body.parents?.length === 2) {
+        const pr = await app.call('GET', `${base}/${c.body.parents[1].sha}`);
+        const t = pr.status === 200 ? permitTrailers(pr.body.message ?? '') : null;
+        jti = t?.ok ? t.jti : null;
+      }
+      cache.set(at, { jti, parent: c.body.parents?.[0]?.sha ?? null });
+    }
+    const hit = cache.get(at);
+    if (hit.jti === jtiHex) return at;
+    at = hit.parent;
+  }
+  return null;
+}

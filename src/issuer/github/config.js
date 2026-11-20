@@ -17,7 +17,8 @@ const PREFIX = Object.freeze({ check: 'CHECK', issuer: 'ISSUER', inventory: 'INV
  * test/p3/github-mock.js). The preflight requires the token's `permissions` to equal these: a missing and an extra one both fail.
  */
 export const REQUIRED_PERMISSIONS = Object.freeze({
-  check: Object.freeze({ metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read' }),
+  // merge_queues: read (live-5, 2026-11-20): GitHub delivers the merge_group event only to an App with read access to Merge queues
+  check: Object.freeze({ metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read', merge_queues: 'read' }),
   issuer: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' }),
   inventory: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' }),
   executor: Object.freeze({ metadata: 'read', contents: 'write' }),

@@ -18,6 +18,7 @@ import { installationMandate } from '../issuer/github/integration.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
 import { openFileStore } from '../store/soft/file-store.js';
 import { restClient } from '../issuer/github/rest.js';
+import { permissionIssues } from '../issuer/github/preflight.js';
 import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '../issuer/github/writer-baseline.js';
 import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
@@ -170,8 +171,16 @@ export async function appsStep(ctx) {
   const files = configFiles(config);
   const issues = measure(ctx, { secrets: files.filter((f) => f.secret).map((f) => f.path), publics: files.filter((f) => !f.secret).map((f) => f.path), keyFiles: [...APP_NAMES.map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath] });
   if (issues.length) throw new ProvisionError('E_APPS', `the existing App and webhook files: ${issues.join('; ')}`);
+  // the installation permissions, measured as the preflight does (live-5: the check App needs merge_queues: read for merge_group)
+  let clients;
+  try { clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport }); } catch (e) {
+    if (e instanceof GithubConfigError) throw new ProvisionError('E_APPS', e.message);
+    throw e;
+  }
+  const permissions = await permissionIssues(clients, config.scope.org);
+  if (permissions.length) throw new ProvisionError('E_APPS', `App installation permissions: ${permissions.join('; ')}`);
   const result = { apps: Object.fromEntries(APP_NAMES.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}` };
-  ctx.out(`apps: the four existing App installations adopted (${APP_NAMES.join(', ')}); key files and webhook files measured\n`);
+  ctx.out(`apps: the four existing App installations adopted (${APP_NAMES.join(', ')}); key files, webhook files and installation permissions measured\n`);
   journal.finish('apps', ctx.now(), result);
   return result;
 }

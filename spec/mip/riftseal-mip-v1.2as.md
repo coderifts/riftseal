@@ -2612,7 +2612,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_NO_CERTIFY` | `src/issuer/tpm-registration.js` | 1 | — |
 | `E_NO_CHALLENGE` | `src/issuer/tpm-registration.js` | 1 | — |
 | `E_NO_CONTINUATION` | `src/issuer/solo.js` | 1 | — |
-| `E_NO_LEASE` | `src/issuer/lease-queue.js` | 2 | — |
+| `E_NO_LEASE` | `src/issuer/github/runtime.js` | 3 | — |
 | `E_NO_PROVISIONING_EXTEND` | `src/issuer/tpm-registration.js` | 2 | — |
 | `E_NO_PROVISIONING_INCREMENT` | `src/issuer/tpm-registration.js` | 1 | — |
 | `E_NO_TRANSLATOR` | `src/issuer/display.js` | 7 | normative |
@@ -2689,7 +2689,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
 | `E_AGENT_KEY_EXISTS` | `src/provision/agent-cli.js` | 1 | — |
-| `E_APPS` | `src/provision/steps.js` | 2 | — |
+| `E_APPS` | `src/provision/steps.js` | 4 | — |
 | `E_AUTHENTICATOR` | `src/provision/software-authenticator.js` | 2 | — |
 | `E_AUTHENTICATOR_EXISTS` | `src/provision/steps.js` | 1 | — |
 | `E_CREDENTIALS` | `src/provision/objects.js` | 12 | — |

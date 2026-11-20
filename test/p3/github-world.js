@@ -40,7 +40,7 @@ const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
 /** The permissions of the Apps (MIP-GIT-19, MIP-GIT-28); tests may override them. */
 export const PERMISSIONS = Object.freeze({
-  check: { metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read' },
+  check: { metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read', merge_queues: 'read' },
   issuer: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' },
   inventory: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' },
   executor: { metadata: 'read', contents: 'write' },
@@ -107,9 +107,9 @@ export async function githubWorld(o = {}) {
     app: gh.check, scope: SCOPE, chain: CHAIN, cp, executorKey: w.K.executor.privateKey, reportFailure: (b) => integ.recordFailureReport(b),
     refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
     writeReceipt: (x) => writeHostedReceipt(gw, x), onPush: (p) => integ.onEvent('push', p), faults: o.hookFaults ?? null,
-    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l) },
+    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l), step: (x) => gw.observeSteps.push(x) },
   });
-  gw.observeLog = [];
+  gw.observeLog = []; gw.observeSteps = [];
   if (o.observe?.start) gw.hook.observer.start();
   const srv = createWebhookServer({
     key: pem('server.key.pem'), cert: pem('server.cert.pem'), secret: WEBHOOK_SECRET,

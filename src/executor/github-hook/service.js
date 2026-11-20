@@ -24,6 +24,17 @@ export function logLine(entry) {
   return JSON.stringify(entry);
 }
 
+/**
+ * The shape of a merge_group payload for the runtime log (live-5): the top-level key names, the action, the key names under
+ * `merge_group`, and for `destroyed` whether a `reason` key exists; never a value besides the action.
+ */
+export function payloadShape(payload) {
+  const keys = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).sort().join(', ') : '(none)');
+  const action = typeof payload?.action === 'string' ? payload.action.replace(/[^a-z_]/gi, '_').slice(0, 40) : '(none)';
+  const reason = action === 'destroyed' ? `; reason key: ${payload && Object.hasOwn(payload, 'reason') ? 'present' : 'absent'}` : '';
+  return `merge_group payload shape (first live delivery of this kind, key names only): action ${action}; keys: ${keys(payload)}; merge_group keys: ${keys(payload?.merge_group)}${reason}`;
+}
+
 /** The step identifier of a handled event: `<event>.<outcome>` (outcome: the record state, ok, denied, ignored, error). */
 function stepOf(event, r) {
   const outcome = r?.ignored ? 'ignored' : r?.state ? String(r.state).toLowerCase() : r?.ok === true ? 'ok' : r?.ok === false ? 'denied' : 'done';
@@ -60,9 +71,15 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     // MIP 1.2as U-190: the transition observer; the pending activations of the previous run go on with the rest of their window
     observe: { ...OBSERVE_DEFAULTS, ...(config.observe ?? {}), file: runtime.observeFile ?? null, log: (m) => runtime.note?.(m), step: write },
   });
-  const resumed = hook.observer.load();
-  if (resumed) write('service.observation_resumed');
-  hook.observer.start();
+  // live-5: the shape of the first live merge_group delivery (key names only, no values), once per process and action kind
+  const shapes = new Set();
+  const noteShape = (event, payload) => {
+    if (event !== 'merge_group') return;
+    const kind = payload?.action === 'destroyed' ? 'destroyed' : 'other';
+    if (shapes.has(kind)) return;
+    shapes.add(kind);
+    runtime.note?.(payloadShape(payload));
+  };
   const owner = (event) => (CHECK_EVENTS.includes(event) ? 'check' : INVENTORY_EVENTS.includes(event) ? 'inventory' : null);
   const server = createWebhookServer({
     key: tls.key, cert: tls.cert, secret,
@@ -72,6 +89,7 @@ export async function startHostedService({ config, clients, runtime, tls, secret
         write(`${String(event ?? 'unknown').replace(/[^a-z0-9_]/gi, '_').slice(0, 40)}.ignored`);
         return { ok: false, ignored: true, reason: app ? `the installation is not the ${app} App's` : 'an event the service does not handle' };
       }
+      noteShape(event, payload);
       try {
         const r = app === 'inventory' ? (await integ.onEvent(event, payload), { ok: true }) : await hook.handle(event, payload);
         write(stepOf(event, r));
@@ -83,8 +101,20 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     },
   });
   const { host, port } = config.webhook.listen;
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  } catch (e) {
+    // live-5: a failed listen (EADDRINUSE) does not step the writer epoch
+    runtime.writerEpochNote?.(`the webhook listen on ${host}:${port} failed: ${e.code ?? e.message}`);
+    throw e;
+  }
   write('service.listening');
+  runtime.startWriter?.(); // the writer epoch steps only now (MIP-PROTO-9: on a writer switch)
+  const loaded = hook.observer.load();
+  if (loaded.file === 'unreadable') write('service.observation_file_unreadable');
+  if (loaded.resumed) write('service.observation_resumed');
+  if (loaded.receipts) await hook.observer.retryReceipts(); // a COMMITTED whose receipt is still missing: retried at once
+  hook.observer.start();
   return {
     server, hook, integ, address: server.address(),
     close: () => hook.observer.stop().then(() => new Promise((r) => server.close(() => r()))).then(() => runtime.close?.()).then(() => write('service.stopped')),

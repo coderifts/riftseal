@@ -19,7 +19,7 @@ import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
 import { githubConfig, GithubConfigError } from '../issuer/github/config.js';
 import { appClients } from '../issuer/github/live.js';
 import { restClient } from '../issuer/github/rest.js';
-import { CONSUMPTION_POINT_ID, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
+import { CONSUMPTION_POINT_ID, OBSERVATION_FILE, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
 import { targetScopeHash } from '../issuer/activation.js';
 import { sealPackage, gitBinding } from '../executor/package.js';
 import { permitRequest, assembleBundle } from '../executor/stub.js';
@@ -193,6 +193,25 @@ async function probeRequired(d, sha, required) {
 
 const checkList = (l) => l.map((c) => `${c.name} ${c.conclusion}`).join(', ');
 
+/** An instant as ISO UTC to the second, or "—". */
+const isoUtc = (t) => (t && Number.isFinite(Date.parse(t)) ? new Date(Date.parse(t)).toISOString().replace(/\.\d{3}Z$/, 'Z') : '—');
+const since = (from, to) => (Number.isFinite(Date.parse(from)) && Number.isFinite(Date.parse(to)) ? `${Math.round((Date.parse(to) - Date.parse(from)) / 1000)} s` : '—');
+
+/** The runtime's observation file of the receipt directory (live-5), or null. */
+function readObservation(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+}
+
+/**
+ * The three instants of one jti, ISO UTC, with the differences in seconds: the riftseal check run completed on the merge group
+ * head, the observed transition (and its source), the COMMITTED record.
+ */
+function timeline(ctx, obs) {
+  const jti = hex(ctx.permit.get(7));
+  if (!obs || obs.jti !== jti) return `jti ${jti}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}; transition observation not recorded`;
+  return `jti ${jti}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}; transition observed ${isoUtc(obs.observed_at)} by ${obs.observed_by} (+${since(ctx.checkCompletedAt, obs.observed_at)}); COMMITTED ${isoUtc(obs.committed_at)} (+${since(ctx.checkCompletedAt, obs.committed_at)})`;
+}
+
 /** A commit with the Permit trailers on `parent`, a branch for it, and the PR. */
 async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
   const { owner, repo, ref } = d.config.scope;
@@ -281,8 +300,9 @@ export async function runSelftest(o) {
       const run = await checkRun(d, until, ctx.mergeSha, 'the hosted check on the merge group');
       ctx.mergeCheckUrl = run.html_url;
       hostedConclusion(run, 'the merge group check');
+      ctx.checkCompletedAt = run.completed_at ?? null;
       const closed = await requiredChecksClosed(d, until, ctx.mergeSha, ctx.required, 'the required checks on the merge group');
-      return `merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}`;
+      return `merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}; jti ${hex(ctx.permit.get(7))}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}`;
     }],
     ['(d) receipt verified', async () => {
       const dir = d.rc.receiptDir;
@@ -306,7 +326,8 @@ export async function runSelftest(o) {
       const v = verifyBundle(bundle);
       ctx.receiptDigest = createHash('sha256').update(receipt).digest('hex');
       if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest}`);
-      return `receipt sha256 ${ctx.receiptDigest}, verifier exit 0, proves ${v.output.proves}, countersign ${v.output.countersign}`;
+      const enforcement = decode(decode(receipt)[2]).get('enforcement') ?? '—';
+      return `receipt sha256 ${ctx.receiptDigest}, verifier exit 0, proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; ${timeline(ctx, readObservation(at(OBSERVATION_FILE)))}`;
     }],
     ['(e) replay of the same Permit refused', async () => {
       // the same Permit and evidence on a new commit with the same parent and tree (only the message differs), so the hosted check's

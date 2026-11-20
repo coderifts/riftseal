@@ -11,18 +11,23 @@
 //         RIFTSEAL_GITHUB_OBSERVE_WINDOW_S from the ATTEMPTED record's attempted_at: at the group head (or past it) → COMMITTED; moved
 //         elsewhere without the group head among its ancestors → REJECTED cas_conflict; the window over → RECONCILING (UNCERTAIN),
 //         never REJECTED.
-// COMMITTED only on an observed transition (U-182). The check run is not patched after the activation. The pending observations are
-// kept next to the store (`observations.json` in the store directory, the runtime's own file, not a consume record): after a restart
-// the observation goes on with the rest of the window, which is computed from the ATTEMPTED record's attempted_at.
+// COMMITTED only on an observed transition (U-182). The check run is not patched after the activation.
+// live-5: the receipt is a separate step after COMMITTED. A failed receipt write leaves the entry `receipt_pending` in the pending
+// observations file; it is retried on every poll and after a restart from the same ingredients, every attempt in the log (steps
+// transition.receipt_pending and transition.receipt_written); the window does not stop the attempts. After a restart the store's
+// ATTEMPTED records are the truth: the file (observer-state.js) only carries the receipt ingredients; an ATTEMPTED record without a
+// file entry is observed through the ref (its head is the merge commit whose PR head carries its jti), and its COMMITTED stays
+// receipt_pending with the ingredients named as missing.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { decode } from '../../cbor.js';
 import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
+import { OBSERVE_FILE, findHeadOf, lastRecords, readObservations, writeObservations } from './observer-state.js';
 
-export const OBSERVE_FILE = 'observations.json';
-export { OBSERVE_DEFAULTS };
-const hex = (b) => Buffer.from(b).toString('hex');
+export { OBSERVE_DEFAULTS, OBSERVE_FILE };
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+const hex = (b) => Buffer.from(b).toString('hex');
+const OBSERVING = 'observing';
+const RECEIPT_PENDING = 'receipt_pending';
 
 export class TransitionObserver {
   /**
@@ -32,62 +37,74 @@ export class TransitionObserver {
   constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {} }) {
     Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step });
     this.pending = new Map(); // jti hex → entry
-    this.results = new Map(); // jti hex → the final result
-    this.headResults = new Map(); // group head → the final result
+    this.results = new Map(); // jti hex → the result (COMMITTED is replaced once its receipt is written)
+    this.headResults = new Map(); // group head → the result
     this.waiters = new Map(); // jti hex → [resolve]
     this.etag = null; this.lastSha = null; this.timer = null; this.busy = Promise.resolve();
     // events that arrive while the activation is still in its webhook handler (before add): kept for catchUp
     this.lastPushAfter = null; this.early = new Map(); // group head → GitHub's destroy reason
+    this.headCache = new Map(); // commit sha → { jti, parent } (the head search of entries without a file entry)
   }
 
   #refPath() { return `/repos/${this.scope.owner}/${this.scope.repo}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`; }
+  #save() { writeObservations(this.file, [...this.pending.values()]); }
+  #put(e) { this.pending.set(e.jti, e); this.#save(); return e; }
 
-  #save() {
-    if (!this.file) return;
-    const tmp = `${this.file}.tmp-${process.pid}`;
-    writeFileSync(tmp, `${JSON.stringify([...this.pending.values()], null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, this.file);
-  }
-
-  /** After a restart: the pending observations whose record is still ATTEMPTED; the window start is the record's attempted_at. */
+  /**
+   * After a restart: the store's ATTEMPTED records are observed again (window from attempted_at), with the receipt ingredients from
+   * the file when it has the entry; a COMMITTED record whose file entry is receipt_pending gets its receipt retried.
+   * @returns { resumed, receipts, missing (ATTEMPTED without ingredients), file: 'ok' | 'missing' | 'unreadable' }
+   */
   load() {
-    if (!this.file || !existsSync(this.file)) return 0;
-    let list = [];
-    try { list = JSON.parse(readFileSync(this.file, 'utf8')); } catch (err) { this.log(`transition observation: ${this.file} is unreadable (${err.message}); no pending activation resumed`); list = []; }
-    for (const e of Array.isArray(list) ? list : []) {
-      const rec = this.cp.store.recordOf(raw(e.jti));
-      if (rec?.get('state') === 'ATTEMPTED') this.pending.set(e.jti, { ...e, started_at: rec.get('attempted_at') });
+    const f = readObservations(this.file);
+    if (f.state === 'unreadable') this.log(`transition observation: ${this.file} is unreadable (${f.error}); the pending observations come from the store's ATTEMPTED records, without the receipt ingredients`);
+    const records = lastRecords(this.cp.store);
+    const byJti = new Map(f.list.map((e) => [e.jti, e]));
+    let receipts = 0; let missing = 0;
+    for (const [jti, rec] of records) {
+      const e = byJti.get(jti);
+      if (rec.get('state') === 'ATTEMPTED') {
+        this.pending.set(jti, e && e.phase !== RECEIPT_PENDING ? { ...e, phase: OBSERVING, started_at: rec.get('attempted_at') } : headless(jti, rec));
+        if (!e) missing += 1;
+      } else if (rec.get('state') === 'COMMITTED' && e?.phase === RECEIPT_PENDING) {
+        this.pending.set(jti, e);
+        receipts += 1;
+      }
     }
     this.#save();
-    if (this.pending.size) this.log(`transition observation: ${this.pending.size} pending activation(s) resumed with the rest of the ${this.windowS} s window`);
-    return this.pending.size;
+    const resumed = [...this.pending.values()].filter((e) => e.phase === OBSERVING).length;
+    if (resumed) this.log(`transition observation: ${resumed} pending activation(s) resumed with the rest of the ${this.windowS} s window`);
+    if (missing) this.log(`transition observation: ${missing} ATTEMPTED record(s) without an entry in ${this.file ?? 'the observations file'} (${f.state}): observed through the ref; a COMMITTED stays receipt_pending, the receipt ingredients are missing`);
+    for (const e of this.pending.values()) if (e.phase === RECEIPT_PENDING) this.log(`transition: the receipt of ${e.jti} (${e.head}) is still missing after ${e.receipt_attempts ?? 0} attempt(s); ${e.permit ? 'retried' : 'its ingredients are missing'}`);
+    return { resumed, receipts, missing, file: f.state };
   }
 
   /** A deferred activation: the group head and what the receipt needs. */
   add({ jti, head, base, permitBytes, prCount, inventory, checkRunId, startedAt }) {
-    const e = { jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, check_run_id: checkRunId, started_at: startedAt };
-    this.pending.set(jti, e);
-    this.#save();
-    return e;
+    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, check_run_id: checkRunId, started_at: startedAt, phase: OBSERVING });
   }
 
-  /** The final result of an activation (resolves when the observation decides). */
+  /** The hosted check's readback saw the group head and the consumption point wrote COMMITTED: only the receipt follows. */
+  committed(o) {
+    return this.#serial(() => this.#commit(this.add(o), 'readback', { storeDone: true }));
+  }
+
+  /** The result of an activation (resolves at its first decision). */
   settled(jti) {
     if (this.results.has(jti)) return Promise.resolve(this.results.get(jti));
     return new Promise((resolve) => this.waiters.set(jti, [...(this.waiters.get(jti) ?? []), resolve]));
   }
 
-  /** The final result of the activation for the group head `head`, or null while pending (or unknown). */
+  /** The result of the activation for the group head `head`, or null while pending (or unknown). */
   resultOfHead(head) { return this.headResults.get(head) ?? null; }
 
   /** The pending entry whose group head is `head`. */
   byHead(head) { return [...this.pending.values()].find((e) => e.head === head) ?? null; }
 
-  #finish(e, result) {
-    this.pending.delete(e.jti);
-    this.#save();
+  #record(e, result, { done }) {
+    if (done) { this.pending.delete(e.jti); this.#save(); }
     this.results.set(e.jti, result);
-    this.headResults.set(e.head, result);
+    if (e.head) this.headResults.set(e.head, result);
     for (const w of this.waiters.get(e.jti) ?? []) w(result);
     this.waiters.delete(e.jti);
     return result;
@@ -100,44 +117,73 @@ export class TransitionObserver {
     return p;
   }
 
-  async #commit(e, source) {
-    if (!this.pending.has(e.jti)) return this.results.get(e.jti);
-    this.cp.store.commit(raw(e.jti), { outcome: 'TRANSITION_OBSERVED' }, this.cp.lease());
+  async #commit(e, source, { storeDone = false } = {}) {
+    if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
+    const observedAt = this.now();
+    if (!storeDone) this.cp.store.commit(raw(e.jti), { outcome: 'TRANSITION_OBSERVED' }, this.cp.lease());
+    const c = this.#put({ ...e, phase: RECEIPT_PENDING, observed_by: source, observed_at: observedAt, committed_at: this.now(), receipt_attempts: 0 });
     this.step('transition.committed');
-    this.log(`transition observed (${source}): ${e.head} on ${this.scope.ref}, COMMITTED`);
-    const base = { ok: true, state: 'COMMITTED', outcome: 'TRANSITION_OBSERVED', prCount: e.pr_count, inventory: e.inventory, checkRunId: e.check_run_id, observedBy: source };
+    this.log(`transition observed (${source}): ${c.head} on ${this.scope.ref}, COMMITTED`);
+    this.#record(c, this.#committedResult(c, { receiptPending: true }), { done: false });
+    return this.#receipt(c);
+  }
+
+  #committedResult(e, extra) {
+    return {
+      ok: true, state: 'COMMITTED', outcome: 'TRANSITION_OBSERVED', prCount: e.pr_count, inventory: e.inventory, checkRunId: e.check_run_id,
+      observedBy: e.observed_by, observation: { observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at }, ...extra,
+    };
+  }
+
+  /** One receipt attempt of a COMMITTED entry; a failure keeps it receipt_pending (retried on the next poll and after a restart). */
+  async #receipt(e) {
+    if (!e.permit) {
+      this.step('transition.receipt_pending');
+      this.log(`transition: ${e.jti} (${e.head}) COMMITTED; the receipt ingredients are missing (no entry in the observations file), the receipt is not written`);
+      return this.results.get(e.jti);
+    }
+    const attempt = (e.receipt_attempts ?? 0) + 1;
     const enforce = this.enforceFor(e);
     try {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
-      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory });
+      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
-      return this.#finish(e, { ...base, receipt, enforce, receiptDigest });
+      this.step('transition.receipt_written');
+      this.log(`transition: the receipt of ${e.jti} (${e.head}) written (attempt ${attempt}), sha256 ${receiptDigest}`);
+      return this.#record(e, this.#committedResult(e, { receipt, enforce, receiptDigest, receiptPending: false }), { done: true });
     } catch (err) {
-      // the record is COMMITTED (the transition happened); the receipt is missing and the log says why
-      this.log(`transition: ${e.head} COMMITTED, but the receipt was not written: ${err.message}`);
-      return this.#finish(e, { ...base, receipt: null, enforce, receiptError: err.message });
+      this.#put({ ...e, receipt_attempts: attempt, receipt_error: err.message });
+      this.step('transition.receipt_pending');
+      this.log(`transition: the receipt of ${e.jti} (${e.head}) not written (attempt ${attempt}): ${err.message}; COMMITTED stands, retried on the next poll`);
+      return this.#record(e, this.#committedResult(e, { receipt: null, enforce, receiptPending: true, receiptError: err.message }), { done: false });
     }
   }
 
   #reject(e, reason, detail) {
-    if (!this.pending.has(e.jti)) return this.results.get(e.jti);
+    if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
     this.cp.store.reject(raw(e.jti), { reason, outcome: 'APPROVED_REQUEST' }, this.cp.lease());
     this.step(`transition.rejected.${reason}`);
-    this.log(`transition: ${e.head} REJECTED ${reason}: ${detail}`);
-    return this.#finish(e, { ok: false, state: 'REJECTED', reason, detail, prCount: e.pr_count, inventory: e.inventory });
+    this.log(`transition: ${e.head ?? e.jti} REJECTED ${reason}: ${detail}`);
+    return this.#record(e, { ok: false, state: 'REJECTED', reason, detail, prCount: e.pr_count, inventory: e.inventory }, { done: true });
   }
 
   #reconcile(e) {
-    if (!this.pending.has(e.jti)) return this.results.get(e.jti);
+    if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
     this.cp.store.reconcile(raw(e.jti), this.cp.lease());
-    const detail = `no transition to ${e.head} observed within the ${this.windowS} s observation window (from attempted_at ${e.started_at})`;
+    const detail = `no transition to ${e.head ?? `the merge commit of ${e.jti}`} observed within the ${this.windowS} s observation window (from attempted_at ${e.started_at})`;
     this.step('transition.reconciling');
     this.log(`transition: RECONCILING (UNCERTAIN): ${detail}`);
-    return this.#finish(e, { ok: false, state: 'RECONCILING', outcome: 'UNCERTAIN', detail, prCount: e.pr_count, inventory: e.inventory });
+    return this.#record(e, { ok: false, state: 'RECONCILING', outcome: 'UNCERTAIN', detail, prCount: e.pr_count, inventory: e.inventory }, { done: true });
   }
 
   /** The ref is at `sha`: the group head (or past it) → COMMITTED; diverged from it → REJECTED cas_conflict; behind it → pending. */
   async #decide(e, sha, source) {
+    if (e.phase !== OBSERVING) return null;
+    if (!e.head) {
+      // after a restart without the file entry: the head is the merge commit whose PR head carries the jti
+      const head = await findHeadOf(this.app, this.scope, sha, e.jti, this.headCache);
+      return head ? this.#commit(this.#put({ ...e, head }), source) : null;
+    }
     if (sha === e.head) return this.#commit(e, source);
     if (sha === e.base) return null; // the ref is still at the group base
     const c = await this.app.call('GET', `/repos/${this.scope.owner}/${this.scope.repo}/compare/${e.head}...${sha}`, { query: { per_page: 1 } });
@@ -157,7 +203,7 @@ export class TransitionObserver {
       const destroyed = this.early.get(e.head);
       this.early.delete(e.head);
       if (!r && destroyed !== undefined) r = await this.#destroyed(e, destroyed);
-      if (!r && this.pending.has(e.jti) && this.lastPushAfter && this.lastPushAfter !== firstSha) r = await this.#decide(e, this.lastPushAfter, 'push');
+      if (!r && this.pending.get(e.jti)?.phase === OBSERVING && this.lastPushAfter && this.lastPushAfter !== firstSha) r = await this.#decide(e, this.lastPushAfter, 'push');
       return r ?? null;
     });
   }
@@ -168,7 +214,7 @@ export class TransitionObserver {
     this.lastPushAfter = payload.after;
     return this.#serial(async () => {
       const out = [];
-      for (const e of [...this.pending.values()]) out.push(await this.#decide(e, payload.after, 'push'));
+      for (const e of this.#observing()) out.push(await this.#decide(e, payload.after, 'push'));
       return out;
     });
   }
@@ -179,9 +225,9 @@ export class TransitionObserver {
     const reason = String(payload?.reason ?? 'unknown');
     return this.#serial(async () => {
       const e = this.byHead(head);
-      if (!e) {
+      if (!e || e.phase !== OBSERVING) {
         // the activation may still be in its webhook handler: kept (bounded) for its catchUp
-        if (typeof head === 'string' && !this.headResults.has(head)) this.early = new Map([...this.early, [head, reason]].slice(-64));
+        if (!e && typeof head === 'string' && !this.headResults.has(head)) this.early = new Map([...this.early, [head, reason]].slice(-64));
         return null;
       }
       return this.#destroyed(e, reason);
@@ -196,20 +242,30 @@ export class TransitionObserver {
     return this.#reject(e, 'other', `the merge group was destroyed without a merge (GitHub reason: ${reason})`);
   }
 
-  /** (iii) one poll of the ref, then the window of every pending activation. */
-  poll() {
+  #observing() { return [...this.pending.values()].filter((e) => e.phase === OBSERVING); }
+
+  /** The receipt attempts of every receipt_pending entry that has its ingredients (on every poll and after a restart). */
+  retryReceipts() {
     return this.#serial(async () => {
-      if (!this.pending.size) return;
+      for (const e of [...this.pending.values()]) if (e.phase === RECEIPT_PENDING && e.permit) await this.#receipt(e);
+    });
+  }
+
+  /** (iii) one poll: the pending receipts, then the ref, then the window of every activation still observed. */
+  async poll() {
+    await this.retryReceipts();
+    return this.#serial(async () => {
+      if (!this.#observing().length) return;
       const r = await this.app.call('GET', this.#refPath(), { headers: this.etag ? { 'if-none-match': this.etag } : {} });
       if (r.status === 200 && typeof r.body?.object?.sha === 'string') {
         this.etag = r.headers?.etag ?? null;
         this.lastSha = r.body.object.sha;
       }
       if (this.lastSha && (r.status === 200 || r.status === 304)) {
-        for (const e of [...this.pending.values()]) await this.#decide(e, this.lastSha, 'poll');
+        for (const e of this.#observing()) await this.#decide(e, this.lastSha, 'poll');
       }
       const now = this.now();
-      for (const e of [...this.pending.values()]) if (now - e.started_at >= this.windowS) this.#reconcile(e);
+      for (const e of this.#observing()) if (now - e.started_at >= this.windowS) this.#reconcile(e);
     });
   }
 
@@ -223,4 +279,9 @@ export class TransitionObserver {
   }
 
   stop() { clearTimeout(this.timer); this.timer = null; return this.busy; }
+}
+
+/** An ATTEMPTED record without a file entry: observed through the ref, no receipt ingredients. */
+function headless(jti, rec) {
+  return { jti, head: null, base: null, permit: null, pr_count: null, inventory: null, check_run_id: null, started_at: rec.get('attempted_at'), phase: OBSERVING };
 }

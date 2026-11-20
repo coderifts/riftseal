@@ -124,16 +124,19 @@ test('selftest: provisioned with the software authenticator and a generated webh
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
     }
     assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
+    // live-5: the three instants of the jti (ISO UTC) with the differences in seconds, the observation source, proves and enforcement
+    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0, proves \w+, enforcement observe, countersign \w+; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\)$/m);
+    assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /^PASS \(d\) receipt verified: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], 'the same jti on both lines');
     // U-190: the queue merged after the hosted check's response (the other checks closed after it); the receipt came from the push event
     assert.match(serve.err, /^runtime: transition observed \(push\): [0-9a-f]{40} on refs\/heads\/main, COMMITTED$/m);
     assert.doesNotMatch(serve.err, /transition observed \((poll|readback)\)/);
     assert.match(serve.out, /"step":"merge_group\.attempted"[\s\S]*"step":"transition\.committed"[\s\S]*"step":"merge_group\.destroyed"/);
     // every required check closed before the enqueue, and on the merge group (names and conclusions on the PASS lines)
     assert.match(ok.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral$/m);
-    assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral$/m);
+    assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral; jti [0-9a-f]{32}: riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
     // the other App's check skipped (as on #37): every step PASS, the line names it
     assert.equal(results.skipped.code, 0, results.skipped.out);
-    assert.match(results.skipped.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
+    assert.match(results.skipped.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped; jti [0-9a-f]{32}: riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
     // a failing other required check: FAIL with its name and conclusion, no enqueue
     assert.equal(results.gateFails.code, 1);
     assert.match(results.gateFails.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "CodeRifts \/ contract-gate" concluded failure on [0-9a-f]{40}/m);

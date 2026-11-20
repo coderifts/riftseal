@@ -141,7 +141,7 @@ test('U-190 restart (observer level): the pending observation is persisted; a ne
       gw.clock.t += 599;
       const again = () => new TransitionObserver({ app: gw.gh.check, scope: SCOPE, cp: gw.cp, writeReceipt: (x) => writeHostedReceipt(gw, x), now: gw.now, windowS: 600, file });
       const next = again();
-      assert.equal(next.load(), 1);
+      assert.deepEqual(next.load(), { resumed: 1, receipts: 0, missing: 0, file: 'ok' });
       assert.equal(next.byHead(head).started_at, attemptedAt);
       await next.poll();
       assert.equal(next.resultOfHead(head), null, '599 s of 600: the rest of the window still runs');
@@ -150,7 +150,7 @@ test('U-190 restart (observer level): the pending observation is persisted; a ne
       assert.equal(next.resultOfHead(head).state, 'COMMITTED');
       assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), []);
       // the old observer's file entry for a record no longer ATTEMPTED is not resumed
-      assert.equal(again().load(), 0);
+      assert.deepEqual(again().load(), { resumed: 0, receipts: 0, missing: 0, file: 'ok' });
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

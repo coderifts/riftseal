@@ -261,15 +261,28 @@ export default async function runtime({ config, clients, env = process.env, base
   }
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
   controller.resume(STORE_ID, store.disk.epoch);
-  let lease = controller.acquire(STORE_ID, `hosted-writer-${process.pid}`, { store });
-  iss.registerStore({ storeId: STORE_ID, reattestation, epoch: lease.epoch });
-  const h = store.lastHead;
-  iss.setInitialAnchor(STORE_ID, { size: h.size, root: h.storeRoot, counter: h.counter, chain: h.chain });
-  log(`store ${STORE_ID}: ${fresh ? 'provisioned' : 'loaded'}, ${store.records.length} records, writer epoch ${lease.epoch}, backend ${rc.backend}, enforcement ${enforcement}`);
+  // live-5: the writer epoch steps only when the service has its listen (startWriter, called by the service after it); a failed
+  // listen (EADDRINUSE) leaves the persisted epoch as it was (MIP-PROTO-9: the epoch increases on a writer switch)
+  let lease = null;
+  const startWriter = () => {
+    if (lease) return lease;
+    lease = controller.acquire(STORE_ID, `hosted-writer-${process.pid}`, { store });
+    iss.registerStore({ storeId: STORE_ID, reattestation, epoch: lease.epoch });
+    const h = store.lastHead;
+    iss.setInitialAnchor(STORE_ID, { size: h.size, root: h.storeRoot, counter: h.counter, chain: h.chain });
+    log(`store ${STORE_ID}: ${fresh ? 'provisioned' : 'loaded'}, ${store.records.length} records, writer epoch ${lease.epoch}, backend ${rc.backend}, enforcement ${enforcement}`);
+    return lease;
+  };
+  const writerEpochNote = (why) => log(`store ${STORE_ID}: writer epoch stays ${store.disk.epoch} (${why})`);
 
   const targetScope = new Map([['repository_id', config.scope.repositoryId], ['installation_id', config.apps.check.installationId], ['ref', config.scope.ref], ['repository_full_name', `${config.scope.owner}/${config.scope.repo}`]]);
   const cp = new ConsumptionPoint({
-    id: CONSUMPTION_POINT_ID, store, lease: () => { if (now() >= lease.expiresAt - TIME_ERROR_BOUND) lease = controller.acquire(STORE_ID, lease.holder, { store }); return lease; },
+    id: CONSUMPTION_POINT_ID, store,
+    lease: () => {
+      if (!lease) throw new RuntimeError('E_NO_LEASE', 'the store writer has no lease before the service listens (MIP-PROTO-9)');
+      if (now() >= lease.expiresAt - TIME_ERROR_BOUND) lease = controller.acquire(STORE_ID, lease.holder, { store });
+      return lease;
+    },
     now, timeErrorBound: TIME_ERROR_BOUND, anchorGrace: iss.policy.payload.get('anchor_grace'), mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload, targetScope,
     activate: async (m) => {
       try { return { status: 200, body: iss.activate(m) }; } catch (e) {
@@ -290,14 +303,19 @@ export default async function runtime({ config, clients, env = process.env, base
       if (!r.ok) log(`permit rejected: ${r.code}${r.fieldPath ? ` field_path ${r.fieldPath}` : ''}${r.hint ? `: ${r.hint}` : ''}`);
     },
   });
-  await new Promise((done, fail) => { issuerServer.once('error', fail); issuerServer.listen(rc.issuerListen.port, rc.issuerListen.host, done); });
+  try {
+    await new Promise((done, fail) => { issuerServer.once('error', fail); issuerServer.listen(rc.issuerListen.port, rc.issuerListen.host, done); });
+  } catch (e) {
+    writerEpochNote(`the issuer endpoint listen on ${rc.issuerListen.host}:${rc.issuerListen.port} failed: ${e.code ?? e.message}`);
+    throw e;
+  }
   step('issuer.listening');
   const closeIssuer = () => new Promise((done) => issuerServer.close(() => done()));
 
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
-  const writeReceipt = async ({ permit, outcome, newTipOid, enforcement: mode, prCount, inventory }) => {
+  const writeReceipt = async ({ permit, outcome, newTipOid, enforcement: mode, prCount, inventory, observation = null }) => {
     // display_digest: the rendering the approvers signed ([decision, package_digest, display_digest], matched by the issuer against
     // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then
     const approval = (permit.payload.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')));
@@ -308,7 +326,7 @@ export default async function runtime({ config, clients, env = process.env, base
     const chain = receiptChain(rc.receiptDir);
     const payload = hostedReceiptPayload({
       permit: permit.payload, outcome, iat: now(), displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
-      storeId: STORE_ID, writerEpoch: lease.epoch, timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
+      storeId: STORE_ID, writerEpoch: startWriter().epoch, timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
       inventoryAtConsumption: inventory, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
       enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)),
     });
@@ -326,17 +344,27 @@ export default async function runtime({ config, clients, env = process.env, base
     writeFileSync(join(out, 'permit.cose'), permit.bytes, { mode: 0o600 });
     if (cs.countersignature) writeFileSync(join(out, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
     writeFileSync(join(out, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
+    // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
+    if (observation) writeFileSync(join(out, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
     return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output }, path: out };
   };
 
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    startWriter, writerStarted: () => lease !== null, writerEpochNote,
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
     observeFile: join(rc.storeDir, OBSERVE_FILE),
     bind: (o) => { integ = o.integ; },
     close: closeIssuer, issuerAddress: issuerServer.address(),
   };
+}
+
+/** The observation file of a receipt directory: the jti, the source and the two instants, ISO UTC. */
+export const OBSERVATION_FILE = 'observation.json';
+const isoAt = (t) => (Number.isFinite(t) ? new Date(t * 1000).toISOString() : null);
+export function observationRecord({ jti, observed_by: by, observed_at: at, committed_at: committed }) {
+  return { jti, observed_by: by, observed_at: isoAt(at), committed_at: isoAt(committed) };
 }
 
 export { encode };

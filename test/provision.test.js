@@ -29,6 +29,17 @@ const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.ur
 const UID = process.getuid();
 const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
 
+test('live-5 provision apps: the installation permissions are measured as the preflight does; a check App without Merge queues read is refused with the slug and the owner\'s fix', async () => {
+  const gw = await githubWorld({ permissions: { check: { merge_queues: undefined } } });
+  const m = await machine(gw);
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    const r = await provision(gw, m, ['apps']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /^E_APPS: App installation permissions: check missing merge_queues: read \(has none\); fix: in the settings of the App riftseal-check \(https:\/\/github\.com\/organizations\/o\/settings\/apps\/riftseal-check\/permissions\) set Repository permissions, Merge queues: Read-only, then accept the new permissions on the installation \(https:\/\/github\.com\/organizations\/o\/settings\/installations\/920001\)/);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
 /** keys → apps → agent approve → run (adopts keys and apps; sign, store, env). */
 async function provisionAll(gw, m) {
   assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
