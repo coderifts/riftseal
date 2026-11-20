@@ -107,7 +107,10 @@ export async function githubWorld(o = {}) {
     app: gh.check, scope: SCOPE, chain: CHAIN, cp, executorKey: w.K.executor.privateKey, reportFailure: (b) => integ.recordFailureReport(b),
     refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
     writeReceipt: (x) => writeHostedReceipt(gw, x), onPush: (p) => integ.onEvent('push', p), faults: o.hookFaults ?? null,
+    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l) },
   });
+  gw.observeLog = [];
+  if (o.observe?.start) gw.hook.observer.start();
   const srv = createWebhookServer({
     key: pem('server.key.pem'), cert: pem('server.cert.pem'), secret: WEBHOOK_SECRET,
     onEvent: async (event, payload) => {
@@ -119,7 +122,7 @@ export async function githubWorld(o = {}) {
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   mock.webhook = { url: `https://127.0.0.1:${srv.address().port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
-  gw.close = async () => { await settled(gw).catch(() => {}); await new Promise((r) => srv.close(r)); await mock.close(); if (tw) await tw.close(); };
+  gw.close = async () => { await settled(gw).catch(() => {}); await gw.hook.observer.stop(); await new Promise((r) => srv.close(r)); await mock.close(); if (tw) await tw.close(); };
   return gw;
 }
 
@@ -228,9 +231,26 @@ export async function deliverPr(gw, pr, action = 'opened') {
   return gw.mock.deliver('pull_request', { action, number: pr.number, pull_request: { number: pr.number, head: { sha: pr.prHead, ref: `pr-${pr.number}` }, base: { sha: pr.parent, ref: 'main' } }, repository: repository(), installation: { id: gw.apps.check.installationId }, sender: { login: 'agent' } });
 }
 
-export async function deliverMergeGroup(gw, head, base) {
+/**
+ * The consuming check's delivery, then (U-190) the observation to the end: the queue's merge step after the check-run response, the
+ * events GitHub sends after it (with `automation`), and one poll of the observer (`gw.observer`, else the world hook's) when no event
+ * decided. The response body and `gw.results` carry the final result; `pending` is the first response (ATTEMPTED). With
+ * `{ observe: false }` the first response is returned as is.
+ */
+export async function deliverMergeGroup(gw, head, base, { observe = true } = {}) {
   await settled(gw);
-  return gw.mock.deliver('merge_group', { action: 'checks_requested', merge_group: { head_sha: head, head_ref: `refs/heads/gh-readonly-queue/main/pr-1-${head}`, base_sha: base, base_ref: SCOPE.ref }, repository: repository(), installation: { id: gw.apps.check.installationId } });
+  const res = await gw.mock.deliver('merge_group', { action: 'checks_requested', merge_group: { head_sha: head, head_ref: `refs/heads/gh-readonly-queue/main/pr-1-${head}`, base_sha: base, base_ref: SCOPE.ref }, repository: repository(), installation: { id: gw.apps.check.installationId } });
+  const obs = gw.observer ?? gw.hook?.observer;
+  let body = null;
+  try { body = JSON.parse(res.body); } catch { return res; }
+  if (!observe || !obs || body?.result?.state !== 'ATTEMPTED') return res;
+  await gw.mock.idle();
+  if (!obs.resultOfHead(head)) await obs.poll();
+  const final = obs.resultOfHead(head);
+  if (!final) return res;
+  const entry = gw.results?.find((x) => x.event === 'merge_group' && x.r?.pending && x.r.checkRunId === final.checkRunId);
+  if (entry) entry.r = final;
+  return { ...res, pending: body.result, body: JSON.stringify({ ...body, result: { ok: final.ok, state: final.state } }) };
 }
 
 export function deliverPush(gw, before, after, o = {}) {

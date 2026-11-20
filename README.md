@@ -76,6 +76,19 @@ the verification of the receipt and the refusal of a replay, one PASS / FAIL lin
 it against the mock GitHub). The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
 is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor.
 
+Install list for the self-test and the hosted service:
+
+- `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's fine-grained personal access token, on the work repository only, with Contents
+  read and write, Pull requests read and write, Metadata read-only and Commit statuses read-only. A fine-grained token has no
+  Checks permission; the check runs of a public repository are readable without one.
+- `RIFTSEAL_GITHUB_OBSERVE_POLL_S` (default `15`) and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` (default `1800`), in seconds, in the
+  service environment. The merge queue merges after every required check, after the hosted check's response, so one readback of
+  the protected ref is not a verdict (MIP 1.2as U-190). The service records COMMITTED only for an observed transition: the `push`
+  event on the protected ref, the `merge_group` `destroyed` event with reason `merged`, or a conditional poll of the ref (ETag,
+  every `POLL_S` seconds). A group destroyed for any other reason is REJECTED; nothing observed within `WINDOW_S` seconds of the
+  activation is RECONCILING, never REJECTED. Pending observations are kept in `observations.json` in the store directory, and a
+  restarted `serve` resumes them with the rest of their window.
+
 ## Deployment obligations
 
 Five `MUST` / `MUST NOT` rules have no conformance test, because the property sits outside the code. A deployment has to keep

@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187 and U-188, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188 and U-190, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186) and MIP-CONF-861 (U-188), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188) and MIP-CONF-862 (U-190), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -50,6 +50,12 @@ CONF_861 = ("| MIP-CONF-861 | negative | An App installation with `contents: wri
             "in UTC to an App token (measured 2026-11-19)) it is not; with a changed `updated_at` it is; with `reaches_work_repo` true it is; with "
             "`repository_selection: all` it is; a baseline not signed by the owner key is rejected (E_WRITER_BASELINE_SIGNATURE). | T45, T58 | "
             "TL; 1.2as U-188 |")
+CONF_862 = ("| MIP-CONF-862 | negative | On the hosted path the merge queue merges asynchronously, after the activating check run and "
+            "after every required check is satisfied: a merge group destroyed without a merge (for example reason `dequeued`) is REJECTED, "
+            "never COMMITTED (the consume record reason is `other`, GitHub's reason is in the log of the consumption point); with no event and "
+            "no ref move the result at the end of the observation window is RECONCILING (`outcome: UNCERTAIN`), never REJECTED; with the "
+            "events lost, the bounded poll of the ref alone observes the transition to the group head (COMMITTED); a ref moved elsewhere "
+            "without the group head among its ancestors is REJECTED `cas_conflict`. | T4 | TL; 1.2as U-190 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -58,9 +64,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860 and MIP-CONF-861, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-one items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-190), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861 and MIP-CONF-862, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -89,7 +95,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -158,6 +164,22 @@ EDITS = [
      "MIP-CONF-476, MIP-CONF-477, MIP-CONF-545, MIP-CONF-550, MIP-CONF-571, MIP-CONF-590, MIP-CONF-591, MIP-CONF-611, MIP-CONF-861 |"),
     ("| T45 | rulesets `bypass_actors` and integration auto-merge | ", "append:MIP-CONF-861"),
     ("| T58 | writer after the inventory | ", "append:MIP-CONF-861"),
+    # U-190: on the hosted path one readback is not a CAS verdict; the transition is observed (MIP-GIT-3)
+    ("If the post-receive, on reading back the ref, does not see the new tip, the result is RECONCILING (the post-receive does not write "
+     "REJECTED). | TL; githooks",
+     "If the post-receive, on reading back the ref, does not see the new tip, the result is RECONCILING (the post-receive does not write "
+     "REJECTED). On the hosted path (MIP-GIT-17) a single readback of the protected ref after the activating check run is not a CAS "
+     "verdict: the merge queue merges asynchronously, after every required check is satisfied (measured 2026-11-19), so the consumption "
+     "point writes COMMITTED (`outcome: TRANSITION_OBSERVED`) only for an observed transition to the merge group head, from the `push` "
+     "event on the protected ref, from the `merge_group` `destroyed` event with reason `merged` (the ref read at the group head, or with "
+     "the group head among its ancestors), or from a bounded poll of the ref within an observation window counted from `attempted_at` "
+     "(the initial readback is the first poll); a group destroyed for any other reason is REJECTED (the activated Permit is single-use "
+     "and the effect did not happen; the consume record reason is `other`, GitHub's reason is in the log of the consumption point), a ref "
+     "moved elsewhere without the group head among its ancestors is REJECTED with `reason: cas_conflict`, and an expired observation "
+     "window is RECONCILING (`outcome: UNCERTAIN`, MIP-GIT-4), never REJECTED (1.2as U-190). | TL; 1.2as U-190; githooks"),
+    ("| MIP-GIT-3 | MUST | MIP-CONF-106, MIP-CONF-218, MIP-CONF-783, MIP-CONF-790, MIP-CONF-791 | ",
+     "| MIP-GIT-3 | MUST | MIP-CONF-106, MIP-CONF-218, MIP-CONF-783, MIP-CONF-790, MIP-CONF-791, MIP-CONF-862 | "),
+    ("| T4 | CAS bypass on a changed target | ", "append:MIP-CONF-862"),
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -255,6 +277,17 @@ ITEMS_12AS = [
      "src/issuer/github/writer-baseline.js, src/issuer/github/inventory.js (writerKeys, appWriters), src/issuer/github/preflight.js and "
      "src/issuer/github/runtime.js (the baseline from the runtime directory; the slug and the owner's fix in the inventory line and the "
      "start log), src/provision/steps.js (`writers`: measured with the owner's token, signed)."),
+    ("U-190", "decision (wording, test)", "MIP-GIT-3 on the hosted path: a single readback of the protected ref after the activating check run "
+     "is not a CAS verdict; the transition is observed from the push event on the protected ref, from the merge_group destroyed event, or "
+     "from a bounded poll of the ref; a transition to the group head is COMMITTED, a destroyed group without a merge is REJECTED with "
+     "GitHub's reason, a ref moving elsewhere without the group head among its ancestors is REJECTED cas_conflict, and an expired "
+     "observation window is RECONCILING, never REJECTED; measured 2026-11-19 live: the merge queue merges asynchronously after every "
+     "required check is satisfied. The consume record's reason enum is closed (2.1), so a destroyed group's REJECTED record carries "
+     "`other` and GitHub's reason is in the log of the consumption point; the check run is written once at the activation and not "
+     "patched. New negative test MIP-CONF-862 (T4); code: src/executor/github-hook/observer.js (the push event, the destroyed event, the "
+     "ETag poll, RIFTSEAL_GITHUB_OBSERVE_POLL_S default 15 and RIFTSEAL_GITHUB_OBSERVE_WINDOW_S default 1800; the pending observations "
+     "in the store directory, resumed after a restart with the rest of the window), src/executor/github-hook/hosted-check.js, "
+     "src/executor/github-hook/service.js, src/issuer/github/config.js."),
 ]
 
 

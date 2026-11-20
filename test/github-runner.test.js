@@ -163,7 +163,7 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
     assert.equal(read.status, 200);
     assert.equal(JSON.parse(read.body).result.ok, true);
     const head = mergeGroup(gw, pr);
-    const merged = JSON.parse((await deliverMergeGroup(gw, head, pr.parent)).body);
+    const merged = JSON.parse((await deliverMergeGroup({ ...gw, observer: svc.hook.observer }, head, pr.parent)).body);
     assert.equal(merged.result.state, 'COMMITTED', 'the consuming check ran through the service');
     // an event of the check App list from another installation, and an event no App of the service handles: ignored
     const foreign = JSON.parse((await gw.mock.deliver('pull_request', { action: 'opened', pull_request: { number: 9, head: { sha: pr.prHead } }, installation: { id: gw.apps.inventory.installationId } })).body);
@@ -182,7 +182,7 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
       assert.deepEqual(Object.keys(s).filter((k) => !HARNESS_FIELDS.includes(k)), [], 'only harness log fields');
       assert.equal(s.kind, 'step');
     }
-    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.committed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
+    assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
     assert.deepEqual([...CHECK_EVENTS], ['pull_request', 'merge_group', 'push']);
   } finally {
     if (svc) await svc.close();

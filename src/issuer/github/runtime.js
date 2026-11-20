@@ -51,6 +51,7 @@ import { hostedReceiptPayload } from '../../executor/github-hook/receipt.js';
 import { verifyBundle } from '../../verifier/index.js';
 import { pinnedRegistry } from '../../xlt/pinned.js';
 import { fetchTree, treeSha256 } from '../../executor/github-hook/tree.js';
+import { OBSERVE_FILE } from '../../executor/github-hook/observer.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -331,6 +332,8 @@ export default async function runtime({ config, clients, env = process.env, base
 
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
+    observeFile: join(rc.storeDir, OBSERVE_FILE),
     bind: (o) => { integ = o.integ; },
     close: closeIssuer, issuerAddress: issuerServer.address(),
   };

@@ -9,11 +9,13 @@ export const API_VERSION = '2022-11-28';
 /** @param o { baseUrl, ca?, timeoutMs, userAgent } */
 export function restClient({ baseUrl, ca = undefined, timeoutMs = 5000, userAgent = 'riftseal-issuer' }) {
   const base = new URL(baseUrl);
-  function call(method, path, { auth = null, body = undefined, query = null } = {}) {
+  function call(method, path, { auth = null, body = undefined, query = null, headers: extra = {} } = {}) {
     const url = new URL(path, base);
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, String(v));
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const headers = { accept: 'application/vnd.github+json', 'x-github-api-version': API_VERSION, 'user-agent': userAgent };
+    // conditional request headers only (If-None-Match for the observer's ETag poll, U-190); they never override the fixed ones
+    for (const [k, v] of Object.entries(extra ?? {})) if (k.toLowerCase() === 'if-none-match' && typeof v === 'string') headers['if-none-match'] = v;
     if (auth) headers.authorization = auth;
     if (payload) Object.assign(headers, { 'content-type': 'application/json', 'content-length': payload.length });
     return new Promise((resolve) => {

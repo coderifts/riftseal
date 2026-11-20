@@ -160,7 +160,7 @@ test('P9 (MIP-GIT-17): a REJECTED leaf together with a failure report (a failed 
   });
 });
 
-test('MIP-CONF-716: on git the new_tip_oid (the merge result) is an ancestor of the ref: the effect happened, the ref has moved on since; the check writes cas_conflict REJECTED, and the fetch of the issuer itself does not release the binding', async () => {
+test('MIP-CONF-716: on git the new_tip_oid (the merge result) is an ancestor of the ref: the effect happened, the ref has moved on since; the observer (U-190) writes COMMITTED (the group head is among the ref\'s ancestors), and the fetch of the issuer itself does not release the binding', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
     assert.equal((await deliverPr(gw, pr)).status, 200);
@@ -171,7 +171,8 @@ test('MIP-CONF-716: on git the new_tip_oid (the merge result) is an ancestor of 
     };
     assert.equal((await deliverMergeGroup(gw, head, pr.parent)).status, 200);
     const r = lastResult(gw, 'merge_group');
-    assert.deepEqual([r.state, r.reason], ['REJECTED', 'cas_conflict']);
+    // MIP 1.2as U-190: a ref past the group head, with the head among its ancestors, is an observed transition (before: cas_conflict)
+    assert.deepEqual([r.state, r.outcome, r.observedBy], ['COMMITTED', 'TRANSITION_OBSERVED', 'poll']);
     const tip = gw.mock.ref('refs/heads/main');
     assert.notEqual(tip, head);
     const c = await gw.gh.check.call('GET', `/repos/o/r/git/commits/${tip}`);
@@ -179,7 +180,8 @@ test('MIP-CONF-716: on git the new_tip_oid (the merge result) is an ancestor of 
     assert.equal(anchor(gw.w, gw.store).accepted, true);
     const rec = gw.store.recordOf(pr.permit.payload.get(7));
     const out = await gw.integ.releaseCasConflict(pr.jti, { attemptedAt: rec.get('attempted_at') });
-    assert.deepEqual(out, { released: false, reason: 'the Permit target value is reachable from the ref' });
+    // a COMMITTED record is not a cas_conflict REJECTED leaf: the release path refuses it before the fetch
+    assert.deepEqual(out, { released: false, reason: 'the binding is not held by this REJECTED leaf' });
     assert.ok(bindingBlocker(gw.iss, pr.sealed.digest, 0));
   });
 });

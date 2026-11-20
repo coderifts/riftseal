@@ -12,6 +12,7 @@ import { HARNESS_FIELDS, HARNESS_TOKEN } from '../harness-log.js';
 import { HostedCheck } from './hosted-check.js';
 import { createWebhookServer } from './webhook.js';
 import { writerAdvice } from '../../issuer/github/writer-baseline.js';
+import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
 
 export const CHECK_EVENTS = Object.freeze(['pull_request', 'merge_group', 'push']);
 
@@ -56,7 +57,12 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     app: clients.check, scope, chain: scope.chain, cp: runtime.cp, executorKey: runtime.executorKey,
     reportFailure: (b) => integ.recordFailureReport(b), refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(),
     attesting: runtime.attesting === true, writeReceipt: runtime.writeReceipt, onPush: (p) => integ.onEvent('push', p),
+    // MIP 1.2as U-190: the transition observer; the pending activations of the previous run go on with the rest of their window
+    observe: { ...OBSERVE_DEFAULTS, ...(config.observe ?? {}), file: runtime.observeFile ?? null, log: (m) => runtime.note?.(m), step: write },
   });
+  const resumed = hook.observer.load();
+  if (resumed) write('service.observation_resumed');
+  hook.observer.start();
   const owner = (event) => (CHECK_EVENTS.includes(event) ? 'check' : INVENTORY_EVENTS.includes(event) ? 'inventory' : null);
   const server = createWebhookServer({
     key: tls.key, cert: tls.cert, secret,
@@ -81,6 +87,6 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   write('service.listening');
   return {
     server, hook, integ, address: server.address(),
-    close: () => new Promise((r) => server.close(() => r())).then(() => runtime.close?.()).then(() => write('service.stopped')),
+    close: () => hook.observer.stop().then(() => new Promise((r) => server.close(() => r()))).then(() => runtime.close?.()).then(() => write('service.stopped')),
   };
 }

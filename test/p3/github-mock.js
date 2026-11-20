@@ -3,10 +3,12 @@
 // git refs read / write, git commit / tree / blob, compare (with pagination and the 250 ceiling), Commit List API, the PRs of a
 // commit, rulesets (with inherited organization rulesets, history and the visibility of `bypass_actors`), collaborators,
 // teams, deploy keys, the installations of the organization, the GHEC audit log, check runs (the merge queue merges the
-// merge_group head after a successful required check), and webhook delivery with HMAC-SHA256 X-Hub-Signature-256. Every call goes
+// merge_group head after every required check, in a separate step after the check-run response, then sends `push` and
+// `merge_group` `destroyed` with `automation`), GET ref with an ETag (304 on If-None-Match), and webhook delivery with HMAC-SHA256
+// X-Hub-Signature-256. Every call goes
 // to `log`; the tests measure on it. Nothing connects to the real GitHub.
 import { createServer, request } from 'node:https';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { verifyAppJwt } from '../../src/issuer/github/jwt.js';
 import { makeTree, commitOid, blobOid, treeOid } from './git-objects.js';
@@ -149,7 +151,7 @@ export class GithubMock {
   }
 
   async close() {
-    await Promise.all(this.pendingDeliveries ?? []);
+    await this.idle();
     return new Promise((r) => this.srv.close(r));
   }
 
@@ -164,7 +166,7 @@ export class GithubMock {
     req.on('end', () => {
       const url = new URL(req.url, 'https://localhost');
       const entry = { method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), status: 0, auth: 'none', installationId: null };
-      let status = 200; let body;
+      let status = 200; let body; let extraHeaders = {};
       try {
         const route = ROUTES.find(([m, re]) => m === req.method && re.test(url.pathname));
         if (!route) throw new HttpError(404, 'Not Found');
@@ -173,15 +175,16 @@ export class GithubMock {
         if (perm) this.#require(who, perm);
         this.current = who;
         const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
-        [status, body] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who });
+        [status, body, extraHeaders] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who, headers: req.headers });
       } catch (e) {
         status = e instanceof HttpError ? e.status : 500;
         body = { message: e.message };
       }
       entry.status = status;
       this.log.push(entry);
-      const out = Buffer.from(JSON.stringify(body ?? null));
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': out.length });
+      // 304 Not Modified (a conditional GET whose ETag matched, U-190): no body, as on GitHub
+      const out = status === 304 ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body ?? null));
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': out.length, ...(extraHeaders ?? {}) });
       res.end(out);
     });
   }
@@ -331,11 +334,15 @@ export class GithubMock {
     return [201, { sha, tree: { sha: body.tree }, parents: (body.parents ?? []).map((p) => ({ sha: p })), message: body.message }];
   }
 
-  getRef({ m }) {
+  /** GET ref with an ETag; If-None-Match with the current ETag → 304 without a body (the observer's poll, U-190). */
+  getRef({ m, headers = {} }) {
     const r = this.#repoOf(m);
     const ref = m[2].startsWith('refs/') ? m[2] : `refs/${m[2]}`;
     if (!r.refs.has(ref)) throw new HttpError(404, 'Not Found');
-    return [200, { ref, object: { type: 'commit', sha: r.refs.get(ref) } }];
+    const etag = `W/"${createHash('sha256').update(`${ref}\0${r.refs.get(ref)}`).digest('hex')}"`;
+    this.refReads = (this.refReads ?? 0) + 1;
+    if (headers['if-none-match'] === etag) { this.notModified = (this.notModified ?? 0) + 1; return [304, null, { etag }]; }
+    return [200, { ref, object: { type: 'commit', sha: r.refs.get(ref) } }, { etag }];
   }
 
   /** PATCH ref: with `force: false` only fast-forward (the old tip is an ancestor of the new); the ruleset `non_fast_forward` ban likewise. */
@@ -576,18 +583,64 @@ export class GithubMock {
 
   /**
    * The merge queue: every required check (from the App with the ruleset `integration_id`) satisfied on the merge_group head → the
-   * protected branch moves to the group head if the group base is still the tip (`neutral` is not enough, MIP-GIT-16).
+   * group is ready (`neutral` is not enough, MIP-GIT-16). The merge is a separate step after the check-run response (live-3, measured
+   * 2026-11-19: GitHub merges asynchronously): after the webhook delivery in flight returns, or on the next tick when none is.
    */
   #maybeMerge(run) {
     const g = this.mergeGroups.get(run.head_sha);
-    if (!g || g.merged || run.status !== 'completed' || !['success', 'skipped'].includes(run.conclusion)) return;
+    if (!g || g.merged || g.ready || g.destroyed || run.status !== 'completed' || !['success', 'skipped'].includes(run.conclusion)) return;
     if (!this.#requiredChecks().some((c) => c.context === run.name && c.integration_id === run.app.id)) return;
     if (!this.#requiredState(g.headSha).satisfied) return;
+    g.ready = true;
+    this.readyGroups = [...(this.readyGroups ?? []), g];
+    if (!this.deliveriesInFlight) this.#later(() => this.#flushMerges());
+  }
+
+  /** Background work tracked for close() and idle(). */
+  #later(fn, ms = 0) {
+    const done = new Promise((resolve) => setTimeout(resolve, ms)).then(fn).catch(() => {});
+    this.pendingDeliveries = [...(this.pendingDeliveries ?? []), done];
+    return done;
+  }
+
+  /** Every background step (merges, foreign checks, automated webhooks), including the ones they start, has run. */
+  async idle() {
+    for (let seen = -1; seen !== (this.pendingDeliveries ?? []).length;) {
+      seen = (this.pendingDeliveries ?? []).length;
+      await Promise.all(this.pendingDeliveries ?? []);
+    }
+  }
+
+  #flushMerges() {
+    const ready = this.readyGroups ?? [];
+    this.readyGroups = [];
+    for (const g of ready) this.#merge(g);
+  }
+
+  /**
+   * The merge step: the protected branch moves to the group head if the group base is still the tip; with `automation`, GitHub's
+   * `push` (after = group head) and `merge_group` `destroyed` (reason `merged`) follow. Faults (U-190 controls): `destroyReason` (the
+   * group is destroyed with that reason, no merge), `neverMerge` (no merge, no event), `dropEvents` (the merge without the events).
+   */
+  #merge(g) {
+    if (g.merged || g.destroyed) return;
+    const repository = { id: this.repo.id, full_name: this.repo.full_name };
+    const group = { head_sha: g.headSha, head_ref: g.ref, base_sha: g.baseSha, base_ref: 'refs/heads/main' };
+    if (this.faults?.neverMerge) return;
+    if (this.faults?.destroyReason) {
+      g.destroyed = true;
+      this.#automate('merge_group', { action: 'destroyed', reason: this.faults.destroyReason, merge_group: group, repository });
+      return;
+    }
     if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
     this.repo.refs.set('refs/heads/main', g.headSha);
     g.merged = true;
     for (const n of g.prs) { const pr = this.repo.pulls.get(n); if (pr) Object.assign(pr, { merged: true, state: 'closed', merge_commit_sha: g.headSha }); }
     this.afterMerge?.(g); // P9 (MIP-CONF-716): the test can simulate the ref moving on after the merge
+    if (this.faults?.dropEvents) return;
+    // in this order, one after the other (the order and the timing of GitHub's deliveries are not measured live)
+    this.#automate([['push', { ref: 'refs/heads/main', before: g.baseSha, after: g.headSha, repository, sender: { login: 'github-merge-queue[bot]' } }],
+      ['merge_group', { action: 'destroyed', reason: 'merged', merge_group: group, repository }]]);
   }
 
   /** P5c negative control: a misconfigured mock that turns every failed check run into a success (`faults.failureAsSuccess`). */
@@ -644,8 +697,7 @@ export class GithubMock {
       const complete = () => { Object.assign(run, { status: 'completed', conclusion: f.conclusion }); this.#maybeMerge(run); };
       const delay = mergeGroup ? (f.mergeGroupDelayMs ?? f.delayMs ?? 0) : (f.delayMs ?? 0);
       if (mergeGroup && delay === 0) { complete(); continue; }
-      const done = new Promise((resolve) => setTimeout(resolve, delay)).then(complete);
-      this.pendingDeliveries = [...(this.pendingDeliveries ?? []), done];
+      this.#later(complete, delay);
     }
   }
 
@@ -675,12 +727,15 @@ export class GithubMock {
     return [200, { data: { enqueuePullRequest: { mergeQueueEntry: { id: `MQE_mock_${pr.number}` } } } }];
   }
 
-  /** After the response, the webhook GitHub would send to the check App installation (`automation` { installationId }). */
+  /**
+   * After the response, the webhook GitHub would send to the check App installation (`automation` { installationId }); a list of
+   * [event, payload] pairs is delivered in order, each after the previous one's response.
+   */
   #automate(event, payload) {
     if (!this.automation) return;
-    const p = { ...payload, installation: { id: this.automation.installationId } };
-    const done = new Promise((resolve) => setTimeout(resolve, 0)).then(() => this.deliver(event, p)).catch(() => {});
-    this.pendingDeliveries = [...(this.pendingDeliveries ?? []), done];
+    const list = Array.isArray(event) ? event : [[event, payload]];
+    const inst = { id: this.automation.installationId };
+    this.#later(async () => { for (const [e, p] of list) await this.deliver(e, { ...p, installation: inst }); });
   }
 
   // ---- webhook ----
@@ -693,12 +748,17 @@ export class GithubMock {
     const sig = `sha256=${createHmac('sha256', signWith ?? secret).update(body).digest('hex')}`;
     const id = randomBytes(8).toString('hex');
     const u = new URL(url);
+    this.deliveriesInFlight = (this.deliveriesInFlight ?? 0) + 1;
     const res = await new Promise((resolve, reject) => {
       const req = request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', ca, servername: 'localhost', headers: { 'content-type': 'application/json', 'content-length': body.length, 'x-github-event': event, 'x-github-delivery': id, 'x-hub-signature-256': sig } }, (r) => {
         const c = []; r.on('data', (x) => c.push(x)); r.on('end', () => resolve({ status: r.statusCode, body: Buffer.concat(c).toString('utf8') }));
       });
       req.on('error', reject);
       req.end(body);
+    }).finally(() => {
+      // the merge queue merges after the check-run response, in a separate step: the groups made ready during this delivery
+      this.deliveriesInFlight -= 1;
+      if (!this.deliveriesInFlight && this.readyGroups?.length) this.#later(() => this.#flushMerges());
     });
     this.delivered.push({ event, id, status: res.status });
     return res;

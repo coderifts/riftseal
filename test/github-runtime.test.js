@@ -130,7 +130,7 @@ async function approvedPrep(gw, d, shim, number, { files, display = null } = {})
 }
 
 async function prToCommit(gw, d, svc, number) {
-  const shim = { ...gw, iss: svc.integ.iss };
+  const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
   const { prep } = await approvedPrep(gw, d, shim, number);
   const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
   assert.equal(res.status, 200, `Permit from the runtime issuer: ${res.body?.get?.('code')} ${res.body?.get?.('hint')}`);
@@ -161,7 +161,7 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     });
     assert.equal(run1.code, 0, run1.err);
     const steps = run1.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.committed', 'service.stopped']);
+    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'service.stopped']);
     assert.match(run1.err, /runtime: store hosted-store-1: loaded, 0 records, writer epoch 1, backend soft, enforcement observe/);
     // the receipt: seq 0, written with the verifier output; the store: the records of the consumption on disk
     const receipts = readdirSync(d.receiptDir);
@@ -191,6 +191,60 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     const rolled = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(rolled.code, 2);
     assert.match(rolled.err, /runtime: E_STORE_ROLLBACK: the counter \(\d+\) or the head chain is not that of the last head \(\d+\): a store file was put back/);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('MIP 1.2as U-190 serve restart: a pending activation (ATTEMPTED, the queue has not merged yet) is kept next to the store; after a restart the observer resumes it with the rest of the window counted from attempted_at, and the poll observes the merge: COMMITTED with the receipt', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    d.env.RIFTSEAL_GITHUB_OBSERVE_POLL_S = '600'; // the test polls by hand (the timer does not fire within the test)
+    d.env.RIFTSEAL_GITHUB_OBSERVE_WINDOW_S = '600';
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    gw.mock.faults = { neverMerge: true }; // the queue does not merge while the first serve runs
+    let head = null; let pending = null; let jti = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 61);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      const pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+      head = mergeGroup(gw, pr);
+      pending = JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result;
+      jti = pr.jti;
+      assert.equal(svc.hook.observer.pending.size, 1);
+    });
+    assert.equal(run1.code, 0, run1.err);
+    assert.deepEqual(pending, { ok: null, state: 'ATTEMPTED' }, 'one readback is not a verdict: the activation stays ATTEMPTED');
+    const saved = JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8'));
+    assert.deepEqual(saved.map((e) => [e.jti, e.head]), [[jti, head]], 'the pending observation is kept next to the store');
+    assert.equal(readdirSync(d.receiptDir).length, 0, 'no receipt without an observed transition');
+    // the queue merges while the service is down; 300 s of the 600 s window pass
+    gw.mock.faults = null;
+    gw.mock.setRef('refs/heads/main', head);
+    gw.clock.t += 300;
+    let final = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const e = svc.hook.observer.byHead(head);
+      assert.ok(e, 'resumed after the restart');
+      const rec = svc.hook.cp.store.recordOf(Buffer.from(jti, 'hex'));
+      assert.deepEqual([rec.get('state'), e.started_at], ['ATTEMPTED', rec.get('attempted_at')], 'the window counts from attempted_at, not from the restart');
+      await svc.hook.observer.poll();
+      final = svc.hook.observer.resultOfHead(head);
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.deepEqual([final.state, final.outcome, final.observedBy], ['COMMITTED', 'TRANSITION_OBSERVED', 'poll']);
+    assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the observed transition');
+    const steps = run2.out.trim().split('\n').map((l) => JSON.parse(l).step);
+    assert.deepEqual(steps.filter((x) => /^(service\.observation|transition\.)/.test(x)), ['service.observation_resumed', 'transition.committed']);
+    assert.match(run2.err, /transition observation: 1 pending activation\(s\) resumed with the rest of the 600 s window/);
+    assert.deepEqual(JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8')), [], 'nothing pending');
   } finally {
     d?.cleanup();
     await gw.close();
@@ -311,7 +365,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
     await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]); // provisions the store, stops for the re-attestation
     reattest(gw, d);
     const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
-      const shim = { ...gw, iss: svc.integ.iss };
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
       const { prep } = await approvedPrep(gw, d, shim, 7);
       // the in-scope client: its certificate's SPIFFE URI SAN is the package workload_id and is in scope.workloads
       const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
@@ -335,7 +389,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
     assert.equal(run.code, 0, run.err);
     const steps = run.out.trim().split('\n').map((l) => JSON.parse(l));
     assert.deepEqual(steps.map((x) => x.step), ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening',
-      'permit.issued', 'pull_request.ok', 'merge_group.committed', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
+      'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
     for (const x of steps) assert.deepEqual(Object.keys(x).sort(), ['at', 'kind', 'step'], 'no body, no secret, only the harness fields');
     assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the consumed Permit');
   } finally {
@@ -405,7 +459,7 @@ test('P4d approver: the approver tool renders the binding through the owner-pinn
     const git = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
     let shownDigest = null;
     const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
-      const shim = { ...gw, iss: svc.integ.iss };
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
       const client = agent(d, 'client-in-scope');
       const nonceOf = async () => {
         const r = await client.call('POST', '/v1/approval', new Map([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
@@ -503,7 +557,7 @@ test('P4e MIP-XLT-10 on the hosted path: the issuer renders from its own GitHub 
     await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     reattest(gw, d);
     const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
-      const shim = { ...gw, iss: svc.integ.iss };
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
       const client = agent(d, 'client-in-scope');
       // control: the approved request is issued (the issuer's own rendering equals the one the approvers signed)
       const ok = await approvedPrep(gw, d, shim, 41);

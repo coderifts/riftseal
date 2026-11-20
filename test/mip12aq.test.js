@@ -164,12 +164,12 @@ test('MIP-CONF-854: Adapter passport whose every field references an existing CO
   }
   assert.equal(mcpBinding({ call: CALL, domain: 'mcp:x' }).get('form'), 'request');
   // MIP 1.2aq-c: the set of existing CONF tests is every non-deleted 12.9 id (the same as the CONF coverage rows); since 1.2as it is
-  // read from the current MIP (1.2as: the 751 ids of 1.2aq without MIP-CONF-212, retired by U-181, and MIP-CONF-857…861); the type
+  // read from the current MIP (1.2as: the 751 ids of 1.2aq without MIP-CONF-212, retired by U-181, and MIP-CONF-857…862); the type
   // check below stays on the Hungarian 1.2aq
   const text = read(MIP_AQ_FILE).toString('utf8');
   assert.deepEqual([...KNOWN_PASSPORT_TESTS].sort(), [...componentsOf(read(MIP_AS_FILE).toString('utf8')).keys()].sort());
-  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861'].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
-  assert.equal(KNOWN_PASSPORT_TESTS.size, 755);
+  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862'].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
+  assert.equal(KNOWN_PASSPORT_TESTS.size, 756);
   // the 9 references of the built-in passports (7 distinct ids) are part of it, and each is named by a test
   const refs = Object.values(BUILTIN_PASSPORTS).flatMap((p) => p.get('fields').map((f) => f.get('test')));
   assert.deepEqual([refs.length, new Set(refs).size], [9, 7]);

@@ -76,9 +76,27 @@ function webhookOf(env) {
   return { secretPath, listen, tlsKeyPath: `${LIVE_KEY_DIR}/github-webhook.key.pem`, tlsCertPath: `${LIVE_KEY_DIR}/github-webhook.cert.pem` };
 }
 
+/** The transition observation defaults (MIP 1.2as U-190): the poll interval and the observation window, in seconds. */
+export const OBSERVE_DEFAULTS = Object.freeze({ pollS: 15, windowS: 1800 });
+
+/**
+ * The transition observer (U-190): RIFTSEAL_GITHUB_OBSERVE_POLL_S (default 15) and RIFTSEAL_GITHUB_OBSERVE_WINDOW_S (default 1800),
+ * positive numbers of seconds (a decimal fraction is allowed); the window is not shorter than the poll interval.
+ */
+export function observeOf(env) {
+  const num = (key, dflt) => {
+    if (env[key] === undefined || env[key] === '') return dflt;
+    return required(env, key, (v) => (/^(?:[1-9][0-9]*|0)(?:\.[0-9]+)?$/.test(v) && Number(v) > 0 ? Number(v) : null), 'a positive number of seconds');
+  };
+  const pollS = num('RIFTSEAL_GITHUB_OBSERVE_POLL_S', OBSERVE_DEFAULTS.pollS);
+  const windowS = num('RIFTSEAL_GITHUB_OBSERVE_WINDOW_S', OBSERVE_DEFAULTS.windowS);
+  if (windowS < pollS) throw new GithubConfigError('RIFTSEAL_GITHUB_OBSERVE_WINDOW_S must not be shorter than RIFTSEAL_GITHUB_OBSERVE_POLL_S');
+  return { pollS, windowS };
+}
+
 /**
  * @param env an object shaped like process.env; @param mock { baseUrl, ca } the test mock (mandatory without LIVE)
- * @returns { live, baseUrl, ca, apps: { check | issuer | inventory | executor: { appId, installationId, keyPath } } | null, scope, webhook }
+ * @returns { live, baseUrl, ca, apps: { check | issuer | inventory | executor: { appId, installationId, keyPath } } | null, scope, webhook, observe }
  */
 export function githubConfig(env, mock = null) {
   if (env.RIFTSEAL_GITHUB_LIVE !== '1') {
@@ -93,5 +111,5 @@ export function githubConfig(env, mock = null) {
     if (!appId || !installationId) throw new GithubConfigError(`RIFTSEAL_GITHUB_${prefix}_APP_ID and _INSTALLATION_ID must be positive integers (decimal)`);
     apps[name] = { appId, installationId, keyPath: `${LIVE_KEY_DIR}/github-app-${name}.pem` };
   }
-  return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps, scope: scopeOf(env), webhook: webhookOf(env) };
+  return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps, scope: scopeOf(env), webhook: webhookOf(env), observe: observeOf(env) };
 }

@@ -2,9 +2,11 @@
 // `pull_request` → reading check (activation with `check: read`, does not consume, its decision does not replace the consumer);
 // `merge_group` → consuming check: inventory reread (MIP-GIT-28), the trailers of the PR head commit (Permit-Proof,
 // CodeRifts-Permit, CodeRifts-Package), the full activation at the issuer (nonce `parent_oid ‖ tree_oid`), ATTEMPTED in the
-// store, the target check (parent lists, tree, `tree_sha256`), check-run `success` → the merge queue merges, the ref is
-// read back (COMMITTED TRANSITION_OBSERVED, or REJECTED cas_conflict), and the receipt in the check-run output with the
-// receipt digest and the verifier output; `push` → reconciliation with the issuer (secondary source).
+// store, the target check (parent lists, tree, `tree_sha256`), check-run `success` → the merge queue merges once every required
+// check is satisfied, asynchronously; the ref is read back once (the first poll): at the group head → COMMITTED TRANSITION_OBSERVED
+// with the receipt, otherwise the activation stays ATTEMPTED and the transition observer (observer.js, MIP 1.2as U-190) decides
+// from the `push` event, the `merge_group` `destroyed` event and a bounded poll. The check run is written once and not patched.
+// `push` → the observer, then reconciliation with the issuer (secondary source).
 // P3b: the check takes the Permit and the package from the separate Permit chain repo (permit-chain.js, by the trailer's
 // CodeRifts-Permit-Digest); the check's own rejections before activation (missing or malformed trailer, foreign aud, Permit not
 // found on the chain, shape of the evidence and the parent list) are recorded with `check_rejected` in the MIP-OBJ-42 record (the
@@ -17,6 +19,7 @@ import { fetchTree, treeSha256, TreeError } from './tree.js';
 import { gitActionDigest } from '../package.js';
 import { findPermit, ChainError } from './permit-chain.js';
 import { failureReportPayload, signFailureReport } from './failure-report.js';
+import { TransitionObserver } from './observer.js';
 
 export const CHECK_NAME = 'riftseal';
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -36,6 +39,7 @@ export class HostedCheck {
    * @param o { app (the check App client), scope { owner, repo, ref, repositoryId }, chain { owner, repo } (the Permit chain repo),
    *   cp (ConsumptionPoint), executorKey (the consumption point's registered key: signer of the failure report), reportFailure(async bytes),
    *   refreshInventory(), enforceAllowed(), attesting (whether the store has a TPM), writeReceipt(async o), onPush(payload),
+   *   observe { pollS, windowS, file, log, step } (the transition observer, U-190),
    *   faults { permitSource(digestHex), packageSource(digestHex) }: only for fault injection in tests }
    */
   constructor(o) {
@@ -43,12 +47,21 @@ export class HostedCheck {
     this.aud = `${o.app.appId}:${o.app.installationId}`;
     this.audit = [];
     this.runs = [];
+    this.observer = new TransitionObserver({
+      app: o.app, scope: o.scope, cp: o.cp, writeReceipt: (r) => this.writeReceipt(r), now: () => o.cp.now(), ...(o.observe ?? {}),
+      enforceFor: (e) => this.attesting === true && e.pr_count === 1 && this.enforceAllowed(),
+    });
   }
 
   async handle(event, payload) {
     if (event === 'pull_request' && ['opened', 'synchronize', 'reopened'].includes(payload.action)) return this.pullRequest(payload);
     if (event === 'merge_group' && payload.action === 'checks_requested') return this.mergeGroup(payload);
-    if (event === 'push') return this.onPush ? this.onPush(payload) : null;
+    // the step of a destroyed event is `merge_group.destroyed`; the observer's decision is its own step (transition.*)
+    if (event === 'merge_group' && payload.action === 'destroyed') return { ok: null, state: 'DESTROYED', observed: (await this.observer.onMergeGroupDestroyed(payload))?.state ?? null };
+    if (event === 'push') {
+      await this.observer.onPush(payload);
+      return this.onPush ? this.onPush(payload) : null;
+    }
     return { ignored: event };
   }
 
@@ -172,7 +185,7 @@ export class HostedCheck {
     const x = await this.#proofOf(prHead);
     if (x.error) return this.#deny(mg.head_sha, x.error, { jti: x.t?.jti ?? null });
     const prCount = await this.#prCount(mg.base_sha, mg.head_sha);
-    let reason = null; let merged = null; let failureReport = null;
+    let reason = null; let merged = null; let failureReport = null; let firstSha = null;
     const effect = async () => {
       const tc = await this.#targetCheck(head, x);
       reason = tc.reason;
@@ -180,23 +193,32 @@ export class HostedCheck {
         failureReport = await this.#failureReport(mg, head, x, tc);
         return { rejected: true, reason: 'diff_mismatch' };
       }
-      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: 'activated; the receipt follows the merge' });
+      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: 'activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)' });
+      // the first poll: one readback is not a CAS verdict (U-190); the queue merges after every required check, asynchronously
       const ref = await this.app.call('GET', `${this.#base()}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
-      if (ref.status === 200 && ref.body.object.sha === mg.head_sha) return { outcome: 'TRANSITION_OBSERVED' };
-      reason = 'the ref did not move to the merge group head (CAS conflict on readback, MIP-GIT-3)';
-      return { rejected: true, reason: 'cas_conflict' };
+      firstSha = ref.status === 200 ? ref.body.object.sha : null;
+      if (firstSha === mg.head_sha) return { outcome: 'TRANSITION_OBSERVED' };
+      return { deferred: true };
     };
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect });
     // MIP 1.2ap U-74 (MIP-CONF-437): a rerun for an already consumed jti is an idempotent read of the stored record, without a new activation
     if (r.idempotent) return { ok: r.record.get('state') === 'COMMITTED', idempotent: true, state: r.record.get('state'), reason: r.record.get('reason') ?? null };
     if (!r.activated) return this.#deny(mg.head_sha, `activation rejected (${r.reason}, retry: ${r.retry})`, { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest'), kind: 'activation_denied' });
+    if (r.deferred) {
+      // ATTEMPTED: the observer decides (push, merge_group destroyed, poll); the readback above is its first poll
+      const jti = x.t.jti;
+      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
+      const first = await this.observer.catchUp(e, firstSha);
+      return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: merged.id };
+    }
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
     const enforce = this.attesting && prCount === 1 && this.enforceAllowed();
     const receipt = await this.writeReceipt({ permit: x.permit, outcome: r.outcome, newTipOid: raw(mg.head_sha), enforcement: enforce ? 'required_check_post' : 'observe', prCount, inventory });
     const digestHex = createHash('sha256').update(receipt.bytes).digest('hex');
-    const summary = JSON.stringify({ receipt_sha256: digestHex, verifier_exit: receipt.verifier.exitCode, verifier_output: receipt.verifier.output, enforcement: enforce ? 'required_check_post' : 'observe', pr_count: prCount });
-    await this.app.call('PATCH', `${this.#base()}/check-runs/${merged.id}`, { body: { output: { title: 'RiftSeal: receipt', summary } } });
-    return { ok: true, state: 'COMMITTED', outcome: r.outcome, receipt, prCount, enforce, inventory, checkRunId: merged.id, receiptDigest: digestHex };
+    return { ok: true, state: 'COMMITTED', outcome: r.outcome, receipt, prCount, enforce, inventory, checkRunId: merged.id, receiptDigest: digestHex, observedBy: 'readback' };
   }
+
+  /** The final result of a merge group activation: immediately, or when the observer decides (a pending result). */
+  settled(result) { return result?.pending ? this.observer.settled(result.jti) : Promise.resolve(result); }
 }
 

@@ -104,7 +104,7 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, six p
     const agent = issuerClient({ host, port: Number(port), tls: { key: readFileSync(join(m.agentHome, 'agent.key.pem')), cert: readFileSync(join(m.agentHome, 'agent.cert.pem')), ca: readFileSync(join(m.agentHome, 'issuer-ca.pem')) } });
     let merged = null;
     const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async (svc) => {
-      const shim = { ...gw, iss: svc.integ.iss, K: { ...gw.K, issuer: { publicKey: issuerPub }, executor: { kid: executorKid, privateKey: executorPriv } } };
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer, K: { ...gw.K, issuer: { publicKey: issuerPub }, executor: { kid: executorKid, privateKey: executorPriv } } };
       const prep = preparePr(shim, { number: 51, translators: [GIT] });
       const recs = []; let shown = null;
       for (const who of ['approver1', 'approver2']) {

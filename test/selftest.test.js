@@ -22,11 +22,11 @@ import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const TOKEN = 'github_pat_selftest_agent_token_value';
 /**
- * The two other required checks of the ruleset; `gate` is the contract-gate conclusion. On the PR head they finish after the hosted
- * check (as measured live); on the merge group they finish before it (mergeGroupDelayMs 0): the hosted check reads the ref back right
- * after its own success and records the transition only if GitHub merged by then (see the report: an open point).
+ * The two other required checks of the ruleset; `gate` is the contract-gate conclusion, `issuer` the other App's. They finish after
+ * the hosted check on the PR head and on the merge group too (as measured live): the queue merges only then, after the hosted
+ * check's response, and the hosted check observes the transition (MIP 1.2as U-190: the push event, the destroyed event, the poll).
  */
-const FOREIGN = (gate) => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 0 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: 'skipped', delayMs: 160, mergeGroupDelayMs: 0 }];
+const FOREIGN = (gate, issuer = 'skipped') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
 
 async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE) } = {}) {
   let out = ''; let err = '';
@@ -97,6 +97,9 @@ test('selftest: provisioned with the software authenticator and a generated webh
       // an other required check fails: the self-test names it and does not enqueue
       gw.mock.foreignChecks = FOREIGN('failure');
       results.gateFails = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      // MIP-GIT-16: a neutral required check does not satisfy it; the self-test waits until the deadline, then names it
+      gw.mock.foreignChecks = FOREIGN('success', 'neutral');
+      results.neutral = await selftest(gw, m, statePath, ['--yes', '--timeout', '2', '--poll', '0.05']);
       gw.mock.foreignChecks = FOREIGN('success');
       gw.mock.faults = { failureAsSuccess: true };
       results.replay = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
@@ -116,6 +119,10 @@ test('selftest: provisioned with the software authenticator and a generated webh
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
     }
     assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
+    // U-190: the queue merged after the hosted check's response (the other checks closed after it); the receipt came from the push event
+    assert.match(serve.err, /^runtime: transition observed \(push\): [0-9a-f]{40} on refs\/heads\/main, COMMITTED$/m);
+    assert.doesNotMatch(serve.err, /transition observed \((poll|readback)\)/);
+    assert.match(serve.out, /"step":"merge_group\.attempted"[\s\S]*"step":"transition\.committed"[\s\S]*"step":"merge_group\.destroyed"/);
     // every required check closed before the enqueue, and on the merge group (names and conclusions on the PASS lines)
     assert.match(ok.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
     assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
@@ -123,6 +130,10 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.equal(results.gateFails.code, 1);
     assert.match(results.gateFails.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "CodeRifts \/ contract-gate" concluded failure on [0-9a-f]{40}/m);
     assert.match(results.gateFails.out, /^SKIP \(c\) merge queue and merge$/m);
+    // a neutral other required check: no PASS, the FAIL at the deadline names the check and its neutral conclusion
+    assert.equal(results.neutral.code, 1);
+    assert.match(results.neutral.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "CodeRifts \/ issuer" concluded neutral on [0-9a-f]{40}: neutral does not satisfy a required check \(MIP-GIT-16\); timeout waiting for /m);
+    assert.match(results.neutral.out, /^SKIP \(c\) merge queue and merge$/m);
     assert.match(ok.out, /PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti [0-9a-f]{32}, state COMMITTED\): a Permit is used once \(MIP-PROTO-9\)/);
     assert.match(ok.out, /PR: https:\/\/github\.example\/o\/r\/pull\/\d+/);
     assert.match(ok.out, /selftest: PASS$/m);

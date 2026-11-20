@@ -32,9 +32,14 @@ async function flow(gw, o = {}) {
   return { pr, head, r: lastResult(gw, 'merge_group') };
 }
 
-const summaryOf = (gw, id) => JSON.parse(gw.mock.repo.checkRuns.get(id).output.summary);
+/** U-190: the consuming check run is written once at the activation (success) and never patched afterwards. */
+const checkRunOnce = (gw, id) => {
+  assert.equal(gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/).length, 0, 'the check run is not patched');
+  const run = gw.mock.repo.checkRuns.get(id);
+  assert.deepEqual([run.conclusion, run.output.title], ['success', 'RiftSeal: consuming check']);
+};
 
-test('MIP-CONF-107, MIP-CONF-517: P3 end to end (soft store, hosted path without TPM): webhook → Permit → reading check → merge queue on the mock → receipt → verifier exit 0; enforcement observe, proves ≤ decision, the receipt digest and the verifier output in the check-run output', async () => {
+test('MIP-CONF-107, MIP-CONF-517: P3 end to end (soft store, hosted path without TPM): webhook → Permit → reading check → merge queue on the mock (a separate step after the check-run response) → the observed transition → receipt → verifier exit 0; enforcement observe, proves ≤ decision; the check run is written once, not patched (U-190)', async () => {
   await withGw({ store: 'soft' }, async (gw) => {
     const { pr, head, r } = await flow(gw);
     assert.equal(lastResult(gw, 'pull_request').read, true);
@@ -47,15 +52,17 @@ test('MIP-CONF-107, MIP-CONF-517: P3 end to end (soft store, hosted path without
     assert.equal(r.receipt.verifier.exitCode, 0);
     assert.equal(r.receipt.verifier.output.proves_ceiling, 'decision_observe');
     assert.ok(['none', 'decision'].includes(r.receipt.verifier.output.proves));
-    const s = summaryOf(gw, r.checkRunId);
-    assert.deepEqual([s.receipt_sha256, s.verifier_exit, s.enforcement, s.pr_count], [r.receiptDigest, 0, 'observe', 1]);
-    assert.equal(s.verifier_output.receipt_verdict, 'SIGNATURE_VALID');
+    assert.equal(r.receipt.verifier.output.receipt_verdict, 'SIGNATURE_VALID');
+    assert.match(r.receiptDigest, /^[0-9a-f]{64}$/);
+    assert.equal(r.prCount, 1);
+    // the readback (the first poll) saw the base: the merge came after the check-run response; the poll observed it
+    assert.equal(r.observedBy, 'poll');
+    checkRunOnce(gw, r.checkRunId);
     assert.equal(gw.store.lastStateOf(pr.permit.payload.get(7)), 'COMMITTED');
     // the push webhook (secondary) starts reconciliation: the merge is paired by the issuer's own fetch, with a receipt
     await deliverPush(gw, pr.parent, head);
     assert.equal(lastResult(gw, 'push').state, 'verified');
     assert.equal(gw.integ.receipted.get(head), pr.jti);
-    assert.equal(gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/).length, 1);
   });
 });
 
@@ -72,7 +79,7 @@ test('P3 end to end (TPM store, swtpm): the hosted path can enforce: required_ch
     assert.equal(r.receipt.verifier.output.countersign, 'valid');
     assert.equal(r.receipt.verifier.output.proves, 'request');
     assert.equal(r.receipt.verifier.output.proves_ceiling, 'request_row');
-    assert.equal(summaryOf(gw, r.checkRunId).enforcement, 'required_check_post');
+    checkRunOnce(gw, r.checkRunId);
   });
 });
 
