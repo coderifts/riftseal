@@ -287,7 +287,9 @@ ITEMS_12AS = [
      "patched. New negative test MIP-CONF-862 (T4); code: src/executor/github-hook/observer.js (the push event, the destroyed event, the "
      "ETag poll, RIFTSEAL_GITHUB_OBSERVE_POLL_S default 15 and RIFTSEAL_GITHUB_OBSERVE_WINDOW_S default 1800; the pending observations "
      "in the store directory, resumed after a restart with the rest of the window), src/executor/github-hook/hosted-check.js, "
-     "src/executor/github-hook/service.js, src/issuer/github/config.js."),
+     "src/executor/github-hook/service.js, src/issuer/github/config.js. A required check of another App that concludes neutral "
+     "satisfies the ruleset the way GitHub counts it (measured 2026-11-20, PR #39 mergeStateStatus CLEAN); MIP-GIT-16 binds the hosted "
+     "check's own conclusion only."),
 ]
 
 

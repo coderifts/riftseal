@@ -125,11 +125,19 @@ async function checkRun(d, until, sha, what) {
 }
 
 /**
- * The conclusions of a required check that count as closed for the merge (GitHub counts a skipped required check as satisfied).
- * `neutral` is not one (MIP-GIT-16): the self-test waits until the deadline and then fails naming the check and its conclusion.
+ * The conclusions of another App's required check that count as closed for the merge, the way GitHub counts them: a skipped
+ * (measured 2026-11-19) and a neutral (measured 2026-11-20, PR #39 mergeStateStatus CLEAN) required check satisfies the ruleset.
+ * MIP-GIT-16 binds the hosted check's own conclusion only: the `riftseal` check passes on `success` and nothing else.
  */
-export const CHECK_PASSED = Object.freeze(['success', 'skipped']);
+export const CHECK_PASSED = Object.freeze(['success', 'skipped', 'neutral']);
 export const CHECK_FAILED = Object.freeze(['failure', 'cancelled', 'timed_out', 'action_required']);
+
+/** The hosted check's own conclusion: `success` only; neutral is named with MIP-GIT-16. */
+function hostedConclusion(run, what) {
+  if (run.conclusion === 'success') return;
+  const rule = run.conclusion === 'neutral' ? ' (MIP-GIT-16: neutral is not a pass for the hosted check)' : '';
+  throw new SelftestError(`${what} concluded ${run.conclusion}${rule}: ${run.output?.title ?? ''} ${run.output?.summary ?? ''}`.trim());
+}
 
 /** The required checks of the protected branch, from the work repo's rulesets (the preflight's source), read with the agent token. */
 async function requiredChecks(d) {
@@ -152,41 +160,34 @@ async function checkRunsOf(d, sha) {
 
 /**
  * Waits until every required check of `sha` is closed: a check run of that name (from the ruleset's integration_id, when set) or a
- * commit status of that context. success, skipped: closed; failure, cancelled, timed_out, action_required (or a status failure /
- * error): a FAIL naming the check; `neutral` (MIP-GIT-16) and any other state (in progress, stale): wait; a check still neutral at
- * the deadline is named in the FAIL with its conclusion. @returns [{ name, conclusion }]
+ * commit status of that context. Another App's check: success, skipped, neutral closed (GitHub's rule); the hosted check: success
+ * only (MIP-GIT-16). failure, cancelled, timed_out, action_required (or a status failure / error), and any other conclusion of the
+ * hosted check: a FAIL naming the check; any other state (in progress, stale): wait. @returns [{ name, conclusion }]
  */
-async function requiredChecksClosed(d, until, sha, required, what) {
-  let neutral = [];
-  try {
-    return await until(what, () => probeRequired(d, sha, required, (n) => { neutral = n; }));
-  } catch (e) {
-    if (!(e instanceof SelftestError) || !neutral.length || !/^timeout/.test(e.message)) throw e;
-    throw new SelftestError(`${neutral.map((n) => `the required check "${n}" concluded neutral on ${sha}`).join('; ')}: neutral does not satisfy a required check (MIP-GIT-16); ${e.message}`);
-  }
+function requiredChecksClosed(d, until, sha, required, what) {
+  return until(what, () => probeRequired(d, sha, required));
 }
 
-/** One probe of the required checks of `sha`: the list when every one is closed, undefined while waiting (`onNeutral`: the neutral ones). */
-async function probeRequired(d, sha, required, onNeutral) {
+/** One probe of the required checks of `sha`: the list when every one is closed, undefined while waiting. */
+async function probeRequired(d, sha, required) {
   const { owner, repo } = d.config.scope;
   const runs = await checkRunsOf(d, sha);
   const st = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/status`);
   if (st.status !== 200) throw new SelftestError(`commit statuses of ${sha}: HTTP ${st.status}`);
-  const out = []; const neutral = []; let waiting = false;
+  const out = []; let waiting = false;
   for (const c of required) {
+    const hosted = c.context === CHECK_NAME && (c.integration_id == null || c.integration_id === d.config.apps.check.appId);
     const mine = runs.filter((x) => x.name === c.context && (c.integration_id == null || x.app?.id === c.integration_id));
     const done = mine.filter((x) => x.status === 'completed');
-    const bad = done.find((x) => CHECK_FAILED.includes(x.conclusion));
-    if (bad) throw new SelftestError(`the required check "${c.context}" concluded ${bad.conclusion} on ${sha}${bad.html_url ? ` (${bad.html_url})` : ''}`);
+    const bad = done.find((x) => CHECK_FAILED.includes(x.conclusion) || (hosted && x.conclusion !== 'success'));
+    if (bad) throw new SelftestError(`the required check "${c.context}" concluded ${bad.conclusion} on ${sha}${hosted && bad.conclusion === 'neutral' ? ' (MIP-GIT-16: neutral is not a pass for the hosted check)' : ''}${bad.html_url ? ` (${bad.html_url})` : ''}`);
     const good = done.find((x) => CHECK_PASSED.includes(x.conclusion));
     if (good) { out.push({ name: c.context, conclusion: good.conclusion }); continue; }
-    if (done.some((x) => x.conclusion === 'neutral')) neutral.push(c.context);
     const status = c.integration_id == null ? (st.body.statuses ?? []).find((x) => x.context === c.context) : null;
     if (status && ['failure', 'error'].includes(status.state)) throw new SelftestError(`the required check "${c.context}" (commit status) is ${status.state} on ${sha}`);
     if (status?.state === 'success') { out.push({ name: c.context, conclusion: 'success (status)' }); continue; }
     waiting = true; // not yet closed: wait
   }
-  onNeutral(neutral);
   return waiting ? undefined : out;
 }
 
@@ -262,7 +263,7 @@ export async function runSelftest(o) {
       ctx.pr = p.pr;
       const run = await checkRun(d, until, p.head, 'the hosted check on the PR head');
       ctx.prCheckUrl = run.html_url;
-      if (run.conclusion !== 'success') throw new SelftestError(`the hosted check concluded ${run.conclusion}: ${run.output?.title ?? ''} ${run.output?.summary ?? ''}`.trim());
+      hostedConclusion(run, 'the hosted check');
       // live 2026-11-19: the enqueue right after the hosted check was refused while the ruleset's other required checks were still
       // running ("2 of 3 required status checks have not succeeded"); every required check of the PR head is closed first
       ctx.required = await requiredChecks(d);
@@ -279,7 +280,7 @@ export async function runSelftest(o) {
       ctx.mergeSha = merged.merge_commit_sha;
       const run = await checkRun(d, until, ctx.mergeSha, 'the hosted check on the merge group');
       ctx.mergeCheckUrl = run.html_url;
-      if (run.conclusion !== 'success') throw new SelftestError(`the merge group check concluded ${run.conclusion}`);
+      hostedConclusion(run, 'the merge group check');
       const closed = await requiredChecksClosed(d, until, ctx.mergeSha, ctx.required, 'the required checks on the merge group');
       return `merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}`;
     }],

@@ -22,11 +22,12 @@ import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const TOKEN = 'github_pat_selftest_agent_token_value';
 /**
- * The two other required checks of the ruleset; `gate` is the contract-gate conclusion, `issuer` the other App's. They finish after
+ * The two other required checks of the ruleset; `gate` is the contract-gate conclusion, `issuer` the other App's (neutral, as
+ * measured live 2026-11-20 on PR #39: "no contract artifacts", and GitHub counted it as satisfied). They finish after
  * the hosted check on the PR head and on the merge group too (as measured live): the queue merges only then, after the hosted
  * check's response, and the hosted check observes the transition (MIP 1.2as U-190: the push event, the destroyed event, the poll).
  */
-const FOREIGN = (gate, issuer = 'skipped') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
+const FOREIGN = (gate, issuer = 'neutral') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
 
 async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE) } = {}) {
   let out = ''; let err = '';
@@ -41,7 +42,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
   // U-188: a SaaS App in the organization with contents: write on other repositories only; without the owner-signed writer
   // baseline it would count as a writer of the work repo and suspend the writes, with it the self-test runs through
   // live 2 (2026-11-19): the ruleset requires two more checks besides the hosted check: an Actions workflow and another App, which
-  // finish after it (success, and skipped, which GitHub counts as satisfied)
+  // finish after it (success, and neutral or skipped, which GitHub counts as satisfied for another App's check)
   const gw = await githubWorld({ setup: (mock, apps) => {
     mock.otherInstallations.push({ id: 7201, app_id: 720001, app_slug: 'saas-elsewhere', permissions: { contents: 'write' }, repository_selection: 'selected', repos: [], updated_at: '2026-11-19T09:00:00Z' });
     const s = protectedRuleset({ checkAppId: apps.check.appId });
@@ -97,10 +98,14 @@ test('selftest: provisioned with the software authenticator and a generated webh
       // an other required check fails: the self-test names it and does not enqueue
       gw.mock.foreignChecks = FOREIGN('failure');
       results.gateFails = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
-      // MIP-GIT-16: a neutral required check does not satisfy it; the self-test waits until the deadline, then names it
-      gw.mock.foreignChecks = FOREIGN('success', 'neutral');
-      results.neutral = await selftest(gw, m, statePath, ['--yes', '--timeout', '2', '--poll', '0.05']);
+      // 2026-11-19 (#37): the other App's check skipped; GitHub counts it as satisfied too
+      gw.mock.foreignChecks = FOREIGN('success', 'skipped');
+      results.skipped = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
       gw.mock.foreignChecks = FOREIGN('success');
+      // MIP-GIT-16 binds the hosted check's own conclusion: a riftseal neutral is a FAIL with the rule's name
+      gw.mock.faults = { hostedNeutral: true };
+      results.neutral = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      gw.mock.faults = {};
       gw.mock.faults = { failureAsSuccess: true };
       results.replay = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
       gw.mock.faults = {};
@@ -124,15 +129,18 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.doesNotMatch(serve.err, /transition observed \((poll|readback)\)/);
     assert.match(serve.out, /"step":"merge_group\.attempted"[\s\S]*"step":"transition\.committed"[\s\S]*"step":"merge_group\.destroyed"/);
     // every required check closed before the enqueue, and on the merge group (names and conclusions on the PASS lines)
-    assert.match(ok.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
-    assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
+    assert.match(ok.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral$/m);
+    assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral$/m);
+    // the other App's check skipped (as on #37): every step PASS, the line names it
+    assert.equal(results.skipped.code, 0, results.skipped.out);
+    assert.match(results.skipped.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped$/m);
     // a failing other required check: FAIL with its name and conclusion, no enqueue
     assert.equal(results.gateFails.code, 1);
     assert.match(results.gateFails.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "CodeRifts \/ contract-gate" concluded failure on [0-9a-f]{40}/m);
     assert.match(results.gateFails.out, /^SKIP \(c\) merge queue and merge$/m);
-    // a neutral other required check: no PASS, the FAIL at the deadline names the check and its neutral conclusion
+    // the hosted check's own neutral: FAIL at once with MIP-GIT-16, no enqueue
     assert.equal(results.neutral.code, 1);
-    assert.match(results.neutral.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "CodeRifts \/ issuer" concluded neutral on [0-9a-f]{40}: neutral does not satisfy a required check \(MIP-GIT-16\); timeout waiting for /m);
+    assert.match(results.neutral.out, /^FAIL \(c\) PR, the hosted check on the PR head: the hosted check concluded neutral \(MIP-GIT-16: neutral is not a pass for the hosted check\)/m);
     assert.match(results.neutral.out, /^SKIP \(c\) merge queue and merge$/m);
     assert.match(ok.out, /PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti [0-9a-f]{32}, state COMMITTED\): a Permit is used once \(MIP-PROTO-9\)/);
     assert.match(ok.out, /PR: https:\/\/github\.example\/o\/r\/pull\/\d+/);

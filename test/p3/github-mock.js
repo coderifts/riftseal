@@ -566,8 +566,7 @@ export class GithubMock {
 
   /**
    * Whether every required check is satisfied on a commit: a completed run of that name (from the ruleset's `integration_id`, when
-   * set) with `success` or `skipped` (GitHub counts a skipped required check as satisfied, measured 2026-11-19); `neutral` is not
-   * enough (MIP-GIT-16). @returns { satisfied, notSucceeded, expected } (the counts of GitHub's enqueue message)
+   * set) that #satisfies it. @returns { satisfied, notSucceeded, expected } (the counts of GitHub's enqueue message)
    */
   #requiredState(sha) {
     const req = this.#requiredChecks();
@@ -576,19 +575,31 @@ export class GithubMock {
     for (const c of req) {
       const mine = runs.filter((x) => x.name === c.context && (c.integration_id == null || x.app.id === c.integration_id));
       if (!mine.length) { expected += 1; notSucceeded += 1; continue; }
-      if (!mine.some((x) => x.status === 'completed' && ['success', 'skipped'].includes(x.conclusion))) notSucceeded += 1;
+      if (!mine.some((x) => this.#satisfies(x))) notSucceeded += 1;
     }
     return { satisfied: notSucceeded === 0, notSucceeded, expected, total: req.length };
   }
 
   /**
+   * A completed run that satisfies its required check, the way GitHub counts it: `success`, `skipped` (measured 2026-11-19) and,
+   * for another App's check, `neutral` (measured 2026-11-20, PR #39 mergeStateStatus CLEAN). The hosted check's own `neutral` does
+   * not (MIP-GIT-16 binds the hosted check's conclusion; the deployment's check never passes on neutral).
+   */
+  #satisfies(run) {
+    if (run.status !== 'completed') return false;
+    if (['success', 'skipped'].includes(run.conclusion)) return true;
+    const hosted = run.name === 'riftseal' && [...this.apps.values()].some((a) => a.name === 'check' && a.appId === run.app.id);
+    return run.conclusion === 'neutral' && !hosted;
+  }
+
+  /**
    * The merge queue: every required check (from the App with the ruleset `integration_id`) satisfied on the merge_group head → the
-   * group is ready (`neutral` is not enough, MIP-GIT-16). The merge is a separate step after the check-run response (live-3, measured
+   * group is ready (#satisfies). The merge is a separate step after the check-run response (live-3, measured
    * 2026-11-19: GitHub merges asynchronously): after the webhook delivery in flight returns, or on the next tick when none is.
    */
   #maybeMerge(run) {
     const g = this.mergeGroups.get(run.head_sha);
-    if (!g || g.merged || g.ready || g.destroyed || run.status !== 'completed' || !['success', 'skipped'].includes(run.conclusion)) return;
+    if (!g || g.merged || g.ready || g.destroyed || !this.#satisfies(run)) return;
     if (!this.#requiredChecks().some((c) => c.context === run.name && c.integration_id === run.app.id)) return;
     if (!this.#requiredState(g.headSha).satisfied) return;
     g.ready = true;
@@ -643,8 +654,12 @@ export class GithubMock {
       ['merge_group', { action: 'destroyed', reason: 'merged', merge_group: group, repository }]]);
   }
 
-  /** P5c negative control: a misconfigured mock that turns every failed check run into a success (`faults.failureAsSuccess`). */
+  /**
+   * P5c negative control: a misconfigured mock that turns every failed check run into a success (`faults.failureAsSuccess`);
+   * live-4 control: the hosted check's own success reported as neutral (`faults.hostedNeutral`).
+   */
   #fault(run) {
+    if (this.faults?.hostedNeutral && run.name === 'riftseal' && run.conclusion === 'success') Object.assign(run, { conclusion: 'neutral' });
     if (this.faults?.failureAsSuccess && run.conclusion === 'failure') Object.assign(run, { conclusion: 'success', output: { title: 'mock: failure reported as success', summary: '' } });
   }
 
