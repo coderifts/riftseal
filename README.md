@@ -105,8 +105,36 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
 - The origin is `https://approve.riftseal.invalid:PORT` (PORT 8444 by default), the RP ID `approve.riftseal.invalid`. The
   `.invalid` name is reserved (RFC 2606) and never resolves in DNS: the hosts file points it at 127.0.0.1 and ::1, and the page
   has a self-signed leaf certificate for that name, not a CA. The service refuses to start (exit 2) unless the origin is https,
-  its host is the RP ID and its port is the service's own; a port in use is an error, never another port. The hosts entry, the
-  certificate and the browser trust step are a provisioning step that is not in this release yet.
+  its host is the RP ID and its port is the service's own; a port in use is an error, never another port.
+- `riftseal-provision approver` (also part of `run`, before `env`) measures and prepares the service, every part idempotent and
+  measured first: the hosts entry (the hosts file and a real lookup, a difference between them named), the page certificate (a
+  self-signed P-256 leaf for the RP ID, 398 days, CA:false, at `.coderifts/keys/approver-tls.cert.pem` with its 0600 key; a valid
+  one is kept, an expired or wrong-name one replaced with the reason), the browser trust, the service's client certificate for the
+  issuer (from the deployment CA, SPIFFE ID `spiffe://riftseal.com/workload/approver`, both files 0600; `POST /v1/approval` asks
+  for nothing more, and the Permit request stays the agent's), and then the approver variables in the env file (port 8444 and the
+  agent port 8445 by default; a port in use is `E_ENV` with the process that listens on it). It never raises its privileges: the
+  two steps that need the operator are printed as one command each, and the step measures again afterwards. These two commands
+  are the measured friction of a solo install:
+  - the hosts entry (needs sudo; it appends only a line that is missing; the step waits for Enter and measures again):
+    ```
+    grep -qxF '127.0.0.1 approve.riftseal.invalid' /etc/hosts || echo '127.0.0.1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null; grep -qxF '::1 approve.riftseal.invalid' /etc/hosts || echo '::1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null
+    ```
+  - the trust of the page certificate for that name only. On macOS, into the user's login keychain, no sudo (measured afterwards
+    with `security verify-cert -c <cert> -p ssl -s approve.riftseal.invalid`):
+    ```
+    security add-trusted-cert -r trustRoot -p ssl -s approve.riftseal.invalid -k "$HOME/Library/Keychains/login.keychain-db" '<base>/.coderifts/keys/approver-tls.cert.pem'
+    ```
+    On Linux, into the NSS database of Chromium and Chrome (Firefox keeps its own certificate store, not covered by this command;
+    measured with `certutil -L -n`):
+    ```
+    certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '<base>/.coderifts/keys/approver-tls.cert.pem'
+    ```
+    On Windows the trust step is not measured. A trust that is not established does not stop the provisioning; the preflight's
+    approver line states the measurement and fails on a certificate the OS measurably does not trust.
+  The step ends with the start command (`riftseal-approver serve --env runtime/riftseal.env`) and the way in for the hardware keys:
+  `riftseal-approver enroll`, then `riftseal-provision run --credentials <file>`, which signs the mandate again when the credentials
+  file is not the one signed before (the next `mandate_version`). Until two hardware keys are in the signed mandate,
+  `riftseal-provision status` says that the solo approver is still the software authenticator, not a hardware key.
 - The issuer checks every assertion with the same function as the service and the approver tool: the challenge, the origin, the
   RP ID hash, the UP and UV bits, the BE bit in the solo profile, `crossOrigin` false and no `topOrigin`, and the sign count: it
   keeps the last one per credential (`sign-counts.json` next to the store) and accepts only a greater one, unless the

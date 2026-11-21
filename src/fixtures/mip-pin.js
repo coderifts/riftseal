@@ -18,4 +18,4 @@ export const MIP_AR_SHA256 = 'ca40ca18314b2b5964d5e4a1835c5df1fe2ae0f36e59444e1d
 // the verifier 2.1 schema, the CONF coverage, the known CONF id module and the P11 meta test read it; the 1.2ar pin above stays
 // the reproduction target of MIP_LAYER=12ar and the English side of test/mip-12ar-equivalence.test.js (frozen on 1.2aq ↔ 1.2ar).
 export const MIP_AS_FILE = 'spec/mip/riftseal-mip-v1.2as.md';
-export const MIP_AS_SHA256 = '032f6b81eb640c6d090283afc5133f7344cf09cd5af135ecc65b17b6254bcc58';
+export const MIP_AS_SHA256 = '7811b1b568bf1d157a06dd82a93293dadef8d8921b6a436f7ac5c7c4c2ffa6c9';

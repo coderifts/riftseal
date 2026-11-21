@@ -20,6 +20,7 @@ import { openFileStore } from '../store/soft/file-store.js';
 import { restClient } from '../issuer/github/rest.js';
 import { permissionIssues } from '../issuer/github/preflight.js';
 import { APPROVER_DEFAULT_AGENT_PORT, APPROVER_DEFAULT_PORT, APPROVER_FILES, ApproverConfigError, approverConfig, approverConfigured } from '../approver/config.js';
+import { APPROVER_ORIGIN, APPROVER_RP_ID, approverParts, portUse } from './approver-step.js';
 import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '../issuer/github/writer-baseline.js';
 import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
@@ -324,9 +325,25 @@ export async function credentialsStep(ctx) {
 
 // ---- sign ----
 
+/** The sha256 of a credentials file (the journal records which one was signed), or null when it cannot be read. */
+function credentialsDigest(ctx, path) {
+  if (!path) return null;
+  try { return sha256Hex(readFileSync(resolve(ctx.baseDir, path))); } catch { return null; }
+}
+
+/** The mandate_version of the signed mandate in the runtime directory (owner-signed; its payload read without the issuer). */
+function previousMandateVersion(ctx) {
+  try { return decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('mandate_version'); } catch { return 1; }
+}
+
 export async function signStep(ctx, { credentialsPath, m } = {}) {
   const { journal } = ctx;
-  if (journal.done('sign')) return adopt(ctx, 'sign');
+  // approver-3: a done sign step is signed again when the given credentials file is not the one signed (the hardware keys
+  // enrolled after the first signature); otherwise it is adopted
+  const fileDigest = credentialsPath ? credentialsDigest(ctx, credentialsPath) : null;
+  const resign = journal.done('sign') && fileDigest !== null && fileDigest !== journal.result('sign')?.credentials_sha256;
+  if (journal.done('sign') && !resign) return adopt(ctx, 'sign');
+  if (resign) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
   journal.requireBefore('sign');
   const workloadId = await value(ctx, 'RIFTSEAL_RUNTIME_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_RUNTIME_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
   const software = !credentialsPath && journal.done('credentials') ? journal.result('credentials') : null;
@@ -346,6 +363,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
   const agents = journal.agents().map((a) => a.spiffe_id);
   const base = mandateBase({ now, policyDigest: policyDigestOf(policy), credentials: credentialEntries(list, now), m, mandateId: `solo-${config.scope.owner}-${config.scope.repo}` });
+  if (resign) base.set('mandate_version', previousMandateVersion(ctx) + 1);
   let mandate;
   try { mandate = await installationMandate(clients.issuer, { scope: config.scope, adminLogin: config.scope.ownerLogin, workloads: [workloadId, ...agents.filter((a) => a !== workloadId)], base }); } catch (e) {
     if (e?.name === 'GithubError') throw new ProvisionError('E_MANDATE', e.message);
@@ -366,7 +384,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile
   checkPayload('policy', decode(coseVerify(policyBytes, owner.publicKey, { expectedTyp: TYP.policy }).payload));
   openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile: 'solo' });
-  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file' };
+  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version') };
   ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')})\n`);
   journal.finish('sign', ctx.now(), result);
   return result;
@@ -401,7 +419,7 @@ export async function storeStep(ctx) {
  * approver-2: the approver service variables, only when its four files are in place (their issuance is the next round); the port
  * is the one the origin carries, the agent API the next port, the issuer the runtime's issuer endpoint, the mandate the runtime's.
  */
-function approverVars(ctx, origin) {
+async function approverVars(ctx, origin) {
   if (!Object.values(APPROVER_FILES).every((f) => existsSync(join(ctx.baseDir, f)))) {
     ctx.out('approver service: not configured (its certificate and key files are not in place; approvals go through riftseal-approve or the selftest)\n');
     return [];
@@ -410,14 +428,57 @@ function approverVars(ctx, origin) {
   if (issues.length) throw new ProvisionError('E_ENV', `approver service files: ${issues.join('; ')}`);
   const port = new URL(origin).port;
   if (!port) throw new ProvisionError('E_ENV', `the approver origin ${origin} carries no port; the approver service serves https://<RP ID>:<port> (default ${APPROVER_DEFAULT_PORT})`);
-  const agentPort = Number(port) === APPROVER_DEFAULT_AGENT_PORT ? APPROVER_DEFAULT_AGENT_PORT + 1 : APPROVER_DEFAULT_AGENT_PORT;
+  const agentPort = ctx.options.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ?? ctx.env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ?? ctx.journal.answer('RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT') ?? String(APPROVER_DEFAULT_AGENT_PORT);
+  if (!/^[0-9]{1,5}$/.test(agentPort) || agentPort === port) throw new ProvisionError('E_ENV', `RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ${agentPort} is not a port other than the page port ${port}`);
+  // approver-3: both ports free now (the approver service is not running yet when the environment is written), measured, never another port
+  for (const [k, p] of [['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', agentPort]]) {
+    const u = await portUse(Number(p), ctx.exec);
+    if (!u.free) throw new ProvisionError('E_ENV', `${k} ${p} is in use: ${u.owner}; free it or choose another port (the page port is the one of RIFTSEAL_RUNTIME_APPROVAL_ORIGIN)`);
+  }
+  ctx.journal.remember({ RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: agentPort });
   return [
     ['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', String(agentPort)],
     ['RIFTSEAL_RUNTIME_APPROVER_TLS_CERT', APPROVER_FILES.tlsCert], ['RIFTSEAL_RUNTIME_APPROVER_TLS_KEY', APPROVER_FILES.tlsKey],
     ['RIFTSEAL_RUNTIME_APPROVER_ISSUER', ctx.journal.answer('RIFTSEAL_ISSUER_LISTEN')],
     ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT', APPROVER_FILES.clientCert], ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY', APPROVER_FILES.clientKey],
     ['RIFTSEAL_RUNTIME_APPROVER_MANDATE', `${ctx.runtimeRel}/${RUNTIME_FILES.mandate}`],
+    // enroll: the hardware keys are appended to this file, and its MDS entries come from the owner (the FIDO MDS3 roots of the key models)
+    ['RIFTSEAL_RUNTIME_APPROVER_CREDENTIALS', `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}`], ['RIFTSEAL_RUNTIME_APPROVER_MDS', `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.mds}`],
   ];
+}
+
+// ---- approver (approver-3) ----
+
+export const APPROVER_ENROLL_FILES = Object.freeze({ credentials: 'approver-credentials.json', mds: 'approver-mds.json' });
+
+/** An answer with a default: the option, the environment, the journal, else the question (an empty answer takes the default). */
+async function valueOr(ctx, key, question, dflt, valid) {
+  const v = ctx.options[key] ?? ctx.env[key] ?? ctx.journal.answer(key) ?? ((await ctx.ask(`${question} (Enter: ${dflt}): `)).trim() || dflt);
+  const problem = valid(v);
+  if (problem) throw new ProvisionError('E_OPERATOR_INPUT', `${key}: ${problem}`);
+  ctx.journal.remember({ [key]: v });
+  return v;
+}
+
+export async function approverStep(ctx) {
+  const { journal } = ctx;
+  journal.requireBefore('approver');
+  const origin = await valueOr(ctx, 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', 'https:// origin of the approver page', APPROVER_ORIGIN, (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? null : 'an https:// origin'; } catch { return 'an https:// origin'; } });
+  const rpId = await valueOr(ctx, 'RIFTSEAL_RUNTIME_RP_ID', 'WebAuthn RP ID of the approver page (its host name)', APPROVER_RP_ID, (v) => (/^[a-z0-9.-]{1,253}$/i.test(v ?? '') ? null : 'a host name'));
+  // measured every time (each part keeps what is valid), so a rerun re-measures the hosts and the trust instead of adopting
+  journal.begin('approver', ctx.now());
+  const result = await approverParts(ctx, {
+    origin, rpId, caKeyPath: join(ctx.baseDir, CA_KEY), put,
+    measure: (secrets, publics, keyFiles) => measure(ctx, { secrets, publics, keyFiles }),
+  });
+  journal.finish('approver', ctx.now(), result);
+  const envRel = rel(ctx, join(ctx.runtimeDir, ENV_FILE));
+  ctx.out([
+    `approver: start the service with: node bin/riftseal-approver.js serve --env ${envRel}`,
+    `approver: the hardware keys: node bin/riftseal-approver.js enroll --env ${envRel} (each key is appended to ${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}; add the owner credential to that file), then riftseal-provision run --credentials ${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials} re-signs the mandate`,
+    '',
+  ].join('\n'));
+  return result;
 }
 
 export async function envStep(ctx) {
@@ -426,13 +487,14 @@ export async function envStep(ctx) {
   journal.requireBefore('env');
   const origin = await value(ctx, 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', 'https:// origin of the approver app', (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? null : 'an https:// origin'; } catch { return 'an https:// origin'; } });
   const rpId = await value(ctx, 'RIFTSEAL_RUNTIME_RP_ID', 'WebAuthn RP ID of the approver app (its host name)', (v) => (/^[a-z0-9.-]{1,253}$/i.test(v ?? '') ? null : 'a host name'));
+  const approver = await approverVars(ctx, origin);
   const vars = [
     ['RIFTSEAL_GITHUB_LIVE', '1'],
     ...GITHUB_KEYS.map(([k]) => [k, journal.answer(k)]),
     ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
     ['RIFTSEAL_RUNTIME_WORKLOAD_ID', journal.answer('RIFTSEAL_RUNTIME_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
-    ...approverVars(ctx, origin),
+    ...approver,
   ];
   const env = Object.fromEntries(vars);
   // the whole set is checked as the runner, the runtime and the approver service read it, before anything is written
@@ -457,9 +519,9 @@ export async function envStep(ctx) {
 export const MANUAL_STEPS = Object.freeze([
   'Tunnel: expose RIFTSEAL_GITHUB_WEBHOOK_LISTEN and set that URL as the webhook URL of the check App (and of the inventory App for the ruleset events)',
   'Apps: this provisioning adopts four existing Apps; creating them from a manifest is not part of it (P5b)',
-  'Passkeys: the approvers enroll their passkeys on the approver side; this provisioning signed the credential list it was given',
+  'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (six PASS), then serve --runtime with the environment file sourced',
+  'Selftest: node bin/riftseal-github.js preflight (seven PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
 
 /** The kind of the approver credentials, as status and the environment file name it. */
@@ -469,6 +531,30 @@ export function credentialsMarker(journal) {
   return 'not given yet';
 }
 
+/** approver-3: the approver step's parts as the status names them, and whether the solo approver is still the software authenticator. */
+function approverStatus(ctx) {
+  const r = ctx.journal.result('approver');
+  const at = (p) => join(ctx.baseDir, p);
+  const lines = [
+    `approver hosts: ${r?.hosts ? `measured (127.0.0.1 and ::1${r.hosts.difference ? `; ${r.hosts.difference}` : ''})` : 'not measured (riftseal-provision approver)'}`,
+    `approver page certificate: ${existsSync(at(APPROVER_FILES.tlsCert)) ? `${APPROVER_FILES.tlsCert}${r?.page_cert ? `, valid until ${r.page_cert.valid_to}` : ''}` : 'missing (riftseal-provision approver)'}`,
+    `approver trust: ${r?.trust ? `${r.trust.state.replace('_', ' ')} (${r.trust.detail})` : 'not measured (riftseal-provision approver)'}`,
+    `approver client certificate: ${existsSync(at(APPROVER_FILES.clientCert)) ? `${APPROVER_FILES.clientCert} (${r?.client_cert?.spiffe_id ?? 'not measured by this journal'})` : 'missing (riftseal-provision approver)'}`,
+  ];
+  let envText = '';
+  try { envText = readFileSync(join(ctx.runtimeDir, ENV_FILE), 'utf8'); } catch { envText = ''; }
+  lines.push(`approver environment: ${/^RIFTSEAL_RUNTIME_APPROVER_PORT=/m.test(envText) ? `the approver variables are in ${rel(ctx, join(ctx.runtimeDir, ENV_FILE))}` : 'no approver variables (the env step writes them after the approver step)'}`);
+  let hardware = 0;
+  try {
+    const mandate = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]);
+    hardware = mandate.get('credentials').filter((c) => c.get('role') === 'approver' && c.get('key_class') === 'A').length;
+  } catch { hardware = 0; }
+  lines.push(hardware >= 2
+    ? `solo approver: ${hardware} hardware keys (key_class A) in the signed mandate`
+    : `solo approver: still the software authenticator, not a hardware key (${hardware} of 2 hardware keys in the signed mandate; enroll them with riftseal-approver enroll, then riftseal-provision run --credentials re-signs)`);
+  return lines;
+}
+
 export function status(ctx) {
   const { journal } = ctx;
   const lines = STEPS.map((s) => `${s}: ${journal.state(s)}`);
@@ -476,6 +562,7 @@ export function status(ctx) {
   lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
   lines.push(`approver credentials: ${credentialsMarker(journal)}`);
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
+  lines.push(...approverStatus(ctx));
   const next = STEPS.find((s) => !journal.done(s));
   lines.push(next ? `next step: ${next}` : 'all steps done');
   lines.push('manual steps (outside this provisioning):', ...MANUAL_STEPS.map((x) => `  - ${x}`));

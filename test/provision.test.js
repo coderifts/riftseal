@@ -115,7 +115,7 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, seven
     assert.equal(run.out.includes(seed), false);
     const env = { ...envFile(m) };
     assert.equal(env.RIFTSEAL_RUNTIME_DIR, 'runtime');
-    // the preflight: six PASS
+    // the preflight: seven PASS (the approver line with the trust measured through the seam)
     const pf = await runner(gw, m, ['preflight'], env);
     assert.equal(pf.code, 0, pf.out);
     assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 7);
@@ -135,7 +135,7 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, seven
         const nonce = r.body.get('nonce');
         const a = approverRequest({ pkg: prep.sealed.pkg, bindingIndex: 0, material: prep.material, policy: shim.iss.policy.payload, mandate: shim.iss.mandate.payload, nonce });
         shown = a.displayDigest;
-        recs.push(assertionRecord(m.creds[who], a.request.get('content'), { nonce, iat: gw.now() }));
+        recs.push(assertionRecord(m.creds[who], a.request.get('content'), { nonce, iat: gw.now(), origin: m.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN, rpId: m.env.RIFTSEAL_RUNTIME_RP_ID }));
       }
       prep.req.set('approvals', recs);
       prep.req.set('display_digest', shown);
@@ -174,7 +174,7 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     // env before the earlier steps: refused, nothing written
     const early = await provision(gw, m, ['env']);
     assert.equal(early.code, 1);
-    assert.match(early.err, /E_STEP_ORDER: env needs keys, apps, sign, store done first/);
+    assert.match(early.err, /E_STEP_ORDER: env needs keys, apps, sign, store, approver done first/);
     assert.equal(existsSync(join(m.runtimeDir, ENV_FILE)), false);
     assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
     const ownerBytes = readFileSync(m.ownerKey);
@@ -190,6 +190,7 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     const s2 = await provision(gw, m, ['sign'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(s2.code, 0, s2.err);
     assert.equal((await provision(gw, m, ['store'])).code, 0);
+    assert.equal((await provision(gw, m, ['approver'])).code, 0); // approver-3: the approver step comes before env
     const e1 = await provision(gw, m, ['env'], { faults: { crashAt: 'env:before-rename' } });
     assert.equal(e1.code, 'interrupted');
     assert.equal(existsSync(join(m.runtimeDir, ENV_FILE)), false);
@@ -201,7 +202,7 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     assert.equal(existsSync(join(m.runtimeDir, RUNTIME_FILES.mandate)), true);
     assert.equal(envFile(m).RIFTSEAL_RUNTIME_PROFILE, 'solo');
     const st = JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8'));
-    assert.deepEqual(Object.fromEntries(Object.entries(st.steps).map(([k, x]) => [k, x.state])), { keys: 'done', apps: 'done', writers: 'done', sign: 'done', store: 'done', env: 'done' });
+    assert.deepEqual(Object.fromEntries(Object.entries(st.steps).map(([k, x]) => [k, x.state])), { keys: 'done', apps: 'done', writers: 'done', sign: 'done', store: 'done', approver: 'done', env: 'done' });
     // U-188: writers is not adopted, it measures again on every run (after the owner narrows an installation)
     assert.doesNotMatch(run.out, /writers: done .*adopting/);
     assert.match(run.out, /writer baseline \(the owner signs it\): 0 other App installation\(s\)/);

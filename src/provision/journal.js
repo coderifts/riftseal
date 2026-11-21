@@ -10,7 +10,7 @@ import { join } from 'node:path';
 export const JOURNAL_FILE = 'provision-journal.json';
 export const JOURNAL_FORMAT = 'riftseal-provision-journal/1';
 /** The steps in their order; `agents` is the list of approved agents, not a step state. */
-export const STEPS = Object.freeze(['keys', 'apps', 'sign', 'store', 'env']);
+export const STEPS = Object.freeze(['keys', 'apps', 'sign', 'store', 'approver', 'env']); // approver-3: the approver step before env
 
 export class ProvisionError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'ProvisionError'; this.code = code; }

@@ -6,18 +6,16 @@
 // generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { decode } from '../src/cbor.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { X509Certificate, createPrivateKey } from 'node:crypto';
+import { X509Certificate } from 'node:crypto';
 import { createServer as tcpServer } from 'node:net';
 import { runSelftestCli } from '../src/selftest/cli.js';
 import { JOURNAL_FILE } from '../src/provision/journal.js';
-import { CA_KEY, ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
-import { APPROVER_FILES } from '../src/approver/config.js';
+import { ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
 import { runApproverCli } from '../src/approver/service-cli.js';
-import { approverPageCertificate, clientCertificate, materialOf, p256, privatePem } from '../src/provision/material.js';
 import { SOFTWARE_MARKER } from '../src/provision/software-authenticator.js';
 import { githubWorld } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
@@ -77,6 +75,10 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.equal(cr.code, 0, cr.err);
     const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(run.code, 0, run.err);
+    // approver-3: run wrote the approver variables (the approver step issued its files); this test measures the direct path, so
+    // its environment file goes without them (the path through the approver service is the approver-2 test below)
+    const envPath = join(m.runtimeDir, ENV_FILE);
+    writeFileSync(envPath, readFileSync(envPath, 'utf8').split('\n').filter((l) => !l.startsWith('RIFTSEAL_RUNTIME_APPROVER_')).join('\n'));
     assert.match(run.out, /not writer saas-elsewhere: selected, not reaching the repo per the writer baseline, updated_at unchanged/);
     assert.match(run.out, /key_class: "B"[\s\S]*key_class: "B"[\s\S]*key_class: "B"/, 'the three software credentials are key_class B in the mandate');
     // U-186: a software key carries no attestation; the three entries are none / none, no packed in the mandate text
@@ -218,18 +220,7 @@ test('selftest: usage and an unreadable deployment exit 2; a missing agent token
 });
 
 /** approver-2: the approver files of the machine: the page certificate (self-signed leaf for the RP ID) and the service's client certificate from the deployment CA. */
-function approverFiles(m, rpId, now) {
-  const put = (rel, data, mode) => { writeFileSync(join(m.baseDir, rel), data); chmodSync(join(m.baseDir, rel), mode); };
-  const page = p256();
-  put(APPROVER_FILES.tlsKey, privatePem(page.privateKey), 0o600);
-  put(APPROVER_FILES.tlsCert, approverPageCertificate(page.material, rpId, now), 0o644);
-  const ca = materialOf(createPrivateKey(readFileSync(join(m.baseDir, CA_KEY))));
-  const client = p256();
-  put(APPROVER_FILES.clientKey, privatePem(client.privateKey), 0o600);
-  put(APPROVER_FILES.clientCert, clientCertificate(ca, client.material, 'spiffe://riftseal.test/approver/riftseal-approver', now), 0o644);
-}
-
-test('approver-2 selftest through the approver service: with the approver files in place the provision env step writes the approver variables, riftseal-approver serve runs next to the runtime, the selftest puts the binding down over the agent API and approves on the page API with the software authenticator; every step PASS and the (d) line names the path', async () => {
+test('approver-2 selftest through the approver service: the provision approver step issues the page and client certificates, the env step writes the approver variables, riftseal-approver serve runs next to the runtime, the selftest puts the binding down over the agent API and approves on the page API with the software authenticator; every step PASS and the (d) line names the path', async () => {
   const gw = await githubWorld();
   const port = await freeTcpPort();
   const RP = 'approve.riftseal.invalid';
@@ -243,7 +234,6 @@ test('approver-2 selftest through the approver service: with the approver files 
     const e = await enroll(m);
     assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
     assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
-    approverFiles(m, RP, gw.now());
     const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(run.code, 0, run.err);
     const envText = readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8');

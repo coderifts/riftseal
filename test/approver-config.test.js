@@ -42,25 +42,32 @@ test('approver-2 config: the origin is https://<RP ID>:<port of the service>; th
   assert.equal(approverConfig(noPort).port, 8444);
 });
 
-test('approver-2 preflight: not configured passes and says so; a configured service passes with a valid leaf for the RP ID; a wrong name, a CA, an expired certificate or a foreign key fail with the fix', () => {
+test('approver-2/3 preflight: not configured passes and says so; a configured service passes with a valid leaf for the RP ID and says the trust measurement; a wrong name, a CA, an expired certificate, a foreign key, or a page certificate the OS does not trust fail with the fix', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-approver-pf-'));
   try {
     const now = () => NOW;
-    assert.equal(formatLine(approverCheck({}, { baseDir: dir, now })), 'PASS approver: no approver service configured (the approvals go through riftseal-approve or the selftest)');
+    const trusted = (cmd) => (cmd === 'security' ? { status: 0, stdout: '...certificate verification successful.\n', stderr: '' } : { status: 1 });
+    const o = { baseDir: dir, now, platform: 'darwin', exec: trusted };
+    assert.equal(formatLine(approverCheck({}, o)), 'PASS approver: no approver service configured (the approvals go through riftseal-approve or the selftest)');
     const k = p256();
     const put = (cert, key = k) => { writeFileSync(join(dir, 'approver.cert.pem'), cert); writeFileSync(join(dir, 'approver.key.pem'), privatePem(key.privateKey)); };
     put(approverPageCertificate(k.material, RP, NOW));
-    assert.match(formatLine(approverCheck(base(), { baseDir: dir, now })), /^PASS approver: https:\/\/approve\.riftseal\.invalid:8444 \(RP ID approve\.riftseal\.invalid\), the page certificate is a leaf for approve\.riftseal\.invalid, valid until /);
-    const fix = 'issue a self-signed leaf certificate for approve.riftseal.invalid with its key into approver.cert.pem and approver.key.pem (the provision approver step is the next round)';
+    assert.match(formatLine(approverCheck(base(), o)), /^PASS approver: https:\/\/approve\.riftseal\.invalid:8444 \(RP ID approve\.riftseal\.invalid\), the page certificate is a leaf for approve\.riftseal\.invalid, valid until .*; trust verified \(security verify-cert: \.\.\.certificate verification successful\.\)$/);
+    // the trust: not measurable (no command on the OS) passes and says so; measured and not trusted fails with the command
+    assert.match(formatLine(approverCheck(base(), { ...o, platform: 'win32' })), /; trust not measured \(trust on win32 is not measured\)$/);
+    assert.match(formatLine(approverCheck(base(), { ...o, exec: () => ({ error: { code: 'ENOENT' } }) })), /; trust not measured \(the security command is not available\)$/);
+    const untrusted = formatLine(approverCheck(base(), { ...o, exec: () => ({ status: 1, stdout: '', stderr: 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\n' }) }));
+    assert.match(untrusted, /^FAIL approver: .*; the browser does not trust it: security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED; run: security add-trusted-cert -r trustRoot -p ssl -s approve\.riftseal\.invalid -k "\$HOME\/Library\/Keychains\/login\.keychain-db" '.*approver\.cert\.pem'$/);
+    const fix = 'run riftseal-provision approver (it issues a self-signed leaf certificate for approve.riftseal.invalid into approver.cert.pem and approver.key.pem)';
     put(approverPageCertificate(k.material, 'approve.riftseal.com', NOW));
-    assert.equal(formatLine(approverCheck(base(), { baseDir: dir, now })), `FAIL approver: the certificate approver.cert.pem is not for approve.riftseal.invalid (its DNS names: approve.riftseal.com); ${fix}`);
+    assert.equal(formatLine(approverCheck(base(), o)), `FAIL approver: the certificate approver.cert.pem: it is not for approve.riftseal.invalid (its DNS names: approve.riftseal.com); ${fix}`);
     put(caCertificate(k.material, NOW));
-    assert.match(formatLine(approverCheck(base(), { baseDir: dir, now })), /^FAIL approver: the certificate approver\.cert\.pem is (not for approve\.riftseal\.invalid|a CA certificate)/);
+    assert.match(formatLine(approverCheck(base(), o)), /^FAIL approver: the certificate approver\.cert\.pem: it is (not for approve\.riftseal\.invalid|a CA certificate)/);
     put(approverPageCertificate(k.material, RP, NOW - 400 * 86400, 30 * 86400));
-    assert.match(formatLine(approverCheck(base(), { baseDir: dir, now })), /^FAIL approver: the certificate approver\.cert\.pem is not valid now \(valid .* to .*\); issue a self-signed leaf/);
+    assert.match(formatLine(approverCheck(base(), o)), /^FAIL approver: the certificate approver\.cert\.pem: it is not valid now \(valid .* to .*\); run riftseal-provision approver/);
     put(approverPageCertificate(k.material, RP, NOW), p256());
-    assert.equal(formatLine(approverCheck(base(), { baseDir: dir, now })), `FAIL approver: the key approver.key.pem is not the key of approver.cert.pem; ${fix}`);
-    assert.match(formatLine(approverCheck({ ...base(), RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: `https://${RP}:9` }, { baseDir: dir, now })), /^FAIL approver: the port of RIFTSEAL_RUNTIME_APPROVAL_ORIGIN \(9\) is not RIFTSEAL_RUNTIME_APPROVER_PORT \(8444\); fix the approver variables/);
+    assert.equal(formatLine(approverCheck(base(), o)), `FAIL approver: the certificate approver.cert.pem: the key file is not the key of this certificate; ${fix}`);
+    assert.match(formatLine(approverCheck({ ...base(), RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: `https://${RP}:9` }, o)), /^FAIL approver: the port of RIFTSEAL_RUNTIME_APPROVAL_ORIGIN \(9\) is not RIFTSEAL_RUNTIME_APPROVER_PORT \(8444\); fix the approver variables/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

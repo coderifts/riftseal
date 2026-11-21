@@ -11,7 +11,7 @@ import { runAgentCli } from '../../src/provision/agent-cli.js';
 import { ENV_FILE } from '../../src/provision/steps.js';
 import { runCli } from '../../src/issuer/github/cli.js';
 import { APP_NAMES } from '../../src/issuer/github/config.js';
-import { RP_ID, ORIGIN } from '../../src/fixtures/build.js';
+const APPROVER_RP = 'approve.riftseal.invalid';
 import { signP256, scalarFromJwk } from '../../src/fixtures/ecdsa-p256.js';
 import { SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE } from '../p3/github-world.js';
 import { SPIFFE } from '../p2a/world.js';
@@ -57,13 +57,24 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
-    RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: approval?.origin ?? ORIGIN, RIFTSEAL_RUNTIME_RP_ID: approval?.rpId ?? RP_ID,
+    // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports
+    RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort()}`, RIFTSEAL_RUNTIME_RP_ID: approval?.rpId ?? APPROVER_RP,
+    RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: String(await freePort()),
     // U-188: the owner's own GitHub token for `provision writers` (a user token of the mock; the test never runs `gh auth token`)
     GH_TOKEN: OWNER_TOKEN,
   };
   gw.mock.addUserToken(OWNER_TOKEN, { login: 'owner-admin', permissions: { metadata: 'read', organization_administration: 'read' } });
   for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
+  // approver-3: the simulated hosts file (both lines), the injected lookup and the trust command seam (no real OS call in a test)
+  const hostsFile = join(ownerDir, 'hosts');
+  writeFileSync(hostsFile, `127.0.0.1 localhost\n127.0.0.1 ${APPROVER_RP}\n::1 ${APPROVER_RP}\n`);
+  const seams = {
+    hosts: { file: hostsFile, lookup: async (n) => (readFileSync(hostsFile, 'utf8').includes(` ${n}`) ? [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }] : []) },
+    platform: 'darwin',
+    exec: (cmd) => (cmd === 'security' ? { status: 0, stdout: '...certificate verification successful.\n', stderr: '' } : { status: 1, stdout: '', stderr: '' }),
+  };
   const m = {
+    seams, hostsFile,
     baseDir, ownerKey: join(ownerDir, 'owner-signing.pem'), agentHome, env, creds, runtimeDir: join(baseDir, 'runtime'),
     cleanup: () => { for (const d of [baseDir, ownerDir, agentWork, agentHome]) rmSync(d, { recursive: true, force: true }); },
   };
@@ -79,13 +90,13 @@ export async function provision(gw, m, args, { answers = {}, faults = null } = {
     asked.push(q);
     const hit = Object.entries(answers).find(([re]) => new RegExp(re).test(q));
     if (!hit) throw new Error(`unexpected question: ${q}`);
-    return hit[1];
+    return typeof hit[1] === 'function' ? hit[1](q) : hit[1]; // a function answer plays the operator (e.g. runs the hosts command)
   };
   // an interrupted run: the injected fault throws out of the step at the named point, as a killed process would stop there
   const injected = faults ? { at: (point) => { if (point === faults.crashAt) throw new Interrupted(point); } } : null;
   let code;
   try {
-    code = await runProvisionCli(args, { baseDir: m.baseDir, env: m.env, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, faults: injected });
+    code = await runProvisionCli(args, { baseDir: m.baseDir, env: m.env, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, faults: injected, ...(m.seams ?? {}) });
   } catch (e) {
     if (!(e instanceof Interrupted)) throw e;
     code = 'interrupted';
@@ -109,7 +120,7 @@ export async function runner(gw, m, args, env, session = async () => {}, { webho
   let sessionError = null;
   const code = await runCli(args, {
     env, baseDir: m.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca },
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, platform: m.seams?.platform, exec: m.seams?.exec,
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: webhookCa };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());

@@ -9,8 +9,9 @@
 // 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
 // A check that cannot run because an earlier one failed fails too.
-import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
+import { createPublicKey, X509Certificate } from 'node:crypto';
 import { ApproverConfigError, approverConfig, approverConfigured } from '../../approver/config.js';
+import { measureTrust, pageCertIssue, trustCommand } from '../../provision/approver-step.js';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
@@ -216,7 +217,7 @@ async function chainRulesetCheck(clients, config) {
  * @param o { env (process.env shape), baseDir, uid, now () => seconds, transport { baseUrl, ca } (tests only) }
  * @returns { ok, lines: [{ check, ok, detail }] } in PREFLIGHT_CHECKS order
  */
-export async function preflight({ env, baseDir, uid, now, transport = null }) {
+export async function preflight({ env, baseDir, uid, now, transport = null, platform = process.platform, exec = undefined }) {
   const first = configCheck(env, { baseDir, uid });
   const lines = [first.line];
   if (!first.config) {
@@ -235,7 +236,7 @@ export async function preflight({ env, baseDir, uid, now, transport = null }) {
   lines.push(await inventoryCheck(clients, config, { env, baseDir }));
   lines.push(await workRulesetCheck(clients, config));
   lines.push(await chainRulesetCheck(clients, config));
-  lines.push(approverCheck(env, { baseDir, now }));
+  lines.push(approverCheck(env, { baseDir, now, platform, exec }));
   return { ok: lines.every((l) => l.ok), lines };
 }
 
@@ -245,25 +246,25 @@ export async function preflight({ env, baseDir, uid, now, transport = null }) {
  * any approver variable the deployment has no approver service; the line says so and passes (the approvals go through
  * riftseal-approve or the selftest).
  */
-export function approverCheck(env, { baseDir, now }) {
+export function approverCheck(env, { baseDir, now, platform = process.platform, exec }) {
   if (!approverConfigured(env)) return pass('approver', 'no approver service configured (the approvals go through riftseal-approve or the selftest)');
   let cfg;
   try { cfg = approverConfig(env); } catch (e) {
     if (e instanceof ApproverConfigError) return fail('approver', `${e.message}; fix the approver variables in the environment file (riftseal-provision env)`);
     throw e;
   }
-  const fix = `issue a self-signed leaf certificate for ${cfg.rpId} with its key into ${cfg.tlsCert} and ${cfg.tlsKey} (the provision approver step is the next round)`;
-  let cert;
-  try { cert = new X509Certificate(readFileSync(resolve(baseDir, cfg.tlsCert))); } catch (e) { return fail('approver', `${cfg.tlsCert} is not a readable certificate (${e.message}); ${fix}`); }
-  const names = (cert.subjectAltName ?? '').split(', ').filter((n) => n.startsWith('DNS:')).map((n) => n.slice(4).toLowerCase());
-  if (!names.includes(cfg.rpId)) return fail('approver', `the certificate ${cfg.tlsCert} is not for ${cfg.rpId} (its DNS names: ${names.join(', ') || 'none'}); ${fix}`);
-  if (cert.ca) return fail('approver', `the certificate ${cfg.tlsCert} is a CA certificate; the approver page uses a leaf, not a CA; ${fix}`);
-  const t = now() * 1000;
-  if (t < Date.parse(cert.validFrom) || t > Date.parse(cert.validTo)) return fail('approver', `the certificate ${cfg.tlsCert} is not valid now (valid ${cert.validFrom} to ${cert.validTo}); ${fix}`);
-  let key;
-  try { key = createPrivateKey(readFileSync(resolve(baseDir, cfg.tlsKey))); } catch { return fail('approver', `${cfg.tlsKey} is not a readable private key; ${fix}`); }
-  if (!cert.checkPrivateKey(key)) return fail('approver', `the key ${cfg.tlsKey} is not the key of ${cfg.tlsCert}; ${fix}`);
-  return pass('approver', `${cfg.origin} (RP ID ${cfg.rpId}), the page certificate is a leaf for ${cfg.rpId}, valid until ${cert.validTo}`);
+  const fix = `run riftseal-provision approver (it issues a self-signed leaf certificate for ${cfg.rpId} into ${cfg.tlsCert} and ${cfg.tlsKey})`;
+  let certPem; let keyPem;
+  try { certPem = readFileSync(resolve(baseDir, cfg.tlsCert)); } catch (e) { return fail('approver', `${cfg.tlsCert} is not readable (${e.code ?? e.message}); ${fix}`); }
+  try { keyPem = readFileSync(resolve(baseDir, cfg.tlsKey)); } catch (e) { return fail('approver', `${cfg.tlsKey} is not readable (${e.code ?? e.message}); ${fix}`); }
+  const why = pageCertIssue({ certPem, keyPem, rpId: cfg.rpId, now: now() });
+  if (why) return fail('approver', `the certificate ${cfg.tlsCert}: ${why}; ${fix}`);
+  // approver-3: the trust of the page certificate, measured where the OS has a command for it
+  const certPath = resolve(baseDir, cfg.tlsCert);
+  const trust = measureTrust(platform, certPath, cfg.rpId, exec);
+  const base = `${cfg.origin} (RP ID ${cfg.rpId}), the page certificate is a leaf for ${cfg.rpId}, valid until ${new X509Certificate(certPem).validTo}`;
+  if (trust.state === 'not_trusted') return fail('approver', `${base}; the browser does not trust it: ${trust.detail}; run: ${trustCommand(platform, certPath, cfg.rpId).command ?? trustCommand(platform, certPath, cfg.rpId).note}`);
+  return pass('approver', `${base}; trust ${trust.state === 'verified' ? 'verified' : 'not measured'} (${trust.detail})`);
 }
 
 /** One output line per check: `PASS <check>: <detail>` or `FAIL <check>: <reason>`. */

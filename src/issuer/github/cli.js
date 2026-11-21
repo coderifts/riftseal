@@ -21,10 +21,10 @@ export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js s
  *   onListening (svc) (tests only) }
  * @returns the exit code
  */
-export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {} }) {
+export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined }) {
   const [cmd, ...rest] = args;
   if (cmd === 'preflight' && rest.length === 0) {
-    const r = await preflight({ env, baseDir, uid, now, transport });
+    const r = await preflight({ env, baseDir, uid, now, transport, platform, exec });
     for (const l of r.lines) out(`${formatLine(l)}\n`);
     return r.ok ? 0 : 1;
   }

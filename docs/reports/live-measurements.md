@@ -96,3 +96,8 @@ Open lessons (U-189), recorded here, no code change in this release:
   runtime.
 - **The PR head check needs the polling fallback too.** The transition observation of U-190 polls only for the merge group; the
   hosted check on the PR head depends on the `pull_request` webhook alone.
+
+## The approver service, first live run
+
+Not measured yet. This entry is kept for the operator's first run of `riftseal-provision approver` and `riftseal-approver serve`
+with hardware security keys; until then nothing here shows the approver service on a real machine, browser or key.

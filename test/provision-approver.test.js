@@ -1,0 +1,242 @@
+// Covers: no CONF row; the approver step of `riftseal provision` (approver-3, src/provision/approver-step.js): the hosts measurement
+// (the hosts file and an injected lookup, a difference named; a missing line prints the lines and the one-line command, waits for
+// Enter and measures again; the provisioning never edits the hosts file), the page certificate (a self-signed leaf for the RP ID,
+// P-256, 398 days, CA:false; kept when valid, replaced with the reason otherwise), the trust command per OS and its measurement
+// (it does not block), the service's client certificate from the deployment CA, the ports of the env step (a port in use names its
+// process), the status lines, and the re-signature with the enrolled credentials. The operator commands are pinned word for word.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createServer } from 'node:net';
+import { X509Certificate } from 'node:crypto';
+import { githubWorld } from './p3/github-world.js';
+import { machine, provision, freePort } from './p5/provisioned.js';
+import { APPROVER_FILES } from '../src/approver/config.js';
+import { ENV_FILE } from '../src/provision/steps.js';
+import { decode } from '../src/cbor.js';
+import { createIssuerServer } from '../src/issuer/server.js';
+import { issuerClient } from '../src/executor/client.js';
+import { OPEN_ROUTES, ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../src/issuer/github/runtime.js';
+import { makeWorld } from './p2a/world.js';
+import { pem } from './p3/github-mock.js';
+import {
+  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
+} from '../src/provision/approver-step.js';
+import { approverPageCertificate, caCertificate, clientCertificate, p256, privatePem } from '../src/provision/material.js';
+
+const RP = 'approve.riftseal.invalid';
+const NOW = 1795000000;
+
+test('approver-3 operator commands, word for word: the hosts line (appends only when missing, sudo by the operator) and the trust command per OS', () => {
+  assert.deepEqual(hostsLines(RP), ['127.0.0.1 approve.riftseal.invalid', '::1 approve.riftseal.invalid']);
+  assert.equal(hostsCommand(RP), "grep -qxF '127.0.0.1 approve.riftseal.invalid' /etc/hosts || echo '127.0.0.1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null; grep -qxF '::1 approve.riftseal.invalid' /etc/hosts || echo '::1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null");
+  const cert = '/base/.coderifts/keys/approver-tls.cert.pem';
+  assert.deepEqual(trustCommand('darwin', cert, RP), { command: `security add-trusted-cert -r trustRoot -p ssl -s approve.riftseal.invalid -k "$HOME/Library/Keychains/login.keychain-db" '${cert}'`, note: 'the login keychain of this user, no sudo; macOS asks for the user password' });
+  assert.deepEqual(trustCommand('linux', cert, RP), { command: `certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '${cert}'`, note: 'the NSS database of Chromium and Chrome; Firefox keeps its own certificate store, not covered by this command' });
+  assert.deepEqual(trustCommand('win32', cert, RP), { command: null, note: `trusting the certificate on win32 is not measured; mark ${cert} trusted for approve.riftseal.invalid by hand` });
+});
+
+test('approver-3 hosts: the file lines (comments and aliases), the lookup, and their difference named both ways', async () => {
+  assert.deepEqual(parseHosts('# 127.0.0.1 approve.riftseal.invalid\n127.0.0.1\tlocalhost approve.riftseal.invalid\n', RP), { v4: true, v6: false });
+  const dir = (await import('node:fs')).mkdtempSync(join((await import('node:os')).tmpdir(), 'rs-hosts-'));
+  const file = join(dir, 'hosts');
+  writeFileSync(file, `127.0.0.1 ${RP}\n::1 ${RP}\n`);
+  const both = async () => [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }];
+  assert.deepEqual(await measureHosts(RP, { file, lookup: both }), { file: { v4: true, v6: true }, resolved: { v4: true, v6: true, addresses: ['127.0.0.1', '::1'] }, ok: true, difference: null });
+  const cached = await measureHosts(RP, { file, lookup: async () => { throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }); } });
+  assert.equal(cached.ok, false);
+  assert.equal(cached.difference, `${file} carries the lines, but the lookup of ${RP} gives no address (a resolver cache, or another hosts file in use)`);
+  writeFileSync(file, '');
+  assert.equal((await measureHosts(RP, { file, lookup: both })).difference, `the lookup resolves ${RP} to 127.0.0.1 and ::1, but ${file} does not carry both lines (another resolver answers)`);
+});
+
+test('approver-3 certificates on real X.509: the page certificate is a self-signed leaf for the RP ID only, P-256, 398 days, CA:false; the issues of a page and a client certificate', () => {
+  const k = p256();
+  const pem = approverPageCertificate(k.material, RP, NOW, PAGE_VALIDITY);
+  const c = new X509Certificate(pem);
+  assert.deepEqual([c.subjectAltName, c.ca, c.issuer === c.subject, c.publicKey.asymmetricKeyDetails.namedCurve], [`DNS:${RP}`, false, true, 'prime256v1']);
+  assert.equal((Date.parse(c.validTo) - Date.parse(c.validFrom)) / 1000, PAGE_VALIDITY + 60);
+  assert.equal(PAGE_VALIDITY, 398 * 86400);
+  assert.equal(pageCertIssue({ certPem: pem, keyPem: privatePem(k.privateKey), rpId: RP, now: NOW }), null);
+  assert.equal(pageCertIssue({ certPem: pem, keyPem: privatePem(k.privateKey), rpId: RP, now: NOW + 400 * 86400 }).startsWith('it is not valid now'), true);
+  assert.equal(pageCertIssue({ certPem: pem, keyPem: privatePem(p256().privateKey), rpId: RP, now: NOW }), 'the key file is not the key of this certificate');
+  assert.equal(pageCertIssue({ certPem: approverPageCertificate(k.material, 'other.invalid', NOW), keyPem: privatePem(k.privateKey), rpId: RP, now: NOW }), `it is not for ${RP} (its DNS names: other.invalid)`);
+  // the client certificate: issued by the deployment CA with the SPIFFE ID, else named
+  const ca = p256(); const caPem = caCertificate(ca.material, NOW); const other = caCertificate(p256().material, NOW);
+  const ck = p256(); const cpem = clientCertificate(ca.material, ck.material, APPROVER_SPIFFE, NOW);
+  assert.equal(clientCertIssue({ certPem: cpem, keyPem: privatePem(ck.privateKey), caPem, spiffeId: APPROVER_SPIFFE, now: NOW }), null);
+  assert.equal(clientCertIssue({ certPem: cpem, keyPem: privatePem(ck.privateKey), caPem: other, spiffeId: APPROVER_SPIFFE, now: NOW }), 'it is not issued by the deployment CA');
+  assert.equal(clientCertIssue({ certPem: cpem, keyPem: privatePem(ck.privateKey), caPem, spiffeId: 'spiffe://riftseal.com/workload/other', now: NOW }), 'its SPIFFE ID is not spiffe://riftseal.com/workload/other');
+});
+
+test('approver-3 trust measurement: macOS security verify-cert (verified, not trusted, not available), Linux certutil, Windows not measured', () => {
+  assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ status: 0, stdout: '...certificate verification successful.\n' })), { state: 'verified', detail: 'security verify-cert: ...certificate verification successful.' });
+  assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ status: 1, stderr: 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\n' })), { state: 'not_trusted', detail: 'security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED' });
+  assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ error: { code: 'ENOENT' } })), { state: 'not_measured', detail: 'the security command is not available' });
+  const seen = [];
+  measureTrust('darwin', '/c.pem', RP, (c, a) => { seen.push([c, ...a]); return { status: 0, stdout: 'ok' }; });
+  assert.deepEqual(seen, [['security', 'verify-cert', '-c', '/c.pem', '-p', 'ssl', '-s', RP]]);
+  assert.equal(measureTrust('linux', '/c.pem', RP, () => ({ status: 0, stdout: '' })).state, 'verified');
+  assert.deepEqual(measureTrust('linux', '/c.pem', RP, () => ({ error: { code: 'ENOENT' } })), { state: 'not_measured', detail: 'the certutil command is not available (the NSS tools)' });
+  assert.deepEqual(measureTrust('win32', '/c.pem', RP), { state: 'not_measured', detail: 'trust on win32 is not measured' });
+});
+
+test('approver-3 ports: a free port; a port in use names its listening process (lsof), or says it is not known', async () => {
+  const port = await freePort();
+  assert.deepEqual(await portUse(port, () => ({ status: 1 })), { free: true, owner: null });
+  const s = createServer(); await new Promise((r) => s.listen(port, '127.0.0.1', r));
+  try {
+    assert.deepEqual(await portUse(port, () => ({ status: 0, stdout: 'p4242\ncnode\n' })), { free: false, owner: 'process 4242 (node) listens on it' });
+    assert.deepEqual(await portUse(port, () => ({ error: { code: 'ENOENT' } })), { free: false, owner: 'its process is not known (lsof is not available or gave nothing)' });
+  } finally { await new Promise((r) => s.close(r)); }
+});
+
+/** keys, apps and the software authenticator; then `run` with the given answers. */
+async function provisioned(gw, m, answers = {}) {
+  assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+  assert.equal((await provision(gw, m, ['apps'])).code, 0);
+  return provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes', ...answers } });
+}
+
+test('approver-3 step: the hosts lines missing: the lines and the command printed, Enter awaited, measured again (the operator ran it); still missing after Enter: E_APPROVER_HOSTS; the provisioning never writes the hosts file', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    writeFileSync(m.hostsFile, '127.0.0.1 localhost\n');
+    let before = null;
+    const run = await provisioned(gw, m, { 'Press Enter after the hosts command': () => { before = readFileSync(m.hostsFile, 'utf8'); appendFileSync(m.hostsFile, `127.0.0.1 ${RP}\n::1 ${RP}\n`); return ''; } });
+    assert.equal(run.code, 0, run.err);
+    assert.equal(before, '127.0.0.1 localhost\n', 'the provisioning did not touch the hosts file');
+    assert.match(run.out, new RegExp(`approver hosts: ${RP.replace(/\./g, '\\.')} does not resolve to 127\\.0\\.0\\.1 and ::1 \\(lookup: no address\\)\\.`));
+    assert.ok(run.out.includes(`    127.0.0.1 ${RP}\n    ::1 ${RP}\n`));
+    assert.ok(run.out.includes(`    ${hostsCommand(RP, m.hostsFile)}\n`));
+    assert.match(run.out, /approver hosts: approve\.riftseal\.invalid resolves to 127\.0\.0\.1 and ::1\n/);
+    // a second machine whose operator presses Enter without running it
+    const m2 = await machine(gw);
+    try {
+      writeFileSync(m2.hostsFile, '');
+      const r2 = await provisioned(gw, m2, { 'Press Enter after the hosts command': '' });
+      assert.equal(r2.code, 1);
+      assert.match(r2.err, /^E_APPROVER_HOSTS: approve\.riftseal\.invalid still does not resolve to 127\.0\.0\.1 and ::1 \(lookup: no address; hosts file: 127\.0\.0\.1 missing, ::1 missing\); run: grep -qxF/);
+      assert.equal(readFileSync(m2.hostsFile, 'utf8'), '');
+    } finally { m2.cleanup(); }
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('approver-3 step: issues the page and the client certificate, prints the trust command and measures it, the start and enroll commands; a rerun keeps the valid files; a wrong-name or expired certificate is replaced with the reason; the env holds the approver variables; status names every part and that the solo approver is still the software authenticator', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    const run = await provisioned(gw, m);
+    assert.equal(run.code, 0, run.err);
+    const page = new X509Certificate(readFileSync(join(m.baseDir, APPROVER_FILES.tlsCert)));
+    assert.equal(page.subjectAltName, `DNS:${RP}`);
+    const client = new X509Certificate(readFileSync(join(m.baseDir, APPROVER_FILES.clientCert)));
+    assert.equal(client.subjectAltName, `URI:${APPROVER_SPIFFE}`);
+    for (const f of [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey, APPROVER_FILES.clientCert]) assert.equal((await import('node:fs')).statSync(join(m.baseDir, f)).mode & 0o777, 0o600, f);
+    assert.match(run.out, /approver page certificate: issued: \.coderifts\/keys\/approver-tls\.cert\.pem, self-signed leaf for approve\.riftseal\.invalid, valid until .*, sha256 [0-9a-f]{64}/);
+    assert.ok(run.out.includes(`approver trust: mark the page certificate trusted for ${RP} only (the login keychain of this user, no sudo; macOS asks for the user password):\n    ${trustCommand('darwin', join(m.baseDir, APPROVER_FILES.tlsCert), RP).command}\n`));
+    assert.match(run.out, /approver trust: verified \(security verify-cert: \.\.\.certificate verification successful\.\)/);
+    assert.match(run.out, /approver client certificate: issued: \.coderifts\/keys\/approver-client\.cert\.pem, spiffe:\/\/riftseal\.com\/workload\/approver, from the deployment CA/);
+    assert.match(run.out, /approver: start the service with: node bin\/riftseal-approver\.js serve --env runtime\/riftseal\.env/);
+    assert.match(run.out, /approver: the hardware keys: node bin\/riftseal-approver\.js enroll --env runtime\/riftseal\.env \(each key is appended to runtime\/approver-credentials\.json; add the owner credential to that file\), then riftseal-provision run --credentials runtime\/approver-credentials\.json re-signs the mandate/);
+    const env = readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8');
+    for (const k of ['PORT', 'AGENT_PORT', 'TLS_CERT', 'TLS_KEY', 'ISSUER', 'CLIENT_CERT', 'CLIENT_KEY', 'MANDATE', 'CREDENTIALS', 'MDS']) assert.match(env, new RegExp(`^RIFTSEAL_RUNTIME_APPROVER_${k}=`, 'm'), k);
+    // a rerun of the step keeps the valid files
+    const sha = readFileSync(join(m.baseDir, APPROVER_FILES.tlsCert), 'utf8');
+    const again = await provision(gw, m, ['approver']);
+    assert.equal(again.code, 0, again.err);
+    assert.match(again.out, /approver page certificate: kept: /);
+    assert.match(again.out, /approver client certificate: kept: /);
+    assert.equal(readFileSync(join(m.baseDir, APPROVER_FILES.tlsCert), 'utf8'), sha);
+    // a certificate for another name: replaced, the reason printed
+    const k = p256();
+    writeFileSync(join(m.baseDir, APPROVER_FILES.tlsCert), approverPageCertificate(k.material, 'approve.riftseal.com', gw.now()));
+    writeFileSync(join(m.baseDir, APPROVER_FILES.tlsKey), privatePem(k.privateKey));
+    const renamed = await provision(gw, m, ['approver']);
+    assert.match(renamed.out, /approver page certificate: replaced: it is not for approve\.riftseal\.invalid \(its DNS names: approve\.riftseal\.com\)\napprover page certificate: issued: /);
+    // expired: replaced
+    writeFileSync(join(m.baseDir, APPROVER_FILES.tlsCert), approverPageCertificate(k.material, RP, gw.now() - 500 * 86400, 30 * 86400));
+    const expired = await provision(gw, m, ['approver']);
+    assert.match(expired.out, /approver page certificate: replaced: it is not valid now \(valid .* to .*\)\napprover page certificate: issued: /);
+    // the trust not established: the step does not block, the status says it
+    m.seams.exec = () => ({ status: 1, stdout: '', stderr: 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\n' });
+    const untrusted = await provision(gw, m, ['approver']);
+    assert.equal(untrusted.code, 0, untrusted.err);
+    const st = await provision(gw, m, ['status']);
+    for (const re of [
+      /^approver: done$/m, /^approver hosts: measured \(127\.0\.0\.1 and ::1\)$/m, /^approver page certificate: \.coderifts\/keys\/approver-tls\.cert\.pem, valid until /m,
+      /^approver trust: not trusted \(security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\)$/m, /^approver client certificate: \.coderifts\/keys\/approver-client\.cert\.pem \(spiffe:\/\/riftseal\.com\/workload\/approver\)$/m,
+      /^approver environment: the approver variables are in runtime\/riftseal\.env$/m,
+      /^solo approver: 2 hardware keys \(key_class A\) in the signed mandate$/m,
+    ]) assert.match(st.out, re);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('approver-3 status: a mandate signed with the software authenticator says that the solo approver is still the software authenticator, not a hardware key, and how the hardware keys come in', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const stateDir = (await import('node:fs')).mkdtempSync(join((await import('node:os')).tmpdir(), 'rs-authenticator-'));
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', join(stateDir, 'sa.json')])).code, 0);
+    const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(run.code, 0, run.err);
+    const st = await provision(gw, m, ['status']);
+    assert.match(st.out, /^solo approver: still the software authenticator, not a hardware key \(0 of 2 hardware keys in the signed mandate; enroll them with riftseal-approver enroll, then riftseal-provision run --credentials re-signs\)$/m);
+  } finally { (await import('node:fs')).rmSync(stateDir, { recursive: true, force: true }); m.cleanup(); await gw.close(); }
+});
+
+test('approver-3 issuer side, measured: the service\'s client certificate from the deployment CA is all POST /v1/approval asks for (no workload scope there; the Permit request with its SPIFFE scope is the agent\'s); a certificate of another CA is refused by TLS', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const w = makeWorld();
+  let srv = null;
+  try {
+    assert.equal((await provisioned(gw, m)).code, 0);
+    srv = createIssuerServer(w.iss, { key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: readFileSync(join(m.baseDir, ISSUER_TLS_PUBLIC.clientCa)) }, { routes: OPEN_ROUTES });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const client = (key, cert) => issuerClient({ port: srv.address().port, tls: { key, cert, ca: pem('ca.cert.pem') } });
+    const approver = client(readFileSync(join(m.baseDir, APPROVER_FILES.clientKey)), readFileSync(join(m.baseDir, APPROVER_FILES.clientCert)));
+    const r = await approver.call('POST', '/v1/approval', new Map([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.get('nonce').length > 0, true);
+    await assert.rejects(() => client(pem('client-in-scope.key.pem'), pem('client-in-scope.cert.pem')).call('POST', '/v1/approval', new Map([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']])));
+  } finally { if (srv) { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); } m.cleanup(); await gw.close(); }
+});
+
+test('approver-3 env: a port in use is E_ENV with the measured process; the provisioning never moves to another port', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const busy = createServer();
+  try {
+    const port = Number(m.env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT);
+    await new Promise((r) => busy.listen(port, '127.0.0.1', r));
+    m.seams.exec = (cmd) => (cmd === 'lsof' ? { status: 0, stdout: 'p777\ncriftseal-approver\n' } : { status: 0, stdout: 'ok' });
+    const run = await provisioned(gw, m);
+    assert.equal(run.code, 1);
+    assert.equal(run.err, `E_ENV: RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ${port} is in use: process 777 (riftseal-approver) listens on it; free it or choose another port (the page port is the one of RIFTSEAL_RUNTIME_APPROVAL_ORIGIN)\n`);
+    assert.equal(existsSync(join(m.runtimeDir, ENV_FILE)), false);
+  } finally { await new Promise((r) => busy.close(r)); m.cleanup(); await gw.close(); }
+});
+
+test('approver-3 sign: a done sign step is signed again when the given credentials file differs from the signed one (the enrolled hardware keys), with the next mandate_version; the same file is adopted', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    assert.equal((await provisioned(gw, m)).code, 0);
+    const version = () => decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('mandate_version');
+    assert.equal(version(), 1);
+    const same = await provision(gw, m, ['sign', '--credentials', 'credentials.json']);
+    assert.match(same.out, /sign: done .*adopting the existing result/);
+    // a credentials file with one more approver (as the enroll command appends it)
+    const list = JSON.parse(readFileSync(join(m.baseDir, 'credentials.json'), 'utf8'));
+    writeFileSync(join(m.baseDir, 'credentials-2.json'), JSON.stringify([...list, { ...list[0], credential_id_hex: 'ab'.repeat(16) }]));
+    const re = await provision(gw, m, ['sign', '--credentials', 'credentials-2.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(re.code, 0, re.err);
+    assert.match(re.out, /sign: credentials-2\.json is not the credentials file signed before; the mandate is signed again with it/);
+    assert.equal(version(), 2);
+  } finally { m.cleanup(); await gw.close(); }
+});
