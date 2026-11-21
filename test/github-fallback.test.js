@@ -11,7 +11,7 @@ import { createServer as netServer } from 'node:net';
 import { createHmac } from 'node:crypto';
 import { githubWorld, openPr, mergeGroup, settled, SCOPE, WEBHOOK_SECRET, FILES } from './p3/github-world.js';
 import { pem } from './p3/github-mock.js';
-import { FallbackPoller } from '../src/executor/github-hook/fallback.js';
+import { FallbackPoller, DEGRADED_INTERVAL_S } from '../src/executor/github-hook/fallback.js';
 import { probeWebhook, probeEcho, PROBE_ECHO } from '../src/executor/github-hook/probe.js';
 import { createWebhookServer, signatureOf } from '../src/executor/github-hook/webhook.js';
 import { CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
@@ -21,8 +21,33 @@ const CA = pem('ca.cert.pem');
 
 function poller(gw, o = {}) {
   const steps = []; const notes = [];
-  const p = new FallbackPoller({ app: gw.gh.check, scope: SCOPE, hook: gw.hook, pollS: 300, probeS: 300, probe: o.probe ?? (async () => ({ ok: true })), step: (s) => steps.push(s), note: (n) => notes.push(n) });
+  const p = new FallbackPoller({ app: gw.gh.check, scope: SCOPE, hook: gw.hook, pollS: 300, probeS: 300, probe: o.probe ?? (async () => ({ ok: true })), step: (s) => steps.push(s), note: (n) => notes.push(n), ...(o.timers ? { timers: o.timers } : {}) });
   return { p, steps, notes };
+}
+
+/** live-7b: a fake scheduler (the delays are read, a timer is fired by hand) and a helper that lets the fired work settle. */
+function fakeTimers() {
+  let id = 0; const pending = new Map();
+  return {
+    pending,
+    setTimeout: (fn, ms) => { id += 1; pending.set(id, { fn, ms }); return id; },
+    clearTimeout: (h) => { pending.delete(h); },
+  };
+}
+const delays = (t, p) => ({ poll: t.pending.get(p.timers.poll)?.ms, probe: t.pending.get(p.timers.probe)?.ms });
+async function settle(p) {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.allSettled([p.busy, p.probing].filter(Boolean));
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+/** Advances the world clock by the timer's delay and fires it, as the scheduler would. */
+async function fire(gw, t, p, name) {
+  const h = p.timers[name]; const { fn, ms } = t.pending.get(h);
+  t.pending.delete(h);
+  gw.clock.t += ms / 1000;
+  fn();
+  await settle(p);
 }
 const runsOn = (gw, sha) => [...gw.mock.repo.checkRuns.values()].filter((r) => r.head_sha === sha && r.name === CHECK_NAME);
 /** The mock's API calls of one action, without the installation token requests. */
@@ -183,16 +208,89 @@ test('live-7 probe in the poller: a failed probe logs webhook.unreachable with i
     const { p, steps, notes } = poller(gw, { probe: async () => answer });
     await p.probeOnce();
     assert.deepEqual(steps, ['webhook.unreachable', 'poll.pull_request.ok']);
-    assert.equal(notes[0], 'webhook: E_WEBHOOK_UNREACHABLE: https://hooks.example/x answered 530 (expected 401 from this runtime to an unsigned probe); the poll runs now instead of in up to 300 s');
+    assert.equal(notes[0], 'webhook: E_WEBHOOK_UNREACHABLE: https://hooks.example/x answered 530 (expected 401 from this runtime to an unsigned probe); the poll runs every 60 s until the public URL answers again (the first one now)');
+    // live-7b: a second failure in the degraded mode is not logged again (the poll still runs)
+    await p.probeOnce();
+    assert.deepEqual(steps, ['webhook.unreachable', 'poll.pull_request.ok']);
     assert.equal(runsOn(gw, pr.prHead).length, 1, 'the poll ran at once');
     answer = { ok: true, status: 401, code: null, detail: 'https://hooks.example/x reached this runtime (401 to an unsigned probe)' };
     await p.probeOnce();
     await p.probeOnce();
     assert.deepEqual(steps, ['webhook.unreachable', 'poll.pull_request.ok', 'webhook.reachable']);
+    assert.equal(notes.at(-1), 'webhook: https://hooks.example/x reached this runtime (401 to an unsigned probe); the poll is back to every 300 s');
     // start: the probe at once, the timers unref'd; stop waits for the work in progress
     const q = poller(gw);
     q.p.start();
     await q.p.stop();
     assert.deepEqual(q.steps, []);
   } finally { await gw.close(); }
+});
+
+const DEAD = { ok: false, status: 530, code: 'E_WEBHOOK_UNREACHABLE', detail: 'https://hooks.example/x answered 530 (expected 401 from this runtime to an unsigned probe)' };
+const ALIVE = { ok: true, status: 401, code: null, detail: 'https://hooks.example/x reached this runtime (401 to an unsigned probe)' };
+
+test('live-7b degraded poll: while the probe fails the poll and the probe run every 60 s (the fake clock); a Permit of the default 300 s is consumed without any delivery, PR head at +60 s and group head at +120 s; the first passing probe sets both back to 300 s; each change of mode is logged once', async () => {
+  assert.equal(DEGRADED_INTERVAL_S, 60);
+  const gw = await githubWorld();
+  const t = fakeTimers();
+  let answer = DEAD;
+  const { p, steps, notes } = poller(gw, { probe: async () => answer, timers: t });
+  try {
+    p.start();
+    await settle(p);
+    // the probe at start fails: degraded, both at 60 s, logged once
+    assert.deepEqual(delays(t, p), { poll: 60000, probe: 60000 });
+    assert.deepEqual(steps, ['webhook.unreachable']);
+    assert.match(notes[0], /; the poll runs every 60 s until the public URL answers again \(the first one now\)$/);
+    assert.equal(t.pending.size, 2, 'one timer each');
+    // the agent's Permit (lifetime 300 s at the issuer, plus 30 s of leeway) and its PR; no webhook is ever delivered
+    const t0 = gw.clock.t;
+    const pr = openPr(gw);
+    await settled(gw);
+    assert.equal(pr.permit.payload.get(4) - pr.permit.payload.get(6), 300);
+    await fire(gw, t, p, 'poll');
+    assert.equal(runsOn(gw, pr.prHead).at(0)?.conclusion, 'success', 'the reading check at +60 s');
+    const head = mergeGroup(gw, pr);
+    await fire(gw, t, p, 'poll');
+    assert.equal(gw.clock.t - t0, 120);
+    await gw.mock.idle();
+    await gw.hook.observer.poll();
+    assert.equal(gw.hook.observer.resultOfHead(head)?.state, 'COMMITTED', 'consumed at +120 s, inside the Permit window');
+    assert.equal(gw.mock.delivered.length, 0);
+    assert.deepEqual(delays(t, p), { poll: 60000, probe: 60000 });
+    // a probe that fails again: still degraded, not logged again
+    await fire(gw, t, p, 'probe');
+    assert.equal(steps.filter((x) => x === 'webhook.unreachable').length, 1);
+    assert.deepEqual(delays(t, p), { poll: 60000, probe: 60000 });
+    // the public URL answers again: back to the configured 300 s, logged once
+    answer = ALIVE;
+    await fire(gw, t, p, 'probe');
+    assert.deepEqual(delays(t, p), { poll: 300000, probe: 300000 });
+    assert.equal(steps.filter((x) => x === 'webhook.reachable').length, 1);
+    assert.equal(notes.at(-1), 'webhook: https://hooks.example/x reached this runtime (401 to an unsigned probe); the poll is back to every 300 s');
+    await fire(gw, t, p, 'probe');
+    assert.equal(steps.filter((x) => x === 'webhook.reachable').length, 1);
+    assert.equal(t.pending.size, 2, 'still one timer each');
+  } finally { await p.stop(); await gw.close(); }
+});
+
+test('live-7b control: at the configured 300 s without the degraded mode the group head poll comes at +600 s, after the Permit window; the consuming check is denied (expired Permit)', async () => {
+  const gw = await githubWorld();
+  const t = fakeTimers();
+  const { p } = poller(gw, { probe: async () => ALIVE, timers: t });
+  try {
+    p.start();
+    await settle(p);
+    assert.deepEqual(delays(t, p), { poll: 300000, probe: 300000 });
+    const t0 = gw.clock.t;
+    const pr = openPr(gw);
+    await settled(gw);
+    await fire(gw, t, p, 'poll');
+    assert.equal(runsOn(gw, pr.prHead).at(0)?.conclusion, 'success', 'the reading check at +300 s, still inside 330 s');
+    const head = mergeGroup(gw, pr);
+    const out = await (async () => { const h = p.timers.poll; const { ms } = t.pending.get(h); t.pending.delete(h); gw.clock.t += ms / 1000; return p.tick(); })();
+    assert.equal(gw.clock.t - t0, 600);
+    assert.deepEqual(out.found.map((f) => [f.kind, f.head, f.outcome]), [['mg', head, 'denied']]);
+    assert.match(runsOn(gw, head)[0].output.summary, /activation rejected/);
+  } finally { await p.stop(); await gw.close(); }
 });

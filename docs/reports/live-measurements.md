@@ -119,6 +119,12 @@ does not survive a wait of more than its lifetime. The fix in live-7 (MIP 1.2as 
 group heads every 300 s), the probe of the public webhook URL by `serve` (every 300 s) and by the preflight's eighth line, and the
 self-test's activation window and the cause in its FAIL line.
 
+Closed in live-7b (the open point of live-7: a 300 s poll can come after a 300 s Permit has expired). The Permit lifetime stays
+300 s (a security property). While the probe of the public URL fails, the poll and the probe run every 60 s, and the first passing
+probe sets them back to 300 s. On the mock with a fake clock and no delivery at all, the PR head was checked at +60 s and the group
+head consumed at +120 s, inside the Permit's 5 min 30 s; at the 300 s interval the group head poll came at +600 s and the
+activation was denied (expired Permit). This is a mock measurement; the degraded mode has not run live yet.
+
 ## 2026-11-21: six PASS with a live tunnel (coderifts/demo #48)
 
 The self-test restarted at 17:36 with the tunnel running: six PASS within two minutes.

@@ -357,7 +357,7 @@ test('live-7 serve: the service runs the poll fallback and the probe: a PR whose
     await svc.close(); svc = null;
     const steps = lines.map((l) => JSON.parse(l).step);
     assert.deepEqual(steps, ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'poll.pull_request.ok', 'webhook.unreachable', 'service.stopped']);
-    assert.ok(notes.includes('webhook: E_WEBHOOK_UNREACHABLE: no answer from https://127.0.0.1:1/webhook (ECONNREFUSED); the poll runs now instead of in up to 300 s'));
+    assert.ok(notes.includes('webhook: E_WEBHOOK_UNREACHABLE: no answer from https://127.0.0.1:1/webhook (ECONNREFUSED); the poll runs every 60 s until the public URL answers again (the first one now)'));
   } finally {
     if (svc) await svc.close();
     d.cleanup();

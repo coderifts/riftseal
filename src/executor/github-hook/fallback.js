@@ -10,7 +10,15 @@
 // destroyed event, its own ref poll): the poll does not replace merge_group destroyed.
 // Every RIFTSEAL_GITHUB_PROBE_S seconds (default 300) the public webhook URL is probed (probe.js); a failed probe logs
 // webhook.unreachable with its code and runs a poll at once instead of waiting for the next tick.
+// live-7b (Peter's decision; the Permit lifetime stays 300 s): while the probe fails (E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN) the
+// runtime is degraded: the poll and the probe both run every DEGRADED_INTERVAL_S (60 s, the allowed minimum), so the PR head poll and
+// the group head poll take at most 120 s together plus the checks, inside the Permit's window of 5 min 30 s. At the first passing
+// probe both go back to their configured intervals. Each change of mode is logged once.
 import { CHECK_NAME } from './hosted-check.js';
+import { FALLBACK_DEFAULTS } from '../../issuer/github/config.js';
+
+/** The interval of the poll and of the probe while the public webhook URL fails its probe: the allowed minimum, 60 s. */
+export const DEGRADED_INTERVAL_S = FALLBACK_DEFAULTS.minS;
 
 const SHA = /^[0-9a-f]{40}$/;
 /** The code of a failed poll request in the runtime log (no check run is made from it; the next tick retries). */
@@ -24,10 +32,12 @@ const outcome = (r) => (r?.state ? String(r.state).toLowerCase() : r?.ok === tru
 export class FallbackPoller {
   /**
    * @param o { app (the check App client), scope { owner, repo, ref }, hook (HostedCheck), pollS, probeS, probe () => Promise<the
-   *   probeWebhook result>, step (harness log step id), note (free text) }
+   *   probeWebhook result>, step (harness log step id), note (free text), timers { setTimeout, clearTimeout } (tests only: a fake
+   *   scheduler) }
    */
-  constructor({ app, scope, hook, pollS, probeS, probe, step = () => {}, note = () => {} }) {
+  constructor({ app, scope, hook, pollS, probeS, probe, step = () => {}, note = () => {}, timers = { setTimeout, clearTimeout } }) {
     Object.assign(this, { app, scope, hook, pollS, probeS, probe, step, note });
+    this.clock = timers;
     this.branch = scope.ref.replace(/^refs\/heads\//, '');
     this.etags = { pulls: null, queue: null };
     this.cache = { pulls: [], queue: [] };
@@ -37,6 +47,10 @@ export class FallbackPoller {
     this.timers = { poll: null, probe: null };
     this.reachable = null; // the last probe: true, false, or null before the first one
   }
+
+  /** Degraded while the last probe failed: both intervals at the minimum. */
+  get degraded() { return this.reachable === false; }
+  intervalOf(name) { return this.degraded ? DEGRADED_INTERVAL_S : name === 'poll' ? this.pollS : this.probeS; }
 
   #base() { return `/repos/${this.scope.owner}/${this.scope.repo}`; }
 
@@ -128,34 +142,56 @@ export class FallbackPoller {
 
   async #probe() {
     const r = await this.probe();
+    const was = this.degraded;
+    this.reachable = r.ok === true;
     if (r.ok) {
-      if (this.reachable === false) { this.step('webhook.reachable'); this.note(`webhook: ${r.detail}`); }
-      this.reachable = true;
+      if (was) {
+        this.step('webhook.reachable');
+        this.note(`webhook: ${r.detail}; the poll is back to every ${this.pollS} s`);
+        this.#reschedule();
+      }
       return r;
     }
-    this.reachable = false;
-    this.step('webhook.unreachable');
-    this.note(`webhook: ${r.code}: ${r.detail}; the poll runs now instead of in up to ${this.pollS} s`);
+    if (!was) {
+      // live-7b: the change of mode is logged once; the poll runs at once and then every DEGRADED_INTERVAL_S
+      this.step('webhook.unreachable');
+      this.note(`webhook: ${r.code}: ${r.detail}; the poll runs every ${DEGRADED_INTERVAL_S} s until the public URL answers again (the first one now)`);
+      this.#reschedule();
+    }
     if (this.stopped) return r;
     await this.tick().catch((e) => this.note(`poll: ${E_POLL}: ${e.message}`));
     return r;
   }
 
-  /** The probe at once, then the probe and the poll on their intervals; the timers do not keep the process alive. */
+  /** The next poll and probe from now, at the intervals of the current mode (after a change of mode). */
+  #reschedule() {
+    if (!this.running) return;
+    for (const name of ['poll', 'probe']) { this.clock.clearTimeout(this.timers[name]); this.#loop(name); }
+  }
+
+  /** One timer per name: a fired timer schedules the next one only if a change of mode has not already done so. */
+  #loop(name) {
+    const fn = name === 'poll' ? () => this.tick() : () => this.probeOnce();
+    this.timers[name] = this.clock.setTimeout(() => {
+      this.timers[name] = null;
+      fn().catch((e) => this.note(`${name}: ${e.message}`)).finally(() => { if (this.running && this.timers[name] === null) this.#loop(name); });
+    }, this.intervalOf(name) * 1000);
+    this.timers[name]?.unref?.();
+  }
+
+  /** The poll and the probe on the intervals of the current mode, and the probe at once; the timers do not keep the process alive. */
   start() {
-    const loop = (name, ms, fn) => {
-      this.timers[name] = setTimeout(() => { fn().catch((e) => this.note(`${name}: ${e.message}`)).finally(() => { if (this.timers[name]) loop(name, ms, fn); }); }, ms);
-      this.timers[name].unref?.();
-    };
+    this.running = true;
+    this.#loop('poll');
+    this.#loop('probe');
     this.probeOnce().catch((e) => this.note(`probe: ${e.message}`));
-    loop('poll', this.pollS * 1000, () => this.tick());
-    loop('probe', this.probeS * 1000, () => this.probeOnce());
   }
 
   /** Stops the timers; resolves when a tick or a probe in progress has finished. */
   async stop() {
     this.stopped = true;
-    for (const k of Object.keys(this.timers)) { clearTimeout(this.timers[k]); this.timers[k] = null; }
+    this.running = false;
+    for (const k of Object.keys(this.timers)) { this.clock.clearTimeout(this.timers[k]); this.timers[k] = null; }
     await Promise.allSettled([this.busy, this.probing].filter(Boolean));
   }
 }

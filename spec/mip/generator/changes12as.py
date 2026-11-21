@@ -60,10 +60,11 @@ CONF_863 = ("| MIP-CONF-863 | negative | An approver assertion without the UP bi
             "its `clientDataJSON`, or with a sign count not greater than the last one the issuer accepted for the credential (other than 0 "
             "after 0); rejected (E_UP, E_CROSS_ORIGIN, E_TOP_ORIGIN, E_SIGN_COUNT). | T13 | TL; 1.2as U-193 |")
 CONF_864 = ("| MIP-CONF-864 | negative | No webhook delivery reaches the runtime of the hosted consumption point (its public webhook URL "
-            "answers another status than the runtime's 401; measured 2026-11-21: 530 while the tunnel was down): within the poll interval the "
-            "consumption point runs the reading check on the open PR head and the consuming check on the merge group head, each once per head "
-            "(a head with a check run of the hosted check, or with a check in flight, is left alone); a poll request that fails creates no check "
-            "run. | T22 | TL; 1.2as U-189 |")
+            "answers another status than the runtime's 401; measured 2026-11-21: 530 while the tunnel was down): the poll runs at its minimum "
+            "interval (60 s) while the probe fails, and the consumption point runs the reading check on the open PR head and the consuming "
+            "check on the merge group head, each once per head (a head with a check run of the hosted check, or with a check in flight, is "
+            "left alone), so that a Permit of the default lifetime (300 s) is consumed before it expires; a poll request that fails creates "
+            "no check run. | T22 | TL; 1.2as U-189 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -196,10 +197,10 @@ EDITS = [
      "and on a PR head or a group head that carries no check run of the hosted check it runs the same check as on a delivery (the "
      "reading check, the consuming check), at most once per head; a request that fails creates no check run, and the transition of a "
      "group stays with the observation of MIP-GIT-3. The consumption point also probes its public webhook URL with an unsigned request "
-     "(the pass is the runtime's own 401 with a probe echo keyed from the webhook secret) and polls at once after a failed probe, so a "
-     "deployment whose webhook URL is not reachable still consumes within the poll interval, as long as the Permit is within its "
-     "lifetime (MIP-OBJ-4: a Permit that lives no longer than the poll interval can expire first) (1.2as U-189). | internal rationale; "
-     "1.2as U-189 |"),
+     "(the pass is the runtime's own 401 with a probe echo keyed from the webhook secret) and polls at once after a failed probe. While "
+     "the probe of the public URL fails, the poll and the probe run at their minimum interval (60 s), so that a Permit issued at the "
+     "default lifetime (300 s) is consumed before it expires even without any delivery (the PR head and the group head within 120 s); "
+     "at the first passing probe both return to their configured intervals (1.2as U-189). | internal rationale; 1.2as U-189 |"),
     ("MIP-CONF-825, MIP-CONF-826 | app | atomic_on_write", "MIP-CONF-825, MIP-CONF-826, MIP-CONF-864 | app | atomic_on_write"),
     ("| T22 | propagating effect (CI, webhook) unmodeled | ", "append:MIP-CONF-864"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
@@ -319,7 +320,11 @@ ITEMS_12AS = [
      "2026-11-21 live: the tunnel process had stopped, every delivery got 530 for hours, the runtime did not see it and the self-test only "
      "waited; the redelivered event came after the Permit had expired. Decision (Peter): webhook primary, a 300 s poll fallback for the PR "
      "head and the group head, the probe of the public URL; a runtime without a reachable webhook URL still consumes within the poll "
-     "interval, within the Permit's lifetime (MIP-OBJ-4: the default Permit of 300 s and the 300 s poll interval leave no margin; open). The transition of a group stays with MIP-GIT-3 (U-190). New negative test MIP-CONF-864 (T22); new codes E_POLL, "
+     "interval. Decision (Peter, live-7b, closing the open point of live-7): the Permit lifetime stays 300 s (MIP-OBJ-4, a security "
+     "property); while the probe fails the poll and the probe run every 60 s (the minimum) and return to the configured intervals at the "
+     "first passing probe, so a Permit of the default lifetime is consumed without any delivery (measured on the mock with a fake "
+     "clock: the PR head at +60 s, the group head at +120 s; at the 300 s interval the group head poll came at +600 s and the activation "
+     "was denied, expired Permit). The transition of a group stays with MIP-GIT-3 (U-190). New negative test MIP-CONF-864 (T22); new codes E_POLL, "
      "E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN; code: src/executor/github-hook/fallback.js, probe.js, webhook.js (the probe echo), "
      "hosted-check.js (one run per head), service.js, src/issuer/github/config.js, webhook-check.js, preflight.js, src/provision/steps.js "
      "(the env step), src/selftest/selftest.js (the activation window, the cause of a FAIL on the PR head)."),
