@@ -78,13 +78,30 @@ export const RENDER = M([['summary', 'PATCH refs/heads/main on o/r'], ['sections
 
 // ---- DEF-20 assertion record (synthetic WebAuthn) ----
 
-export function assertionRecord(cred, content, { nonce, uv = true, signCount = 1, iat = T0, rpId = RP_ID, origin = ORIGIN }) {
+/**
+ * approver-2: an authenticator's sign count increases with every assertion. Unless the call gives one, the next value per credential
+ * object: the credential's own nextSignCount() (the software authenticator, persisted in its state file), otherwise a counter kept
+ * for the credential object in this process (the conformance keys), starting at 1.
+ */
+const COUNTERS = new WeakMap();
+export function nextSignCount(cred) {
+  if (typeof cred.nextSignCount === 'function') return cred.nextSignCount();
+  const n = (COUNTERS.get(cred) ?? 0) + 1;
+  COUNTERS.set(cred, n);
+  return n;
+}
+
+/** The fixture generators' records: the fixed sign count 1 of the bundles and vectors (their bytes do not change, approver-2). */
+export const fixtureRecord = (cred, content, o = {}) => assertionRecord(cred, content, { signCount: 1, ...o });
+
+export function assertionRecord(cred, content, { nonce, uv = true, up = true, signCount = nextSignCount(cred), iat = T0, rpId = RP_ID, origin = ORIGIN, clientData = {} }) {
   const challenge = sha256(new Uint8Array(Buffer.concat([nonce, encode(content)])));
   const clientDataJSON = new TextEncoder().encode(JSON.stringify({
-    type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin, crossOrigin: false,
+    type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin, crossOrigin: false, ...clientData,
   }));
-  const flags = 0x01 | (uv ? 0x04 : 0x00); // UP | UV (MIP-OBJ-18)
-  const authenticatorData = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(rpId)), Buffer.from([flags]), Buffer.from([0, 0, 0, signCount])]));
+  const flags = (up ? 0x01 : 0x00) | (uv ? 0x04 : 0x00); // UP | UV (MIP-OBJ-18)
+  const count = Buffer.alloc(4); count.writeUInt32BE(signCount, 0);
+  const authenticatorData = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(rpId)), Buffer.from([flags]), count]));
   const signature = p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([authenticatorData, sha256(clientDataJSON)]))));
   return M([
     ['assertion', M([
@@ -201,8 +218,8 @@ export function buildValid(keys) {
   d.display = digest('display-digest', encode(RENDER));
   const content = ['approve', d.package, d.display];
   const approvals = [
-    assertionRecord(keys.approver1, content, { nonce: fixed('nonce/approver-1', 16) }),
-    assertionRecord(keys.approver2, content, { nonce: fixed('nonce/approver-2', 16) }),
+    fixtureRecord(keys.approver1, content, { nonce: fixed('nonce/approver-1', 16) }),
+    fixtureRecord(keys.approver2, content, { nonce: fixed('nonce/approver-2', 16) }),
   ];
   const permit = permitPayload(keys, d, approvals);
   const receipt = receiptPayload(keys, d);
@@ -306,11 +323,11 @@ export function buildInvalid(keys, v) {
   const permitWith = (k, x) => cose(issuer, ALG.Ed25519, 'permit', encode(withField(P.payload, k, x)));
   add('permit', { conf: 'MIP-CONF-765', mutation: 'mandate_digest is not the digest of the presented mandate', bytes: permitWith('mandate_digest', new Uint8Array(32)), expect: verifierExpect('mandate', 'E_MANDATE_DIGEST', 1) });
   add('permit', { conf: 'MIP-CONF-117', mutation: '1 approval with a 2-of-2 threshold', bytes: permitWith('approvals', [v.approvals[0]]), expect: verifierExpect('permit', 'E_APPROVALS_THRESHOLD', 1) });
-  const shortNonce = assertionRecord(keys.approver2, v.content, { nonce: fixed('nonce/short', 15) });
+  const shortNonce = fixtureRecord(keys.approver2, v.content, { nonce: fixed('nonce/short', 15) });
   add('permit', { conf: 'MIP-CONF-746', mutation: '15-byte nonce in one approvals element', bytes: permitWith('approvals', [v.approvals[0], shortNonce]), expect: verifierExpect('permit', 'E_APPROVAL_NONCE', 1) });
-  const otherPkg = assertionRecord(keys.approver2, ['approve', new Uint8Array(32), v.digests.display], { nonce: fixed('nonce/other-package', 16) });
+  const otherPkg = fixtureRecord(keys.approver2, ['approve', new Uint8Array(32), v.digests.display], { nonce: fixed('nonce/other-package', 16) });
   add('permit', { conf: 'MIP-CONF-745', mutation: 'the content package_digest of one approvals element differs', bytes: permitWith('approvals', [v.approvals[0], otherPkg]), expect: verifierExpect('permit', 'E_APPROVAL_PACKAGE', 1) });
-  const noUv = assertionRecord(keys.approver2, v.content, { nonce: fixed('nonce/no-uv', 16), uv: false });
+  const noUv = fixtureRecord(keys.approver2, v.content, { nonce: fixed('nonce/no-uv', 16), uv: false });
   add('permit', { conf: 'MIP-CONF-132', mutation: 'WebAuthn assertion without the UV bit', bytes: permitWith('approvals', [v.approvals[0], noUv]), expect: verifierExpect('permit', 'E_APPROVAL_UV', 1) });
   add('permit', { conf: 'MIP-CONF-123', mutation: 'wrong aud', bytes: permitWith(3, 'executor:other'), expect: verifierExpect('permit', 'E_PERMIT_REF', 1) });
   add('permit', { conf: 'MIP-CONF-441', mutation: 'cnf as an identifier (workload name) instead of a key', bytes: permitWith(8, 'wl-test-1'), expect: verifierExpect('permit', 'E_SCHEMA', 1) });

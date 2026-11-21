@@ -9,7 +9,8 @@
 // 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
 // A check that cannot run because an earlier one failed fails too.
-import { createPublicKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
+import { ApproverConfigError, approverConfig, approverConfigured } from '../../approver/config.js';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
@@ -20,7 +21,7 @@ import { RUNTIME_FILES } from './runtime.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 
-export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset']);
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver']);
 
 const pass = (check, detail) => ({ check, ok: true, detail });
 const fail = (check, detail) => ({ check, ok: false, detail });
@@ -234,7 +235,35 @@ export async function preflight({ env, baseDir, uid, now, transport = null }) {
   lines.push(await inventoryCheck(clients, config, { env, baseDir }));
   lines.push(await workRulesetCheck(clients, config));
   lines.push(await chainRulesetCheck(clients, config));
+  lines.push(approverCheck(env, { baseDir, now }));
   return { ok: lines.every((l) => l.ok), lines };
+}
+
+/**
+ * 7 approver (approver-2): the approver service's origin and RP ID are consistent (https, the origin host is the RP ID, its port is
+ * the service's), and its page certificate is a valid leaf (not a CA) for the RP ID name whose key is the configured key. Without
+ * any approver variable the deployment has no approver service; the line says so and passes (the approvals go through
+ * riftseal-approve or the selftest).
+ */
+export function approverCheck(env, { baseDir, now }) {
+  if (!approverConfigured(env)) return pass('approver', 'no approver service configured (the approvals go through riftseal-approve or the selftest)');
+  let cfg;
+  try { cfg = approverConfig(env); } catch (e) {
+    if (e instanceof ApproverConfigError) return fail('approver', `${e.message}; fix the approver variables in the environment file (riftseal-provision env)`);
+    throw e;
+  }
+  const fix = `issue a self-signed leaf certificate for ${cfg.rpId} with its key into ${cfg.tlsCert} and ${cfg.tlsKey} (the provision approver step is the next round)`;
+  let cert;
+  try { cert = new X509Certificate(readFileSync(resolve(baseDir, cfg.tlsCert))); } catch (e) { return fail('approver', `${cfg.tlsCert} is not a readable certificate (${e.message}); ${fix}`); }
+  const names = (cert.subjectAltName ?? '').split(', ').filter((n) => n.startsWith('DNS:')).map((n) => n.slice(4).toLowerCase());
+  if (!names.includes(cfg.rpId)) return fail('approver', `the certificate ${cfg.tlsCert} is not for ${cfg.rpId} (its DNS names: ${names.join(', ') || 'none'}); ${fix}`);
+  if (cert.ca) return fail('approver', `the certificate ${cfg.tlsCert} is a CA certificate; the approver page uses a leaf, not a CA; ${fix}`);
+  const t = now() * 1000;
+  if (t < Date.parse(cert.validFrom) || t > Date.parse(cert.validTo)) return fail('approver', `the certificate ${cfg.tlsCert} is not valid now (valid ${cert.validFrom} to ${cert.validTo}); ${fix}`);
+  let key;
+  try { key = createPrivateKey(readFileSync(resolve(baseDir, cfg.tlsKey))); } catch { return fail('approver', `${cfg.tlsKey} is not a readable private key; ${fix}`); }
+  if (!cert.checkPrivateKey(key)) return fail('approver', `the key ${cfg.tlsKey} is not the key of ${cfg.tlsCert}; ${fix}`);
+  return pass('approver', `${cfg.origin} (RP ID ${cfg.rpId}), the page certificate is a leaf for ${cfg.rpId}, valid until ${cert.validTo}`);
 }
 
 /** One output line per check: `PASS <check>: <detail>` or `FAIL <check>: <reason>`. */

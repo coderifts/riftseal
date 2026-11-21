@@ -13,9 +13,10 @@ const hex = (b) => Buffer.from(b).toString('hex');
 
 export const PATTERN = M([['name', 'ui-confirm'], ['idempotent', true], ['reversibility', 'exact'], ['translator', 'F2']]);
 
-/** @param o { policy, mandate, patterns } */
+/** @param o { policy, mandate, patterns, config (the issuer deployment config: profile, approvalOrigin, rpId) } */
 export function xltWorld(o = {}) {
   const w = makeWorld({
+    ...(o.config ? { config: o.config } : {}),
     policy: (p) => {
       p.set('translator_digests', translatorDigests());
       p.set('interactive_patterns', o.patterns ?? [PATTERN]);

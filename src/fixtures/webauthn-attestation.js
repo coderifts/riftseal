@@ -23,31 +23,57 @@ function chain(aaguid, label) {
   return { root, leaf, rootDer, leafDer };
 }
 
-function authData(aaguid, credKey) {
+function authData(aaguid, credKey, rpId = RP_ID) {
   const credId = sha256(new TextEncoder().encode('cred'), aaguid).subarray(0, 16);
   const coseKey = encode(new Map([[1, 2], [3, -7], [-1, 1], [-2, credKey.x], [-3, credKey.y]]));
   const flags = 0x01 | 0x04 | 0x40; // UP | UV | AT
-  return new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(RP_ID)), Buffer.from([flags, 0, 0, 0, 1]), Buffer.from(aaguid), Buffer.from([0, credId.length]), Buffer.from(credId), Buffer.from(coseKey)]));
+  return new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(rpId)), Buffer.from([flags, 0, 0, 0, 1]), Buffer.from(aaguid), Buffer.from([0, credId.length]), Buffer.from(credId), Buffer.from(coseKey)]));
 }
 
 /**
  * @param o { label, aaguid (16 bytes), fmt = 'packed', self = false (self-attestation without x5c), ecdaa = false,
- *   conveyance = 'direct', attestationTypes = ['basic_full'], hardware = true }
- * @returns { reg, mds }
+ *   conveyance = 'direct', attestationTypes = ['basic_full'], hardware = true, rpId, clientDataJSON (bytes: the attestation signs
+ *   over its hash, and `response` is the PublicKeyCredential.toJSON() form of the registration, approver-2) }
+ * @returns { reg, mds, response }
  */
 export function attestationFixture(o) {
   const aaguid = o.aaguid;
   const c = chain(aaguid, o.label);
   const cred = keyMaterial(scalarFromLabel(`credential/${o.label}`));
-  const ad = authData(aaguid, cred);
-  const clientDataHash = sha256(new TextEncoder().encode(`clientData/${o.label}`));
+  const ad = authData(aaguid, cred, o.rpId ?? RP_ID);
+  const clientDataHash = o.clientDataJSON ? sha256(o.clientDataJSON) : sha256(new TextEncoder().encode(`clientData/${o.label}`));
   const signer = o.self ? cred : c.leaf;
   const sig = p1363ToDer(signP256(signer.d, new Uint8Array(Buffer.concat([Buffer.from(ad), Buffer.from(clientDataHash)]))));
   const attStmt = new Map([['alg', -7], ['sig', sig]]);
   if (!o.self) attStmt.set('x5c', [c.leafDer]);
   if (o.ecdaa) attStmt.set('ecdaaKeyId', new Uint8Array(32));
+  const fmt = o.fmt ?? 'packed';
+  const credId = ad.subarray(55, 55 + ad[54]);
+  const b64u = (b) => Buffer.from(b).toString('base64url');
+  const response = o.clientDataJSON ? {
+    id: b64u(credId), rawId: b64u(credId), type: 'public-key',
+    response: { clientDataJSON: b64u(o.clientDataJSON), attestationObject: b64u(encode(new Map([['fmt', fmt], ['attStmt', attStmt], ['authData', ad]]))), transports: ['usb'] },
+  } : null;
   return {
-    reg: { fmt: o.fmt ?? 'packed', attStmt, authData: ad, clientDataHash, conveyance: o.conveyance ?? 'direct' },
+    response,
+    reg: { fmt, attStmt, authData: ad, clientDataHash, conveyance: o.conveyance ?? 'direct' },
     mds: [{ aaguid: Buffer.from(aaguid).toString('hex'), attestationTypes: o.attestationTypes ?? ['basic_full'], hardware: o.hardware ?? true, roots: [c.rootDer] }],
+  };
+}
+
+/**
+ * approver-2 (TEST ONLY, the e2e bridge): a packed attestation statement over a given authenticator data and client data hash, from
+ * the test chain of `label` (root → leaf with the id-fido-gen-ce-aaguid extension of the authData's AAGUID). The CDP virtual
+ * authenticator's own "Chromium Batch Certificate" carries no matching AAGUID extension, so its attestation never passes
+ * checkRegistration; the e2e test re-attests the browser's authData with this chain and gives the root as its MDS entry.
+ * @returns { attStmt, mds }
+ */
+export function attestWith({ label, authData, clientDataHash }) {
+  const aaguid = authData.subarray(37, 53);
+  const c = chain(aaguid, label);
+  const sig = p1363ToDer(signP256(c.leaf.d, new Uint8Array(Buffer.concat([Buffer.from(authData), Buffer.from(clientDataHash)]))));
+  return {
+    attStmt: new Map([['alg', -7], ['sig', sig], ['x5c', [c.leafDer]]]),
+    mds: [{ aaguid: Buffer.from(aaguid).toString('hex'), attestationTypes: ['basic_full'], hardware: true, roots: [c.rootDer] }],
   };
 }

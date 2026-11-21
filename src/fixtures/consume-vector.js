@@ -11,7 +11,7 @@ import { writeFileSync } from 'node:fs';
 import { encode } from '../cbor.js';
 import { signWith } from '../cose.js';
 import { loadKeys } from './keys.js';
-import { T0, M, policyPayload, mandatePayload, assertionRecord, RENDER } from './build.js';
+import { T0, M, policyPayload, mandatePayload, fixtureRecord, RENDER } from './build.js';
 import { diag } from './diag.js';
 import { MIP_AS_FILE, MIP_AS_SHA256 } from './mip-pin.js';
 import { Issuer } from '../issuer/issuer.js';
@@ -61,7 +61,7 @@ function world() {
 }
 
 function permit(w, sealed, bindingIndex) {
-  const approvals = ['approver1', 'approver2'].map((c) => assertionRecord(w.K[c], ['approve', sealed.digest, displayDigestOf(RENDER)], { nonce: w.iss.nonces.issue('approval'), iat: T0 }));
+  const approvals = ['approver1', 'approver2'].map((c) => fixtureRecord(w.K[c], ['approve', sealed.digest, displayDigestOf(RENDER)], { nonce: w.iss.nonces.issue('approval'), iat: T0 }));
   const bytes = w.iss.requestPermit(permitRequest({ pkg: sealed.pkg, bindingIndex, aud: 'executor:exec-test-1', executorKid: w.K.executor.kid, targetScope: SCOPE, approvals, displayDigest: displayDigestOf(RENDER), taskId: `task-${bindingIndex}` }), { workloadId: SPIFFE });
   return { bytes, payload: decode(coseVerify(bytes, w.K.issuer.publicKey).payload) };
 }

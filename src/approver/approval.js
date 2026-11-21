@@ -20,18 +20,16 @@ import { TYP } from '../issuer/constants.js';
 import { pinnedRegistry } from '../xlt/pinned.js';
 import { renderBinding } from '../xlt/render.js';
 import { approvalRequest, challengeOf, displayText } from '../ui/approval.js';
+import { checkAuthenticatorData, checkClientData, WebAuthnCheckError } from '../webauthn/checks.js';
 
 export const DECISIONS = Object.freeze(['approve', 'veto']);
 const MIN_NONCE = 16;
-const UV = 0x04;
-const BE = 0x08;
 
 export class ApproverError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'ApproverError'; this.code = code; }
 }
 
 const sha256 = (...parts) => new Uint8Array(createHash('sha256').update(Buffer.concat(parts.map((p) => Buffer.from(p)))).digest());
-const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 
 /** The owner-signed policy and mandate payloads, verified under the owner key (the pin of the translator hashes, MIP-XLT-9). */
 export function ownerObjects({ policyBytes, mandateBytes, ownerKey }) {
@@ -67,15 +65,16 @@ export function approvalRecord({ nonce, content, iat, assertion, origin, rpId, p
   }
   const challenge = challengeOf(nonce, content);
   for (const k of ['authenticatorData', 'clientDataJSON', 'signature', 'credentialId']) if (!(assertion?.[k] instanceof Uint8Array)) throw new ApproverError('E_APPROVER_INPUT', `assertion.${k} is bytes`);
-  let cd = null;
-  try { cd = JSON.parse(Buffer.from(assertion.clientDataJSON).toString('utf8')); } catch { cd = null; }
-  if (!cd || cd.type !== 'webauthn.get') throw new ApproverError('E_ASSERTION_MISMATCH', 'the clientDataJSON is not webauthn.get');
-  if (cd.challenge !== challenge) throw new ApproverError('E_ASSERTION_MISMATCH', 'the assertion signs another challenge than this approval (MIP-DEF-20)');
-  if (cd.origin !== origin) throw new ApproverError('E_ASSERTION_MISMATCH', `the clientDataJSON.origin (${String(cd.origin)}) is not the approver app origin (MIP-SOLO-9)`);
+  // approver-2: the same client data and authenticator data checks as the issuer (src/webauthn/checks.js); the origin is always
+  // measured here (the approver app knows its own origin); the issuer's code is kept in the message
   const ad = assertion.authenticatorData;
-  if (ad.length < 37 || !same(ad.subarray(0, 32), sha256(new TextEncoder().encode(rpId)))) throw new ApproverError('E_ASSERTION_MISMATCH', 'the authenticator data is not for the approver RP ID (MIP-SOLO-9)');
-  if ((ad[32] & UV) === 0) throw new ApproverError('E_ASSERTION_MISMATCH', 'the UV bit is not set (MIP-OBJ-18)');
-  if (profile === 'solo' && (ad[32] & BE) !== 0) throw new ApproverError('E_ASSERTION_MISMATCH', 'in the solo profile a backup-eligible (BE = 1) credential does not approve (MIP-SOLO-9)');
+  try {
+    checkClientData(assertion.clientDataJSON, { type: 'webauthn.get', challenge, origin });
+    checkAuthenticatorData(ad, { rpIdHash: sha256(new TextEncoder().encode(rpId)), forbidBackupEligible: profile === 'solo' });
+  } catch (e) {
+    if (e instanceof WebAuthnCheckError) throw new ApproverError('E_ASSERTION_MISMATCH', `${e.code}: ${e.detail}`);
+    throw e;
+  }
   if (!Number.isSafeInteger(iat) || iat < 0) throw new ApproverError('E_APPROVER_INPUT', 'iat is a non-negative integer');
   return new Map([
     ['assertion', new Map([['authenticatorData', ad], ['clientDataJSON', assertion.clientDataJSON], ['signature', assertion.signature], ['credential_id', assertion.credentialId]])],

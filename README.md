@@ -83,6 +83,38 @@ is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor. The
 (`--timeout`; the merge queue may build the merge group minutes after the enqueue, measured once 12 minutes), and on any FAIL, a
 timeout included, it closes its unmerged PRs and deletes its branches (`--help` lists the options).
 
+### The solo approver
+
+In the solo profile the approver is an attested hardware FIDO2 security key with a PIN: `key_class` A, `packed` attestation from
+the MIP-SOLO-1 allow list, at least two keys enrolled. A credential that is backup eligible (BE = 1, a passkey synced by a
+password manager or a phone) does not approve (MIP-SOLO-3); the phone hybrid path is therefore not supported in the solo profile,
+and the code measures the BE bit, not the transport. The software authenticator stays a test and self-test tool, `key_class` B.
+A hardware key and its PIN do not create two independent persons: what the solo substitute does is shut out the cloud recovery
+path of a synced credential, and the `substitutes` field of the receipt's `solo` descriptor shows which substitute was used.
+
+- `bin/riftseal-approver.js enroll` serves the enrollment page. The creation options come from the server: the configured RP ID, a
+  server-held challenge, `excludeCredentials` with the keys already enrolled, a discoverable credential, user verification
+  required, a cross-platform authenticator, `direct` attestation, ES256 only. The server checks the response (the challenge, the
+  origin, the RP ID hash, the UP, UV and AT flags) and the attestation (`packed`, x5c, the FIDO MDS3 root, the AAGUID, a hardware
+  key), and appends the key to the credentials file the provision sign step reads. The mandate is re-signed with
+  `riftseal-provision run`.
+- `bin/riftseal-approver.js serve` serves the approval page and, for the agent, a loopback API with mutual TLS. The agent puts down
+  only the binding; the service renders it itself through the owner-pinned translator and shows the sentence, the details and the
+  display_digest. One touch per key; the service asks the issuer for a fresh nonce, builds the assertion record, checks it, and
+  hands the records to the agent once. A nonce is used once, a request is handed over once, an expired request disappears.
+- The origin is `https://approve.riftseal.invalid:PORT` (PORT 8444 by default), the RP ID `approve.riftseal.invalid`. The
+  `.invalid` name is reserved (RFC 2606) and never resolves in DNS: the hosts file points it at 127.0.0.1 and ::1, and the page
+  has a self-signed leaf certificate for that name, not a CA. The service refuses to start (exit 2) unless the origin is https,
+  its host is the RP ID and its port is the service's own; a port in use is an error, never another port. The hosts entry, the
+  certificate and the browser trust step are a provisioning step that is not in this release yet.
+- The issuer checks every assertion with the same function as the service and the approver tool: the challenge, the origin, the
+  RP ID hash, the UP and UV bits, the BE bit in the solo profile, `crossOrigin` false and no `topOrigin`, and the sign count: it
+  keeps the last one per credential (`sign-counts.json` next to the store) and accepts only a greater one, unless the
+  authenticator keeps no counter (0 and 0).
+- `npm run test:e2e` runs the enrollment and the approval in Chromium with the CDP WebAuthn virtual authenticator (Playwright; the
+  browser download is not part of `npm test`). It does not prove a real hardware key, Safari or Firefox, or that a person read
+  the display.
+
 Install list for the self-test and the hosted service:
 
 - The check App installation: Checks read and write, Contents read-only, Metadata read-only, Pull requests read-only and Merge
@@ -165,6 +197,8 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
   - the approver app outside the agent's session (MIP-SOLO-11).
 
   A receipt does not show that a deployment kept them.
+- **The approver page against the same OS user.** The integrity of the approver page's display against an agent running as the
+  same OS user is not proven; what the hardware key still gives is the physical touch, so there is no silent self-approval.
 - **The `solo` descriptor is information, not a verdict.** In the solo profile the receipt may name the substitutes used. That
   field comes from the issuer's deployment configuration, and the verifier only checks its enum and passes it through
   (MIP-SOLO-8, MIP-VER-29).

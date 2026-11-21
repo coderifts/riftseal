@@ -1,0 +1,183 @@
+// Covers: no CONF row; the approver service of approver-2 (src/approver/service.js) without a browser: the agent puts down a
+// binding over its mTLS API, the page lists the request with the service's own render (summary, details, display_digest), the
+// options carry the configured rpId, the mandate's approver credentials and a fresh issuer nonce, the assertion is checked with
+// the shared checks and the signature, the records go to the agent once, and the issuer issues the Permit from them. Also: the Host
+// and Origin rules of the page, a nonce used once, the same key twice for one request, an expired request, the agent API without a
+// client certificate, a port in use (no other port), and the enrollment page with the attestation fixture (checkRegistration).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { request } from 'node:https';
+import { createServer as netServer } from 'node:net';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { xltWorld, sealMaterials } from './p5b/xlt-world.js';
+import { issue } from './p2a/world.js';
+import { MATERIALS } from '../src/fixtures/render-cases.js';
+import { createIssuerServer } from '../src/issuer/server.js';
+import { issuerClient } from '../src/executor/client.js';
+import { approverService } from '../src/approver/service.js';
+import { approverPageCertificate, p256, privatePem } from '../src/provision/material.js';
+import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
+import { nextSignCount } from '../src/fixtures/build.js';
+import { attestationFixture } from '../src/fixtures/webauthn-attestation.js';
+import { encode, decode } from '../src/cbor.js';
+import { pem } from './p3/github-mock.js';
+import { credentialEntries } from '../src/provision/objects.js';
+
+const RP = 'approve.riftseal.invalid';
+const sha = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const freePort = () => new Promise((resolve) => { const s = netServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+
+function call(port, method, path, { body, headers = {}, tls }) {
+  const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path, method, servername: RP, ...tls, headers: { ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}), ...headers } }, (res) => {
+      const c = []; res.on('data', (x) => c.push(x)); res.on('end', () => { const t = Buffer.concat(c).toString('utf8'); let j = null; try { j = JSON.parse(t); } catch { j = null; } resolve({ status: res.statusCode, json: j, text: t, headers: res.headers }); });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+/** What a browser with a security key would return for the options (the toJSON form), signed with a test credential. */
+function browserAssertion(cred, publicKey, { origin, rpId = RP, flags = 0x05, clientData = {} }) {
+  const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: publicKey.challenge, origin, crossOrigin: false, ...clientData }));
+  const count = Buffer.alloc(4); count.writeUInt32BE(nextSignCount(cred), 0);
+  const authenticatorData = Buffer.concat([sha(Buffer.from(rpId)), Buffer.from([flags]), count]);
+  const signature = Buffer.from(p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([authenticatorData, sha(clientDataJSON)])))));
+  const id = b64u(Buffer.from(cred.webauthn.credential_id_hex, 'hex'));
+  return { id, rawId: id, type: 'public-key', response: { clientDataJSON: b64u(clientDataJSON), authenticatorData: b64u(authenticatorData), signature: b64u(signature) } };
+}
+
+async function world({ mode = 'serve', ttl, enroll } = {}) {
+  const port = await freePort(); const agentPort = await freePort();
+  const origin = `https://${RP}:${port}`;
+  const w = xltWorld({ config: { profile: 'solo', approvalOrigin: origin, rpId: RP } });
+  const issuerSrv = createIssuerServer(w.iss, { key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: pem('ca.cert.pem') }, { routes: ['/v1/permit', '/v1/approval', 'snapshots'] });
+  await new Promise((r) => issuerSrv.listen(0, '127.0.0.1', r));
+  const page = p256();
+  const cert = approverPageCertificate(page.material, RP, w.now());
+  const config = { origin, rpId: RP, profile: 'solo', port, agentPort, hosts: ['127.0.0.1', '::1'] };
+  const issuer = issuerClient({ host: '127.0.0.1', port: issuerSrv.address().port, tls: { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem'), ca: pem('ca.cert.pem') } });
+  const logs = [];
+  const svc = approverService({ config, tls: { key: privatePem(page.privateKey), cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now: w.now, log: (m) => logs.push(m), mode, ttl, enroll });
+  await svc.listen();
+  const pageTls = { tls: { ca: cert } };
+  const agentTls = { tls: { ca: cert, key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') } };
+  const browser = (method, path, body, extra = {}) => call(port, method, path, { body, headers: { host: `${RP}:${port}`, ...(method === 'POST' ? { origin } : {}), ...extra }, ...pageTls });
+  const agent = (method, path, body) => call(agentPort, method, path, { body, ...agentTls });
+  const close = async () => { await svc.close(); await new Promise((r) => issuerSrv.close(r)); };
+  return { w, svc, port, agentPort, origin, cert, pageKey: privatePem(page.privateKey), browser, agent, logs, close };
+}
+
+test('approver-2 service: the agent puts down the binding, the page shows the service\'s own render, two security-key approvals on fresh issuer nonces, the agent takes the records once, the issuer issues the Permit', async () => {
+  const t = await world();
+  try {
+    const s = sealMaterials(t.w, [MATERIALS.git]);
+    const put = await t.agent('POST', '/v1/requests', { package_hex: Buffer.from(encode(s.pkg)).toString('hex'), binding_index: 0, material: MATERIALS.git, count: 2 });
+    assert.equal(put.status, 201, put.text);
+    const id = put.json.id;
+    // the page: the list, rendered by the service (the agent sent no text)
+    const html = await t.browser('GET', '/');
+    assert.equal(html.status, 200);
+    assert.match(html.headers['content-security-policy'], /default-src 'none'; script-src 'self'/);
+    const list = await t.browser('GET', '/api/requests');
+    const view = list.json.requests[0];
+    assert.equal(view.id, id);
+    assert.match(view.sentence, /binding/i);
+    assert.ok(view.details.some((l) => l.startsWith('translator: git/')), view.details.join('|'));
+    assert.match(view.display_digest, /^[0-9a-f]{64}$/);
+    // first approval: the options of the service
+    const o1 = await t.browser('POST', `/api/requests/${id}/options`, {});
+    assert.equal(o1.status, 200, o1.text);
+    assert.deepEqual([o1.json.publicKey.rpId, o1.json.publicKey.userVerification, o1.json.publicKey.allowCredentials.length], [RP, 'required', 2]);
+    assert.equal(o1.json.publicKey.uiMode, undefined, 'no immediate UI: the external key path stays open');
+    const a1 = await t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver1, o1.json.publicKey, { origin: t.origin }));
+    assert.equal(a1.status, 200, a1.text);
+    assert.match(a1.json.message, /Approval 1 of 2 recorded/);
+    // the agent asks too early: pending
+    assert.deepEqual((await t.agent('GET', `/v1/requests/${id}`)).json, { id, state: 'pending' });
+    // the same key again: refused; the used key is not offered any more
+    const o2 = await t.browser('POST', `/api/requests/${id}/options`, {});
+    assert.deepEqual(o2.json.publicKey.allowCredentials.map((c) => c.id), [b64u(Buffer.from(t.w.K.approver2.webauthn.credential_id_hex, 'hex'))]);
+    const dup = await t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver1, o2.json.publicKey, { origin: t.origin }));
+    assert.deepEqual([dup.status, /^E_APPROVER_DUPLICATE: /.test(dup.json.error)], [409, true]);
+    // a nonce is used once: the failed attempt closed the prompt
+    const again = await t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver2, o2.json.publicKey, { origin: t.origin }));
+    assert.deepEqual([again.status, /^E_APPROVER_NONCE: /.test(again.json.error)], [409, true]);
+    const o3 = await t.browser('POST', `/api/requests/${id}/options`, {});
+    const a2 = await t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver2, o3.json.publicKey, { origin: t.origin }));
+    assert.equal(a2.status, 200, a2.text);
+    // the agent takes the records once
+    const done = await t.agent('GET', `/v1/requests/${id}`);
+    assert.equal(done.json.state, 'ready');
+    const records = done.json.records_hex.map((h) => decode(new Uint8Array(Buffer.from(h, 'hex'))));
+    assert.equal(records.length, 2);
+    assert.equal((await t.agent('GET', `/v1/requests/${id}`)).status, 404, 'handed over once');
+    // the issuer issues the Permit from them (its own checks: origin, RP ID, UP, UV, BE, sign count, nonce)
+    const r = issue(t.w, s, { approvals: records, displayDigest: new Uint8Array(Buffer.from(view.display_digest, 'hex')) });
+    assert.ok(r.payload, r.rejection?.message);
+  } finally { await t.close(); }
+});
+
+test('approver-2 service: the Host and Origin rules of the page, a wrong origin in the client data, an expired request, the agent API without a client certificate, a port in use', async () => {
+  const t = await world({ ttl: 60 });
+  try {
+    assert.equal((await t.browser('GET', '/', undefined, { host: `evil.example:${t.port}` })).status, 421, 'a rebound name does not reach the page');
+    const s = sealMaterials(t.w, [MATERIALS.git]);
+    const { json: { id } } = await t.agent('POST', '/v1/requests', { package_hex: Buffer.from(encode(s.pkg)).toString('hex'), binding_index: 0, material: MATERIALS.git, count: 1 });
+    const noOrigin = await call(t.port, 'POST', `/api/requests/${id}/options`, { body: {}, headers: { host: `${RP}:${t.port}`, origin: 'https://evil.example' }, tls: { ca: t.cert } });
+    assert.deepEqual([noOrigin.status, /^E_APPROVER_ORIGIN: /.test(noOrigin.json.error)], [403, true]);
+    const o = await t.browser('POST', `/api/requests/${id}/options`, {});
+    const bad = await t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver1, o.json.publicKey, { origin: 'https://approve.riftseal.invalid:1' }));
+    assert.deepEqual([bad.status, bad.json.error.startsWith('E_ASSERTION_MISMATCH: E_ORIGIN: ')], [422, true]);
+    const noUp = await t.browser('POST', `/api/requests/${id}/options`, {});
+    const up = await t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver1, noUp.json.publicKey, { origin: t.origin, flags: 0x04 }));
+    assert.deepEqual([up.status, up.json.error.startsWith('E_ASSERTION_MISMATCH: E_UP: ')], [422, true]);
+    // expired: gone from the list and from the agent API
+    t.w.clock.t += 61;
+    assert.deepEqual((await t.browser('GET', '/api/requests')).json.requests, []);
+    assert.equal((await t.agent('GET', `/v1/requests/${id}`)).status, 404);
+    // the agent API without a client certificate: the TLS handshake is refused
+    await assert.rejects(() => call(t.agentPort, 'GET', `/v1/requests/${id}`, { tls: { ca: t.cert } }));
+    // a port in use: the second service does not start, and does not move to another port
+    const second = approverService({ config: { origin: t.origin, rpId: RP, profile: 'solo', port: t.port, agentPort: await freePort(), hosts: ['127.0.0.1'] }, tls: { key: t.pageKey, cert: t.cert }, agentCa: pem('ca.cert.pem'), issuer: null, owner: { policy: t.w.iss.policy.payload, mandate: t.w.iss.mandate.payload }, now: t.w.now, mode: 'serve' });
+    await assert.rejects(() => second.listen(), (e) => e.syscall === 'listen' && e.code === 'EADDRINUSE');
+  } finally { await t.close(); }
+});
+
+test('approver-2 enroll: the creation options (rp.id, the server challenge, excludeCredentials, a discoverable credential, UV required, cross-platform, direct attestation, ES256 only); the attested response is checked with checkRegistration and appended to the credentials file as key_class A packed; a stale challenge and a software (none) attestation are refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-enroll-'));
+  const credentialsPath = join(dir, 'credentials.json');
+  const aaguid = new Uint8Array(16).fill(0x2a);
+  const probe = attestationFixture({ label: 'enroll-1', aaguid, rpId: RP, clientDataJSON: new Uint8Array(1) });
+  const t = await world({ mode: 'enroll', enroll: { mds: probe.mds, credentialsPath } });
+  try {
+    const o = await t.browser('POST', '/api/enroll/options', { label: 'Key one' });
+    const pk = o.json.publicKey;
+    assert.deepEqual([pk.rp.id, pk.attestation, pk.pubKeyCredParams, pk.excludeCredentials, pk.authenticatorSelection], [RP, 'direct', [{ type: 'public-key', alg: -7 }], [], { residentKey: 'required', requireResidentKey: true, userVerification: 'required', authenticatorAttachment: 'cross-platform' }]);
+    const cdj = (challenge) => new TextEncoder().encode(JSON.stringify({ type: 'webauthn.create', challenge, origin: t.origin, crossOrigin: false }));
+    const reg = attestationFixture({ label: 'enroll-1', aaguid, rpId: RP, clientDataJSON: cdj(pk.challenge) });
+    const v = await t.browser('POST', '/api/enroll/verify', reg.response);
+    assert.equal(v.status, 200, `${v.text} ${t.logs.join(' | ')}`);
+    const file = JSON.parse(readFileSync(credentialsPath, 'utf8'));
+    assert.deepEqual(file.map((c) => [c.role, c.key_class, c.attestation_format, c.attestation_type, c.aaguid_hex]), [['approver', 'A', 'packed', 'basic_full', '2a'.repeat(16)]]);
+    // the provision sign step reads this file as it is (key_class A, packed, the measured type)
+    const [entry] = credentialEntries(file, t.w.now());
+    assert.deepEqual([entry.get('key_class'), entry.get('attestation_format'), entry.get('attestation_type'), entry.get('role')], ['A', 'packed', 'basic_full', 'approver']);
+    // the same challenge again: refused (used once)
+    assert.deepEqual([(await t.browser('POST', '/api/enroll/verify', reg.response)).status], [409]);
+    // the next options exclude the enrolled key
+    const o2 = await t.browser('POST', '/api/enroll/options', { label: 'Key two' });
+    assert.deepEqual(o2.json.publicKey.excludeCredentials.map((c) => c.id), [reg.response.rawId]);
+    // a self-attested (no x5c) registration: checkRegistration refuses it
+    const self = attestationFixture({ label: 'enroll-1', aaguid, rpId: RP, self: true, clientDataJSON: cdj(o2.json.publicKey.challenge) });
+    const r2 = await t.browser('POST', '/api/enroll/verify', self.response);
+    assert.deepEqual([r2.status, r2.json.error.startsWith('E_SELF_ATTESTATION: ')], [422, true]);
+    assert.equal(JSON.parse(readFileSync(credentialsPath, 'utf8')).length, 1);
+  } finally { await t.close(); rmSync(dir, { recursive: true, force: true }); }
+});

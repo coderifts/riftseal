@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { makeWorld, seal, issue, consume, anchor, M } from './p2a/world.js';
 import { jti, pkg, attempt } from './p2a/store-helpers.js';
-import { assertionRecord, RP_ID, ORIGIN } from '../src/fixtures/build.js';
+import { assertionRecord, nextSignCount, RP_ID, ORIGIN } from '../src/fixtures/build.js';
 import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
 import { encode } from '../src/cbor.js';
 import { attestationFixture } from '../src/fixtures/webauthn-attestation.js';
@@ -57,7 +57,8 @@ test('MIP-CONF-433: software key that would get a key_class A entry without veri
 function assertionWithFlags(cred, content, { nonce, flags, iat }) {
   const challenge = sha256(Buffer.concat([Buffer.from(nonce), Buffer.from(encode(content))]));
   const cdj = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin: ORIGIN, crossOrigin: false }));
-  const ad = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(RP_ID)), Buffer.from([flags]), Buffer.from([0, 0, 0, 1])]));
+  const count = Buffer.alloc(4); count.writeUInt32BE(nextSignCount(cred), 0); // approver-2: the authenticator's increasing counter
+  const ad = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(RP_ID)), Buffer.from([flags]), count]));
   const sig = p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([Buffer.from(ad), Buffer.from(sha256(cdj))]))));
   return M([['assertion', M([['authenticatorData', ad], ['clientDataJSON', cdj], ['signature', sig], ['credential_id', Buffer.from(cred.webauthn.credential_id_hex, 'hex')]])], ['nonce', nonce], ['content', content], ['iat', iat]]);
 }

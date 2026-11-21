@@ -52,6 +52,7 @@ import { verifyBundle } from '../../verifier/index.js';
 import { pinnedRegistry } from '../../xlt/pinned.js';
 import { fetchTree, treeSha256 } from '../../executor/github-hook/tree.js';
 import { OBSERVE_FILE } from '../../executor/github-hook/observer.js';
+import { SignCountBook, SIGN_COUNT_FILE } from '../sign-counts.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -238,6 +239,8 @@ export default async function runtime({ config, clients, env = process.env, base
     config: {
       aud: `${config.apps.check.appId}:${config.apps.check.installationId}`, enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
       consumptionPoints: { [CONSUMPTION_POINT_ID]: { kind: 'hosted_check', storeId: STORE_ID } },
+      // approver-2: the last sign count per credential survives a restart (the runtime's own file next to the store)
+      signCounts: new SignCountBook({ file: join(rc.storeDir, SIGN_COUNT_FILE) }),
     },
   });
   const policyBytes = read(RUNTIME_FILES.policy);

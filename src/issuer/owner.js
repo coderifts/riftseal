@@ -7,7 +7,7 @@
 import { MIP_VERSION } from './constants.js';
 import { checkBody, OWNER_REQUEST } from './wire.js';
 import { BadRequest } from './rejection.js';
-import { verifyAssertionRecord, AssertionError } from './webauthn.js';
+import { verifyAssertionRecord, recordSignCount, AssertionError } from './webauthn.js';
 import { bindingKey, bindingState } from './bindings.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -65,9 +65,10 @@ export function ownerObject(iss, body) {
   if (req.has('object') && !req.has('record')) return result(false, 'an owner object in COSE_Sign1 form is not accepted; the MIP-DEF-20 assertion record is required');
   const rec = req.get('record');
   try {
-    verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'owner', requireKeyClassA: true, nonces: null, rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null });
+    verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'owner', requireKeyClassA: true, nonces: null, rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null, signCounts: iss.signCounts });
     checkContent(rec.get('content'), kind);
     if (!iss.nonces.consume(rec.get('nonce'), 'owner')) throw new AssertionError('E_NONCE_REUSED', 'nonce not issued by the issuer or already consumed');
+    recordSignCount(rec, iss.signCounts);
   } catch (e) {
     if (e instanceof AssertionError) return result(false, e.code);
     throw e;

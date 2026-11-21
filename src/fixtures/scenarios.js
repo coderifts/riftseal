@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { encode, decode } from '../cbor.js';
 import { sigStructure, signWith } from '../cose.js';
 import { digest } from '../digest.js';
-import { T0, M, fixed, JTI, assertionRecord, keyEntry } from './build.js';
+import { T0, M, fixed, JTI, fixtureRecord, keyEntry } from './build.js';
 import { kstate, DEFAULT_KSS, signObject } from './bundle-build.js';
 import { otherImprint } from './tsa-build.js';
 
@@ -55,7 +55,7 @@ function approvalsWith(second) {
 }
 
 function vetoSwapped({ keys, d }) {
-  const rec = assertionRecord(keys.approver2, ['veto', d.package, d.display], { nonce: fixed('nonce/veto', 16) });
+  const rec = fixtureRecord(keys.approver2, ['veto', d.package, d.display], { nonce: fixed('nonce/veto', 16) });
   return set([['content', ['approve', d.package, d.display]]])(rec);
 }
 
@@ -210,21 +210,21 @@ export function scenarios() {
   // ---- approvals (VER-28, DEF-20, OBJ-17/18/19) ----
   add('approvals-one-of-two', ['MIP-CONF-117'], { approvals: (list) => [list[0]] }, permitInvalid('E_APPROVALS_THRESHOLD'));
   add('approval-veto-swapped-to-approve', ['MIP-CONF-744'], { approvals: approvalsWith(vetoSwapped) }, permitInvalid('E_APPROVAL_CHALLENGE'));
-  add('approval-other-package', ['MIP-CONF-745'], { approvals: approvalsWith(({ keys, d }) => assertionRecord(keys.approver2, ['approve', new Uint8Array(32), d.display], { nonce: fixed('nonce/other-package', 16) })) },
+  add('approval-other-package', ['MIP-CONF-745'], { approvals: approvalsWith(({ keys, d }) => fixtureRecord(keys.approver2, ['approve', new Uint8Array(32), d.display], { nonce: fixed('nonce/other-package', 16) })) },
     permitInvalid('E_APPROVAL_PACKAGE'));
-  add('approval-short-nonce', ['MIP-CONF-746', 'MIP-CONF-743'], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.approver2, content, { nonce: fixed('nonce/short', 15) })) },
+  add('approval-short-nonce', ['MIP-CONF-746', 'MIP-CONF-743'], { approvals: approvalsWith(({ keys, content }) => fixtureRecord(keys.approver2, content, { nonce: fixed('nonce/short', 15) })) },
     permitInvalid('E_APPROVAL_NONCE'));
-  add('approval-without-nonce', ['MIP-CONF-746', 'MIP-CONF-743'], { approvals: approvalsWith(({ keys, content }) => { const r = new Map(assertionRecord(keys.approver2, content, { nonce: fixed('nonce/none', 16) })); r.delete('nonce'); return r; }) },
+  add('approval-without-nonce', ['MIP-CONF-746', 'MIP-CONF-743'], { approvals: approvalsWith(({ keys, content }) => { const r = new Map(fixtureRecord(keys.approver2, content, { nonce: fixed('nonce/none', 16) })); r.delete('nonce'); return r; }) },
     permitInvalid('E_APPROVAL_FORMAT'));
-  add('approval-without-uv', ['MIP-CONF-132'], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.approver2, content, { nonce: fixed('nonce/no-uv', 16), uv: false })) },
+  add('approval-without-uv', ['MIP-CONF-132'], { approvals: approvalsWith(({ keys, content }) => fixtureRecord(keys.approver2, content, { nonce: fixed('nonce/no-uv', 16), uv: false })) },
     permitInvalid('E_APPROVAL_UV'));
-  add('approval-credential-not-in-mandate', ['MIP-CONF-753', 'MIP-CONF-788'], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.rogueWebauthn, content, { nonce: fixed('nonce/rogue', 16) })) },
+  add('approval-credential-not-in-mandate', ['MIP-CONF-753', 'MIP-CONF-788'], { approvals: approvalsWith(({ keys, content }) => fixtureRecord(keys.rogueWebauthn, content, { nonce: fixed('nonce/rogue', 16) })) },
     permitInvalid('E_APPROVAL_CREDENTIAL'));
   add('approval-credential-only-in-register', ['MIP-CONF-757'], {
-    approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.rogueWebauthn, content, { nonce: fixed('nonce/rogue-register', 16) })),
+    approvals: approvalsWith(({ keys, content }) => fixtureRecord(keys.rogueWebauthn, content, { nonce: fixed('nonce/rogue-register', 16) })),
     register: (r) => set([['keys', [...r.get('keys'), keyEntryOf('rogueWebauthn')]]])(r),
   }, permitInvalid('E_APPROVAL_CREDENTIAL'));
-  add('approval-owner-role-credential', [], { approvals: approvalsWith(({ keys, content }) => assertionRecord(keys.ownerWebauthn, content, { nonce: fixed('nonce/owner', 16) })) },
+  add('approval-owner-role-credential', [], { approvals: approvalsWith(({ keys, content }) => fixtureRecord(keys.ownerWebauthn, content, { nonce: fixed('nonce/owner', 16) })) },
     permitInvalid('E_APPROVAL_ROLE'), 'MIP-VER-28: credential without the approver role');
   add('approval-display-digest-mismatch', ['MIP-CONF-754'], { receipt: set([['display_digest', new Uint8Array(32)]]) }, permitInvalid('E_APPROVAL_DISPLAY'));
   add('mandate-credential-key-class-invalid', ['MIP-CONF-133'], {

@@ -19,6 +19,7 @@ import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssue
 import { openFileStore } from '../store/soft/file-store.js';
 import { restClient } from '../issuer/github/rest.js';
 import { permissionIssues } from '../issuer/github/preflight.js';
+import { APPROVER_DEFAULT_AGENT_PORT, APPROVER_DEFAULT_PORT, APPROVER_FILES, ApproverConfigError, approverConfig, approverConfigured } from '../approver/config.js';
 import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '../issuer/github/writer-baseline.js';
 import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
@@ -396,6 +397,29 @@ export async function storeStep(ctx) {
 
 // ---- env ----
 
+/**
+ * approver-2: the approver service variables, only when its four files are in place (their issuance is the next round); the port
+ * is the one the origin carries, the agent API the next port, the issuer the runtime's issuer endpoint, the mandate the runtime's.
+ */
+function approverVars(ctx, origin) {
+  if (!Object.values(APPROVER_FILES).every((f) => existsSync(join(ctx.baseDir, f)))) {
+    ctx.out('approver service: not configured (its certificate and key files are not in place; approvals go through riftseal-approve or the selftest)\n');
+    return [];
+  }
+  const issues = measure(ctx, { secrets: [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey], publics: [APPROVER_FILES.tlsCert, APPROVER_FILES.clientCert], keyFiles: [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey] });
+  if (issues.length) throw new ProvisionError('E_ENV', `approver service files: ${issues.join('; ')}`);
+  const port = new URL(origin).port;
+  if (!port) throw new ProvisionError('E_ENV', `the approver origin ${origin} carries no port; the approver service serves https://<RP ID>:<port> (default ${APPROVER_DEFAULT_PORT})`);
+  const agentPort = Number(port) === APPROVER_DEFAULT_AGENT_PORT ? APPROVER_DEFAULT_AGENT_PORT + 1 : APPROVER_DEFAULT_AGENT_PORT;
+  return [
+    ['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', String(agentPort)],
+    ['RIFTSEAL_RUNTIME_APPROVER_TLS_CERT', APPROVER_FILES.tlsCert], ['RIFTSEAL_RUNTIME_APPROVER_TLS_KEY', APPROVER_FILES.tlsKey],
+    ['RIFTSEAL_RUNTIME_APPROVER_ISSUER', ctx.journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+    ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT', APPROVER_FILES.clientCert], ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY', APPROVER_FILES.clientKey],
+    ['RIFTSEAL_RUNTIME_APPROVER_MANDATE', `${ctx.runtimeRel}/${RUNTIME_FILES.mandate}`],
+  ];
+}
+
 export async function envStep(ctx) {
   const { journal } = ctx;
   if (journal.done('env')) return adopt(ctx, 'env');
@@ -408,11 +432,13 @@ export async function envStep(ctx) {
     ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
     ['RIFTSEAL_RUNTIME_WORKLOAD_ID', journal.answer('RIFTSEAL_RUNTIME_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+    ...approverVars(ctx, origin),
   ];
   const env = Object.fromEntries(vars);
-  // the whole set is checked as the runner and the runtime read it, before anything is written
-  try { githubConfig(env); runtimeConfig(env, ctx.baseDir); agentWorkdirs(env); } catch (e) {
+  // the whole set is checked as the runner, the runtime and the approver service read it, before anything is written
+  try { githubConfig(env); runtimeConfig(env, ctx.baseDir); agentWorkdirs(env); if (approverConfigured(env)) approverConfig(env); } catch (e) {
     if (e instanceof GithubConfigError) throw new ProvisionError('E_ENV', e.message);
+    if (e instanceof ApproverConfigError) throw new ProvisionError('E_ENV', `approver service: ${e.message}`);
     throw e;
   }
   for (const [k, v] of vars) if (/[\s"'$`\\]/.test(v)) throw new ProvisionError('E_ENV', `${k}: the value holds a space, quote, $, backtick or backslash`);

@@ -6,20 +6,25 @@
 // generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { decode } from '../src/cbor.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, createPrivateKey } from 'node:crypto';
+import { createServer as tcpServer } from 'node:net';
 import { runSelftestCli } from '../src/selftest/cli.js';
 import { JOURNAL_FILE } from '../src/provision/journal.js';
-import { ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
+import { CA_KEY, ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
+import { APPROVER_FILES } from '../src/approver/config.js';
+import { runApproverCli } from '../src/approver/service-cli.js';
+import { approverPageCertificate, clientCertificate, materialOf, p256, privatePem } from '../src/provision/material.js';
 import { SOFTWARE_MARKER } from '../src/provision/software-authenticator.js';
 import { githubWorld } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
 import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
+const freeTcpPort = () => new Promise((resolve) => { const s = tcpServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const TOKEN = 'github_pat_selftest_agent_token_value';
 /**
  * The two other required checks of the ruleset; `gate` is the contract-gate conclusion, `issuer` the other App's (neutral, as
@@ -129,7 +134,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
     }
     assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
     // live-5: the three instants of the jti (ISO UTC) with the differences in seconds, the observation source, proves and enforcement
-    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0, proves \w+, enforcement observe, countersign \w+; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\)$/m);
+    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0, proves \w+, enforcement observe, countersign \w+; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: direct, the software authenticator signing \(no approver service configured\)$/m);
     assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /^PASS \(d\) receipt verified: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], 'the same jti on both lines');
     // U-190: the queue merged after the hosted check's response (the other checks closed after it); the receipt came from the push event
     assert.match(serve.err, /^runtime: transition observed \(push\): [0-9a-f]{40} on refs\/heads\/main, COMMITTED$/m);
@@ -208,6 +213,62 @@ test('selftest: usage and an unreadable deployment exit 2; a missing agent token
     assert.match(err, /the environment file .*missing\.env cannot be read/);
   } finally {
     m.cleanup();
+    await gw.close();
+  }
+});
+
+/** approver-2: the approver files of the machine: the page certificate (self-signed leaf for the RP ID) and the service's client certificate from the deployment CA. */
+function approverFiles(m, rpId, now) {
+  const put = (rel, data, mode) => { writeFileSync(join(m.baseDir, rel), data); chmodSync(join(m.baseDir, rel), mode); };
+  const page = p256();
+  put(APPROVER_FILES.tlsKey, privatePem(page.privateKey), 0o600);
+  put(APPROVER_FILES.tlsCert, approverPageCertificate(page.material, rpId, now), 0o644);
+  const ca = materialOf(createPrivateKey(readFileSync(join(m.baseDir, CA_KEY))));
+  const client = p256();
+  put(APPROVER_FILES.clientKey, privatePem(client.privateKey), 0o600);
+  put(APPROVER_FILES.clientCert, clientCertificate(ca, client.material, 'spiffe://riftseal.test/approver/riftseal-approver', now), 0o644);
+}
+
+test('approver-2 selftest through the approver service: with the approver files in place the provision env step writes the approver variables, riftseal-approver serve runs next to the runtime, the selftest puts the binding down over the agent API and approves on the page API with the software authenticator; every step PASS and the (d) line names the path', async () => {
+  const gw = await githubWorld();
+  const port = await freeTcpPort();
+  const RP = 'approve.riftseal.invalid';
+  const origin = `https://${RP}:${port}`;
+  const m = await machine(gw, { webhook: false, approval: { origin, rpId: RP } });
+  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
+  const statePath = join(stateDir, 'software-authenticator.json');
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
+    approverFiles(m, RP, gw.now());
+    const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(run.code, 0, run.err);
+    const envText = readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8');
+    for (const k of ['PORT', 'AGENT_PORT', 'TLS_CERT', 'TLS_KEY', 'ISSUER', 'CLIENT_CERT', 'CLIENT_KEY', 'MANDATE']) assert.match(envText, new RegExp(`^RIFTSEAL_RUNTIME_APPROVER_${k}=`, 'm'), k);
+    gw.mock.addUserToken(TOKEN, { login: 'agent', permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' } });
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    let result = null; let approverErr = '';
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async () => {
+      let release; const stop = new Promise((r) => { release = r; });
+      let listening; const up = new Promise((r) => { listening = r; });
+      const service = runApproverCli(['serve', '--env', join('runtime', ENV_FILE)], { env: {}, baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { approverErr += t; }, stop, onListening: listening });
+      await Promise.race([up, service.then((code) => { throw new Error(`the approver service exited ${code}: ${approverErr}`); })]);
+      try { result = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']); } finally { release(); assert.equal(await service, 0); }
+    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    assert.equal(serve.code, 0, serve.err);
+    assert.equal(result.code, 0, result.out + result.err + approverErr);
+    assert.match(result.out, new RegExp(`^PASS \\(d\\) receipt verified: .*; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`, 'm'));
+    assert.match(approverErr, /approval request [A-Za-z0-9_-]{16}: 2 approval\(s\) asked, display_digest [0-9a-f]{64}/);
+    assert.match(approverErr, /approval request [A-Za-z0-9_-]{16}: 2 record\(s\) handed over/);
+    // the software authenticator's sign counts advanced in its state file (two approvals, one per credential)
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    assert.deepEqual(state.credentials.filter((c) => c.role === 'approver').map((c) => c.sign_count), [1, 1]);
+  } finally {
+    m.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
     await gw.close();
   }
 });

@@ -75,6 +75,16 @@ export function webhookCertificate(key, host, now) {
   return toPem(buildCertificate({ serial: serial(), issuer: self, subject: self, notBefore: now - 60, notAfter: now + LEAF_VALIDITY, subjectKey: key, issuerKey: key, ca: false, eku: [OIDS.serverAuth], san }));
 }
 
+/**
+ * approver-2 (Peter's decision D2): the approver page certificate, a self-signed leaf (not a CA) for the RP ID name only (SAN DNS
+ * = the RP ID, e.g. approve.riftseal.invalid), serverAuth. The provision step that issues it and the browser trust step are the next
+ * round; the service starts with a given certificate and key file.
+ */
+export function approverPageCertificate(key, rpId, now, validity = LEAF_VALIDITY) {
+  const self = name([ORG, [OIDS.cn, rpId]]);
+  return toPem(buildCertificate({ serial: serial(), issuer: self, subject: self, notBefore: now - 60, notAfter: now + validity, subjectKey: key, issuerKey: key, ca: false, eku: [OIDS.serverAuth], san: [{ dns: rpId }] }));
+}
+
 /** An agent client certificate (clientAuth), the workload identity in the SPIFFE URI SAN (MIP-PROTO-7). */
 export function clientCertificate(ca, subjectPoint, spiffeId, now) {
   const subjectKey = { point: subjectPoint.point, spki: subjectPoint.spki };

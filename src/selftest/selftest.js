@@ -12,7 +12,7 @@
 import { createHash, createPrivateKey, createPublicKey, randomBytes, X509Certificate } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { decode } from '../cbor.js';
+import { decode, encode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { digest } from '../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
@@ -35,7 +35,9 @@ import { pinnedRegistry } from '../xlt/pinned.js';
 import { BUILTINS, descriptorOf } from '../xlt/registry.js';
 import { TestAuthenticator } from '../ui/test-authenticator.js';
 import { verifyBundle } from '../verifier/index.js';
-import { loadSoftwareAuthenticator, SOFTWARE_MARKER } from '../provision/software-authenticator.js';
+import { loadSoftwareAuthenticator, softwareAssertion, SOFTWARE_MARKER } from '../provision/software-authenticator.js';
+import { approverConfig, ApproverConfigError } from '../approver/config.js';
+import { approverAgentClient, approverPageClient } from '../approver/client.js';
 
 export const TOKEN_ENV = 'RIFTSEAL_SELFTEST_GITHUB_TOKEN';
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
@@ -84,7 +86,8 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
   const rest = restClient({ baseUrl: transport?.baseUrl ?? config.baseUrl, ca: transport?.ca ?? config.ca });
   const agentGh = { call: (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` }) };
   return {
-    env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh,
+    env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh, baseDir,
+    agentTls: { key: read(join(agentDir, 'agent.key.pem')), cert },
     clients: appClients(config, { baseDir, now, transport }),
     issuer: issuerClient({ host: listen[1], port: Number(listen[2]), tls: { key: read(join(agentDir, 'agent.key.pem')), cert, ca: read(join(agentDir, 'issuer-ca.pem')) } }),
     creds: loadSoftwareAuthenticator(authenticatorPath),
@@ -213,6 +216,36 @@ function timeline(ctx, obs) {
   return `jti ${jti}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}; transition observed ${isoUtc(obs.observed_at)} by ${obs.observed_by} (+${since(ctx.checkCompletedAt, obs.observed_at)}); COMMITTED ${isoUtc(obs.committed_at)} (+${since(ctx.checkCompletedAt, obs.committed_at)})`;
 }
 
+/**
+ * approver-2: the approvals through the approver service: the agent puts down the binding over the service's mTLS API, the
+ * software authenticator plays the browser on the page API (the options, the assertion), the agent takes the records.
+ */
+async function approveViaService(d, pkg, material) {
+  let cfg;
+  try { cfg = approverConfig(d.env); } catch (e) {
+    if (e instanceof ApproverConfigError) throw new SelftestError(`approver service: ${e.message}`);
+    throw e;
+  }
+  let ca;
+  try { ca = readFileSync(resolve(d.baseDir, cfg.tlsCert)); } catch { throw new SelftestError(`approver service: ${cfg.tlsCert} cannot be read`); }
+  const agent = approverAgentClient({ port: cfg.agentPort, rpId: cfg.rpId, ca, ...d.agentTls });
+  const page = approverPageClient({ port: cfg.port, rpId: cfg.rpId, origin: cfg.origin, ca });
+  const said = (what, r) => `approver service: ${what}: HTTP ${r.status}${r.json?.error ? `: ${r.json.error}` : ''}`;
+  let put;
+  try { put = await agent.submit({ package_hex: Buffer.from(encode(pkg)).toString('hex'), binding_index: 0, material, count: 2 }); } catch (e) { throw new SelftestError(`approver service: the agent API on port ${cfg.agentPort} does not answer (${e.message}); is riftseal-approver serve running?`); }
+  if (put.status !== 201) throw new SelftestError(said('the approval request', put));
+  for (const who of ['approver1', 'approver2']) {
+    const o = await page.options(put.json.id);
+    if (o.status !== 200) throw new SelftestError(said('the approval options', o));
+    const a = await page.assertion(put.json.id, softwareAssertion(d.creds[who], o.json.publicKey, { origin: cfg.origin, rpId: cfg.rpId }));
+    if (a.status !== 200) throw new SelftestError(said(`the approval of ${who}`, a));
+  }
+  const done = await agent.take(put.json.id);
+  if (done.status !== 200 || done.json?.state !== 'ready') throw new SelftestError(said('the approval records', done));
+  const recs = done.json.records_hex.map((h) => decode(new Uint8Array(Buffer.from(h, 'hex'))));
+  return { recs, shown: recs[0].get('content')[2] };
+}
+
 /** Closes the unmerged self-test PRs and deletes the self-test branches; never throws. @returns the cleanup line */
 async function cleanUp(d, base, ctx) {
   const done = [];
@@ -277,8 +310,13 @@ export async function runSelftest(o) {
       });
       const material = { kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: ctx.parent, tree_sha256: hex(ctx.treeSha256) } };
       const registry = pinnedRegistry({ policy: d.policy.payload, mandate: d.mandate.payload });
-      const recs = []; let shown = null;
-      for (const who of ['approver1', 'approver2']) {
+      let recs = []; let shown = null;
+      // approver-2: through the approver service when the deployment configures it (its agent API), else the direct path
+      if (d.env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT !== undefined) {
+        ({ recs, shown } = await approveViaService(d, ctx.sealed.pkg, material));
+        ctx.approvalPath = `the approver service ${d.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN}`;
+      } else ctx.approvalPath = 'direct, the software authenticator signing (no approver service configured)';
+      if (!recs.length) for (const who of ['approver1', 'approver2']) {
         const n = await d.issuer.call('POST', '/v1/approval', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
         if (n.status !== 200) throw new SelftestError(refusal('approval nonce', n));
         const a = approverRequest({ pkg: ctx.sealed.pkg, bindingIndex: 0, material, policy: d.policy.payload, mandate: d.mandate.payload, nonce: n.body.get('nonce') });
@@ -347,7 +385,7 @@ export async function runSelftest(o) {
       ctx.receiptDigest = createHash('sha256').update(receipt).digest('hex');
       if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest}`);
       const enforcement = decode(decode(receipt)[2]).get('enforcement') ?? '—';
-      return `receipt sha256 ${ctx.receiptDigest}, verifier exit 0, proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; ${timeline(ctx, readObservation(at(OBSERVATION_FILE)))}`;
+      return `receipt sha256 ${ctx.receiptDigest}, verifier exit 0, proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; ${timeline(ctx, readObservation(at(OBSERVATION_FILE)))}; approvals: ${ctx.approvalPath}`;
     }],
     ['(e) replay of the same Permit refused', async () => {
       // the same Permit and evidence on a new commit with the same parent and tree (only the message differs), so the hosted check's

@@ -28,6 +28,12 @@ export default [
     languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: nodeGlobals },
     rules,
   },
+  // approver-2: the e2e test runs code in the page (page.evaluate): the browser globals there
+  {
+    files: ['test-e2e/**/*.js'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { ...nodeGlobals, document: 'readonly', navigator: 'readonly', window: 'readonly', PublicKeyCredential: 'readonly' } },
+    rules,
+  },
   {
     files: ['test/**/*.js'],
     rules: { 'no-unused-vars': 'off' },

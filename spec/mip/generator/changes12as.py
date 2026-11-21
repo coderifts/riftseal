@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188 and U-190, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-190 and U-193, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188) and MIP-CONF-862 (U-190), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190) and MIP-CONF-863 (U-193), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -56,6 +56,9 @@ CONF_862 = ("| MIP-CONF-862 | negative | On the hosted path the merge queue merg
             "no ref move the result at the end of the observation window is RECONCILING (`outcome: UNCERTAIN`), never REJECTED; with the "
             "events lost, the bounded poll of the ref alone observes the transition to the group head (COMMITTED); a ref moved elsewhere "
             "without the group head among its ancestors is REJECTED `cas_conflict`. | T4 | TL; 1.2as U-190 |")
+CONF_863 = ("| MIP-CONF-863 | negative | An approver assertion without the UP bit, with `crossOrigin` other than false or with a `topOrigin` in "
+            "its `clientDataJSON`, or with a sign count not greater than the last one the issuer accepted for the credential (other than 0 "
+            "after 0); rejected (E_UP, E_CROSS_ORIGIN, E_TOP_ORIGIN, E_SIGN_COUNT). | T13 | TL; 1.2as U-193 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -64,9 +67,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-one items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-190), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861 and MIP-CONF-862, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-two items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-190, U-193), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862 and MIP-CONF-863, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -95,7 +98,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -180,6 +183,16 @@ EDITS = [
     ("| MIP-GIT-3 | MUST | MIP-CONF-106, MIP-CONF-218, MIP-CONF-783, MIP-CONF-790, MIP-CONF-791 | ",
      "| MIP-GIT-3 | MUST | MIP-CONF-106, MIP-CONF-218, MIP-CONF-783, MIP-CONF-790, MIP-CONF-791, MIP-CONF-862 | "),
     ("| T4 | CAS bypass on a changed target | ", "append:MIP-CONF-862"),
+    # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
+    ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
+     "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
+     "whose `crossOrigin` is present and not false, or which carries a `topOrigin` (a ceremony in a cross-origin frame), is rejected; "
+     "and the issuer keeps the last sign count it accepted per credential (its own table, not a consume record): when the stored and "
+     "the received value are both 0 there is no check (an authenticator without a counter), otherwise the received value is strictly "
+     "greater, else the assertion is rejected (E_UP, E_CROSS_ORIGIN, E_TOP_ORIGIN, E_SIGN_COUNT; 1.2as U-193). | TL; internal rationale; "
+     "1.2as U-193 |"),
+    ("| MIP-OBJ-18 | MUST | MIP-CONF-132 | ", "| MIP-OBJ-18 | MUST | MIP-CONF-132, MIP-CONF-863 | "),
+    ("| T13 | control of the approver app by the agent | ", "append:MIP-CONF-863"),
 ]
 
 CHANGELOG_OLD_HEADING = "## 17. Change log 1.2ap → 1.2aq"
@@ -290,6 +303,15 @@ ITEMS_12AS = [
      "src/executor/github-hook/service.js, src/issuer/github/config.js. A required check of another App that concludes neutral "
      "satisfies the ruleset the way GitHub counts it (measured 2026-11-20, PR #39 mergeStateStatus CLEAN); MIP-GIT-16 binds the hosted "
      "check's own conclusion only."),
+    ("U-193", "decision (wording, test)", "MIP-OBJ-18: beyond the UV bit, the issuer requires the UP bit of every assertion, rejects a "
+     "`clientDataJSON` with `crossOrigin` other than false or with a `topOrigin`, and keeps the last accepted sign count per credential: "
+     "0 after 0 is not checked (an authenticator without a counter), otherwise only a strictly greater value is accepted; the table is "
+     "the issuer's own (sign-counts.json next to the store), not a consume record and not the mandate. The approver tool and the approver "
+     "service run the same checks from one function. New negative test MIP-CONF-863 (T13); new codes E_UP, E_CROSS_ORIGIN, E_TOP_ORIGIN, "
+     "E_SIGN_COUNT; code: src/webauthn/checks.js, src/issuer/webauthn.js, src/issuer/sign-counts.js, src/approver/approval.js. Peter's "
+     "decisions D1 (the solo approver is an attested hardware key, key_class A, packed, MIP-SOLO-1; MIP-SOLO-3 stays) and D2 (the "
+     "approver origin https://approve.riftseal.invalid:PORT with the RP ID approve.riftseal.invalid) leave MIP-SOLO-9 and the 2.1 "
+     "`approval_origin` row unchanged."),
 ]
 
 

@@ -53,6 +53,21 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  e2e:
+    # approver-2: the approver page in a real Chromium with the CDP WebAuthn virtual authenticator (test-e2e/); the Chromium download is
+    # not part of npm test. It runs on every push and pull request (the light matrix too), Node 24 only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
   python:
     # MIP-VER-25: byte-identical output of the Python reference verifier (python/) on every bundle
     runs-on: ubuntu-latest

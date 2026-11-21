@@ -253,7 +253,7 @@ test('P4a secret files: missing, mode, owner and placement are measured, the cer
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('P4a bin: usage errors exit 2; preflight without a live configuration prints six FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
+test('P4a bin: usage errors exit 2; preflight without a live configuration prints seven FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'rs-bin-'));
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
   try {
@@ -265,7 +265,7 @@ test('P4a bin: usage errors exit 2; preflight without a live configuration print
     const p = run(['preflight']);
     assert.equal(p.status, 1);
     const out = p.stdout.trim().split('\n');
-    assert.equal(out.length, 6);
+    assert.equal(out.length, 7); // approver-2: the approver check is the seventh
     assert.equal(out[0], 'FAIL config: without RIFTSEAL_GITHUB_LIVE only the local mock can be used (no base URL)');
     assert.ok(out.slice(1).every((l) => /^FAIL [a-z-]+: not run: the configuration is not valid$/.test(l)));
     const s = run(['serve', '--runtime', 'runtime.js']);

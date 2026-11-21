@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { makeWorld, seal, issue, approvals, keys, request, signer, M } from './p2a/world.js';
 import { startServer, client } from './p2a/net.js';
 import { Issuer } from '../src/issuer/issuer.js';
-import { assertionRecord, RP_ID, ORIGIN } from '../src/fixtures/build.js';
+import { assertionRecord, nextSignCount, RP_ID, ORIGIN } from '../src/fixtures/build.js';
 import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
 import { encode } from '../src/cbor.js';
 import { attestationFixture } from '../src/fixtures/webauthn-attestation.js';
@@ -29,7 +29,8 @@ const UP = 0x01; const UV = 0x04; const BE = 0x08;
 function assertionWithFlags(cred, content, { nonce, flags, iat }) {
   const challenge = sha256(Buffer.concat([Buffer.from(nonce), Buffer.from(encode(content))]));
   const cdj = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.get', challenge: Buffer.from(challenge).toString('base64url'), origin: ORIGIN, crossOrigin: false }));
-  const ad = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(RP_ID)), Buffer.from([flags]), Buffer.from([0, 0, 0, 1])]));
+  const count = Buffer.alloc(4); count.writeUInt32BE(nextSignCount(cred), 0); // approver-2: the authenticator's increasing counter
+  const ad = new Uint8Array(Buffer.concat([sha256(new TextEncoder().encode(RP_ID)), Buffer.from([flags]), count]));
   const sig = p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([Buffer.from(ad), Buffer.from(sha256(cdj))]))));
   return M([['assertion', M([['authenticatorData', ad], ['clientDataJSON', cdj], ['signature', sig], ['credential_id', Buffer.from(cred.webauthn.credential_id_hex, 'hex')]])], ['nonce', nonce], ['content', content], ['iat', iat]]);
 }

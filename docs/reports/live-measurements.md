@@ -53,3 +53,46 @@ reference, and it is partial:
 - **MIP-CONF-224** (`neutral` on the required check is not sufficient for the merge): not measured by this run. The `riftseal`
   check concluded `success`. On 2026-11-20 (PR #39) GitHub counted another App's `neutral` required check as satisfied, which is
   why the deployment's own check never concludes `neutral` (MIP-GIT-16 binds the hosted check's own conclusion only).
+
+## 2026-11-21: the hosted self-test with all three required checks (coderifts/demo, run #43), and a control without the tunnel
+
+The operator's run #43 of the self-test passed with the repository's full set of required checks.
+
+| Item | Value |
+|---|---|
+| PR | coderifts/demo#44 |
+| Merge (the merge group head on `refs/heads/main`) | `5f16ce0fa04042682193b84582644ffbbdb52d9c` |
+| Receipt sha256 | `eb5e3631f7415a5a82a558028506d0711edf852f9e94385b1fc52c2a28da8b14` |
+| Required checks of the ruleset | `riftseal`, `CodeRifts / issuer`, `CodeRifts / contract-gate` (all three, nothing taken out) |
+| `CodeRifts / issuer` | `neutral` on the PR head, `success` on the merge group head |
+| Transition observed | from the `merge_group` `destroyed` event, +4 s after the consuming check completed |
+| COMMITTED | +4 s |
+
+What it shows: the full ruleset of the repository on the real GitHub, another App's `neutral` required check on the PR head
+counted as satisfied (as measured on 2026-11-20, PR #39), and the transition observed from the second signal of U-190 (the
+`destroyed` event), not the `push` event of the 2026-11-20 run.
+
+What it does not show: the same as the 2026-11-20 entry, except the ruleset (software key, `key_class` B; `observe`; `proves`
+at most `decision`).
+
+### Control: the tunnel stopped
+
+The tunnel that carries GitHub's webhooks to the runtime was stopped, and the self-test ran with `--timeout 300`.
+
+| Item | Value |
+|---|---|
+| PR | coderifts/demo#46 |
+| Steps | (a) and (b) PASS; (c) FAIL on the timeout |
+| The runtime | received no event at all; its log has one line, `permit.issued` |
+| Cleanup | the PR closed and the branch deleted |
+| Permit `2a231b9e5c92d0670d37d8a215fe93c7` | abandoned (issued, never activated) |
+
+What it shows: without webhooks nothing is consumed and nothing is committed; the self-test fails closed on the timeout and
+cleans up after itself.
+
+Open lessons (U-189), recorded here, no code change in this release:
+
+- **The FAIL text does not name the cause.** The self-test's (c) FAIL line says that it timed out, not that no webhook reached the
+  runtime.
+- **The PR head check needs the polling fallback too.** The transition observation of U-190 polls only for the merge group; the
+  hosted check on the PR head depends on the `pull_request` webhook alone.

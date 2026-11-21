@@ -36,7 +36,7 @@ export function credential(role) {
  * The machine before provisioning: the existing P4a files (the four App keys, the webhook TLS pair and secret: "adopt existing"),
  * an agent working directory, a place for the owner key outside the base, the approvers' credentials file, the P4a environment.
  */
-export async function machine(gw, { webhook = true } = {}) {
+export async function machine(gw, { webhook = true, approval = null } = {}) {
   const baseDir = mkdtempSync(join(tmpdir(), 'rs-provision-'));
   const ownerDir = mkdtempSync(join(tmpdir(), 'rs-owner-'));
   const agentWork = mkdtempSync(join(tmpdir(), 'rs-agentwork-'));
@@ -57,7 +57,7 @@ export async function machine(gw, { webhook = true } = {}) {
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
-    RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: ORIGIN, RIFTSEAL_RUNTIME_RP_ID: RP_ID,
+    RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: approval?.origin ?? ORIGIN, RIFTSEAL_RUNTIME_RP_ID: approval?.rpId ?? RP_ID,
     // U-188: the owner's own GitHub token for `provision writers` (a user token of the mock; the test never runs `gh auth token`)
     GH_TOKEN: OWNER_TOKEN,
   };

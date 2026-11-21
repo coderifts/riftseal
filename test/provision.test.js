@@ -63,7 +63,7 @@ async function provisionAll(gw, m) {
   return run;
 }
 
-test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, six preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
+test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, seven preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
@@ -118,7 +118,7 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, six p
     // the preflight: six PASS
     const pf = await runner(gw, m, ['preflight'], env);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 6);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 7);
     // the first serve runs: the store is provisioned and re-attested already
     const issuerPub = createPublicKey(issuerPriv);
     const executorKid = thumbprint(coseKeyFromKeyObject(createPublicKey(executorPriv)));

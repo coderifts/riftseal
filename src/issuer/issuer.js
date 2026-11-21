@@ -11,6 +11,7 @@ import { loadPolicySet, checkTiming, PolicyLoadError } from './policy-loader.js'
 import { seal18Issues } from './policy-tables.js';
 import { openMandate, widens, MandateError } from './mandate.js';
 import { NonceBook } from './webauthn.js';
+import { SignCountBook } from './sign-counts.js';
 import { CanaryList } from './canary.js';
 import { AppendLog, AnchorSink } from './registries.js';
 import { KeyRegister } from './key-register.js';
@@ -82,6 +83,8 @@ export class Issuer {
     this.policy = null; this.mandate = null; this.widestMandate = null;
     this.policyEpoch = 1; this.mandateEpoch = 0;
     this.nonces = new NonceBook();
+    // approver-2: the last sign count per credential (in memory, or the runtime's persisted table via config.signCounts)
+    this.signCounts = this.config.signCounts ?? new SignCountBook();
     this.canary = new CanaryList();
     this.canaryCheck = canaryCheck ?? ((pkg) => this.canary.has(pkg));
     this.registries = { activation: new AppendLog('activation'), committed: new AppendLog('committed'), anchors: new AppendLog('anchors'), ownerObjects: new AppendLog('owner-objects'), keyRegister: new AppendLog('key-register') };

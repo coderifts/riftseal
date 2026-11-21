@@ -22,7 +22,7 @@ import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, fin
 import { issuerClient } from '../src/executor/client.js';
 import { runApproveCli } from '../src/approver/cli.js';
 import { approverRequest } from '../src/approver/approval.js';
-import { assertionRecord } from '../src/fixtures/build.js';
+import { assertionRecord, nextSignCount } from '../src/fixtures/build.js';
 import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
 import { translatorDigests } from '../src/fixtures/render-cases.js';
 import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
@@ -390,7 +390,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     d = await deployment(gw);
     const pf = await cli(gw, d, ['preflight']);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 6);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 7);
     unlinkSync(join(d.dir, RUNTIME_FILES.mandateHistory));
     let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);
@@ -562,7 +562,8 @@ const sha = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buf
 function authenticate(cred, challenge, { origin = ORIGIN, rpId = RP_ID, backupEligible = false } = {}) {
   const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin, crossOrigin: false }));
   const flags = 0x01 | 0x04 | (backupEligible ? 0x08 : 0); // UP | UV [| BE]
-  const authenticatorData = Buffer.concat([sha(Buffer.from(rpId)), Buffer.from([flags]), Buffer.from([0, 0, 0, 1])]);
+  const count = Buffer.alloc(4); count.writeUInt32BE(nextSignCount(cred), 0); // approver-2: the authenticator's increasing counter
+  const authenticatorData = Buffer.concat([sha(Buffer.from(rpId)), Buffer.from([flags]), count]);
   const signature = Buffer.from(p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([authenticatorData, sha(clientDataJSON)])))));
   const b = (x) => Buffer.from(x).toString('base64url');
   return { authenticatorData: b(authenticatorData), clientDataJSON: b(clientDataJSON), signature: b(signature), credentialId: b(Buffer.from(cred.webauthn.credential_id_hex, 'hex')) };
@@ -676,7 +677,7 @@ test('P4d approver tool: usage errors exit 2, an assertion over another challeng
     writeFileSync(join(dir, 'a.json'), JSON.stringify(authenticate(K.approver1, 'not-the-challenge')));
     const r = await approve(dir, ['record', '--nonce', nonce, '--content', Buffer.from(encode(content)).toString('hex'), '--assertion', 'a.json', '--origin', ORIGIN, '--rp-id', RP_ID, '--profile', 'solo', '--iat', '1']);
     assert.equal(r.code, 1);
-    assert.match(r.err, /E_ASSERTION_MISMATCH: the assertion signs another challenge than this approval/);
+    assert.match(r.err, /E_ASSERTION_MISMATCH: E_CHALLENGE: the challenge is not SHA-256\(nonce ‖ the deterministic CBOR array of the content\) \(MIP-DEF-20\)/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

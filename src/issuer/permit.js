@@ -155,7 +155,7 @@ function verifyApprovals(iss, req, d) {
   for (const rec of req.get('approvals')) {
     let cred;
     try {
-      cred = verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'approver', nonces: iss.nonces, purpose: 'approval', rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null });
+      cred = verifyAssertionRecord(rec, { mandate: iss.mandate.payload, role: 'approver', nonces: iss.nonces, purpose: 'approval', rpIdHash: iss.rpIdHash, forbidBackupEligible: iss.config.profile === 'solo', origin: iss.config.approvalOrigin ?? null, signCounts: iss.signCounts });
     } catch (e) {
       if (e instanceof AssertionError) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: `invalid approval (${e.code})`, retryable: true, nextAction: 'human' });
       throw e;

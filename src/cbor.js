@@ -216,3 +216,13 @@ export function decode(bytes) {
   if (r.i !== r.b.length) throw new CborError('E_TRAILING', 'trailing bytes');
   return value;
 }
+
+/**
+ * The first data item of `bytes` and its encoded length, without the trailing-bytes check of decode (approver-2: the COSE key inside
+ * a WebAuthn authenticator data, which the authenticator extensions may follow). Every other rule of decode applies.
+ */
+export function decodePrefix(bytes) {
+  const r = new Reader(bytes);
+  const { value } = readItem(r, 0);
+  return { value, length: r.i };
+}

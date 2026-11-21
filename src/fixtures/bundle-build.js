@@ -10,7 +10,7 @@ import { mth, inclusionPath, consistencyProof } from './merkle.js';
 import { buildTsaToken } from './tsa-build.js';
 import { consumeLeafParts, STORE_ROOT_LOG_INDEX } from './consume-leaf-build.js';
 import {
-  T0, M, fixed, RENDER, effectPackage, assertionRecord, policyPayload, mandatePayload, keyRegisterPayload,
+  T0, M, fixed, RENDER, effectPackage, fixtureRecord, policyPayload, mandatePayload, keyRegisterPayload,
   revocationPayload, permitPayload, receiptPayload,
 } from './build.js';
 
@@ -56,8 +56,8 @@ export function buildAnchor(keys, receiptBytes, a) {
 function approvalsFor(keys, o, d) {
   const content = ['approve', d.package, d.display];
   const list = [
-    assertionRecord(keys.approver1, content, { nonce: fixed('nonce/approver-1', 16) }),
-    assertionRecord(keys.approver2, content, { nonce: fixed('nonce/approver-2', 16) }),
+    fixtureRecord(keys.approver1, content, { nonce: fixed('nonce/approver-1', 16) }),
+    fixtureRecord(keys.approver2, content, { nonce: fixed('nonce/approver-2', 16) }),
   ];
   return (o.approvals ?? id)(list, { keys, content, d });
 }
