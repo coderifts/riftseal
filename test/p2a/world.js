@@ -7,7 +7,8 @@ import { loadKeys } from '../../src/fixtures/keys.js';
 import { T0, M, policyPayload, mandatePayload, assertionRecord, RENDER, ORIGIN } from '../../src/fixtures/build.js';
 import { Issuer } from '../../src/issuer/issuer.js';
 import { TYP } from '../../src/issuer/constants.js';
-import { Rejection, BadRequest } from '../../src/issuer/rejection.js';
+import { Rejection } from '../../src/issuer/rejection.js';
+import { activateInProcess } from '../../src/issuer/activation.js';
 import { SoftTpm } from '../../src/store/soft/soft-tpm.js';
 import { SoftStore } from '../../src/store/soft/store.js';
 import { Controller } from '../../src/store/soft/controller.js';
@@ -103,13 +104,8 @@ export function consumptionPoint(w, store, lease, { id = 'cp-broker-1', targetSc
   return new ConsumptionPoint({
     id, store, lease, now: w.now, timeErrorBound: 120, anchorGrace: w.iss.policy.payload.get('anchor_grace'),
     mandateDigest: w.iss.mandate.digest, mandate: w.iss.mandate.payload, targetScope,
-    activate: async (m) => {
-      try { return { status: 200, body: w.iss.activate(m) }; } catch (e) {
-        if (e instanceof BadRequest) return { status: 400, body: null };
-        if (e.status === 503) return { status: 503, body: null };
-        throw e;
-      }
-    },
+    // the issuer's reason stays on the issuer side (`w.issuerLog`), never in the consumer's answer (MIP-PROTO-17)
+    activate: async (m) => { const { status, body, hint } = activateInProcess(w.iss, m); if (hint) (w.issuerLog ??= []).push(hint); return { status, body }; },
   });
 }
 

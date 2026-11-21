@@ -40,6 +40,17 @@ test('live-5 provision apps: the installation permissions are measured as the pr
   } finally { m.cleanup(); await gw.close(); }
 });
 
+test('live-6 provision apps: a check App not subscribed to merge_group is refused with the slug and the Subscribe to events path', async () => {
+  const gw = await githubWorld({ events: { check: ['merge_queue_entry', 'pull_request', 'push'] } });
+  const m = await machine(gw);
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    const r = await provision(gw, m, ['apps']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /^E_APPS: App installation permissions: check missing events merge_group; fix: in the settings of the App riftseal-check \(https:\/\/github\.com\/organizations\/o\/settings\/apps\/riftseal-check\/permissions\) under Subscribe to events select Merge group, then save the changes/);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
 /** keys → apps → agent approve → run (adopts keys and apps; sign, store, env). */
 async function provisionAll(gw, m) {
   assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);

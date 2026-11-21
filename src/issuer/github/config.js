@@ -24,6 +24,17 @@ export const REQUIRED_PERMISSIONS = Object.freeze({
   executor: Object.freeze({ metadata: 'read', contents: 'write' }),
 });
 
+/**
+ * The webhook events each App must be subscribed to (live-6, measured 2026-11-20: the check App had merge_queue_entry instead of
+ * merge_group, so GitHub delivered no merge_group event); the preflight measures them from GET /app/installations/{id} `events`.
+ */
+export const REQUIRED_EVENTS = Object.freeze({
+  check: Object.freeze(['merge_group', 'pull_request', 'push']),
+  issuer: Object.freeze([]),
+  inventory: Object.freeze(['branch_protection_rule', 'repository_ruleset']),
+  executor: Object.freeze([]),
+});
+
 /** The repositories each installation reaches, exactly: the executor only the chain repo (MIP-GIT-8), the others both repos. */
 export function requiredRepos(scope) {
   const work = `${scope.owner}/${scope.repo}`;

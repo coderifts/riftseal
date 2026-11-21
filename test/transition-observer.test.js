@@ -33,7 +33,7 @@ async function activate(gw, { automation = true, faults = null } = {}) {
 
 const stateOf = (gw, jti) => [gw.store.lastStateOf(jti), gw.store.recordOf(jti).get('reason') ?? null, gw.store.recordOf(jti).get('outcome') ?? null];
 
-test('MIP-CONF-862 positive path: the queue merges after the check-run response; the push event (after = the group head) commits with the receipt; the destroyed (merged) event that follows finds nothing pending; the check run is not patched', async () => {
+test('MIP-CONF-862 positive path: the queue merges after the check-run response; the push event (after = the group head) commits with the receipt; the destroyed (merged) event that follows finds nothing pending; the check run conclusion is not patched, its summary once (live-6)', async () => {
   await withGw({}, async (gw) => {
     const { head, jti } = await activate(gw);
     const r = gw.hook.observer.resultOfHead(head);
@@ -42,7 +42,8 @@ test('MIP-CONF-862 positive path: the queue merges after the check-run response;
     assert.deepEqual(stateOf(gw, jti), ['COMMITTED', null, 'TRANSITION_OBSERVED']);
     assert.equal(gw.mock.ref('refs/heads/main'), head);
     assert.deepEqual(gw.results.filter((x) => x.event !== 'pull_request').map((x) => [x.event, x.r?.state ?? null]), [['merge_group', 'ATTEMPTED'], ['push', 'verified'], ['merge_group', 'DESTROYED']]);
-    assert.equal(gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/).length, 0);
+    assert.equal(gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/).length, 1, 'one summary PATCH after the decision');
+    assert.equal(gw.mock.repo.checkRuns.get(r.checkRunId).conclusion, 'success');
     assert.equal(gw.mock.calls('POST', /^\/repos\/o\/r\/check-runs$/).length, 2, 'one reading and one consuming check run, each written once');
   });
 });
@@ -68,6 +69,10 @@ test('MIP-CONF-862 negative control: the group is destroyed with reason dequeued
     assert.equal(r.detail, 'the merge group was destroyed without a merge (GitHub reason: dequeued)');
     assert.deepEqual(stateOf(gw, jti), ['REJECTED', 'other', 'APPROVED_REQUEST']);
     assert.equal(gw.mock.ref('refs/heads/main'), pr.parent, 'no merge');
+    // live-6: the summary of the consuming check run shows the REJECTED record; the conclusion stays success (display only)
+    const run = gw.mock.repo.checkRuns.get(r.checkRunId ?? [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head).id);
+    assert.equal(run.conclusion, 'success');
+    assert.equal(run.output.summary, 'Record: REJECTED, reason other.\nthe merge group was destroyed without a merge (GitHub reason: dequeued)\nNo receipt.\nThe receipt is the evidence; this summary is a display only, since any App with checks: write can change it.');
     assert.ok(gw.observeLog.some((l) => /REJECTED other: .*GitHub reason: dequeued/.test(l)), 'GitHub\'s reason in the runtime log');
   });
 });

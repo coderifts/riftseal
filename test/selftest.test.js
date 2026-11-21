@@ -109,6 +109,10 @@ test('selftest: provisioned with the software authenticator and a generated webh
       gw.mock.faults = { failureAsSuccess: true };
       results.replay = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
       gw.mock.faults = {};
+      // live-6: the queue does not build the group in time; the FAIL names the delay, the cleanup closes the queued PR
+      gw.mock.faults = { neverMerge: true };
+      results.mergeTimeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '3', '--poll', '0.05']);
+      gw.mock.faults = {};
       gw.mock.automation = null;
       results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05']);
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
@@ -167,6 +171,16 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.equal(results.timeout.code, 1);
     assert.match(results.timeout.out, /^FAIL \(c\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head/m);
     assert.match(results.timeout.out, /^SKIP \(d\) receipt verified$/m);
+    // live-6: the cleanup on every branch: the PASS run leaves the merged PR, closes the replay PR, deletes both branches; the timeout
+    // runs close their open PR (#41 stayed open live) and delete their branch
+    assert.match(ok.out, /^cleanup: PR #\d+ merged, left as is, replay PR #\d+ closed ok, branch riftseal-selftest-\S+ deleted ok, branch riftseal-selftest-\S+-replay deleted ok$/m);
+    for (const r of [results.timeout, results.mergeTimeout, results.gateFails]) {
+      const n = Number(/^cleanup: PR #(\d+) closed ok, branch riftseal-selftest-\S+ deleted ok$/m.exec(r.out)?.[1]);
+      assert.ok(n > 0, r.out);
+      assert.equal(gw.mock.repo.pulls.get(n).state, 'closed');
+    }
+    assert.equal([...gw.mock.repo.pulls.values()].filter((p) => p.state === 'open').length, 0, 'no self-test PR left open');
+    assert.match(results.mergeTimeout.out, /^FAIL \(c\) merge queue and merge: timeout waiting for the merge \(GitHub may build the merge group minutes after the enqueue; measured once 12 minutes\)/m);
   } finally {
     m.cleanup();
     rmSync(stateDir, { recursive: true, force: true });
@@ -184,6 +198,10 @@ test('selftest: usage and an unreadable deployment exit 2; a missing agent token
       assert.equal(code, 2, args.join(' '));
       assert.match(err, /usage|positive number/);
     }
+    // --help: the options with the defaults (1800 s)
+    let help = '';
+    assert.equal(await runSelftestCli(['--help'], { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: (t) => { help += t; }, err: () => {}, ask: async () => 'yes' }), 0);
+    assert.match(help, /--timeout <seconds> {6}the time limit of the whole run \(default 1800; the merge queue may build the merge group/);
     let err = '';
     const code = await runSelftestCli(['--env', 'missing.env', '--agent-dir', m.agentHome, '--authenticator', 'none.json', '--yes'], { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
     assert.equal(code, 2);

@@ -16,6 +16,36 @@ export function swtpmVersion() {
 const LIVE = new Set();
 process.once('exit', () => { for (const c of LIVE) c.kill('SIGKILL'); });
 
+/** How long a stopping swtpm gets after SIGTERM before SIGKILL; the stop never waits longer than twice this. */
+export const STOP_GRACE_MS = 2000;
+
+/**
+ * Stops one swtpm child within a bound (live-6: a Node 20 CI job hung for 6 hours after the last TPM test, an swtpm child and the
+ * test process still alive): SIGTERM, SIGKILL after STOP_GRACE_MS, the stdio streams destroyed, the child unref'd; resolves on the
+ * exit or at the latest 2 × STOP_GRACE_MS after the call, never waits forever.
+ */
+export function stopChild(child) {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(kill); clearTimeout(give);
+      for (const s of [child.stdin, child.stdout, child.stderr]) s?.destroy();
+      child.unref();
+      LIVE.delete(child);
+      resolve();
+    };
+    if (child.exitCode !== null || child.signalCode !== null) { done(); return; }
+    child.once('exit', done);
+    const kill = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
+    const give = setTimeout(done, 2 * STOP_GRACE_MS);
+    child.kill('SIGTERM');
+  });
+}
+
+/** Stops every swtpm child this process started (the after hook of every test file that starts one). */
+export function stopAllSwtpm() {
+  return Promise.all([...LIVE].map(stopChild));
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const s = createServer();
@@ -53,12 +83,7 @@ export async function startSwtpm({ dir } = {}) {
   child.once('exit', () => LIVE.delete(child));
   await waitOpen(port);
   await waitOpen(ctrlPort);
-  const stop = () => new Promise((resolve) => {
-    if (child.exitCode !== null) { resolve(); return; }
-    child.ref(); // the event loop stays alive until shutdown completes
-    child.once('exit', () => resolve());
-    child.kill('SIGTERM');
-  });
+  const stop = () => stopChild(child);
   return {
     port, ctrlPort, dir: stateDir, stop,
     /** Copy of the state directory (a backup of the "TPM"; exact for a stopped instance). */

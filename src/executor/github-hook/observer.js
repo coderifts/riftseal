@@ -125,7 +125,30 @@ export class TransitionObserver {
     this.step('transition.committed');
     this.log(`transition observed (${source}): ${c.head} on ${this.scope.ref}, COMMITTED`);
     this.#record(c, this.#committedResult(c, { receiptPending: true }), { done: false });
-    return this.#receipt(c);
+    const r = await this.#receipt(c);
+    await this.#display(this.pending.get(c.jti) ?? c, r);
+    return r;
+  }
+
+  /**
+   * live-6: once per activation, after the decision, the summary of the hosted check's own merge group check run shows the record
+   * state, the receipt sha256 when there is one, and the offline verification; the conclusion is not touched. The summary is a
+   * display only: any App with checks: write can PATCH it, the receipt is the evidence.
+   */
+  async #display(e, r) {
+    if (!e.check_run_id || e.summary_patched) return;
+    const state = r?.state ?? 'unknown';
+    const lines = [`Record: ${state}${r?.outcome ? ` (${r.outcome})` : ''}${r?.observedBy ? `, transition observed by ${r.observedBy}` : ''}${r?.reason ? `, reason ${r.reason}` : ''}.`];
+    if (r?.detail) lines.push(String(r.detail));
+    if (state === 'COMMITTED') {
+      lines.push(r.receiptDigest
+        ? `Receipt sha256 ${r.receiptDigest}. Verify it offline: riftseal-verify --bundle <the bundle of this receipt and the issuer snapshots> (riftseal-selftest assembles it from the runtime's receipt directory).`
+        : 'Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.');
+    } else lines.push('No receipt.');
+    lines.push('The receipt is the evidence; this summary is a display only, since any App with checks: write can change it.');
+    const p = await this.app.call('PATCH', `/repos/${this.scope.owner}/${this.scope.repo}/check-runs/${e.check_run_id}`, { body: { output: { title: 'RiftSeal: consuming check', summary: lines.join('\n') } } });
+    if (p.status !== 200) this.log(`transition: the check run ${e.check_run_id} summary was not updated (HTTP ${p.status}); the receipt and the store are unaffected`);
+    if (this.pending.has(e.jti)) this.#put({ ...this.pending.get(e.jti), summary_patched: true });
   }
 
   #committedResult(e, extra) {
@@ -159,21 +182,25 @@ export class TransitionObserver {
     }
   }
 
-  #reject(e, reason, detail) {
+  async #reject(e, reason, detail) {
     if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
     this.cp.store.reject(raw(e.jti), { reason, outcome: 'APPROVED_REQUEST' }, this.cp.lease());
     this.step(`transition.rejected.${reason}`);
     this.log(`transition: ${e.head ?? e.jti} REJECTED ${reason}: ${detail}`);
-    return this.#record(e, { ok: false, state: 'REJECTED', reason, detail, prCount: e.pr_count, inventory: e.inventory }, { done: true });
+    const r = this.#record(e, { ok: false, state: 'REJECTED', reason, detail, prCount: e.pr_count, inventory: e.inventory }, { done: true });
+    await this.#display(e, r);
+    return r;
   }
 
-  #reconcile(e) {
+  async #reconcile(e) {
     if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
     this.cp.store.reconcile(raw(e.jti), this.cp.lease());
     const detail = `no transition to ${e.head ?? `the merge commit of ${e.jti}`} observed within the ${this.windowS} s observation window (from attempted_at ${e.started_at})`;
     this.step('transition.reconciling');
     this.log(`transition: RECONCILING (UNCERTAIN): ${detail}`);
-    return this.#record(e, { ok: false, state: 'RECONCILING', outcome: 'UNCERTAIN', detail, prCount: e.pr_count, inventory: e.inventory }, { done: true });
+    const r = this.#record(e, { ok: false, state: 'RECONCILING', outcome: 'UNCERTAIN', detail, prCount: e.pr_count, inventory: e.inventory }, { done: true });
+    await this.#display(e, r);
+    return r;
   }
 
   /** The ref is at `sha`: the group head (or past it) → COMMITTED; diverged from it → REJECTED cas_conflict; behind it → pending. */
@@ -265,7 +292,7 @@ export class TransitionObserver {
         for (const e of this.#observing()) await this.#decide(e, this.lastSha, 'poll');
       }
       const now = this.now();
-      for (const e of this.#observing()) if (now - e.started_at >= this.windowS) this.#reconcile(e);
+      for (const e of this.#observing()) if (now - e.started_at >= this.windowS) await this.#reconcile(e);
     });
   }
 

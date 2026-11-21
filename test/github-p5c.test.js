@@ -11,7 +11,9 @@ import { trailerBlock } from '../src/executor/github-hook/trailers.js';
 import { permitDigest } from '../src/executor/github-hook/permit-chain.js';
 import { signReceipt } from '../src/executor/receipt.js';
 import { verifyBundle } from '../src/verifier/index.js';
-import { SKIP } from './p2a/tpm-world.js';
+import { swtpmCleanup, SKIP } from './p2a/tpm-world.js';
+
+swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 
 const owner = { id: 1, type: 'User' };
 const inv = (gw) => gw.integ.inventory;

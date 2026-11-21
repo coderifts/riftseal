@@ -109,7 +109,8 @@ export class GithubMock {
     for (const [name, a] of Object.entries(apps)) {
       this.apps.set(String(a.appId), { name, ...a });
       // `repos`: the repo selection of the installation (null: every repo of the organization); 404 for another repo, as on GitHub
-      this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, permissions: { ...a.permissions }, repos: a.repos ?? null, down: false });
+      // `events`: the webhook events the App is subscribed to (GitHub's App settings, Subscribe to events; live-6)
+      this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, name, permissions: { ...a.permissions }, events: [...(a.events ?? [])], repos: a.repos ?? null, down: false });
     }
     this.owner = owner;
     this.repo = this.#newRepo(`${org}/${repo}`, repoId);
@@ -237,7 +238,7 @@ export class GithubMock {
   getInstallation({ m, who }) {
     const inst = this.installations.get(Number(m[0]));
     if (!inst || inst.appId !== who.app.appId) throw new HttpError(404, 'Not Found');
-    return [200, { id: inst.id, app_id: inst.appId, app_slug: inst.slug, account: { login: this.org, type: 'Organization' }, permissions: inst.permissions }];
+    return [200, { id: inst.id, app_id: inst.appId, app_slug: inst.slug, account: { login: this.org, type: 'Organization' }, permissions: inst.permissions, events: inst.events }];
   }
 
   /** The calling App's own installation on the repo (another App's cannot be queried, MIP-GIT-18). */
@@ -759,8 +760,16 @@ export class GithubMock {
   /** Webhook delivery: POST to the receiver URL, X-Hub-Signature-256 = "sha256=" ‖ hex(HMAC-SHA256(secret, body)). */
   async deliver(event, payload, { lose = false, signWith = null } = {}) {
     if (lose) { this.lostDeliveries += 1; return { lost: true }; }
+    // GitHub sends an event only to an App subscribed to it (live-6: merge_group missing from the check App's list, nothing arrived);
+    // the mock withholds the events the deployment requires (`requiredEvents` per App name) when the installation lacks them, and
+    // passes the others through (the service's own ignore path stays testable)
+    const target = this.installations.get(payload?.installation?.id);
+    if (target && (this.requiredEvents?.[target.name] ?? []).includes(event) && !target.events.includes(event)) {
+      this.undelivered = [...(this.undelivered ?? []), { event, action: payload?.action ?? null, reason: 'the installation is not subscribed to the event' }];
+      return { status: 0, body: '', undelivered: true };
+    }
     // GitHub sends merge_group only to an App with read access to Merge queues (docs, measured live 2026-11-20 on PR #40)
-    const perms = this.installations.get(payload?.installation?.id)?.permissions ?? {};
+    const perms = target?.permissions ?? {};
     if (event === 'merge_group' && !['read', 'write'].includes(perms.merge_queues)) {
       this.undelivered = [...(this.undelivered ?? []), { event, action: payload?.action ?? null, reason: 'the installation has no merge_queues permission' }];
       return { status: 0, body: '', undelivered: true };

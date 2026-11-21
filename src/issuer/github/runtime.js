@@ -37,7 +37,7 @@ import { verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
-import { BadRequest } from '../rejection.js';
+import { activateInProcess } from '../activation.js';
 import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues } from './live.js';
@@ -285,11 +285,11 @@ export default async function runtime({ config, clients, env = process.env, base
     },
     now, timeErrorBound: TIME_ERROR_BOUND, anchorGrace: iss.policy.payload.get('anchor_grace'), mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload, targetScope,
     activate: async (m) => {
-      try { return { status: 200, body: iss.activate(m) }; } catch (e) {
-        if (e instanceof BadRequest) return { status: 400, body: null };
-        if (e.status === 503) return { status: 503, body: null };
-        throw e;
-      }
+      // live-6: the issuer's reason goes to the issuer side's own log only, never to the consumption point or the check run (the
+      // reason can name a canary hit, MIP-PROTO-17); no jti and no task_id in the line, as in the permit rejected line
+      const { status, body, hint } = activateInProcess(iss, m);
+      if (hint) log(`activation rejected (issuer): ${status === 200 ? 'activation_denied' : `HTTP ${status}`}${status === 200 ? ` retry ${body.get('retry')}` : ''}: ${String(hint).replace(/\b[0-9a-f]{32}\b/g, '<jti>')}`);
+      return { status, body };
     },
   });
 

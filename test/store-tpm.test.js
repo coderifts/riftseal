@@ -4,7 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encode } from '../src/cbor.js';
-import { SKIP, tpmWorld, tpmBackend, registerTpm } from './p2a/tpm-world.js';
+import { swtpmCleanup, SKIP, tpmWorld, tpmBackend, registerTpm } from './p2a/tpm-world.js';
+
+swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 import { makeWorld, makeStore, seal, issue, consume, anchor, M } from './p2a/world.js';
 import { jti, pkg, attempt } from './p2a/store-helpers.js';
 import { seqBytes } from '../src/store/soft/record.js';

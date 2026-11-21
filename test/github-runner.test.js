@@ -8,12 +8,12 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { githubConfig, GithubConfigError, LIVE_BASE_URL, APP_NAMES, REQUIRED_PERMISSIONS, requiredRepos } from '../src/issuer/github/config.js';
+import { githubConfig, GithubConfigError, LIVE_BASE_URL, APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, requiredRepos } from '../src/issuer/github/config.js';
 import { preflight, formatLine, PREFLIGHT_CHECKS, permissionDiff } from '../src/issuer/github/preflight.js';
 import { appClients, readWebhookSecret, readWebhookTls, secretFileIssues } from '../src/issuer/github/live.js';
 import { startHostedService, logLine, CHECK_EVENTS } from '../src/executor/github-hook/service.js';
 import { HARNESS_FIELDS } from '../src/executor/harness-log.js';
-import { githubWorld, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt } from './p3/github-world.js';
+import { githubWorld, EVENTS, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt } from './p3/github-world.js';
 import { protectedRuleset, pem } from './p3/github-mock.js';
 
 const BIN = new URL('../bin/riftseal-github.js', import.meta.url).pathname;
@@ -76,6 +76,7 @@ test('P4a config: four Apps, the scope, the webhook secret file and listen addre
 
 test('P4a config: the required permissions and repo selections are the ones the P3 world runs with', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(REQUIRED_PERMISSIONS)), JSON.parse(JSON.stringify(PERMISSIONS)));
+  assert.deepEqual(JSON.parse(JSON.stringify(REQUIRED_EVENTS)), JSON.parse(JSON.stringify(EVENTS)));
   const want = requiredRepos(SCOPE);
   assert.deepEqual(want.check, [...REPOS.check].sort());
   assert.deepEqual(want.executor, REPOS.executor);
@@ -128,6 +129,22 @@ test('live-5 preflight negative control (merge_queues): a check App without Merg
     assert.deepEqual(gw.mock.undelivered, [{ event: 'merge_group', action: 'checks_requested', reason: 'the installation has no merge_queues permission' }]);
     assert.equal(gw.results.filter((x) => x.event === 'merge_group').length, 0, 'the hosted check never saw the merge group');
   } finally { await gw.close(); }
+});
+
+test('live-6 preflight negative control (events): a check App not subscribed to merge_group, and an inventory App not subscribed to repository_ruleset, fail with the slug and the Subscribe to events path; the mock does not deliver merge_group to it', async () => {
+  const r = await runPreflight({ events: { check: ['merge_queue_entry', 'pull_request', 'push'], inventory: ['branch_protection_rule'] } });
+  assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: check missing events merge_group; fix: in the settings of the App riftseal-check (https://github.com/organizations/o/settings/apps/riftseal-check/permissions) under Subscribe to events select Merge group, then save the changes; inventory missing events repository_ruleset; fix: in the settings of the App riftseal-inventory (https://github.com/organizations/o/settings/apps/riftseal-inventory/permissions) under Subscribe to events select Repository ruleset, then save the changes');
+  assert.equal(r.ok, false);
+  const gw = await githubWorld({ events: { check: ['merge_queue_entry', 'pull_request', 'push'] } });
+  try {
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200, 'pull_request is delivered');
+    const res = await deliverMergeGroup(gw, mergeGroup(gw, pr), pr.parent);
+    assert.deepEqual([res.status, res.undelivered], [0, true]);
+    assert.deepEqual(gw.mock.undelivered, [{ event: 'merge_group', action: 'checks_requested', reason: 'the installation is not subscribed to the event' }]);
+  } finally { await gw.close(); }
+  const ok = await runPreflight();
+  assert.equal(formatLine(ok.byCheck.permissions), 'PASS permissions: every App token carries exactly the required permissions, and every App is subscribed to its required events');
 });
 
 test('P4a preflight negative control 3 (installation-repositories): a repo missing from the check App installation fails', async () => {

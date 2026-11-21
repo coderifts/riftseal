@@ -39,6 +39,11 @@ python -m pip install -e 'python/[test]' && python -m pytest python/tests   # Py
 npm run fixtures                                                    # regenerate every bundle, vector and schema
 ```
 
+CI (`.github/workflows/ci.yml`): a push to `main` and a pull request run Node 24 and Python 3.12; a tag push and a weekly
+schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). `npm test` runs `node --test` with `--test-timeout=600000`
+(10 minutes per test) and `--test-force-exit`, so a test file whose process does not exit (a child left over) ends instead of
+hanging the job.
+
 `npm run fixtures` is deterministic: two runs are byte-identical, and `git diff` after it must be empty. The DB adapter tests
 need PostgreSQL 16 (they start their own `postgres:16-alpine` container through Docker, or use `RIFTSEAL_PG_URL`); the TPM store
 tests need `swtpm`. Without them those tests are skipped, never silently passed.
@@ -74,7 +79,9 @@ The test CA and client certificates for the mutual TLS endpoints are under `conf
 performs a real merge in the work repository: a canary tree, the approvals, the Permit over mutual TLS, the PR and the merge queue,
 the verification of the receipt and the refusal of a replay, one PASS / FAIL line per step (`node --test test/selftest.test.js` runs
 it against the mock GitHub). The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
-is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor.
+is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor. The whole run has a time limit of 1800 s by default
+(`--timeout`; the merge queue may build the merge group minutes after the enqueue, measured once 12 minutes), and on any FAIL, a
+timeout included, it closes its unmerged PRs and deletes its branches (`--help` lists the options).
 
 Install list for the self-test and the hosted service:
 
@@ -83,6 +90,10 @@ Install list for the self-test and the hosted service:
   Merge queues read access (measured 2026-11-20: without it the queue built the group and no event arrived); the preflight and
   `riftseal-provision apps` name a missing permission with the App's slug, its settings path and the acceptance on the
   installation.
+- The App event subscriptions (App settings, Subscribe to events): the check App `merge_group`, `pull_request` and `push`
+  (`merge_queue_entry` is not `merge_group`: with only that one GitHub delivered no merge group event, measured 2026-11-20); the
+  inventory App `branch_protection_rule` and `repository_ruleset`. The preflight and `riftseal-provision apps` read them from the
+  installation and name a missing one with the App's slug and the settings path.
 - `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's fine-grained personal access token, on the work repository only, with Contents
   read and write, Pull requests read and write, Metadata read-only and Commit statuses read-only. A fine-grained token has no
   Checks permission; the check runs of a public repository are readable without one. The self-test counts another App's required

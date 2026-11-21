@@ -349,6 +349,40 @@ test('live-5 writer epoch: a serve whose webhook or issuer listen fails (EADDRIN
   }
 });
 
+test('live-6 serve: an activation the issuer rejects on the merge group: the merge_group.denied step, the issuer\'s reason in the runtime log ("activation rejected (issuer)", no jti), the check run summary with the code and the retry only', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    let head = null; let jti = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 63);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      const pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+      svc.integ.iss.revoke(pr.jti);
+      head = mergeGroup(gw, pr);
+      assert.equal(JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result.ok, false);
+      jti = pr.jti;
+    });
+    assert.equal(run.code, 0, run.err);
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step);
+    assert.ok(steps.includes('merge_group.denied'));
+    assert.match(run.err, /^runtime: activation rejected \(issuer\): activation_denied retry none: revoked Permit \(MIP-OBJ-27\)$/m);
+    assert.match(run.err, /^runtime: activation rejected: activation_denied \(retry: none\); the issuer's reason is in the issuer's own log, not shown to the consumer \(MIP-PROTO-17\)$/m);
+    assert.equal(run.err.includes(jti), false, 'no jti in the log');
+    const checkRun = [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head);
+    assert.equal(checkRun.output.summary.includes('revoked'), false, 'the issuer reason is not on the check run');
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
 test('P4b runtime: a missing or misplaced runtime file is a configuration error (fail closed); TPM is refused by name; the preflight stays green', async () => {
   const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;

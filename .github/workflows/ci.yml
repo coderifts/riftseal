@@ -1,9 +1,14 @@
 name: ci
 
+# Peter's decision (live-6): a push to main and a pull request run the light matrix (Node 24, Python 3.12); a tag push and the
+# weekly schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12)
 on:
   push:
     branches: [main]
+    tags: ['*']
   pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
@@ -11,10 +16,13 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # live-6: a Node 20 job hung for 6 hours after the last TPM test; npm test carries --test-timeout and --test-force-exit, this is the
+    # outer bound
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 24]
+        node: ${{ (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) && fromJSON('[20, 24]') || fromJSON('[24]') }}
     # P10: the DB adapter tests (test/db-*.test.js) run against the real PostgreSQL service; with RIFTSEAL_PG_URL set the test helper
     # does not start its own container (test/p10/pg-server.js); the password differs per run
     services:
@@ -48,11 +56,12 @@ jobs:
   python:
     # MIP-VER-25: byte-identical output of the Python reference verifier (python/) on every bundle
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         # the 3.9 setup-python build is not available for the ubuntu-latest (Ubuntu 26.04) image (run 5f45065); 3.10 is the floor
-        python: ['3.10', '3.12']
+        python: ${{ (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) && fromJSON('["3.10", "3.12"]') || fromJSON('["3.12"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -18,7 +18,9 @@ import { permitRepoViolations } from '../src/git-hook/install.js';
 import { LEEWAY } from '../src/issuer/constants.js';
 import { hookWorld, preparePush, push, refOf, git, gitAsync, gitEnv, publishLocal, REF } from './p7/hook-world.js';
 import { gitHttpServer } from './p7/git-http.js';
-import { SKIP as TPM_SKIP } from './p2a/tpm-world.js';
+import { swtpmCleanup, SKIP as TPM_SKIP } from './p2a/tpm-world.js';
+
+swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 import { githubWorld } from './p3/github-world.js';
 import { M } from './p2a/world.js';
 

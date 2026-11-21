@@ -145,3 +145,23 @@ export function activate(iss, body) {
   iss.markActivated(jtiHex, { storeId: req.get('store_id'), writerEpoch: req.get('writer_epoch') });
   return out;
 }
+
+/**
+ * The activation of an issuer in the same process (the hosted runtime, the test worlds): the wire answer of MIP-WIRE-18, plus,
+ * outside the wire body, the issuer's own reason of a denial (the `detail` of its audit record) as `hint`. The hint is for the
+ * issuer side only (the runtime's own log, live-6): it must never reach the consumption point or a check run, because the
+ * issuer's reason can name a canary hit (MIP-PROTO-17; MIP-CONF-281, MIP-CONF-651: a canary rejection is indistinguishable on the
+ * consumer side). The wire body is unchanged. @returns { status: 200 | 400 | 503, body, hint }
+ */
+export function activateInProcess(iss, m) {
+  const before = iss.audit.length;
+  try {
+    const body = iss.activate(m);
+    const denial = body.get('activated') === true ? null : iss.audit.slice(before).find((x) => x.kind === 'activation_denied');
+    return { status: 200, body, hint: denial?.detail ?? null };
+  } catch (e) {
+    if (e instanceof BadRequest) return { status: 400, body: null, hint: e.message };
+    if (e.status === 503) return { status: 503, body: null, hint: e.message };
+    throw e;
+  }
+}

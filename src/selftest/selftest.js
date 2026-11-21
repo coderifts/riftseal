@@ -38,7 +38,8 @@ import { verifyBundle } from '../verifier/index.js';
 import { loadSoftwareAuthenticator, SOFTWARE_MARKER } from '../provision/software-authenticator.js';
 
 export const TOKEN_ENV = 'RIFTSEAL_SELFTEST_GITHUB_TOKEN';
-export const DEFAULT_TIMEOUT_S = 600;
+// live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
+export const DEFAULT_TIMEOUT_S = 1800;
 export const DEFAULT_POLL_S = 3;
 /** The Permit request waits for the issuer's own GitHub fetch (MIP-XLT-10): at most 120 s and never more than --timeout. */
 export const PERMIT_TIMEOUT_S = 120;
@@ -212,6 +213,25 @@ function timeline(ctx, obs) {
   return `jti ${jti}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}; transition observed ${isoUtc(obs.observed_at)} by ${obs.observed_by} (+${since(ctx.checkCompletedAt, obs.observed_at)}); COMMITTED ${isoUtc(obs.committed_at)} (+${since(ctx.checkCompletedAt, obs.committed_at)})`;
 }
 
+/** Closes the unmerged self-test PRs and deletes the self-test branches; never throws. @returns the cleanup line */
+async function cleanUp(d, base, ctx) {
+  const done = [];
+  const call = async (what, method, path, body) => {
+    try {
+      const r = await d.agentGh.call(method, path, body ? { body } : {});
+      done.push(`${what} ${r.status >= 200 && r.status < 300 ? 'ok' : `HTTP ${r.status}`}`);
+    } catch (e) { done.push(`${what} failed (${e.message})`); }
+  };
+  if (ctx.pr) {
+    const p = await d.agentGh.call('GET', `${base}/pulls/${ctx.pr.number}`).catch(() => null);
+    if (p?.status === 200 && p.body.merged) done.push(`PR #${ctx.pr.number} merged, left as is`);
+    else await call(`PR #${ctx.pr.number} closed`, 'PATCH', `${base}/pulls/${ctx.pr.number}`, { state: 'closed' });
+  }
+  if (ctx.replay) await call(`replay PR #${ctx.replay.pr.number} closed`, 'PATCH', `${base}/pulls/${ctx.replay.pr.number}`, { state: 'closed' });
+  for (const b of [ctx.branch, ctx.replay && `${ctx.branch}-replay`].filter(Boolean)) await call(`branch ${b} deleted`, 'DELETE', `${base}/git/refs/heads/${b}`);
+  return done.length ? done.join(', ') : 'nothing to clean up';
+}
+
 /** A commit with the Permit trailers on `parent`, a branch for it, and the PR. */
 async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
   const { owner, repo, ref } = d.config.scope;
@@ -292,7 +312,7 @@ export async function runSelftest(o) {
     ['(c) merge queue and merge', async () => {
       const q = ok(await d.agentGh.call('POST', '/graphql', { body: { query: 'mutation($pullRequestId: ID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId }) { mergeQueueEntry { id } } }', variables: { pullRequestId: ctx.pr.node_id } } }), 'enqueue');
       if (q.errors?.length) throw new SelftestError(`enqueue: ${q.errors.map((e) => e.message).join('; ')}`);
-      const merged = await until('the merge', async () => {
+      const merged = await until('the merge (GitHub may build the merge group minutes after the enqueue; measured once 12 minutes)', async () => {
         const p = ok(await d.agentGh.call('GET', `${base}/pulls/${ctx.pr.number}`), 'pull request');
         return p.merged ? p : undefined;
       });
@@ -346,9 +366,10 @@ export async function runSelftest(o) {
       break; // the later steps need the earlier ones
     }
   }
-  // cleanup: the replay PR is closed and the self-test branches deleted (informative; the merge stays in the history)
-  if (ctx.replay) await d.agentGh.call('PATCH', `${base}/pulls/${ctx.replay.pr.number}`, { body: { state: 'closed' } });
-  for (const b of [ctx.branch, ctx.branch && `${ctx.branch}-replay`].filter(Boolean)) await d.agentGh.call('DELETE', `${base}/git/refs/heads/${b}`);
+  // cleanup on every branch, the FAIL and timeout ones too (live-6: #41 stayed open after a timeout): an unmerged PR and the replay
+  // PR are closed (closing also takes an entry out of the merge queue), the self-test branches deleted; the merge stays in history
+  const cleanup = await cleanUp(d, base, ctx);
+  o.out(`cleanup: ${cleanup}\n`);
   const all = rows.length === steps.length && rows.every((r) => r.pass);
   o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? (r.pass ? 'PASS' : 'FAIL') : 'SKIP'} ${name}`; }),
     `PR: ${ctx.pr?.html_url ?? '—'}`, `check runs: ${[ctx.prCheckUrl, ctx.mergeCheckUrl].filter(Boolean).join(', ') || '—'}`, `receipt: ${ctx.receiptDigest ?? '—'}`,

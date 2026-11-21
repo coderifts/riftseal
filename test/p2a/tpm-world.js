@@ -3,7 +3,8 @@
 // test TSA. Without swtpm the tests are skipped (in CI the apt-get install swtpm step provides it).
 import { createHash } from 'node:crypto';
 import { makeWorld, reattestation, consumptionPoint, M } from './world.js';
-import { startSwtpm, swtpmVersion } from '../../src/store/tpm/swtpm.js';
+import { after } from 'node:test';
+import { startSwtpm, stopAllSwtpm, swtpmVersion } from '../../src/store/tpm/swtpm.js';
 import { SyncTransport } from '../../src/store/tpm/sync-transport.js';
 import { TpmBackend } from '../../src/store/tpm/backend.js';
 import { SoftStore } from '../../src/store/soft/store.js';
@@ -13,6 +14,13 @@ import { testTsa } from '../../src/fixtures/test-tsa.js';
 
 export const SWTPM = swtpmVersion();
 export const SKIP = SWTPM ? false : 'swtpm is not installed (the TPM tests are skipped)';
+
+/**
+ * live-6: every test file that starts swtpm calls this once at the top level; its after hook stops every swtpm child the file
+ * started (SIGTERM, SIGKILL after the grace period, stdio closed, unref), so a child left over by a failed test cannot keep the
+ * file's process from exiting.
+ */
+export function swtpmCleanup() { after(() => stopAllSwtpm()); }
 const sha256 = (...p) => new Uint8Array(createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest());
 
 /** An swtpm instance with the TPM backend on it (indexes defined, no provisioning). */

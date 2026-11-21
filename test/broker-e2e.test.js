@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { mcpWorld, sealMcp, issueMcp, frame, MCP_SCOPE, MCP_HOST } from './p5a/mcp-world.js';
 import { scopeMandate } from './p2a/world.js';
 import { SECRET } from './p5a/broker-world.js';
-import { SKIP, tpmWorld } from './p2a/tpm-world.js';
+import { swtpmCleanup, SKIP, tpmWorld } from './p2a/tpm-world.js';
+
+swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 import { consumptionPoint, anchor, M, DISPLAY, SPIFFE, decode } from './p2a/world.js';
 import { McpAdapter } from '../src/adapter/mcp/adapter.js';
 import { brokerReceiptPayload } from '../src/broker/receipt-guard.js';

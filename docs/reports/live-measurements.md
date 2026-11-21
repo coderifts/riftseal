@@ -1,0 +1,55 @@
+# Live measurements
+
+Measurements of a real deployment against the real GitHub, recorded as reported by the operator. This file is not generated and
+not a test: it does not change the CONF coverage (`docs/reports/conf-coverage.md` counts a row only from a test under `test/` or
+the verifier coverage). Each entry says what it shows and what it does not.
+
+## 2026-11-20: the hosted self-test, six PASS (coderifts/demo)
+
+The self-test (`bin/riftseal-selftest.js`) ran around 22:1x local time (CET, UTC+1) against the hosted solo deployment on the
+`coderifts/demo` work repository and passed all six steps.
+
+| Item | Value |
+|---|---|
+| jti | `bbd7d3b36817d3b5f21c9f4091a9054b` |
+| PR | coderifts/demo#42 |
+| Merge (the merge group head on `refs/heads/main`) | `3dd1a2cfc51024e4fc679432e41c02dfaca326dc` |
+| Check runs (riftseal) | 136575470873 (PR head, reading check), 136576081087 (merge group, consuming check), 136576480275 (replay PR) |
+| Receipt sha256 | `bcf132e1d0287946ecffb33db3785588936ac34359410baa22ffdbc8c4f306a7` |
+| Verifier | exit 0, `proves: decision`, `enforcement: observe`, countersign `valid` |
+| riftseal check completed (merge group head) | 2026-11-20T21:20:14Z |
+| Transition observed | 2026-11-20T21:20:47Z, from the `push` event (+33 s) |
+| COMMITTED | +33 s (the same instant as the observation) |
+| Replay (the same Permit on a second PR) | refused by the hosted check with the MIP-PROTO-9 sentence ("a Permit is used once") |
+| Required checks of the ruleset during the run | `CodeRifts / contract-gate` and `riftseal`; `CodeRifts / issuer` was taken out of the ruleset for the run and put back afterwards |
+
+What it shows:
+
+- The hosted path end to end on the real GitHub. A Permit over mTLS, the reading check on the PR head and the consuming check on
+  the merge group. The merge queue merged after the check-run response. The transition was observed from the `push` event
+  (MIP 1.2as U-190), and a receipt was written that the offline verifier accepts.
+- The asynchronous merge, measured: 33 s from the consuming check's completion to the observed transition.
+- The single use of the Permit (MIP-PROTO-9): the replay was refused.
+
+What it does not show, stated:
+
+- **The approvers' key was a software key.** It is marked `key_class` B, attestation `none` / `none` (U-186). Such a deployment
+  is not MIP-SOLO-1 conformant, and the receipt's solo descriptor says so.
+- **The enforcement was `observe`.** The store is the software store without a TPM (MIP-GIT-17), so the receipt proves at most
+  `decision` (MIP-VER-18) and nothing about enforcement.
+- **The ruleset was temporarily changed.** One required check (`CodeRifts / issuer`) was removed for this run. The run does not
+  measure the full ruleset of the repository; it measures the two required checks named above.
+- **No conformance row is covered by it.** See below for the two open consumption point rows it touches.
+
+### Reference for the open rows MIP-CONF-223 and MIP-CONF-224
+
+These rows have no test under `test/`, so they stay open in `docs/reports/conf-coverage.md`. This entry is their only live
+reference, and it is partial:
+
+- **MIP-CONF-223** (the required check saw only the PR tree, the merge result differs; no enforce, at most `proves: decision`,
+  `outcome: TRANSITION_OBSERVED`): the run measured the outcome side on the real GitHub: `enforcement: observe`,
+  `proves: decision`, the transition observed from the merge. It did not measure the negative case itself (a merge result that
+  differs from the tree the check saw).
+- **MIP-CONF-224** (`neutral` on the required check is not sufficient for the merge): not measured by this run. The `riftseal`
+  check concluded `success`. On 2026-11-20 (PR #39) GitHub counted another App's `neutral` required check as satisfied, which is
+  why the deployment's own check never concludes `neutral` (MIP-GIT-16 binds the hosted check's own conclusion only).

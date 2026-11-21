@@ -12,7 +12,7 @@
 import { createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { APP_NAMES, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
+import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
 import { Inventory } from './inventory.js';
 import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-baseline.js';
@@ -52,6 +52,15 @@ const PERMISSION_LABELS = Object.freeze({
   administration: 'Administration', organization_administration: 'Administration',
 });
 const LEVEL_LABELS = Object.freeze({ read: 'Read-only', write: 'Read and write' });
+/** The names of the events in the App settings, Subscribe to events. */
+const EVENT_LABELS = Object.freeze({
+  merge_group: 'Merge group', pull_request: 'Pull request', push: 'Push', repository_ruleset: 'Repository ruleset', branch_protection_rule: 'Branch protection rule',
+});
+
+/** The owner's fix for missing event subscriptions: the App settings path by slug, Subscribe to events. */
+export function eventFix({ org, slug, missing }) {
+  return `in the settings of the App ${slug} (https://github.com/organizations/${org}/settings/apps/${slug}/permissions) under Subscribe to events select ${missing.map((e) => EVENT_LABELS[e] ?? e).join(', ')}, then save the changes`;
+}
 
 /** The owner's fix for missing permissions: the App settings path by slug, then the acceptance on the installation. */
 export function permissionFix({ org, slug, installationId, missing }) {
@@ -62,8 +71,9 @@ export function permissionFix({ org, slug, installationId, missing }) {
 }
 
 /**
- * Per App: the installation token's permissions against REQUIRED_PERMISSIONS (a missing and an extra permission both count); a
- * missing one is named with the App slug (from GET /app/installations/{id}) and the owner's fix. @returns [issue text]
+ * Per App: the installation token's permissions against REQUIRED_PERMISSIONS (a missing and an extra permission both count), and
+ * the installation's event subscriptions (GET /app/installations/{id} `events`) against REQUIRED_EVENTS (a missing one counts); a
+ * missing permission or event is named with the App slug and the owner's fix. @returns [issue text]
  */
 export async function permissionIssues(clients, org) {
   const bad = [];
@@ -71,20 +81,28 @@ export async function permissionIssues(clients, org) {
     const lease = await clients[name].token();
     if (!lease) { bad.push(`${name}: no installation token`); continue; }
     const { missing, extra } = permissionDiff(lease.permissions, REQUIRED_PERMISSIONS[name]);
+    const inst = await clients[name].appCall('GET', `/app/installations/${clients[name].installationId}`);
+    const slug = inst.status === 200 && typeof inst.body?.app_slug === 'string' ? inst.body.app_slug : clients[name].slug;
     if (missing.length) {
-      const inst = await clients[name].appCall('GET', `/app/installations/${clients[name].installationId}`);
-      const slug = inst.status === 200 && typeof inst.body?.app_slug === 'string' ? inst.body.app_slug : clients[name].slug;
       const want = Object.fromEntries(Object.entries(REQUIRED_PERMISSIONS[name]).filter(([k]) => missing.some((m) => m.startsWith(`${k}:`))));
       bad.push(`${name} missing ${missing.join(', ')}; fix: ${permissionFix({ org, slug, installationId: clients[name].installationId, missing: want })}`);
     }
     if (extra.length) bad.push(`${name} extra ${extra.join(', ')}`);
+    if (REQUIRED_EVENTS[name].length) {
+      const events = inst.status === 200 && Array.isArray(inst.body?.events) ? inst.body.events : null;
+      if (!events) bad.push(`${name}: the installation's event subscriptions cannot be read (GET /app/installations/${clients[name].installationId}: HTTP ${inst.status})`);
+      else {
+        const lack = REQUIRED_EVENTS[name].filter((e) => !events.includes(e));
+        if (lack.length) bad.push(`${name} missing events ${lack.join(', ')}; fix: ${eventFix({ org, slug, missing: lack })}`);
+      }
+    }
   }
   return bad;
 }
 
 async function permissionsCheck(clients, org) {
   const bad = await permissionIssues(clients, org);
-  return bad.length ? fail('permissions', bad.join('; ')) : pass('permissions', 'every App token carries exactly the required permissions');
+  return bad.length ? fail('permissions', bad.join('; ')) : pass('permissions', 'every App token carries exactly the required permissions, and every App is subscribed to its required events');
 }
 
 async function reposCheck(clients, scope) {

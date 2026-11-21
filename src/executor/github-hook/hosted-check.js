@@ -84,6 +84,20 @@ export class HostedCheck {
     return this.#checkRun(headSha, { conclusion: 'failure', title: 'RiftSeal: rejected', summary: reason }).then(() => ({ ok: false, reason }));
   }
 
+  /**
+   * live-6: the activation rejection as the check run and the runtime log say it: the code (a local E_ code, else the MIP-OBJ-42
+   * reason), the consumption point's own detail when it has one, and the retry; no jti and no task_id. The issuer's own reason is
+   * never here (it can name a canary hit, MIP-PROTO-17): the runtime logs it on the issuer side ("activation rejected (issuer)").
+   */
+  #denied(r) {
+    const code = /^E_[A-Z0-9_]+$/.test(r.detail ?? '') ? r.detail : r.reason;
+    const local = r.detail && code !== r.detail ? `: ${String(r.detail).replace(/\b[0-9a-f]{32}\b/g, '<jti>')}` : '';
+    const where = r.reason === 'activation_denied' && !r.detail ? '; the issuer\'s reason is in the issuer\'s own log, not shown to the consumer (MIP-PROTO-17)' : '';
+    const line = `activation rejected: ${code}${local} (retry: ${r.retry})${where}`;
+    this.log?.(line);
+    return line;
+  }
+
   /** The trailers, the Permit and the evidence from the PR head commit; on error { error }. */
   async #proofOf(prHead) {
     const c = await this.#commit(prHead);
@@ -120,7 +134,7 @@ export class HostedCheck {
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'read', runId: `pr-${payload.pull_request.number}-${head}`, git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
     // an already consumed jti (the store has its record): the Permit is single-use, a second PR with it is refused by name
     if (r.idempotent) return this.#deny(head, `the Permit is already consumed (jti ${x.t.jti}, state ${r.record.get('state')}): a Permit is used once (MIP-PROTO-9)`, { jti: x.t.jti, kind: 'activation_denied' });
-    if (!r.activated) return this.#deny(head, `reading activation rejected (${r.reason}, retry: ${r.retry})`, { jti: x.t.jti, kind: 'activation_denied' });
+    if (!r.activated) return this.#deny(head, `reading ${this.#denied(r)}`, { jti: x.t.jti, kind: 'activation_denied' });
     await this.#checkRun(head, { conclusion: 'success', title: 'RiftSeal: reading check', summary: 'the Permit is valid; the reading check does not consume, consumption happens on the merge_group check (MIP-GIT-17)' });
     return { ok: true, read: true };
   }
@@ -203,7 +217,7 @@ export class HostedCheck {
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect });
     // MIP 1.2ap U-74 (MIP-CONF-437): a rerun for an already consumed jti is an idempotent read of the stored record, without a new activation
     if (r.idempotent) return { ok: r.record.get('state') === 'COMMITTED', idempotent: true, state: r.record.get('state'), reason: r.record.get('reason') ?? null };
-    if (!r.activated) return this.#deny(mg.head_sha, `activation rejected (${r.reason}, retry: ${r.retry})`, { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest'), kind: 'activation_denied' });
+    if (!r.activated) return this.#deny(mg.head_sha, this.#denied(r), { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest'), kind: 'activation_denied' });
     if (r.deferred) {
       // ATTEMPTED: the observer decides (push, merge_group destroyed, poll); the readback above is its first poll
       const jti = x.t.jti;

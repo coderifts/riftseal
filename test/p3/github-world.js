@@ -45,6 +45,8 @@ export const PERMISSIONS = Object.freeze({
   inventory: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' },
   executor: { metadata: 'read', contents: 'write' },
 });
+/** The webhook events of the installations (the deployment's REQUIRED_EVENTS); tests may override them (`events`). */
+export const EVENTS = Object.freeze({ check: ['merge_group', 'pull_request', 'push'], issuer: [], inventory: ['branch_protection_rule', 'repository_ruleset'], executor: [] });
 /** The repo selection of the installations (null: every repo). The executor may write only the chain repo (MIP-GIT-8). */
 export const REPOS = Object.freeze({ check: ['o/r', 'o/r-permits'], issuer: null, inventory: null, executor: ['o/r-permits'] });
 
@@ -64,8 +66,9 @@ export async function githubWorld(o = {}) {
   const clockHolder = { now: () => 0 };
   const mock = new GithubMock({
     now: () => clockHolder.now(), ghec: o.ghec ?? false,
-    apps: Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, { appId: a.appId, installationId: a.installationId, publicKey: a.publicKey, slug: a.slug, repos: o.repos?.[n] !== undefined ? o.repos[n] : REPOS[n], permissions: { ...PERMISSIONS[n], ...(o.permissions?.[n] ?? {}) } }])),
+    apps: Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, { appId: a.appId, installationId: a.installationId, publicKey: a.publicKey, slug: a.slug, repos: o.repos?.[n] !== undefined ? o.repos[n] : REPOS[n], permissions: { ...PERMISSIONS[n], ...(o.permissions?.[n] ?? {}) }, events: o.events?.[n] ?? EVENTS[n] }])),
   });
+  mock.requiredEvents = EVENTS;
   await mock.start();
   const cps = { 'cp-hosted-1': { kind: 'hosted_check', storeId: o.store === 'tpm' ? 'tpm-store-1' : 'exec-store-1' } };
   const config = { aud: `${apps.check.appId}:${apps.check.installationId}`, enforcement: o.store === 'tpm' ? 'required_check_post' : 'observe', consumptionPoints: cps };

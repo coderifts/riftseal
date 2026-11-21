@@ -15,7 +15,9 @@ import { bindingBlocker } from '../src/issuer/bindings.js';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, deliverPush, lastResult, FILES, raw } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
 import { anchor } from './p2a/world.js';
-import { SKIP } from './p2a/tpm-world.js';
+import { swtpmCleanup, SKIP } from './p2a/tpm-world.js';
+
+swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 
 async function withGw(o, fn) {
   const gw = await githubWorld(o);
@@ -32,14 +34,21 @@ async function flow(gw, o = {}) {
   return { pr, head, r: lastResult(gw, 'merge_group') };
 }
 
-/** U-190: the consuming check run is written once at the activation (success) and never patched afterwards. */
-const checkRunOnce = (gw, id) => {
-  assert.equal(gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/).length, 0, 'the check run is not patched');
+/**
+ * U-190: the consuming check run is written once at the activation (success); live-6: after the observer's decision its summary is
+ * patched once (the record state, the receipt sha256, the verification, the display-only sentence), the conclusion is not touched.
+ */
+const checkRunOnce = (gw, id, receiptDigest) => {
+  const patches = gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/);
+  assert.deepEqual(patches.map((p) => p.path), [`/repos/o/r/check-runs/${id}`], 'one summary PATCH, on this check run');
   const run = gw.mock.repo.checkRuns.get(id);
   assert.deepEqual([run.conclusion, run.output.title], ['success', 'RiftSeal: consuming check']);
+  assert.ok(run.output.summary.startsWith('Record: COMMITTED (TRANSITION_OBSERVED), transition observed by '), run.output.summary);
+  assert.ok(run.output.summary.includes(`\nReceipt sha256 ${receiptDigest}. Verify it offline: riftseal-verify --bundle `), run.output.summary);
+  assert.ok(run.output.summary.endsWith('\nThe receipt is the evidence; this summary is a display only, since any App with checks: write can change it.'));
 };
 
-test('MIP-CONF-107, MIP-CONF-517: P3 end to end (soft store, hosted path without TPM): webhook → Permit → reading check → merge queue on the mock (a separate step after the check-run response) → the observed transition → receipt → verifier exit 0; enforcement observe, proves ≤ decision; the check run is written once, not patched (U-190)', async () => {
+test('MIP-CONF-107, MIP-CONF-517: P3 end to end (soft store, hosted path without TPM): webhook → Permit → reading check → merge queue on the mock (a separate step after the check-run response) → the observed transition → receipt → verifier exit 0; enforcement observe, proves ≤ decision; the check run is written once, its summary patched once after the decision (U-190, live-6)', async () => {
   await withGw({ store: 'soft' }, async (gw) => {
     const { pr, head, r } = await flow(gw);
     assert.equal(lastResult(gw, 'pull_request').read, true);
@@ -57,7 +66,7 @@ test('MIP-CONF-107, MIP-CONF-517: P3 end to end (soft store, hosted path without
     assert.equal(r.prCount, 1);
     // the readback (the first poll) saw the base: the merge came after the check-run response; the poll observed it
     assert.equal(r.observedBy, 'poll');
-    checkRunOnce(gw, r.checkRunId);
+    checkRunOnce(gw, r.checkRunId, r.receiptDigest);
     assert.equal(gw.store.lastStateOf(pr.permit.payload.get(7)), 'COMMITTED');
     // the push webhook (secondary) starts reconciliation: the merge is paired by the issuer's own fetch, with a receipt
     await deliverPush(gw, pr.parent, head);
@@ -79,7 +88,7 @@ test('P3 end to end (TPM store, swtpm): the hosted path can enforce: required_ch
     assert.equal(r.receipt.verifier.output.countersign, 'valid');
     assert.equal(r.receipt.verifier.output.proves, 'request');
     assert.equal(r.receipt.verifier.output.proves_ceiling, 'request_row');
-    checkRunOnce(gw, r.checkRunId);
+    checkRunOnce(gw, r.checkRunId, r.receiptDigest);
   });
 });
 
@@ -92,6 +101,30 @@ test('MIP-CONF-814: reading check (pull_request): the activation has check: read
     assert.equal(gw.iss.permits.get(pr.jti).activated, false);
     assert.deepEqual(gw.mock.repo.checkRuns.get(1).conclusion, 'success');
     assert.equal(gw.mock.ref('refs/heads/main'), pr.parent); // success of the reading check is not a merge (not a merge_group commit)
+  });
+});
+
+test('live-6: an activation rejected by the issuer on the merge group: the check run summary and the consumer-side log carry the code and the retry, never the issuer\'s reason (it can name a canary hit, MIP-PROTO-17), which stays on the issuer side; the MIP-OBJ-42 audit record keeps its shape', async () => {
+  await withGw({}, async (gw) => {
+    const logs = [];
+    gw.hook.log = (m) => logs.push(m);
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200);
+    gw.iss.revoke(pr.jti); // the issuer refuses the activation (final)
+    const head = mergeGroup(gw, pr);
+    assert.equal((await deliverMergeGroup(gw, head, pr.parent)).status, 200);
+    const r = lastResult(gw, 'merge_group');
+    const want = "activation rejected: activation_denied (retry: none); the issuer's reason is in the issuer's own log, not shown to the consumer (MIP-PROTO-17)";
+    assert.deepEqual([r.ok, r.reason], [false, want]);
+    const run = [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head);
+    assert.deepEqual([run.conclusion, run.output.title, run.output.summary], ['failure', 'RiftSeal: rejected', want]);
+    assert.deepEqual(logs, [want]);
+    assert.equal(logs.join('').includes(pr.jti), false);
+    assert.deepEqual(gw.w.issuerLog, ['revoked Permit (MIP-OBJ-27)'], 'the issuer side keeps its own reason');
+    // a canary hit is not named on the consumer side either (MIP-CONF-281, MIP-CONF-651)
+    assert.equal(JSON.stringify([run.output, logs, r]).includes('canary'), false);
+    const audit = gw.cp.audit.at(-1);
+    assert.deepEqual(Object.keys(audit).sort(), ['at', 'jti', 'package_digest', 'reason', 'retry']);
   });
 });
 

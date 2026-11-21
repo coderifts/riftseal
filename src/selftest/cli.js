@@ -1,14 +1,27 @@
 // The command of bin/riftseal-selftest.js as a function (the tests run the same code against the P3 mock world).
 //   riftseal-selftest.js --env <runtime/riftseal.env> --agent-dir <dir> --authenticator <state file> [--yes] [--timeout <s>] [--poll <s>]
+//   riftseal-selftest.js --help
 // The agent's GitHub access comes from RIFTSEAL_SELFTEST_GITHUB_TOKEN (never printed); the run asks for "yes" unless --yes is given.
 // Exit: 0 every step PASS, 1 a step failed or the run was not confirmed, 2 usage or an unreadable deployment.
 import { runSelftest, SelftestError, DEFAULT_TIMEOUT_S, DEFAULT_POLL_S } from './selftest.js';
 
 export const SELFTEST_USAGE = 'usage: riftseal-selftest.js --env <file> --agent-dir <dir> --authenticator <file> [--yes] [--timeout <seconds>] [--poll <seconds>]\n';
+/** --help: the options with their defaults (live-6: the default time limit is 1800 s). */
+export const SELFTEST_HELP = `${SELFTEST_USAGE}
+  --env <file>             the deployment's environment file (runtime/riftseal.env)
+  --agent-dir <dir>        the agent's directory (its mTLS client key and certificate)
+  --authenticator <file>   the software authenticator state (outside the runtime directory)
+  --yes                    do not ask for "yes" before the real merge
+  --timeout <seconds>      the time limit of the whole run (default ${DEFAULT_TIMEOUT_S}; the merge queue may build the merge group
+                           minutes after the enqueue, measured once 12 minutes)
+  --poll <seconds>         the polling interval (default ${DEFAULT_POLL_S})
+On a FAIL, a timeout included, the self-test closes its unmerged PRs and deletes its branches.
+`;
 const VALUES = { '--env': 'envFile', '--agent-dir': 'agentDir', '--authenticator': 'authenticatorPath', '--timeout': 'timeoutS', '--poll': 'pollS' };
 
 export async function runSelftestCli(args, { baseDir, processEnv, now, out, err, ask, transport = null, sleep }) {
   const o = {};
+  if (args.includes('--help')) { out(SELFTEST_HELP); return 0; }
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--yes') { o.yes = true; continue; }
     const k = VALUES[args[i]];
