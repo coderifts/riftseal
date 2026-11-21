@@ -99,5 +99,39 @@ Open lessons (U-189), recorded here, no code change in this release:
 
 ## The approver service, first live run
 
-Not measured yet. This entry is kept for the operator's first run of `riftseal-provision approver` and `riftseal-approver serve`
-with hardware security keys; until then nothing here shows the approver service on a real machine, browser or key.
+### 2026-11-21: the provision approver step (macOS)
+
+The operator ran `riftseal-provision approver` and `env` of the 1.2as release on macOS. Recorded as the operator reported it.
+
+What worked:
+
+| Part | Result |
+|---|---|
+| Hosts | measured after the operator ran the printed hosts command (the step waited for Enter and measured again) |
+| Page certificate | issued: a self-signed leaf for `approve.riftseal.invalid`, 398 days, sha256 `7c9cd23cd709f10e5ae8f9bd30225538634820a91c48d9b7b96a6dc63efbcba6` |
+| Client certificate | issued by the deployment CA |
+| Second run | `kept` for both certificates |
+| Trust (macOS) | `verified` (`security verify-cert: ...certificate verification successful.`) after the operator ran the printed `security add-trusted-cert` command: the login keychain, `-r trustRoot -p ssl -s <name>`, with the user password asked |
+
+What failed, and the fix in approver-3b:
+
+- **m1, two names for one input.** The first run stopped with `E_APPROVER`: "the approver origin https://approve.riftseal.com
+  carries no port". The operator had exported the new values as `RIFTSEAL_APPROVAL_ORIGIN` and `RIFTSEAL_RP_ID`. The step read
+  `RIFTSEAL_RUNTIME_APPROVAL_ORIGIN` and found the older answer kept in the journal. Fix: the operator's names are
+  `RIFTSEAL_<NAME>`, and the environment file carries `RIFTSEAL_RUNTIME_<NAME>`. A runtime name in the operator's environment is
+  refused with the name to use.
+- **m2, the env step adopted a stale file.** The env step printed "done (…), adopting the existing result" although the origin,
+  the RP ID and the four approver files had changed. The file kept the old origin and RP ID, and no approver variable was written.
+  Fix: the env step keeps a digest of its inputs and writes the file again when it differs, naming the changed inputs.
+- **m3, the trust step did not wait.** It printed the `security add-trusted-cert` command and measured at once ("not trusted
+  (security verify-cert: ---)"); the hosts part waited for Enter. The trust was verified only on a rerun after the command. Fix: the
+  trust part waits for Enter like the hosts part, and the detail is the verdict line of the output, not the first line ("---").
+- **m4, the command printed after verification.** In the verified state the step still printed the trust command. Fix: a
+  verified first measurement prints only the verified line.
+
+What it does not show: the approver service and the browser. `riftseal-approver serve`, the enrollment of the hardware keys and an
+approval in the browser were not run; the next run supplies them.
+
+### The service and the browser
+
+Not measured yet.

@@ -16,13 +16,17 @@
 //   env                                            the environment file of the runner and the runtime, written atomically
 //   status                                         the journal and the manual steps left
 //   run                                            keys, apps, writers, sign, store, approver, env
+// Operator inputs (approver-3b): the operator gives RIFTSEAL_<NAME> (OPERATOR_NAMES); the runtime environment file carries
+// RIFTSEAL_RUNTIME_<NAME> for the approval origin, the RP ID, the workload ID and the approver agent port; the runtime name in the
+// operator's environment is an E_OPERATOR_INPUT naming the operator's name.
 // Common: --base <dir> (default: the working directory), --runtime-dir <dir> (relative to the base, default `runtime`).
 // Exit: 0 done, 1 a provisioning check failed (ProvisionError), 2 usage.
 import { resolve } from 'node:path';
 import { Journal, ProvisionError } from './journal.js';
-import { agentApprove, approverStep, appsStep, credentialsStep, envStep, keysStep, signStep, status, storeStep, writersStep } from './steps.js';
+import { agentApprove, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
 
-export const USAGE = 'usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n';
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
+  + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
 
@@ -44,10 +48,11 @@ function parse(args) {
 }
 
 /**
- * @param o { baseDir (default of --base), env, now () => seconds, uid, out, err, ask (question) => Promise<answer>, transport (tests
- *   only: the GitHub mock), faults (tests only) } @returns the exit code
+ * @param o { baseDir (default of --base), env, now () => seconds, uid, out, err, ask (question) => Promise<answer>, interactive (a
+ *   terminal: the approver step waits for the operator's Enter; default true), transport (tests only: the GitHub mock), faults (tests
+ *   only) } @returns the exit code
  */
-export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, ask, transport = null, faults = null, hosts = undefined, platform = undefined, exec = undefined }) {
+export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, ask, transport = null, faults = null, hosts = undefined, platform = undefined, exec = undefined, interactive = true }) {
   let parsed;
   try { parsed = parse(args); } catch (e) { err(`${e.message}\n${USAGE}`); return 2; }
   const { o, words } = parsed;
@@ -60,7 +65,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
-    const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, transport, faults, hosts, platform, exec, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
+    const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, transport, faults, hosts, platform, exec, interactive, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
     const sign = () => signStep(ctx, { credentialsPath: o.credentials, m: o.m ? Number(o.m) : undefined });
     if (cmd === 'keys') await keysStep(ctx);
     else if (cmd === 'apps') await appsStep(ctx);

@@ -56,10 +56,11 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     RIFTSEAL_GITHUB_ORG: SCOPE.org, RIFTSEAL_GITHUB_REPOSITORY: `${SCOPE.owner}/${SCOPE.repo}`, RIFTSEAL_GITHUB_REPOSITORY_ID: String(SCOPE.repositoryId),
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
-    RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
-    // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports
-    RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort()}`, RIFTSEAL_RUNTIME_RP_ID: approval?.rpId ?? APPROVER_RP,
-    RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: String(await freePort()),
+    RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
+    // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports; approver-3b:
+    // the operator's names (the environment file carries the RIFTSEAL_RUNTIME_ ones)
+    RIFTSEAL_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort()}`, RIFTSEAL_RP_ID: approval?.rpId ?? APPROVER_RP,
+    RIFTSEAL_APPROVER_AGENT_PORT: String(await freePort()),
     // U-188: the owner's own GitHub token for `provision writers` (a user token of the mock; the test never runs `gh auth token`)
     GH_TOKEN: OWNER_TOKEN,
   };

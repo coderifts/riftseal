@@ -8,7 +8,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runAgentCli } from '../src/provision/agent-cli.js';
@@ -22,7 +23,7 @@ import { assertionRecord } from '../src/fixtures/build.js';
 import { thumbprint, coseKeyFromKeyObject } from '../src/thumbprint.js';
 import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
 import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
-import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
+import { machine, provision, enroll, envFile, runner, freePort } from './p5/provisioned.js';
 import { pem } from './p3/github-mock.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
@@ -135,7 +136,7 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, seven
         const nonce = r.body.get('nonce');
         const a = approverRequest({ pkg: prep.sealed.pkg, bindingIndex: 0, material: prep.material, policy: shim.iss.policy.payload, mandate: shim.iss.mandate.payload, nonce });
         shown = a.displayDigest;
-        recs.push(assertionRecord(m.creds[who], a.request.get('content'), { nonce, iat: gw.now(), origin: m.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN, rpId: m.env.RIFTSEAL_RUNTIME_RP_ID }));
+        recs.push(assertionRecord(m.creds[who], a.request.get('content'), { nonce, iat: gw.now(), origin: m.env.RIFTSEAL_APPROVAL_ORIGIN, rpId: m.env.RIFTSEAL_RP_ID }));
       }
       prep.req.set('approvals', recs);
       prep.req.set('display_digest', shown);
@@ -243,4 +244,104 @@ test('MIP-CONF-768: the owner signing key in the runtime directory: the provisio
     m.cleanup();
     await gw.close();
   }
+});
+
+/** keys, apps and run with the fixture credentials (the p5 machine answers the rest). */
+async function provisionedRun(gw, m) {
+  assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+  assert.equal((await provision(gw, m, ['apps'])).code, 0);
+  const run = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+  assert.equal(run.code, 0, run.err);
+  return run;
+}
+const editJournal = (m, edit) => {
+  const path = join(m.runtimeDir, JOURNAL_FILE);
+  writeFileSync(path, JSON.stringify(edit(JSON.parse(readFileSync(path, 'utf8'))), null, 2));
+};
+
+test('approver-3b one namespace: the operator gives RIFTSEAL_<NAME>; the runtime file name RIFTSEAL_RUNTIME_<NAME> in the operator\'s environment is E_OPERATOR_INPUT naming the operator\'s name, in every step that reads it (sign, approver, env)', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const refused = async (step, runtimeName, operatorName, args = []) => {
+      const r = await provision(gw, { ...m, env: { ...m.env, [runtimeName]: m.env[operatorName] } }, [step, ...args], { answers: { 'Type "yes"': 'yes' } });
+      assert.equal(r.code, 1, `${step} ${runtimeName}`);
+      assert.equal(r.err, `E_OPERATOR_INPUT: ${runtimeName} is the name in the runtime environment file; the provisioning reads ${operatorName} (export ${operatorName} instead; if the environment file is sourced in this shell, unset ${runtimeName})\n`);
+    };
+    await refused('sign', 'RIFTSEAL_RUNTIME_WORKLOAD_ID', 'RIFTSEAL_WORKLOAD_ID', ['--credentials', 'credentials.json']);
+    assert.equal((await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    assert.equal((await provision(gw, m, ['store'])).code, 0);
+    await refused('approver', 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', 'RIFTSEAL_APPROVAL_ORIGIN');
+    await refused('approver', 'RIFTSEAL_RUNTIME_RP_ID', 'RIFTSEAL_RP_ID');
+    assert.equal((await provision(gw, m, ['approver'])).code, 0);
+    await refused('env', 'RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', 'RIFTSEAL_APPROVER_AGENT_PORT');
+    assert.equal((await provision(gw, m, ['env'])).code, 0);
+    // the environment file carries the runtime names, with the operator's values
+    const text = readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8');
+    for (const [op, rt] of [['RIFTSEAL_APPROVAL_ORIGIN', 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN'], ['RIFTSEAL_RP_ID', 'RIFTSEAL_RUNTIME_RP_ID'], ['RIFTSEAL_WORKLOAD_ID', 'RIFTSEAL_RUNTIME_WORKLOAD_ID'], ['RIFTSEAL_APPROVER_AGENT_PORT', 'RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT']]) {
+      assert.ok(text.includes(`\n${rt}=${m.env[op]}\n`), rt);
+      assert.equal(text.includes(`\n${op}=`), false, op);
+    }
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('approver-3b m1 (measured 2026-11-21): a journal answer an earlier version kept under the runtime name is read as the same input, and the operator\'s RIFTSEAL_APPROVAL_ORIGIN export overrides it', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    await provisionedRun(gw, m);
+    const { RIFTSEAL_APPROVAL_ORIGIN: _o, ...noExport } = m.env;
+    // the journal as an earlier version wrote it: the origin without a port under the runtime name
+    editJournal(m, (j) => {
+      const { RIFTSEAL_APPROVAL_ORIGIN: _a, ...answers } = j.answers;
+      return { ...j, answers: { ...answers, RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: 'https://approve.riftseal.com' } };
+    });
+    const old = await provision(gw, { ...m, env: noExport }, ['approver']);
+    assert.equal(old.code, 1);
+    assert.match(old.err, /^E_APPROVER: the approver origin https:\/\/approve\.riftseal\.com carries no port/);
+    // the operator's export (the operator's name) is read before the journal
+    const fixed = await provision(gw, m, ['approver']);
+    assert.equal(fixed.code, 0, fixed.err);
+    assert.equal(JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8')).answers.RIFTSEAL_APPROVAL_ORIGIN, m.env.RIFTSEAL_APPROVAL_ORIGIN);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('approver-3b env: adopted when its inputs are unchanged (also while the approver ports are in use); written again with the names of the changed inputs (never their values) when a value or a referenced file changed, the file is missing, or an earlier version recorded no inputs (m2)', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const busy = createServer();
+  try {
+    await provisionedRun(gw, m);
+    const envPath = join(m.runtimeDir, ENV_FILE);
+    // unchanged: adopted, and no port measurement (the approver service may be running)
+    await new Promise((r) => busy.listen(Number(m.env.RIFTSEAL_APPROVER_AGENT_PORT), '127.0.0.1', r));
+    const same = await provision(gw, m, ['env']);
+    assert.equal(same.code, 0, same.err);
+    assert.match(same.out, /^env: done \(\d+\), inputs unchanged, adopting the existing result$/m);
+    await new Promise((r) => busy.close(r));
+    // the origin on another port: the two variables named, not their values; the file holds the new origin
+    const port = await freePort();
+    const moved = { ...m, env: { ...m.env, RIFTSEAL_APPROVAL_ORIGIN: `https://approve.riftseal.invalid:${port}` } };
+    assert.equal((await provision(gw, moved, ['approver'])).code, 0);
+    const changed = await provision(gw, moved, ['env']);
+    assert.equal(changed.code, 0, changed.err);
+    const line = changed.out.split('\n').find((l) => l.startsWith('env: inputs changed'));
+    assert.equal(line, 'env: inputs changed (RIFTSEAL_RUNTIME_APPROVAL_ORIGIN, RIFTSEAL_RUNTIME_APPROVER_PORT); the environment file is written again');
+    assert.equal(changed.out.includes(String(port)), false, 'no value printed');
+    assert.ok(readFileSync(envPath, 'utf8').includes(`\nRIFTSEAL_RUNTIME_APPROVAL_ORIGIN=https://approve.riftseal.invalid:${port}\n`));
+    // a referenced file changed: the page certificate replaced by the approver step
+    rmSync(join(m.baseDir, '.coderifts', 'keys', 'approver-tls.cert.pem'));
+    assert.equal((await provision(gw, moved, ['approver'])).code, 0);
+    assert.match((await provision(gw, moved, ['env'])).out, /^env: inputs changed \(file \.coderifts\/keys\/approver-tls\.cert\.pem, file \.coderifts\/keys\/approver-tls\.key\.pem\); the environment file is written again$/m);
+    // the file missing
+    rmSync(envPath);
+    assert.match((await provision(gw, moved, ['env'])).out, /^env: inputs changed \(runtime\/riftseal\.env is missing\); the environment file is written again$/m);
+    assert.ok(existsSync(envPath));
+    // m2: a done env step of an earlier version, no inputs recorded
+    editJournal(m, (j) => ({ ...j, steps: { ...j.steps, env: { ...j.steps.env, result: { file: j.steps.env.result.file, variables: j.steps.env.result.variables } } } }));
+    assert.match((await provision(gw, moved, ['env'])).out, /^env: inputs changed \(not recorded by the earlier run\); the environment file is written again$/m);
+    assert.match((await provision(gw, moved, ['env'])).out, /inputs unchanged, adopting the existing result/);
+  } finally { if (busy.listening) await new Promise((r) => busy.close(r)); m.cleanup(); await gw.close(); }
 });

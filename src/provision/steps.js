@@ -54,11 +54,44 @@ export const GITHUB_KEYS = Object.freeze([
 ]);
 
 /**
- * A value of the operator: a command-line option, the environment, the journal (an earlier answer), or the question. The answer is
- * checked with `valid` (a message on failure) and kept in the journal; nothing secret goes through here.
+ * approver-3b: one namespace for the operator. The operator's input is RIFTSEAL_<NAME>; the runtime environment file carries the
+ * same value as RIFTSEAL_RUNTIME_<NAME>. The GitHub names and RIFTSEAL_ISSUER_LISTEN are the same on both sides (the runtime reads
+ * them so). The runtime name in the operator's environment is refused with the name to use, never taken silently; an answer an
+ * earlier version kept in the journal under the runtime name is read as the same input.
  */
-async function value(ctx, key, question, valid = () => null) {
-  const v = ctx.options[key] ?? ctx.env[key] ?? ctx.journal.answer(key) ?? (await ctx.ask(`${question}: `)).trim();
+export const OPERATOR_INPUTS = Object.freeze({
+  RIFTSEAL_APPROVAL_ORIGIN: 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN',
+  RIFTSEAL_RP_ID: 'RIFTSEAL_RUNTIME_RP_ID',
+  RIFTSEAL_WORKLOAD_ID: 'RIFTSEAL_RUNTIME_WORKLOAD_ID',
+  RIFTSEAL_APPROVER_AGENT_PORT: 'RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT',
+});
+
+/** Every name the operator gives a value under (the environment or the question), as the usage lists them. */
+export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), 'RIFTSEAL_ISSUER_LISTEN', ...Object.keys(OPERATOR_INPUTS)]);
+
+/** The journal's answer for an operator input (under its name, or under the runtime name of an earlier version). */
+const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] ? ctx.journal.answer(OPERATOR_INPUTS[key]) : undefined);
+
+/** The operator's value without the question: the option, the environment, the journal; the runtime name is refused. */
+function given(ctx, key) {
+  const runtimeName = OPERATOR_INPUTS[key];
+  if (runtimeName && ctx.env[runtimeName] !== undefined) {
+    throw new ProvisionError('E_OPERATOR_INPUT', `${runtimeName} is the name in the runtime environment file; the provisioning reads ${key} (export ${key} instead; if the environment file is sourced in this shell, unset ${runtimeName})`);
+  }
+  return ctx.options[key] ?? ctx.env[key] ?? answerOf(ctx, key);
+}
+
+/**
+ * A value of the operator: a command-line option, the environment, the journal (an earlier answer), or the question; with `dflt`
+ * an empty answer takes the default. The answer is checked with `valid` (a message on failure) and kept in the journal under the
+ * operator's name; nothing secret goes through here.
+ */
+async function value(ctx, key, question, valid = () => null, dflt = undefined) {
+  const asked = async () => {
+    const a = (await ctx.ask(dflt === undefined ? `${question}: ` : `${question} (Enter: ${dflt}): `)).trim();
+    return a || (dflt ?? a);
+  };
+  const v = given(ctx, key) ?? (await asked());
   const problem = valid(v);
   if (problem) throw new ProvisionError('E_OPERATOR_INPUT', `${key}: ${problem}`);
   ctx.journal.remember({ [key]: v });
@@ -345,7 +378,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   if (journal.done('sign') && !resign) return adopt(ctx, 'sign');
   if (resign) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
   journal.requireBefore('sign');
-  const workloadId = await value(ctx, 'RIFTSEAL_RUNTIME_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_RUNTIME_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
+  const workloadId = await value(ctx, 'RIFTSEAL_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
   const software = !credentialsPath && journal.done('credentials') ? journal.result('credentials') : null;
   let list;
   if (software) {
@@ -416,55 +449,89 @@ export async function storeStep(ctx) {
 // ---- env ----
 
 /**
- * approver-2: the approver service variables, only when its four files are in place (their issuance is the next round); the port
- * is the one the origin carries, the agent API the next port, the issuer the runtime's issuer endpoint, the mandate the runtime's.
+ * approver-2: the approver service variables, only when its four files are in place; the port is the one the origin carries, the
+ * agent API RIFTSEAL_APPROVER_AGENT_PORT (default 8445), the issuer the runtime's issuer endpoint, the mandate the runtime's.
+ * approver-3b: no measurement of the ports here (the env step measures them only before it writes, so that an adopted environment
+ * does not fail on the running approver service). @returns { vars, ports: [[description, port]] }
  */
-async function approverVars(ctx, origin) {
+function approverVars(ctx, origin) {
   if (!Object.values(APPROVER_FILES).every((f) => existsSync(join(ctx.baseDir, f)))) {
     ctx.out('approver service: not configured (its certificate and key files are not in place; approvals go through riftseal-approve or the selftest)\n');
-    return [];
+    return { vars: [], ports: [] };
   }
   const issues = measure(ctx, { secrets: [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey], publics: [APPROVER_FILES.tlsCert, APPROVER_FILES.clientCert], keyFiles: [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey] });
   if (issues.length) throw new ProvisionError('E_ENV', `approver service files: ${issues.join('; ')}`);
   const port = new URL(origin).port;
   if (!port) throw new ProvisionError('E_ENV', `the approver origin ${origin} carries no port; the approver service serves https://<RP ID>:<port> (default ${APPROVER_DEFAULT_PORT})`);
-  const agentPort = ctx.options.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ?? ctx.env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ?? ctx.journal.answer('RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT') ?? String(APPROVER_DEFAULT_AGENT_PORT);
-  if (!/^[0-9]{1,5}$/.test(agentPort) || agentPort === port) throw new ProvisionError('E_ENV', `RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ${agentPort} is not a port other than the page port ${port}`);
-  // approver-3: both ports free now (the approver service is not running yet when the environment is written), measured, never another port
-  for (const [k, p] of [['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', agentPort]]) {
+  const agentPort = String(given(ctx, 'RIFTSEAL_APPROVER_AGENT_PORT') ?? APPROVER_DEFAULT_AGENT_PORT);
+  if (!/^[0-9]{1,5}$/.test(agentPort) || agentPort === port) throw new ProvisionError('E_ENV', `RIFTSEAL_APPROVER_AGENT_PORT ${agentPort} is not a port other than the page port ${port}`);
+  ctx.journal.remember({ RIFTSEAL_APPROVER_AGENT_PORT: agentPort });
+  return {
+    vars: [
+      ['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', agentPort],
+      ['RIFTSEAL_RUNTIME_APPROVER_TLS_CERT', APPROVER_FILES.tlsCert], ['RIFTSEAL_RUNTIME_APPROVER_TLS_KEY', APPROVER_FILES.tlsKey],
+      ['RIFTSEAL_RUNTIME_APPROVER_ISSUER', ctx.journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+      ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT', APPROVER_FILES.clientCert], ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY', APPROVER_FILES.clientKey],
+      ['RIFTSEAL_RUNTIME_APPROVER_MANDATE', `${ctx.runtimeRel}/${RUNTIME_FILES.mandate}`],
+      // enroll: the hardware keys are appended to this file, and its MDS entries come from the owner (the FIDO MDS3 roots of the key models)
+      ['RIFTSEAL_RUNTIME_APPROVER_CREDENTIALS', `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}`], ['RIFTSEAL_RUNTIME_APPROVER_MDS', `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.mds}`],
+    ],
+    ports: [[`the approver page port ${port} (from RIFTSEAL_APPROVAL_ORIGIN)`, port], [`RIFTSEAL_APPROVER_AGENT_PORT ${agentPort}`, agentPort]],
+  };
+}
+
+/** approver-3: both ports free now (the approver service is not running yet when the environment is written), never another port. */
+async function checkPorts(ctx, ports) {
+  for (const [what, p] of ports) {
     const u = await portUse(Number(p), ctx.exec);
-    if (!u.free) throw new ProvisionError('E_ENV', `${k} ${p} is in use: ${u.owner}; free it or choose another port (the page port is the one of RIFTSEAL_RUNTIME_APPROVAL_ORIGIN)`);
+    if (!u.free) throw new ProvisionError('E_ENV', `${what} is in use: ${u.owner}; stop it or choose another port (RIFTSEAL_APPROVAL_ORIGIN, RIFTSEAL_APPROVER_AGENT_PORT)`);
   }
-  ctx.journal.remember({ RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: agentPort });
-  return [
-    ['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', String(agentPort)],
-    ['RIFTSEAL_RUNTIME_APPROVER_TLS_CERT', APPROVER_FILES.tlsCert], ['RIFTSEAL_RUNTIME_APPROVER_TLS_KEY', APPROVER_FILES.tlsKey],
-    ['RIFTSEAL_RUNTIME_APPROVER_ISSUER', ctx.journal.answer('RIFTSEAL_ISSUER_LISTEN')],
-    ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT', APPROVER_FILES.clientCert], ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY', APPROVER_FILES.clientKey],
-    ['RIFTSEAL_RUNTIME_APPROVER_MANDATE', `${ctx.runtimeRel}/${RUNTIME_FILES.mandate}`],
-    // enroll: the hardware keys are appended to this file, and its MDS entries come from the owner (the FIDO MDS3 roots of the key models)
-    ['RIFTSEAL_RUNTIME_APPROVER_CREDENTIALS', `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}`], ['RIFTSEAL_RUNTIME_APPROVER_MDS', `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.mds}`],
+}
+
+/**
+ * approver-3b: the inputs of the environment file, each as a sha256 (never the value): every variable it writes, the two markers of
+ * its header, and the files it names or the runtime reads by their fixed names (the four approver files, the issuer endpoint
+ * certificate and the client CA, the mandate, the store re-attestation, the approver credentials and MDS files; "absent" for a
+ * missing one). The webhook secret file and the private runtime keys are not hashed.
+ */
+function envInputs(ctx, vars, header) {
+  const files = [
+    ...Object.values(APPROVER_FILES), ISSUER_TLS_PUBLIC.cert, ISSUER_TLS_PUBLIC.clientCa,
+    `${ctx.runtimeRel}/${RUNTIME_FILES.mandate}`, `${ctx.runtimeRel}/${RUNTIME_FILES.reattestation}`,
+    `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}`, `${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.mds}`,
   ];
+  const fileDigest = (f) => (existsSync(join(ctx.baseDir, f)) ? sha256Hex(readFileSync(join(ctx.baseDir, f))) : 'absent');
+  return Object.fromEntries([
+    ...vars.map(([k, v]) => [k, sha256Hex(String(v))]),
+    ...Object.entries(header).map(([k, v]) => [`header ${k}`, sha256Hex(v)]),
+    ...files.map((f) => [`file ${f}`, fileDigest(f)]),
+  ]);
+}
+
+const inputsDigest = (inputs) => sha256Hex(JSON.stringify(Object.keys(inputs).sort().map((k) => [k, inputs[k]])));
+
+/** The names of the inputs that differ (added, removed or changed), never their values. */
+function changedInputs(before, now) {
+  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((k) => before[k] !== now[k]).sort();
 }
 
 // ---- approver (approver-3) ----
 
 export const APPROVER_ENROLL_FILES = Object.freeze({ credentials: 'approver-credentials.json', mds: 'approver-mds.json' });
 
-/** An answer with a default: the option, the environment, the journal, else the question (an empty answer takes the default). */
-async function valueOr(ctx, key, question, dflt, valid) {
-  const v = ctx.options[key] ?? ctx.env[key] ?? ctx.journal.answer(key) ?? ((await ctx.ask(`${question} (Enter: ${dflt}): `)).trim() || dflt);
-  const problem = valid(v);
-  if (problem) throw new ProvisionError('E_OPERATOR_INPUT', `${key}: ${problem}`);
-  ctx.journal.remember({ [key]: v });
-  return v;
+const httpsOrigin = (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? null : 'an https:// origin'; } catch { return 'an https:// origin'; } };
+
+/** The approver page's origin and RP ID, the same operator inputs for the approver and the env step (defaults: D2). */
+async function approvalInputs(ctx) {
+  const origin = await value(ctx, 'RIFTSEAL_APPROVAL_ORIGIN', 'https:// origin of the approver page (RIFTSEAL_APPROVAL_ORIGIN)', httpsOrigin, APPROVER_ORIGIN);
+  const rpId = await value(ctx, 'RIFTSEAL_RP_ID', 'WebAuthn RP ID of the approver page, its host name (RIFTSEAL_RP_ID)', (v) => (/^[a-z0-9.-]{1,253}$/i.test(v ?? '') ? null : 'a host name'), APPROVER_RP_ID);
+  return { origin, rpId };
 }
 
 export async function approverStep(ctx) {
   const { journal } = ctx;
   journal.requireBefore('approver');
-  const origin = await valueOr(ctx, 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', 'https:// origin of the approver page', APPROVER_ORIGIN, (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? null : 'an https:// origin'; } catch { return 'an https:// origin'; } });
-  const rpId = await valueOr(ctx, 'RIFTSEAL_RUNTIME_RP_ID', 'WebAuthn RP ID of the approver page (its host name)', APPROVER_RP_ID, (v) => (/^[a-z0-9.-]{1,253}$/i.test(v ?? '') ? null : 'a host name'));
+  const { origin, rpId } = await approvalInputs(ctx);
   // measured every time (each part keeps what is valid), so a rerun re-measures the hosts and the trust instead of adopting
   journal.begin('approver', ctx.now());
   const result = await approverParts(ctx, {
@@ -483,18 +550,16 @@ export async function approverStep(ctx) {
 
 export async function envStep(ctx) {
   const { journal } = ctx;
-  if (journal.done('env')) return adopt(ctx, 'env');
   journal.requireBefore('env');
-  const origin = await value(ctx, 'RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', 'https:// origin of the approver app', (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? null : 'an https:// origin'; } catch { return 'an https:// origin'; } });
-  const rpId = await value(ctx, 'RIFTSEAL_RUNTIME_RP_ID', 'WebAuthn RP ID of the approver app (its host name)', (v) => (/^[a-z0-9.-]{1,253}$/i.test(v ?? '') ? null : 'a host name'));
-  const approver = await approverVars(ctx, origin);
+  const { origin, rpId } = await approvalInputs(ctx);
+  const approver = approverVars(ctx, origin);
   const vars = [
     ['RIFTSEAL_GITHUB_LIVE', '1'],
     ...GITHUB_KEYS.map(([k]) => [k, journal.answer(k)]),
     ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
-    ['RIFTSEAL_RUNTIME_WORKLOAD_ID', journal.answer('RIFTSEAL_RUNTIME_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
-    ...approver,
+    ['RIFTSEAL_RUNTIME_WORKLOAD_ID', answerOf(ctx, 'RIFTSEAL_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+    ...approver.vars,
   ];
   const env = Object.fromEntries(vars);
   // the whole set is checked as the runner, the runtime and the approver service read it, before anything is written
@@ -504,13 +569,28 @@ export async function envStep(ctx) {
     throw e;
   }
   for (const [k, v] of vars) if (/[\s"'$`\\]/.test(v)) throw new ProvisionError('E_ENV', `${k}: the value holds a space, quote, $, backtick or backslash`);
-  journal.begin('env', ctx.now());
   const marker = credentialsMarker(journal);
   const baseline = writerBaselineMarker(ctx);
+  const envPath = join(ctx.runtimeDir, ENV_FILE);
+  // approver-3b: a done env step is adopted only when its inputs are the ones it wrote (the digest in the journal) and the file is there
+  const inputs = envInputs(ctx, vars, { 'approver credentials': marker, 'writer baseline': baseline });
+  const digest = inputsDigest(inputs);
+  if (journal.done('env')) {
+    const before = journal.result('env');
+    if (before?.inputs_sha256 === digest && existsSync(envPath)) {
+      ctx.out(`env: done (${journal.data.steps.env.at}), inputs unchanged, adopting the existing result\n`);
+      return { env };
+    }
+    const why = !existsSync(envPath) ? `${rel(ctx, envPath)} is missing`
+      : before?.inputs ? changedInputs(before.inputs, inputs).join(', ') : 'not recorded by the earlier run';
+    ctx.out(`env: inputs changed (${why}); the environment file is written again\n`);
+  }
+  await checkPorts(ctx, approver.ports);
+  journal.begin('env', ctx.now());
   const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision (source it with: set -a; . <this file>; set +a)', `# approver credentials: ${marker}`, `# writer baseline: ${baseline}`, ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
-  writeAtomic(join(ctx.runtimeDir, ENV_FILE), text, 0o600, { beforeRename: () => crash(ctx, 'env:before-rename') });
-  ctx.out(`environment: ${rel(ctx, join(ctx.runtimeDir, ENV_FILE))} (${vars.length} variables); approver credentials: ${marker}; writer baseline: ${baseline}\n`);
-  journal.finish('env', ctx.now(), { file: rel(ctx, join(ctx.runtimeDir, ENV_FILE)), variables: vars.length });
+  writeAtomic(envPath, text, 0o600, { beforeRename: () => crash(ctx, 'env:before-rename') });
+  ctx.out(`environment: ${rel(ctx, envPath)} (${vars.length} variables); approver credentials: ${marker}; writer baseline: ${baseline}\n`);
+  journal.finish('env', ctx.now(), { file: rel(ctx, envPath), variables: vars.length, inputs_sha256: digest, inputs });
   return { env };
 }
 

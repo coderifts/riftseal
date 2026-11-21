@@ -14,7 +14,7 @@ const ask = async (q) => {
 };
 const code = await runProvisionCli(process.argv.slice(2), {
   baseDir: process.cwd(), env: process.env, now: () => Math.floor(Date.now() / 1000), uid: process.getuid(),
-  out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t), ask,
+  out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t), ask, interactive: process.stdin.isTTY === true,
 });
 rl.close();
 process.exit(code);

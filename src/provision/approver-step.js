@@ -100,11 +100,21 @@ export function trustCommand(platform, certPath, rpId) {
  * The trust measurement, where one exists. @param exec (cmd, args) => { status, stdout, stderr, error } (spawnSync shape)
  * @returns { state: 'verified' | 'not_trusted' | 'not_measured', detail }
  */
+/**
+ * approver-3b: the line of a command's output that says something (measured 2026-11-21: the first line of a failing
+ * `security verify-cert` is "---"): the verdict line ("Cert Verify Result", "verification"), else the first line that is not only
+ * punctuation.
+ */
+export function outputLine(text) {
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => /[a-z0-9]/i.test(l));
+  return lines.find((l) => /cert verify result|verification|error/i.test(l)) ?? lines[0] ?? '';
+}
+
 export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' })) {
   const run = (cmd, args) => {
     const r = exec(cmd, args);
     if (r.error?.code === 'ENOENT') return null;
-    return { status: r.status, text: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n')[0] ?? '' };
+    return { status: r.status, text: outputLine(`${r.stdout ?? ''}${r.stderr ?? ''}`) };
   };
   if (platform === 'darwin') {
     const r = run('security', ['verify-cert', '-c', certPath, '-p', 'ssl', '-s', rpId]);
@@ -136,6 +146,19 @@ export function clientCertIssue({ certPem, keyPem, caPem, spiffeId, now }) {
   return null;
 }
 
+/**
+ * approver-3b: waits for the operator's Enter on a terminal; without one (stdin is not a TTY) it does not wait and says so, and the
+ * caller's measurement stands. @returns whether it waited
+ */
+async function waitForOperator(ctx, part, question) {
+  if (ctx.interactive === false) {
+    ctx.out(`approver ${part}: no terminal (stdin is not a TTY), so the step did not wait for the command; measured once\n`);
+    return false;
+  }
+  await ctx.ask(question);
+  return true;
+}
+
 const readOr = (p) => (existsSync(p) ? readFileSync(p) : null);
 
 /**
@@ -157,8 +180,7 @@ export async function approverParts(ctx, { origin, rpId, caKeyPath, put, measure
     out(`approver hosts: ${rpId} does not resolve to 127.0.0.1 and ::1 (lookup: ${h.resolved.addresses.join(', ') || 'no address'}).`);
     out(`  add these lines to ${ctx.hosts?.file ?? HOSTS_FILE}:\n    ${hostsLines(rpId).join('\n    ')}`);
     out(`  the provisioning does not edit the hosts file; run this one line yourself (it needs sudo):\n    ${hostsCommand(rpId, ctx.hosts?.file ?? HOSTS_FILE)}`);
-    await ctx.ask(`Press Enter after the hosts command has run (the provisioning measures ${rpId} again): `);
-    h = await measureHosts(rpId, ctx.hosts ?? {});
+    if (await waitForOperator(ctx, 'hosts', `Press Enter after the hosts command has run (the provisioning measures ${rpId} again): `)) h = await measureHosts(rpId, ctx.hosts ?? {});
     if (!h.ok) throw new ProvisionError('E_APPROVER_HOSTS', `${rpId} still does not resolve to 127.0.0.1 and ::1 (lookup: ${h.resolved.addresses.join(', ') || 'no address'}; hosts file: 127.0.0.1 ${h.file.v4 ? 'present' : 'missing'}, ::1 ${h.file.v6 ? 'present' : 'missing'}); run: ${hostsCommand(rpId, ctx.hosts?.file ?? HOSTS_FILE)}`);
   }
   out(`approver hosts: ${rpId} resolves to 127.0.0.1 and ::1${h.difference ? `; note: ${h.difference}` : ''}`);
@@ -177,11 +199,19 @@ export async function approverParts(ctx, { origin, rpId, caKeyPath, put, measure
   out(`approver page certificate: ${why ? 'issued' : 'kept'}: ${APPROVER_FILES.tlsCert}, self-signed leaf for ${rpId}, valid until ${page.validTo}, sha256 ${sha256Hex(page.raw)}`);
   result.page_cert = { state: why ? 'issued' : 'kept', valid_to: page.validTo, sha256: sha256Hex(page.raw) };
 
-  // (c) trust
+  // (c) trust: measured first; the command only when it is not verified, then Enter and measured again (as the hosts entry); a
+  // trust that is still not established does not stop the step (the preflight fails on it)
   const platform = ctx.platform ?? process.platform;
-  const tc = trustCommand(platform, at(APPROVER_FILES.tlsCert), rpId);
-  out(tc.command ? `approver trust: mark the page certificate trusted for ${rpId} only (${tc.note}):\n    ${tc.command}` : `approver trust: ${tc.note}`);
-  const trust = measureTrust(platform, at(APPROVER_FILES.tlsCert), rpId, ctx.exec);
+  const certFile = at(APPROVER_FILES.tlsCert);
+  let trust = measureTrust(platform, certFile, rpId, ctx.exec);
+  if (trust.state !== 'verified') {
+    const tc = trustCommand(platform, certFile, rpId);
+    out(`approver trust: ${trust.state.replace('_', ' ')} (${trust.detail})`);
+    out(tc.command ? `approver trust: mark the page certificate trusted for ${rpId} only (${tc.note}):\n    ${tc.command}` : `approver trust: ${tc.note}`);
+    if (tc.command && trust.state === 'not_trusted' && await waitForOperator(ctx, 'trust', `Press Enter after the trust command has run (the provisioning measures the trust of ${rpId} again): `)) {
+      trust = measureTrust(platform, certFile, rpId, ctx.exec);
+    }
+  }
   out(`approver trust: ${trust.state.replace('_', ' ')} (${trust.detail})`);
   result.trust = trust;
 

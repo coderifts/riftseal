@@ -21,7 +21,7 @@ import { OPEN_ROUTES, ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../src/issuer/git
 import { makeWorld } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
 import {
-  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
+  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, outputLine, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
 } from '../src/provision/approver-step.js';
 import { approverPageCertificate, caCertificate, clientCertificate, p256, privatePem } from '../src/provision/material.js';
 
@@ -124,7 +124,7 @@ test('approver-3 step: the hosts lines missing: the lines and the command printe
   } finally { m.cleanup(); await gw.close(); }
 });
 
-test('approver-3 step: issues the page and the client certificate, prints the trust command and measures it, the start and enroll commands; a rerun keeps the valid files; a wrong-name or expired certificate is replaced with the reason; the env holds the approver variables; status names every part and that the solo approver is still the software authenticator', async () => {
+test('approver-3 step: issues the page and the client certificate, measures the trust (verified: no trust command), the start and enroll commands; a rerun keeps the valid files; a wrong-name or expired certificate is replaced with the reason; the env holds the approver variables; status names every part and that the solo approver is still the software authenticator', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
@@ -136,7 +136,8 @@ test('approver-3 step: issues the page and the client certificate, prints the tr
     assert.equal(client.subjectAltName, `URI:${APPROVER_SPIFFE}`);
     for (const f of [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey, APPROVER_FILES.clientCert]) assert.equal((await import('node:fs')).statSync(join(m.baseDir, f)).mode & 0o777, 0o600, f);
     assert.match(run.out, /approver page certificate: issued: \.coderifts\/keys\/approver-tls\.cert\.pem, self-signed leaf for approve\.riftseal\.invalid, valid until .*, sha256 [0-9a-f]{64}/);
-    assert.ok(run.out.includes(`approver trust: mark the page certificate trusted for ${RP} only (the login keychain of this user, no sudo; macOS asks for the user password):\n    ${trustCommand('darwin', join(m.baseDir, APPROVER_FILES.tlsCert), RP).command}\n`));
+    // approver-3b: verified on the first measurement: the verified line only, no trust command (m4)
+    assert.equal(run.out.includes('add-trusted-cert'), false);
     assert.match(run.out, /approver trust: verified \(security verify-cert: \.\.\.certificate verification successful\.\)/);
     assert.match(run.out, /approver client certificate: issued: \.coderifts\/keys\/approver-client\.cert\.pem, spiffe:\/\/riftseal\.com\/workload\/approver, from the deployment CA/);
     assert.match(run.out, /approver: start the service with: node bin\/riftseal-approver\.js serve --env runtime\/riftseal\.env/);
@@ -162,7 +163,7 @@ test('approver-3 step: issues the page and the client certificate, prints the tr
     assert.match(expired.out, /approver page certificate: replaced: it is not valid now \(valid .* to .*\)\napprover page certificate: issued: /);
     // the trust not established: the step does not block, the status says it
     m.seams.exec = () => ({ status: 1, stdout: '', stderr: 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\n' });
-    const untrusted = await provision(gw, m, ['approver']);
+    const untrusted = await provision(gw, m, ['approver'], { answers: { 'Press Enter after the trust command': '' } });
     assert.equal(untrusted.code, 0, untrusted.err);
     const st = await provision(gw, m, ['status']);
     for (const re of [
@@ -207,17 +208,81 @@ test('approver-3 issuer side, measured: the service\'s client certificate from t
   } finally { if (srv) { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); } m.cleanup(); await gw.close(); }
 });
 
+const VERIFIED = { status: 0, stdout: '...certificate verification successful.\n', stderr: '' };
+// the output of a failing verify-cert as measured on 2026-11-21 starts with a line of dashes
+const NOT_TRUSTED = { status: 1, stdout: '---\nCert Verify Result: CSSMERR_TP_NOT_TRUSTED\n', stderr: '' };
+
+test('approver-3b trust detail: the verdict line of the output, not a line of dashes (measured: "not trusted (security verify-cert: ---)")', () => {
+  assert.equal(outputLine('---\nCert Verify Result: CSSMERR_TP_NOT_TRUSTED\n'), 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED');
+  assert.equal(outputLine('...certificate verification successful.\n'), '...certificate verification successful.');
+  assert.equal(outputLine('---\n\n'), '');
+  assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => NOT_TRUSTED), { state: 'not_trusted', detail: 'security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED' });
+});
+
+test('approver-3b trust: not trusted on the first measurement: the state, the command, Enter awaited, measured again (verified); still not trusted after Enter stays "not trusted" and exits 0; verified at once prints no command', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    let trusted = false;
+    m.seams.exec = (cmd) => (cmd === 'security' ? (trusted ? VERIFIED : NOT_TRUSTED) : { status: 1 });
+    const run = await provisioned(gw, m, { 'Press Enter after the trust command': () => { trusted = true; return ''; } });
+    assert.equal(run.code, 0, run.err);
+    const cmd = trustCommand('darwin', join(m.baseDir, APPROVER_FILES.tlsCert), RP).command;
+    const at = (t) => run.out.indexOf(t);
+    assert.ok(at('approver trust: not trusted (security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED)') >= 0);
+    assert.ok(at(`    ${cmd}\n`) > at('approver trust: not trusted'));
+    assert.ok(at('approver trust: verified (security verify-cert: ...certificate verification successful.)') > at(`    ${cmd}\n`), 'measured again after the Enter');
+    // still not trusted after the Enter: the step does not block, the status and the preflight say it
+    trusted = false;
+    m.seams.exec = (c) => (c === 'security' ? NOT_TRUSTED : { status: 1 });
+    const still = await provision(gw, m, ['approver'], { answers: { 'Press Enter after the trust command': '' } });
+    assert.equal(still.code, 0, still.err);
+    assert.ok(still.out.trimEnd().split('\n').includes('approver trust: not trusted (security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED)'));
+    assert.match((await provision(gw, m, ['status'])).out, /^approver trust: not trusted \(security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\)$/m);
+    // verified at once (m4): only the verified line; no question is asked (an unexpected question fails the run)
+    m.seams.exec = (c) => (c === 'security' ? VERIFIED : { status: 1 });
+    const ok = await provision(gw, m, ['approver']);
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal(ok.out.includes('add-trusted-cert'), false);
+    assert.equal(ok.out.split('\n').filter((l) => l.startsWith('approver trust:')).join('\n'), 'approver trust: verified (security verify-cert: ...certificate verification successful.)');
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('approver-3b no terminal: without a TTY the trust part prints the command, does not wait for Enter (says so) and stands on its one measurement, exit 0; the hosts part does not wait either and stops with E_APPROVER_HOSTS', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    m.seams.interactive = false;
+    m.seams.exec = (c) => (c === 'security' ? NOT_TRUSTED : { status: 1 });
+    const run = await provisioned(gw, m); // no answer for an Enter question: asking one would fail the run
+    assert.equal(run.code, 0, run.err);
+    // in order: the measurement, the command, no wait, the same measurement (then the status block of run)
+    const lines = run.out.split('\n');
+    const nt = 'approver trust: not trusted (security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED)';
+    const i = lines.indexOf(nt);
+    assert.ok(i >= 0);
+    assert.ok(lines[i + 1].startsWith('approver trust: mark the page certificate trusted'));
+    assert.ok(lines[i + 2].includes('security add-trusted-cert'));
+    assert.deepEqual(lines.slice(i + 3, i + 5), ['approver trust: no terminal (stdin is not a TTY), so the step did not wait for the command; measured once', nt]);
+    writeFileSync(m.hostsFile, '');
+    const hosts = await provision(gw, m, ['approver']);
+    assert.equal(hosts.code, 1);
+    assert.ok(hosts.out.includes('approver hosts: no terminal (stdin is not a TTY), so the step did not wait for the command; measured once\n'));
+    assert.match(hosts.err, /^E_APPROVER_HOSTS: approve\.riftseal\.invalid still does not resolve/);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
 test('approver-3 env: a port in use is E_ENV with the measured process; the provisioning never moves to another port', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   const busy = createServer();
   try {
-    const port = Number(m.env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT);
+    const port = Number(m.env.RIFTSEAL_APPROVER_AGENT_PORT);
     await new Promise((r) => busy.listen(port, '127.0.0.1', r));
     m.seams.exec = (cmd) => (cmd === 'lsof' ? { status: 0, stdout: 'p777\ncriftseal-approver\n' } : { status: 0, stdout: 'ok' });
     const run = await provisioned(gw, m);
     assert.equal(run.code, 1);
-    assert.equal(run.err, `E_ENV: RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT ${port} is in use: process 777 (riftseal-approver) listens on it; free it or choose another port (the page port is the one of RIFTSEAL_RUNTIME_APPROVAL_ORIGIN)\n`);
+    assert.equal(run.err, `E_ENV: RIFTSEAL_APPROVER_AGENT_PORT ${port} is in use: process 777 (riftseal-approver) listens on it; stop it or choose another port (RIFTSEAL_APPROVAL_ORIGIN, RIFTSEAL_APPROVER_AGENT_PORT)\n`);
     assert.equal(existsSync(join(m.runtimeDir, ENV_FILE)), false);
   } finally { await new Promise((r) => busy.close(r)); m.cleanup(); await gw.close(); }
 });
