@@ -294,3 +294,45 @@ test('live-7b control: at the configured 300 s without the degraded mode the gro
     assert.match(runsOn(gw, head)[0].output.summary, /activation rejected/);
   } finally { await p.stop(); await gw.close(); }
 });
+
+test('live-7c probe at the Permit issuance: the tunnel dies after the last scheduled probe; the issuance probe (as the service wires it to permit.issued) fails, so the degraded mode starts at the issuance: the PR head at once (at the latest +60 s), the group head at +120 s; a passing issuance probe changes nothing and keeps one timer per name', async () => {
+  const gw = await githubWorld();
+  const t = fakeTimers();
+  let answer = ALIVE;
+  let probes = 0;
+  const { p, steps } = poller(gw, { probe: async () => { probes += 1; return answer; }, timers: t });
+  try {
+    p.start();
+    await settle(p);
+    assert.deepEqual([probes, steps.length], [1, 0]);
+    assert.deepEqual(delays(t, p), { poll: 300000, probe: 300000 });
+    const scheduled = { poll: p.timers.poll, probe: p.timers.probe };
+    // a passing probe at an issuance: no log, no change of mode, the same timers
+    openPr(gw, { number: 7 });
+    await p.probeOnce();
+    assert.deepEqual([probes, steps.length, p.degraded], [2, 0, false]);
+    assert.deepEqual({ poll: p.timers.poll, probe: p.timers.probe }, scheduled);
+    assert.equal(t.pending.size, 2);
+    // the tunnel dies; the next scheduled probe is up to 300 s away. The agent's Permit is issued now: the issuance probe fails
+    gw.mock.repo.pulls.get(7).state = 'closed';
+    answer = DEAD;
+    const t0 = gw.clock.t;
+    const pr = openPr(gw, { number: 8 });
+    await settled(gw);
+    await p.probeOnce();
+    await settle(p);
+    assert.equal(p.degraded, true);
+    assert.deepEqual(steps.slice(0, 1), ['webhook.unreachable']);
+    assert.deepEqual(delays(t, p), { poll: 60000, probe: 60000 }, 'the degraded schedule counts from the issuance');
+    assert.equal(t.pending.size, 2, 'one timer per name');
+    // the immediate poll of the degraded mode already ran the reading check (the PR existed); the group head at the next tick
+    assert.equal(runsOn(gw, pr.prHead).at(0)?.conclusion, 'success');
+    await fire(gw, t, p, 'poll');
+    const head = mergeGroup(gw, pr);
+    await fire(gw, t, p, 'poll');
+    assert.equal(gw.clock.t - t0, 120);
+    await gw.mock.idle();
+    await gw.hook.observer.poll();
+    assert.equal(gw.hook.observer.resultOfHead(head)?.state, 'COMMITTED', 'consumed within 120 s of the issuance, without any delivery');
+  } finally { await p.stop(); await gw.close(); }
+});

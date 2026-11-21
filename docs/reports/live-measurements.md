@@ -125,6 +125,13 @@ probe sets them back to 300 s. On the mock with a fake clock and no delivery at 
 head consumed at +120 s, inside the Permit's 5 min 30 s; at the 300 s interval the group head poll came at +600 s and the
 activation was denied (expired Permit). This is a mock measurement; the degraded mode has not run live yet.
 
+Closed further in live-7c: the probe also runs at every Permit issuance, so a webhook path that died after the last scheduled probe
+(up to 300 s before) is found when the Permit is issued, not up to 300 s later. The worst case without any delivery, counted from
+the issuance: the PR head poll at most 60 s, the group head poll at most another 60 s, plus the time of the checks and of the merge
+queue's group build (within a minute twice on 2026-11-21, 12 minutes once on 2026-11-19: a group build that slow would outlast the
+Permit with or without the poll). On the mock with a fake clock: the issuance probe failed, the PR head was checked at once and the
+group head consumed at +120 s.
+
 ## 2026-11-21: six PASS with a live tunnel (coderifts/demo #48)
 
 The self-test restarted at 17:36 with the tunnel running: six PASS within two minutes.

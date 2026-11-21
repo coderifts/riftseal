@@ -296,12 +296,15 @@ export default async function runtime({ config, clients, env = process.env, base
     },
   });
 
+  // live-7c: one listener for an issued Permit (the service sets it: the probe of the public webhook URL, MIP 1.2as U-189)
+  let permitIssued = () => {};
   // the issuer endpoint for the agent (MIP-WIRE-18, MIP-PROTO-7): mTLS with a mandatory client certificate, only the open routes
   const readPem = (path) => { try { return readFileSync(resolve(baseDir, path)); } catch { throw new GithubConfigError(`${path} cannot be read`); } };
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
     routes: OPEN_ROUTES,
     onPermit: (r) => {
       step(r.ok ? 'permit.issued' : `permit.rejected.${r.code}`);
+      if (r.ok) permitIssued();
       // the reason stays on the issuer side, in the runtime's free-text log (not the harness log): code, field_path and hint only
       if (!r.ok) log(`permit rejected: ${r.code}${r.fieldPath ? ` field_path ${r.fieldPath}` : ''}${r.hint ? `: ${r.hint}` : ''}`);
     },
@@ -359,6 +362,8 @@ export default async function runtime({ config, clients, env = process.env, base
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
     observeFile: join(rc.storeDir, OBSERVE_FILE),
     bind: (o) => { integ = o.integ; },
+    /** live-7c: `fn` runs after every issued Permit (one listener; a later call replaces it). */
+    onPermitIssued: (fn) => { permitIssued = fn; },
     close: closeIssuer, issuerAddress: issuerServer.address(),
   };
 }

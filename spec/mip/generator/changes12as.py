@@ -197,9 +197,10 @@ EDITS = [
      "and on a PR head or a group head that carries no check run of the hosted check it runs the same check as on a delivery (the "
      "reading check, the consuming check), at most once per head; a request that fails creates no check run, and the transition of a "
      "group stays with the observation of MIP-GIT-3. The consumption point also probes its public webhook URL with an unsigned request "
-     "(the pass is the runtime's own 401 with a probe echo keyed from the webhook secret) and polls at once after a failed probe. While "
-     "the probe of the public URL fails, the poll and the probe run at their minimum interval (60 s), so that a Permit issued at the "
-     "default lifetime (300 s) is consumed before it expires even without any delivery (the PR head and the group head within 120 s); "
+     "(the pass is the runtime's own 401 with a probe echo keyed from the webhook secret) and polls at once after a failed probe; the "
+     "probe also runs at every Permit issuance. While the probe of the public URL fails, the poll and the probe run at their minimum "
+     "interval (60 s), so that a Permit issued at the default lifetime (300 s) is consumed before it expires even without any delivery "
+     "(the PR head and the group head within 120 s of the issuance, plus the checks and the group build); "
      "at the first passing probe both return to their configured intervals (1.2as U-189). | internal rationale; 1.2as U-189 |"),
     ("MIP-CONF-825, MIP-CONF-826 | app | atomic_on_write", "MIP-CONF-825, MIP-CONF-826, MIP-CONF-864 | app | atomic_on_write"),
     ("| T22 | propagating effect (CI, webhook) unmodeled | ", "append:MIP-CONF-864"),
@@ -322,7 +323,8 @@ ITEMS_12AS = [
      "head and the group head, the probe of the public URL; a runtime without a reachable webhook URL still consumes within the poll "
      "interval. Decision (Peter, live-7b, closing the open point of live-7): the Permit lifetime stays 300 s (MIP-OBJ-4, a security "
      "property); while the probe fails the poll and the probe run every 60 s (the minimum) and return to the configured intervals at the "
-     "first passing probe, so a Permit of the default lifetime is consumed without any delivery (measured on the mock with a fake "
+     "first passing probe, and the probe also runs at every Permit issuance (live-7c: a webhook path that died after the last scheduled "
+     "probe is found at the issuance), so a Permit of the default lifetime is consumed without any delivery (measured on the mock with a fake "
      "clock: the PR head at +60 s, the group head at +120 s; at the 300 s interval the group head poll came at +600 s and the activation "
      "was denied, expired Permit). The transition of a group stays with MIP-GIT-3 (U-190). New negative test MIP-CONF-864 (T22); new codes E_POLL, "
      "E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN; code: src/executor/github-hook/fallback.js, probe.js, webhook.js (the probe echo), "

@@ -45,7 +45,8 @@ function stepOf(event, r) {
 
 /**
  * @param o { config (githubConfig live shape), clients { check, issuer, inventory, executor: GithubApp }, runtime { iss, cp,
- *   executorKey, attesting, writeReceipt(async o), bind?({ integ }) (the runtime gets the integration for the countersignature) },
+ *   executorKey, attesting, writeReceipt(async o), bind?({ integ }) (the runtime gets the integration for the countersignature),
+ *   onPermitIssued?(fn) (live-7c: fn runs after every issued Permit) },
  *   tls { key, cert }, secret, now () => seconds, log (line) => void, probe { ca } (tests only: the CA of the local public URL) }
  * @returns { server, hook, integ, fallback, address, close() }
  */
@@ -126,6 +127,9 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     probe: () => probeWebhook({ url: config.webhook.publicUrl, secret, ca: probe.ca }), step: write, note: (m) => runtime.note?.(m),
   });
   fallback.start();
+  // live-7c: a Permit issued while the webhook path is down must not wait for the next probe of the schedule (up to 300 s): the
+  // probe runs at once (one request; a probe in flight is shared), and a failure enters the degraded mode from that moment
+  runtime.onPermitIssued?.(() => { fallback.probeOnce().catch((e) => runtime.note?.(`probe: ${e.message}`)); });
   return {
     server, hook, integ, fallback, address: server.address(),
     close: () => fallback.stop().then(() => hook.observer.stop()).then(() => new Promise((r) => server.close(() => r()))).then(() => runtime.close?.()).then(() => write('service.stopped')),

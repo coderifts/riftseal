@@ -728,3 +728,45 @@ test('P4e MIP-XLT-10 on the hosted path: the issuer renders from its own GitHub 
     await gw.close();
   }
 });
+
+test('live-7c serve: every issued Permit (permit.issued) runs the probe of the public webhook URL at once, through the runtime\'s onPermitIssued callback: a failing probe puts the poll into the degraded mode (webhook.unreachable right after permit.issued, 60 s); a passing one logs nothing and keeps the schedule; a rejected Permit request runs no probe', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const seen = {};
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      await svc.fallback.probing; // the probe at start (it passes: the public URL is the listen address)
+      let probes = 0; let answer = { ok: true, status: 401, code: null, detail: 'reached' };
+      svc.fallback.probe = async () => { probes += 1; return answer; };
+      const timers = { poll: svc.fallback.timers.poll, probe: svc.fallback.timers.probe };
+      // a passing probe at the issuance: counted, nothing logged, the same timers
+      const { prep } = await approvedPrep(gw, d, shim, 7);
+      assert.equal((await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req)).status, 200);
+      await svc.fallback.probing;
+      seen.passing = { probes, degraded: svc.fallback.degraded, same: svc.fallback.timers.poll === timers.poll && svc.fallback.timers.probe === timers.probe };
+      // a rejected Permit request: no probe
+      assert.equal((await agent(d, 'client-out-of-scope').call('POST', '/v1/permit', preparePr(shim, { number: 8 }).req)).status, 422);
+      seen.rejected = probes;
+      // the public URL fails now: the next issuance enters the degraded mode at once
+      answer = { ok: false, status: 530, code: 'E_WEBHOOK_UNREACHABLE', detail: 'answered 530' };
+      const second = await approvedPrep(gw, d, shim, 9);
+      assert.equal((await agent(d, 'client-in-scope').call('POST', '/v1/permit', second.prep.req)).status, 200);
+      await svc.fallback.probing;
+      await svc.fallback.busy;
+      seen.failing = { probes, degraded: svc.fallback.degraded, intervals: [svc.fallback.intervalOf('poll'), svc.fallback.intervalOf('probe')] };
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.deepEqual(seen.passing, { probes: 1, degraded: false, same: true });
+    assert.equal(seen.rejected, 1);
+    assert.deepEqual(seen.failing, { probes: 2, degraded: true, intervals: [60, 60] });
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step);
+    const issued = steps.lastIndexOf('permit.issued');
+    assert.equal(steps.filter((s) => s === 'webhook.unreachable').length, 1);
+    assert.equal(steps[issued + 1], 'webhook.unreachable', 'the degraded mode starts right after the issuance');
+    assert.match(run.err, /runtime: webhook: E_WEBHOOK_UNREACHABLE: answered 530; the poll runs every 60 s until the public URL answers again \(the first one now\)/);
+  } finally { d?.cleanup(); await gw.close(); }
+});

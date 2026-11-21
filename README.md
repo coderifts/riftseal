@@ -208,9 +208,12 @@ Install list for the self-test and the hosted service:
   new head. The transition of a group stays with the U-190 observation. `RIFTSEAL_GITHUB_PROBE_S` (default `300`, at least `60`):
   the service probes `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL` with an unsigned POST; the pass is its own 401 with a probe echo keyed from
   the webhook secret (a 401 from another service is `E_WEBHOOK_FOREIGN`, any other answer `E_WEBHOOK_UNREACHABLE`); a failed probe
-  logs `webhook.unreachable` and polls at once. While the probe fails, the poll and the probe both run every 60 s (the minimum),
-  so the PR head and the group head of a Permit with the default 300 s lifetime are checked within 120 s even without any delivery;
-  the first passing probe sets both back to their configured intervals. Neither has a setting that turns it off. `riftseal-provision env` reads the public
+  logs `webhook.unreachable` and polls at once. While the probe fails, the poll and the probe both run every 60 s (the minimum);
+  the first passing probe sets both back to their configured intervals. The probe also runs at every Permit issuance
+  (`permit.issued`), so a webhook path that died after the last scheduled probe is found at the issuance: from the issuance to the
+  PR head poll at most 60 s, to the group head at most another 60 s, plus the time of the checks and of the merge queue's group
+  build, inside the 300 s lifetime of a default Permit (and its 30 s of leeway) even without any delivery. Neither has a setting
+  that turns it off. `riftseal-provision env` reads the public
   URL from the check App's webhook configuration (GET /app/hook/config); the preflight's eighth line compares the two and probes the
   URL once (it answers with its own listener when serve is not running).
 
