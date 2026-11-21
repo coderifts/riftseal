@@ -6,7 +6,8 @@
 // generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as httpsServer } from 'node:https';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { decode } from '../src/cbor.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,11 +33,13 @@ const TOKEN = 'github_pat_selftest_agent_token_value';
  */
 const FOREIGN = (gate, issuer = 'neutral') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
 
-async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE) } = {}) {
+async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now } = {}) {
   let out = ''; let err = '';
   const code = await runSelftestCli(['--env', env, '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
-    baseDir: m.baseDir, processEnv: { RIFTSEAL_SELFTEST_GITHUB_TOKEN: TOKEN }, now: gw.now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+    baseDir: m.baseDir, processEnv: { RIFTSEAL_SELFTEST_GITHUB_TOKEN: TOKEN }, now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
+    // live-7: the CA of the local public webhook URL, for the probe of a (c) FAIL
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: existsSync(join(m.baseDir, WEBHOOK_TLS.cert)) ? readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) : undefined },
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
   });
   return { code, out, err };
 }
@@ -122,6 +125,16 @@ test('selftest: provisioned with the software authenticator and a generated webh
       gw.mock.faults = {};
       gw.mock.automation = null;
       results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05']);
+      // live-7: the Permit's activation window passes while the PR head waits: the self-test clock jumps 400 s once its PR is open
+      // (after that it only uses the agent's own token; an App JWT from the future would be refused)
+      const pulls = gw.mock.repo.pulls.size;
+      results.window = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { now: () => gw.now() + (gw.mock.repo.pulls.size > pulls ? 400 : 0) });
+      // live-7: the public URL answers 530 (the tunnel's edge without a connection, measured 2026-11-21)
+      const edge = httpsServer({ key: readFileSync(join(m.baseDir, WEBHOOK_TLS.key)), cert: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) }, (req, res) => { req.resume(); res.writeHead(530); res.end('error code: 1033'); });
+      await new Promise((r) => edge.listen(0, '127.0.0.1', r));
+      results.edgeUrl = `https://127.0.0.1:${edge.address().port}/webhook`;
+      writeFileSync(join(m.baseDir, 'edge.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace(/^RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=.*$/m, `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=${results.edgeUrl}`));
+      try { results.edge = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05'], { env: 'edge.env' }); } finally { await new Promise((r) => { edge.closeAllConnections?.(); edge.close(r); }); }
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
     assert.match(serve.err, /runtime: writer baseline: signed by the owner, 1 installation\(s\), digest [0-9a-f]{64}/);
@@ -176,13 +189,19 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(results.replay.out, /selftest: FAIL$/m);
     // no webhooks: the hosted check never runs; the wait times out and fails closed
     assert.equal(results.timeout.code, 1);
-    assert.match(results.timeout.out, /^FAIL \(c\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head/m);
+    // live-7: the FAIL names the cause from the probe of the public webhook URL: serve answers (401), the delivery is missing
+    assert.match(results.timeout.out, /^FAIL \(c\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head \(the self-test waits at most 1 s in all\): no riftseal check on the PR head after \d+ s; the public webhook URL https:\/\/127\.0\.0\.1:\d+\/webhook answered 401: the runtime is reachable, the delivery is missing or late \(see the App's Recent Deliveries\)$/m);
     assert.match(results.timeout.out, /^SKIP \(d\) receipt verified$/m);
+    assert.match(results.edge.out, new RegExp(`^FAIL \\(c\\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head \\(the self-test waits at most 1 s in all\\): no riftseal check on the PR head after \\d+ s; the public webhook URL ${results.edgeUrl.replace(/[./]/g, '\\$&')} answered 530 \\(expected 401\\): the deliveries did not reach the runtime$`, 'm'));
+    // live-7: the activation window, printed with the Permit, ends the wait before the global timeout
+    assert.match(ok.out, /^PASS \(b\) approvals and the Permit over mTLS: jti [0-9a-f]{32}, display_digest [0-9a-f]{64}, activation window 5 min \(not after \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, the issuer's leeway 30 s\)$/m);
+    assert.match(results.window.out, /^FAIL \(c\) PR, the hosted check on the PR head: the Permit's activation window has passed \(activation window 5 min \(not after [^)]+, the issuer's leeway 30 s\)\): no riftseal check on the PR head after \d+ s; the public webhook URL https:\/\/127\.0\.0\.1:\d+\/webhook answered 401: the runtime is reachable, the delivery is missing or late \(see the App's Recent Deliveries\)$/m);
     // live-6: the cleanup on every branch: the PASS run leaves the merged PR, closes the replay PR, deletes both branches; the timeout
     // runs close their open PR (#41 stayed open live) and delete their branch
     assert.match(ok.out, /^cleanup: PR #\d+ merged, left as is, replay PR #\d+ closed ok, branch riftseal-selftest-\S+ deleted ok, branch riftseal-selftest-\S+-replay deleted ok$/m);
-    for (const r of [results.timeout, results.mergeTimeout, results.gateFails]) {
-      const n = Number(/^cleanup: PR #(\d+) closed ok, branch riftseal-selftest-\S+ deleted ok$/m.exec(r.out)?.[1]);
+    for (const r of [results.timeout, results.mergeTimeout, results.gateFails, results.window, results.edge]) {
+      // live-7: the Permit issued and not consumed is named by its jti
+      const n = Number(/^cleanup: PR #(\d+) closed ok, branch riftseal-selftest-\S+ deleted ok, Permit jti [0-9a-f]{32} abandoned \(issued, not consumed; it expires with its activation window\)$/m.exec(r.out)?.[1]);
       assert.ok(n > 0, r.out);
       assert.equal(gw.mock.repo.pulls.get(n).state, 'closed');
     }

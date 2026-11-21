@@ -12,7 +12,7 @@ import { verify as coseVerify } from '../cose.js';
 import { checkPayload } from '../verifier/schema.js';
 import { openMandate } from '../issuer/mandate.js';
 import { TYP } from '../issuer/constants.js';
-import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, githubConfig, parseListen } from '../issuer/github/config.js';
+import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, githubConfig, parseListen, publicUrlIssue } from '../issuer/github/config.js';
 import { agentWorkdirs, appClients, configFiles, secretFileIssues } from '../issuer/github/live.js';
 import { installationMandate } from '../issuer/github/integration.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
@@ -67,7 +67,7 @@ export const OPERATOR_INPUTS = Object.freeze({
 });
 
 /** Every name the operator gives a value under (the environment or the question), as the usage lists them. */
-export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), 'RIFTSEAL_ISSUER_LISTEN', ...Object.keys(OPERATOR_INPUTS)]);
+export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', ...Object.keys(OPERATOR_INPUTS)]);
 
 /** The journal's answer for an operator input (under its name, or under the runtime name of an earlier version). */
 const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] ? ctx.journal.answer(OPERATOR_INPUTS[key]) : undefined);
@@ -198,7 +198,7 @@ export async function appsStep(ctx) {
   const answers = {};
   for (const [key, question] of GITHUB_KEYS) answers[key] = await value(ctx, key, question);
   let config;
-  try { config = githubConfig({ ...answers, RIFTSEAL_GITHUB_LIVE: '1' }); agentWorkdirs(answers); } catch (e) {
+  try { config = githubConfig({ ...answers, RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true }); agentWorkdirs(answers); } catch (e) {
     if (e instanceof GithubConfigError) throw new ProvisionError('E_APPS', e.message);
     throw e;
   }
@@ -277,7 +277,7 @@ export async function writersStep(ctx) {
   if (!journal.done('keys') || !journal.done('apps')) throw new ProvisionError('E_STEP_ORDER', 'writers needs keys and apps done first');
   const file = join(ctx.runtimeDir, WRITER_BASELINE_FILE);
   if (existsSync(file) && journal.state('writers') === 'pending') throw new ProvisionError('E_WRITER_BASELINE_EXISTS', `${file} exists and this journal did not write it; it is not replaced`);
-  const config = githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), RIFTSEAL_GITHUB_LIVE: '1' });
+  const config = provisionConfig(journal);
   const { scope } = config;
   const token = ownerToken(ctx);
   const rest = restClient({ baseUrl: ctx.transport?.baseUrl ?? config.baseUrl, ca: ctx.transport?.ca ?? config.ca });
@@ -323,6 +323,11 @@ export function writerBaselineMarker(ctx) {
   const r = ctx.journal.result('writers');
   if (r && existsSync(join(ctx.runtimeDir, WRITER_BASELINE_FILE))) return `signed by the owner (${r.file}, digest ${r.digest}; writers: ${r.writers.length ? r.writers.join(', ') : 'none'})`;
   return 'none (every App installation with contents: write counts as a writer)';
+}
+
+/** The live configuration from the journal's answers (before the env step, without the public webhook URL). */
+function provisionConfig(journal) {
+  return githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true });
 }
 
 // ---- credentials (software authenticator) ----
@@ -392,7 +397,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const now = ctx.now();
   const owner = ownerSigner(ctx);
   const policy = policyPayload({ now });
-  const config = githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), RIFTSEAL_GITHUB_LIVE: '1' });
+  const config = provisionConfig(journal);
   const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
   const agents = journal.agents().map((a) => a.spiffe_id);
   const base = mandateBase({ now, policyDigest: policyDigestOf(policy), credentials: credentialEntries(list, now), m, mandateId: `solo-${config.scope.owner}-${config.scope.repo}` });
@@ -556,14 +561,54 @@ export async function approverStep(ctx) {
   return result;
 }
 
+const PUBLIC_URL = 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL';
+
+/** The check App's webhook URL from GitHub (GET /app/hook/config, App JWT). @returns { url } | { error } */
+async function appWebhookUrl(ctx) {
+  let r;
+  try { r = await appClients(provisionConfig(ctx.journal), { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport }).check.appCall('GET', '/app/hook/config'); } catch (e) {
+    return { error: e.message };
+  }
+  if (r.status !== 200 || typeof r.body?.url !== 'string') return { error: `GET /app/hook/config answered ${r.status || `no answer (${r.error ?? 'error'})`}` };
+  return { url: r.body.url };
+}
+
+/**
+ * live-7 (MIP 1.2as U-189): the public URL GitHub delivers the check App's webhooks to, which serve and the preflight probe. The
+ * operator's RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL must be the App's; without it the App's configuration gives it; when the App cannot
+ * be read, the journal's earlier answer or the question (the preflight compares it with the App).
+ */
+async function webhookPublicUrl(ctx) {
+  const app = await appWebhookUrl(ctx);
+  const mine = ctx.options[PUBLIC_URL] ?? ctx.env[PUBLIC_URL];
+  if (mine !== undefined) {
+    const problem = publicUrlIssue(mine);
+    if (problem) throw new ProvisionError('E_OPERATOR_INPUT', `${PUBLIC_URL}: ${problem}`);
+    if (app.url !== undefined && app.url !== mine) throw new ProvisionError('E_ENV', `the check App delivers its webhooks to ${app.url}, not to ${PUBLIC_URL} ${mine}; make them the same`);
+    if (app.error) ctx.out(`env: ${PUBLIC_URL} is the operator's; the check App's webhook URL cannot be read (${app.error}), the preflight compares them\n`);
+    ctx.journal.remember({ [PUBLIC_URL]: mine });
+    return mine;
+  }
+  if (app.url !== undefined) {
+    const problem = publicUrlIssue(app.url);
+    if (problem) throw new ProvisionError('E_ENV', `the check App's webhook URL ${app.url} is not ${problem}`);
+    ctx.journal.remember({ [PUBLIC_URL]: app.url });
+    return app.url;
+  }
+  ctx.out(`env: the check App's webhook URL cannot be read (${app.error})\n`);
+  return value(ctx, PUBLIC_URL, `public https:// URL GitHub delivers the check App's webhooks to (${PUBLIC_URL})`, publicUrlIssue);
+}
+
 export async function envStep(ctx) {
   const { journal } = ctx;
   journal.requireBefore('env');
   const { origin, rpId } = await approvalInputs(ctx);
+  const publicUrl = await webhookPublicUrl(ctx);
   const approver = approverVars(ctx, origin);
   const vars = [
     ['RIFTSEAL_GITHUB_LIVE', '1'],
     ...GITHUB_KEYS.map(([k]) => [k, journal.answer(k)]),
+    [PUBLIC_URL, publicUrl],
     ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
     ['RIFTSEAL_RUNTIME_WORKLOAD_ID', answerOf(ctx, 'RIFTSEAL_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
@@ -605,11 +650,11 @@ export async function envStep(ctx) {
 // ---- status ----
 
 export const MANUAL_STEPS = Object.freeze([
-  'Tunnel: expose RIFTSEAL_GITHUB_WEBHOOK_LISTEN and set that URL as the webhook URL of the check App (and of the inventory App for the ruleset events)',
+  'Tunnel: expose RIFTSEAL_GITHUB_WEBHOOK_LISTEN and set that URL as the webhook URL of the check App (and of the inventory App for the ruleset events); the env step reads it from the check App as RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL, and serve and the preflight probe it',
   'Apps: this provisioning adopts four existing Apps; creating them from a manifest is not part of it (P5b)',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (seven PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
+  'Selftest: node bin/riftseal-github.js preflight (eight PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
 
 /** The kind of the approver credentials, as status and the environment file name it. */
@@ -651,6 +696,11 @@ export function status(ctx) {
   lines.push(`approver credentials: ${credentialsMarker(journal)}`);
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(...approverStatus(ctx));
+  // live-7 (U-189): the webhook path; the status itself does not probe (no network), serve and the preflight do
+  const url = journal.answer(PUBLIC_URL);
+  lines.push(url
+    ? `webhook public URL: ${url} (from the check App; serve probes it every RIFTSEAL_GITHUB_PROBE_S seconds, default 300, and polls the PR and group heads every RIFTSEAL_GITHUB_POLL_S seconds, default 300; the preflight's webhook line probes it once)`
+    : 'webhook public URL: not recorded yet (riftseal-provision env reads it from the check App\'s webhook configuration)');
   const next = STEPS.find((s) => !journal.done(s));
   lines.push(next ? `next step: ${next}` : 'all steps done');
   lines.push('manual steps (outside this provisioning):', ...MANUAL_STEPS.map((x) => `  - ${x}`));

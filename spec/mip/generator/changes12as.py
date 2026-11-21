@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-190 and U-193, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190 and U-193, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190) and MIP-CONF-863 (U-193), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193) and MIP-CONF-864 (U-189), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -59,6 +59,11 @@ CONF_862 = ("| MIP-CONF-862 | negative | On the hosted path the merge queue merg
 CONF_863 = ("| MIP-CONF-863 | negative | An approver assertion without the UP bit, with `crossOrigin` other than false or with a `topOrigin` in "
             "its `clientDataJSON`, or with a sign count not greater than the last one the issuer accepted for the credential (other than 0 "
             "after 0); rejected (E_UP, E_CROSS_ORIGIN, E_TOP_ORIGIN, E_SIGN_COUNT). | T13 | TL; 1.2as U-193 |")
+CONF_864 = ("| MIP-CONF-864 | negative | No webhook delivery reaches the runtime of the hosted consumption point (its public webhook URL "
+            "answers another status than the runtime's 401; measured 2026-11-21: 530 while the tunnel was down): within the poll interval the "
+            "consumption point runs the reading check on the open PR head and the consuming check on the merge group head, each once per head "
+            "(a head with a check run of the hosted check, or with a check in flight, is left alone); a poll request that fails creates no check "
+            "run. | T22 | TL; 1.2as U-189 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -67,9 +72,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-two items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-190, U-193), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862 and MIP-CONF-863, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-three items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863 and MIP-CONF-864, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -98,7 +103,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -183,6 +188,20 @@ EDITS = [
     ("| MIP-GIT-3 | MUST | MIP-CONF-106, MIP-CONF-218, MIP-CONF-783, MIP-CONF-790, MIP-CONF-791 | ",
      "| MIP-GIT-3 | MUST | MIP-CONF-106, MIP-CONF-218, MIP-CONF-783, MIP-CONF-790, MIP-CONF-791, MIP-CONF-862 | "),
     ("| T4 | CAS bypass on a changed target | ", "append:MIP-CONF-862"),
+    # U-189: the webhook is the primary event source of the hosted consumption point, a poll its fallback, and the public URL is probed
+    ("for a jti that was not activated, the next accepted anchoring of any store. | internal rationale |",
+     "for a jti that was not activated, the next accepted anchoring of any store. The webhook is the primary event source of the hosted "
+     "consumption point and a poll is its fallback, with no setting that turns it off: at an interval of 300 s by default (no shorter "
+     "than 60 s) the consumption point lists the open pull requests of the protected branch and the group branches of the merge queue, "
+     "and on a PR head or a group head that carries no check run of the hosted check it runs the same check as on a delivery (the "
+     "reading check, the consuming check), at most once per head; a request that fails creates no check run, and the transition of a "
+     "group stays with the observation of MIP-GIT-3. The consumption point also probes its public webhook URL with an unsigned request "
+     "(the pass is the runtime's own 401 with a probe echo keyed from the webhook secret) and polls at once after a failed probe, so a "
+     "deployment whose webhook URL is not reachable still consumes within the poll interval, as long as the Permit is within its "
+     "lifetime (MIP-OBJ-4: a Permit that lives no longer than the poll interval can expire first) (1.2as U-189). | internal rationale; "
+     "1.2as U-189 |"),
+    ("MIP-CONF-825, MIP-CONF-826 | app | atomic_on_write", "MIP-CONF-825, MIP-CONF-826, MIP-CONF-864 | app | atomic_on_write"),
+    ("| T22 | propagating effect (CI, webhook) unmodeled | ", "append:MIP-CONF-864"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -290,6 +309,20 @@ ITEMS_12AS = [
      "src/issuer/github/writer-baseline.js, src/issuer/github/inventory.js (writerKeys, appWriters), src/issuer/github/preflight.js and "
      "src/issuer/github/runtime.js (the baseline from the runtime directory; the slug and the owner's fix in the inventory line and the "
      "start log), src/provision/steps.js (`writers`: measured with the owner's token, signed)."),
+    ("U-189", "decision (wording, test)", "MIP-GIT-17 on the hosted path: the webhook is the primary event source of the consumption point "
+     "and a poll the fallback: every RIFTSEAL_GITHUB_POLL_S seconds (default 300, at least 60, no setting that turns it off) the open PR heads "
+     "of the protected branch and the merge queue's group heads without a check run of the hosted check get the same check as on a "
+     "delivery, at most once per head; a request that fails creates no check run (E_POLL). The public webhook URL "
+     "(RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL, which the provisioning reads from the check App's webhook configuration) is probed every "
+     "RIFTSEAL_GITHUB_PROBE_S seconds (default 300) and by the preflight's eighth line: an unsigned POST, passed only by the runtime's 401 "
+     "with a probe echo keyed from the webhook secret (E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN); a failed probe polls at once. Measured "
+     "2026-11-21 live: the tunnel process had stopped, every delivery got 530 for hours, the runtime did not see it and the self-test only "
+     "waited; the redelivered event came after the Permit had expired. Decision (Peter): webhook primary, a 300 s poll fallback for the PR "
+     "head and the group head, the probe of the public URL; a runtime without a reachable webhook URL still consumes within the poll "
+     "interval, within the Permit's lifetime (MIP-OBJ-4: the default Permit of 300 s and the 300 s poll interval leave no margin; open). The transition of a group stays with MIP-GIT-3 (U-190). New negative test MIP-CONF-864 (T22); new codes E_POLL, "
+     "E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN; code: src/executor/github-hook/fallback.js, probe.js, webhook.js (the probe echo), "
+     "hosted-check.js (one run per head), service.js, src/issuer/github/config.js, webhook-check.js, preflight.js, src/provision/steps.js "
+     "(the env step), src/selftest/selftest.js (the activation window, the cause of a FAIL on the PR head)."),
     ("U-190", "decision (wording, test)", "MIP-GIT-3 on the hosted path: a single readback of the protected ref after the activating check run "
      "is not a CAS verdict; the transition is observed from the push event on the protected ref, from the merge_group destroyed event, or "
      "from a bounded poll of the ref; a transition to the group head is COMMITTED, a destroyed group without a merge is REJECTED with "

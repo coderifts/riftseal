@@ -81,7 +81,11 @@ the verification of the receipt and the refusal of a replay, one PASS / FAIL lin
 it against the mock GitHub). The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
 is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor. The whole run has a time limit of 1800 s by default
 (`--timeout`; the merge queue may build the merge group minutes after the enqueue, measured once 12 minutes), and on any FAIL, a
-timeout included, it closes its unmerged PRs and deletes its branches (`--help` lists the options).
+timeout included, it closes its unmerged PRs and deletes its branches (`--help` lists the options). The (b) line prints the
+Permit's activation window (its lifetime at the issuer, 5 min by default); the waits on the PR head end with it ("the Permit's
+activation window has passed"), and when no `riftseal` check run arrived on the PR head the FAIL names the cause from an unsigned
+probe of the public webhook URL: another answer than 401 means the deliveries did not reach the runtime, 401 that the runtime is
+reachable and the delivery is missing or late. The cleanup line names the jti of a Permit that was issued and not consumed.
 
 ### The solo approver
 
@@ -135,10 +139,15 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
     take this setting", with `security remove-trusted-cert '<cert>' && security add-trusted-cert …` (the same command as above),
     and the preflight fails on it. Whether Chrome itself accepts the page is measured only in the browser.
     On Linux, into the NSS database of Chromium and Chrome (Firefox keeps its own certificate store, not covered by this command;
-    measured with `certutil -L -n`):
+    measured with `certutil -L -n`). The step measures which database exists: an existing `$HOME/.pki/nssdb`, else
+    `$HOME/.local/share/pki/nssdb`. Chromium's
+    [Linux Cert Management](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/cert_management.md) says: "Since M146,
+    Chromium defaults to $HOME/.local/share/pki/nssdb for the NSS Shared DB." and "If you still have an existing $HOME/.pki/nssdb
+    database, Chromium will use that instead." With the newer default the command is:
     ```
-    certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '<base>/.coderifts/keys/approver-tls.cert.pem'
+    certutil -d sql:$HOME/.local/share/pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '<base>/.coderifts/keys/approver-tls.cert.pem'
     ```
+    (with `$HOME/.pki/nssdb` when that one exists; when neither exists yet, start Chromium or Chrome once to create it).
     On Windows the trust step is not measured. A trust that is not established does not stop the provisioning; the preflight's
     approver line states the measurement and fails on a certificate the OS measurably does not trust.
   The step ends with the start command (`riftseal-approver serve --env runtime/riftseal.env`), the commands that open the page
@@ -190,6 +199,18 @@ Install list for the self-test and the hosted service:
   restarted `serve` resumes them with the rest of their window; the store's ATTEMPTED records decide what is pending, the file
   only carries the receipt ingredients. A receipt that fails to write after COMMITTED stays `receipt_pending` and is retried on
   every poll and after a restart. The writer epoch steps only after the service's listen succeeds.
+- The webhook is the primary event source, a poll the fallback (MIP 1.2as U-189; measured 2026-11-21: the tunnel process had
+  stopped, every delivery got 530 for hours, and nothing noticed). `RIFTSEAL_GITHUB_POLL_S` (default `300`, at least `60`): the
+  service lists the open PRs of the protected branch and the merge queue's group branches (`gh-readonly-queue/<branch>/`) with the
+  check App's token, conditionally (a 304 costs nothing), and runs the hosted check on every head that carries no `riftseal` check
+  run of the check App, the same check a delivery would run, once per head; a request that fails makes no check run (`E_POLL` in the
+  runtime log, the next tick retries). A tick costs two requests when nothing changed (both 304), plus one check-run lookup per
+  new head. The transition of a group stays with the U-190 observation. `RIFTSEAL_GITHUB_PROBE_S` (default `300`, at least `60`):
+  the service probes `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL` with an unsigned POST; the pass is its own 401 with a probe echo keyed from
+  the webhook secret (a 401 from another service is `E_WEBHOOK_FOREIGN`, any other answer `E_WEBHOOK_UNREACHABLE`); a failed probe
+  logs `webhook.unreachable` and polls at once. Neither has a setting that turns it off. `riftseal-provision env` reads the public
+  URL from the check App's webhook configuration (GET /app/hook/config); the preflight's eighth line compares the two and probes the
+  URL once (it answers with its own listener when serve is not running).
 
 ## Deployment obligations
 

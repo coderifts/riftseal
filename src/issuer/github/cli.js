@@ -1,7 +1,7 @@
 // The commands of bin/riftseal-github.js as a function, so that the tests run the same code path against the P3 mock world. The bin
 // passes only process values: the environment, the working directory, the wall clock and SIGINT / SIGTERM; it never passes
 // `transport`, so from the command line the runner always talks to the configured https://api.github.com.
-//   preflight                    the six checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
+//   preflight                    the eight checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
 //   serve --runtime <module>     the webhook service until `stop` resolves; the module's default export builds the runtime
 //                                (src/issuer/github/runtime.js is the one in this repository)
 // A usage or configuration error exits with 2.
@@ -17,8 +17,8 @@ export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js s
 
 /**
  * @param args the arguments after the script name
- * @param o { env, baseDir, now, uid, out (text), err (text), stop: Promise (serve stops when it resolves), transport (tests only),
- *   onListening (svc) (tests only) }
+ * @param o { env, baseDir, now, uid, out (text), err (text), stop: Promise (serve stops when it resolves), transport (tests only:
+ *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only) }
  * @returns the exit code
  */
 export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined }) {
@@ -41,7 +41,7 @@ export async function runCli(args, { env, baseDir, now, uid, out, err, stop, tra
     const log = (line) => out(`${line}\n`);
     // runtime notes are free text (store state, receipt digests): stderr; stdout carries only harness-log lines
     runtime = await mod.default({ config, clients, env, baseDir, now, uid, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
-    svc = await startHostedService({ config, clients, runtime, tls, secret, now, log });
+    svc = await startHostedService({ config, clients, runtime, tls, secret, now, log, probe: { ca: transport?.webhookCa } });
   } catch (e) {
     await runtime?.close?.(); // the issuer endpoint the runtime opened does not outlive a failed start
     if (e instanceof GithubConfigError) { err(`configuration: ${e.message}\n`); return 2; }

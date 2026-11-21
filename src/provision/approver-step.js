@@ -95,17 +95,31 @@ const LOGIN_KEYCHAIN = '"$HOME/Library/Keychains/login.keychain-db"';
 export const UNRESTRICTED_REASON = (rpId) => `no host-name restriction (-s): the certificate is CA:false and its only SAN is ${rpId}, so the trust does not reach another name, and Chrome does not take a host-name-restricted trust setting (measured 2026-11-21)`;
 
 /**
+ * live-7: the NSS shared DB Chromium uses on Linux, measured (Chromium docs/linux/cert_management.md: since M146 the default is
+ * $HOME/.local/share/pki/nssdb; an existing $HOME/.pki/nssdb is used instead). @param o { home, exists } (tests: the home and the
+ * existence measurement) @returns { dir (absolute), shown (as the command prints it), why, exists }
+ */
+export function nssDb({ home = process.env.HOME ?? '', exists = existsSync } = {}) {
+  const legacy = join(home, '.pki', 'nssdb');
+  if (exists(legacy)) return { dir: legacy, shown: '$HOME/.pki/nssdb', why: 'the existing $HOME/.pki/nssdb, which Chromium keeps using', exists: true };
+  const dir = join(home, '.local', 'share', 'pki', 'nssdb');
+  return { dir, shown: '$HOME/.local/share/pki/nssdb', why: 'the default of Chromium since M146', exists: exists(dir) };
+}
+
+/**
  * The one-line command that marks the leaf trusted, by OS; `note` is what the command does not cover. On macOS the trust setting
  * has no host-name restriction (approver-3c, measured: Chrome ignored the `-s` setting that Safari took; Chromium's TrustStoreMac
  * skips a trust setting with kSecTrustSettingsPolicyString); `replace` removes a restricted setting first and adds the unrestricted one.
  */
-export function trustCommand(platform, certPath, rpId) {
+export function trustCommand(platform, certPath, rpId, { nss = null } = {}) {
   if (platform === 'darwin') {
     const add = `security add-trusted-cert -r trustRoot -p ssl -k ${LOGIN_KEYCHAIN} '${certPath}'`;
     return { command: add, replace: `security remove-trusted-cert '${certPath}' && ${add}`, note: `the login keychain of this user, no sudo; macOS asks for the user password; ${UNRESTRICTED_REASON(rpId)}` };
   }
   if (platform === 'linux') {
-    return { command: `certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n ${rpId} -i '${certPath}'`, note: 'the NSS database of Chromium and Chrome; Firefox keeps its own certificate store, not covered by this command' };
+    const db = nss ?? nssDb();
+    const missing = db.exists ? '' : '; it does not exist yet: start Chromium or Chrome once to create it';
+    return { command: `certutil -d sql:${db.shown} -A -t "P,," -n ${rpId} -i '${certPath}'`, note: `the NSS database of Chromium and Chrome, ${db.shown} (${db.why})${missing}; Firefox keeps its own certificate store, not covered by this command` };
   }
   return { command: null, note: `trusting the certificate on ${platform} is not measured; mark ${certPath} trusted for ${rpId} by hand` };
 }
@@ -148,7 +162,7 @@ export function macTrustSetting(certPath, exec) {
  * @returns { state: 'verified' | 'restricted' | 'not_trusted' | 'not_measured', detail }; `restricted` (macOS): verify-cert passes,
  *   but the user trust setting carries a host-name restriction, which Chrome does not take
  */
-export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' })) {
+export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' }), { nss = null } = {}) {
   const run = (cmd, args) => {
     const r = exec(cmd, args);
     if (r.error?.code === 'ENOENT') return null;
@@ -163,9 +177,10 @@ export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSyn
     return { state: 'verified', detail: `security verify-cert: ${r.text}; ${setting.state === 'not_measured' ? `${setting.detail}: Chrome's acceptance is measured only in the browser` : setting.detail}` };
   }
   if (platform === 'linux') {
-    const r = run('certutil', ['-d', `sql:${process.env.HOME}/.pki/nssdb`, '-L', '-n', rpId]);
+    const db = nss ?? nssDb();
+    const r = run('certutil', ['-d', `sql:${db.dir}`, '-L', '-n', rpId]);
     if (!r) return { state: 'not_measured', detail: 'the certutil command is not available (the NSS tools)' };
-    return r.status === 0 ? { state: 'verified', detail: `certutil: ${rpId} is in the NSS database of Chromium (Firefox not measured)` } : { state: 'not_trusted', detail: `certutil: ${r.text || `exit ${r.status}`}` };
+    return r.status === 0 ? { state: 'verified', detail: `certutil: ${rpId} is in the NSS database of Chromium, ${db.shown} (Firefox not measured)` } : { state: 'not_trusted', detail: `certutil: ${db.shown}: ${r.text || `exit ${r.status}`}` };
   }
   return { state: 'not_measured', detail: `trust on ${platform} is not measured` };
 }

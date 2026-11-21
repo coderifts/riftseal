@@ -1,15 +1,15 @@
-// Covers: no CONF row; report consistency for docs/reports/conf-coverage.md (the MIP 1.2as 757-row coverage table: the 1.2ap 747 − 3
-// deleted (252, 267, 338) + 7 new in 1.2aq (850–856) + 7 new in 1.2as (857–863) − 1 retired in 1.2as (212, U-181)).
+// Covers: no CONF row; report consistency for docs/reports/conf-coverage.md (the MIP 1.2as 758-row coverage table: the 1.2ap 747 − 3
+// deleted (252, 267, 338) + 7 new in 1.2aq (850–856) + 8 new in 1.2as (857–864) − 1 retired in 1.2as (212, U-181)).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { confCoverage, confCoverageMarkdown, namedIds, COMPONENTS } from '../src/fixtures/conf-coverage.js';
 
-test('docs/reports/conf-coverage.md is the current generator output; the 757 rows (MIP 1.2as) add up per component', () => {
+test('docs/reports/conf-coverage.md is the current generator output; the 758 rows (MIP 1.2as) add up per component', () => {
   assert.equal(readFileSync(new URL('../docs/reports/conf-coverage.md', import.meta.url), 'utf8'), confCoverageMarkdown());
   const c = confCoverage();
-  assert.equal(c.total, 757);
-  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 757);
+  assert.equal(c.total, 758);
+  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 758);
   assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].covered, 0), c.covered);
 });
 

@@ -115,7 +115,7 @@ test('U-188 provision writers: measured with the owner token and signed; the pre
     assert.match((await provision(gw, m, ['status'])).out, /writer baseline: signed by the owner \(runtime\/writer-baseline\.cose, digest [0-9a-f]{64}; writers: saas-deployer\)/);
     // the preflight with the baseline: saas-deployer (all) is still a writer, named by slug with the fix; saas-linter is not
     gw.mock.otherInstallations.splice(gw.mock.otherInstallations.findIndex((x) => x.id === 7003), 1);
-    const env = { ...m.env, RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_RUNTIME_DIR: 'runtime' };
+    const env = { ...m.env, RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: gw.mock.hookUrls.get(gw.apps.check.appId) };
     const pf = async () => formatLine((await preflight({ env, baseDir: m.baseDir, uid: process.getuid(), now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } })).lines.find((l) => l.check === 'inventory'));
     assert.equal(await pf(), 'PASS inventory: clean, no writer outside the executor, mode enforce, writer baseline signed by the owner');
     gw.mock.setInstallationRepos(SAAS.id, ['o/elsewhere', 'o/r'], T2);

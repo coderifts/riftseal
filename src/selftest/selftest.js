@@ -38,6 +38,8 @@ import { verifyBundle } from '../verifier/index.js';
 import { loadSoftwareAuthenticator, softwareAssertion, SOFTWARE_MARKER } from '../provision/software-authenticator.js';
 import { approverConfig, ApproverConfigError } from '../approver/config.js';
 import { approverAgentClient, approverPageClient } from '../approver/client.js';
+import { probeWebhook } from '../executor/github-hook/probe.js';
+import { LEEWAY } from '../issuer/constants.js';
 
 export const TOKEN_ENV = 'RIFTSEAL_SELFTEST_GITHUB_TOKEN';
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
@@ -97,17 +99,39 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
   };
 }
 
-/** One deadline for every wait; `until` polls `probe` until it returns a value (not undefined) or the deadline passes (fail closed). */
-function clock({ timeoutS, pollS, sleep }) {
+/**
+ * One deadline for every wait; `until` polls `probe` until it returns a value (not undefined) or the deadline passes (fail closed).
+ * live-7: a wait may also end at `notAfter` (seconds on the self-test clock `now`), with the `expired` text: the Permit's
+ * activation window (measured 2026-11-21: a wait that outlived it ended in "expired Permit" at the issuer).
+ */
+function clock({ timeoutS, pollS, sleep, now }) {
   const deadline = Date.now() + timeoutS * 1000;
-  return async function until(what, probe) {
+  return async function until(what, probe, { notAfter = null, expired = null } = {}) {
     for (;;) {
       const v = await probe();
       if (v !== undefined) return v;
+      if (notAfter !== null && now() > notAfter) throw new SelftestError(expired);
       if (Date.now() >= deadline) throw new SelftestError(`timeout waiting for ${what} (the self-test waits at most ${timeoutS} s in all)`);
       await sleep(pollS * 1000);
     }
   };
+}
+
+/** The Permit's activation window: not_after − issued_at (the issuer's Permit lifetime), and the last instant the issuer accepts. */
+function activationWindow(permit) {
+  const seconds = permit.get(4) - permit.get(6);
+  return { seconds, notAfter: permit.get(4) + LEEWAY, text: `activation window ${Math.round(seconds / 60)} min (not after ${new Date(permit.get(4) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')}, the issuer's leeway ${LEEWAY} s)` };
+}
+
+/**
+ * live-7: why no hosted check arrived on the PR head: an unsigned probe of the public webhook URL (the self-test does not hold the
+ * webhook secret, so it reads only the status); 401 is the runtime's answer to an unsigned request.
+ */
+async function webhookDiagnosis(d, o, waitedS) {
+  const r = await probeWebhook({ url: d.config.webhook.publicUrl, secret: null, ca: o.transport?.webhookCa });
+  const head = `no ${CHECK_NAME} check on the PR head after ${waitedS} s; the public webhook URL ${d.config.webhook.publicUrl} answered`;
+  if (r.status === 401) return `${head} 401: the runtime is reachable, the delivery is missing or late (see the App's Recent Deliveries)`;
+  return `${head} ${r.status ?? `nothing (${r.detail})`} (expected 401): the deliveries did not reach the runtime`;
 }
 
 /** An issuer refusal as the response gives it: the HTTP status, and the MIP-PROTO-8 code, field_path and hint when the body has them. */
@@ -119,13 +143,34 @@ function refusal(what, r) {
 
 const ok = (s, what) => { if (s.status < 200 || s.status > 299) throw new SelftestError(`${what}: HTTP ${s.status}${s.body?.message ? ` (${s.body.message})` : ''}`); return s.body; };
 
-async function checkRun(d, until, sha, what) {
+async function checkRun(d, until, sha, what, window = {}) {
   const { owner, repo } = d.config.scope;
   return until(what, async () => {
     const r = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs`, { query: { check_name: CHECK_NAME } });
     const run = r.status === 200 ? (r.body.check_runs ?? []).find((x) => x.status === 'completed') : null;
     return run ?? undefined;
-  });
+  }, window);
+}
+
+/** Whether `sha` carries any check run of the hosted check (queued, in progress or completed). */
+async function anyHostedRun(d, sha) {
+  const { owner, repo } = d.config.scope;
+  const r = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs`, { query: { check_name: CHECK_NAME } });
+  return r.status === 200 && (r.body.check_runs ?? []).length > 0;
+}
+
+/**
+ * The hosted check on the PR head, within the activation window; a wait that ends without any hosted check run on the head names the
+ * cause from the probe of the public webhook URL (live-7, measured 2026-11-21: the tunnel was down and the self-test only waited).
+ */
+async function prHeadCheck(d, until, o, ctx, head) {
+  const started = o.now();
+  try {
+    return await checkRun(d, until, head, 'the hosted check on the PR head', ctx.window);
+  } catch (e) {
+    if (!(e instanceof SelftestError) || await anyHostedRun(d, head)) throw e;
+    throw new SelftestError(`${e.message}: ${await webhookDiagnosis(d, o, o.now() - started)}`);
+  }
 }
 
 /**
@@ -168,8 +213,8 @@ async function checkRunsOf(d, sha) {
  * only (MIP-GIT-16). failure, cancelled, timed_out, action_required (or a status failure / error), and any other conclusion of the
  * hosted check: a FAIL naming the check; any other state (in progress, stale): wait. @returns [{ name, conclusion }]
  */
-function requiredChecksClosed(d, until, sha, required, what) {
-  return until(what, () => probeRequired(d, sha, required));
+function requiredChecksClosed(d, until, sha, required, what, window = {}) {
+  return until(what, () => probeRequired(d, sha, required), window);
 }
 
 /** One probe of the required checks of `sha`: the list when every one is closed, undefined while waiting. */
@@ -262,6 +307,8 @@ async function cleanUp(d, base, ctx) {
   }
   if (ctx.replay) await call(`replay PR #${ctx.replay.pr.number} closed`, 'PATCH', `${base}/pulls/${ctx.replay.pr.number}`, { state: 'closed' });
   for (const b of [ctx.branch, ctx.replay && `${ctx.branch}-replay`].filter(Boolean)) await call(`branch ${b} deleted`, 'DELETE', `${base}/git/refs/heads/${b}`);
+  // live-7: a Permit issued and never consumed by a merge stays behind at the issuer until it expires; the cleanup names it
+  if (ctx.permit && !ctx.mergeSha) done.push(`Permit jti ${hex(ctx.permit.get(7))} abandoned (issued, not consumed; it expires with its activation window)`);
   return done.length ? done.join(', ') : 'nothing to clean up';
 }
 
@@ -282,7 +329,7 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
 export async function runSelftest(o) {
   const rows = [];
   const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
-  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))) });
+  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), now: o.now });
   const d = deployment(o);
   const { owner, repo, ref, repositoryId } = d.config.scope;
   const base = `/repos/${owner}/${repo}`;
@@ -329,7 +376,10 @@ export async function runSelftest(o) {
       if (r.status !== 200) throw new SelftestError(refusal('Permit request', r));
       ctx.permitBytes = r.body.get('permit');
       ctx.permit = decode(coseVerify(ctx.permitBytes, d.issuerPublic).payload);
-      return `jti ${hex(ctx.permit.get(7))}, display_digest ${hex(shown)}`;
+      // live-7: the waits that need the activation still to come end with the Permit's activation window
+      const w = activationWindow(ctx.permit);
+      ctx.window = { notAfter: w.notAfter, expired: `the Permit's activation window has passed (${w.text})` };
+      return `jti ${hex(ctx.permit.get(7))}, display_digest ${hex(shown)}, ${w.text}`;
     }],
     ['(c) PR, the hosted check on the PR head', async () => {
       const proof = activationEvidence({ jti: ctx.permit.get(7), aud: ctx.permit.get(3), iat: o.now(), packageDigest: ctx.sealed.digest, consumptionPointId: CONSUMPTION_POINT_ID, targetScopeHash: targetScopeHash(ctx.targetScope), nonce: new Uint8Array(Buffer.concat([raw(ctx.parent), raw(ctx.treeOid)])) }, d.executorKey);
@@ -338,13 +388,13 @@ export async function runSelftest(o) {
       ctx.branch = `riftseal-selftest-${stamp}`;
       const p = await pullRequest(d, { parent: ctx.parent, treeOid: ctx.treeOid, trailers: ctx.trailers, branch: ctx.branch, title: `riftseal selftest ${stamp}` });
       ctx.pr = p.pr;
-      const run = await checkRun(d, until, p.head, 'the hosted check on the PR head');
+      const run = await prHeadCheck(d, until, o, ctx, p.head);
       ctx.prCheckUrl = run.html_url;
       hostedConclusion(run, 'the hosted check');
       // live 2026-11-19: the enqueue right after the hosted check was refused while the ruleset's other required checks were still
       // running ("2 of 3 required status checks have not succeeded"); every required check of the PR head is closed first
       ctx.required = await requiredChecks(d);
-      const closed = await requiredChecksClosed(d, until, p.head, ctx.required, 'the required checks on the PR head');
+      const closed = await requiredChecksClosed(d, until, p.head, ctx.required, 'the required checks on the PR head', ctx.window);
       return `PR ${p.pr.html_url}, check run ${run.html_url}; required checks: ${checkList(closed)}`;
     }],
     ['(c) merge queue and merge', async () => {

@@ -12,7 +12,9 @@ import { HARNESS_FIELDS, HARNESS_TOKEN } from '../harness-log.js';
 import { HostedCheck } from './hosted-check.js';
 import { createWebhookServer } from './webhook.js';
 import { writerAdvice } from '../../issuer/github/writer-baseline.js';
-import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
+import { FALLBACK_DEFAULTS, OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
+import { FallbackPoller } from './fallback.js';
+import { probeWebhook } from './probe.js';
 
 export const CHECK_EVENTS = Object.freeze(['pull_request', 'merge_group', 'push']);
 
@@ -44,11 +46,13 @@ function stepOf(event, r) {
 /**
  * @param o { config (githubConfig live shape), clients { check, issuer, inventory, executor: GithubApp }, runtime { iss, cp,
  *   executorKey, attesting, writeReceipt(async o), bind?({ integ }) (the runtime gets the integration for the countersignature) },
- *   tls { key, cert }, secret, now () => seconds, log (line) => void }
- * @returns { server, hook, integ, address, close() }
+ *   tls { key, cert }, secret, now () => seconds, log (line) => void, probe { ca } (tests only: the CA of the local public URL) }
+ * @returns { server, hook, integ, fallback, address, close() }
  */
-export async function startHostedService({ config, clients, runtime, tls, secret, now, log = () => {} }) {
+export async function startHostedService({ config, clients, runtime, tls, secret, now, log = () => {}, probe = {} }) {
   for (const k of ['iss', 'cp', 'executorKey', 'writeReceipt']) if (!runtime?.[k]) throw new Error(`the runtime lacks ${k}`);
+  // live-7 (MIP 1.2as U-189): the probe of the public webhook URL has no default and no off switch
+  if (!config.webhook?.publicUrl) throw new Error('the configuration lacks the public webhook URL (RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL)');
   const { scope, apps } = config;
   const write = (step) => log(logLine({ at: now(), kind: 'step', step }));
   const integ = new GithubIntegration({
@@ -116,8 +120,14 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   if (loaded.resumed) write('service.observation_resumed');
   if (loaded.receipts) await hook.observer.retryReceipts(); // a COMMITTED whose receipt is still missing: retried at once
   hook.observer.start();
+  // live-7 (MIP 1.2as U-189): the webhook is the primary event source; the poll covers the PR heads and the group heads it missed
+  const fallback = new FallbackPoller({
+    app: clients.check, scope, hook, pollS: config.fallback?.pollS ?? FALLBACK_DEFAULTS.pollS, probeS: config.fallback?.probeS ?? FALLBACK_DEFAULTS.probeS,
+    probe: () => probeWebhook({ url: config.webhook.publicUrl, secret, ca: probe.ca }), step: write, note: (m) => runtime.note?.(m),
+  });
+  fallback.start();
   return {
-    server, hook, integ, address: server.address(),
-    close: () => hook.observer.stop().then(() => new Promise((r) => server.close(() => r()))).then(() => runtime.close?.()).then(() => write('service.stopped')),
+    server, hook, integ, fallback, address: server.address(),
+    close: () => fallback.stop().then(() => hook.observer.stop()).then(() => new Promise((r) => server.close(() => r()))).then(() => runtime.close?.()).then(() => write('service.stopped')),
   };
 }

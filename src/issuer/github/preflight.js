@@ -1,4 +1,4 @@
-// The preflight of the hosted path (bin/riftseal-github.js preflight): six checks that must all pass before the hosted check is run
+// The preflight of the hosted path (bin/riftseal-github.js preflight): eight checks that must all pass before the hosted check is run
 // against a real GitHub installation. 1 config: the live configuration parses and every file it names is in place (secret files
 // mode 0600, owned by this process's user, outside the agent and executor working directories); 2 permissions: per App an
 // installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail;
@@ -8,6 +8,8 @@
 // protected ref with merge_queue (MERGE, 1/1) and the `riftseal` required check bound to the check App (MIP-GIT-15, MIP-GIT-17);
 // 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
+// 7 approver: the approver service's configuration, page certificate and trust (approver-2, approver-3); 8 webhook: the check App
+// delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189).
 // A check that cannot run because an earlier one failed fails too.
 import { createPublicKey, X509Certificate } from 'node:crypto';
 import { ApproverConfigError, approverConfig, approverConfigured } from '../../approver/config.js';
@@ -21,8 +23,9 @@ import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-
 import { RUNTIME_FILES } from './runtime.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
+import { webhookCheck } from './webhook-check.js';
 
-export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver']);
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook']);
 
 const pass = (check, detail) => ({ check, ok: true, detail });
 const fail = (check, detail) => ({ check, ok: false, detail });
@@ -237,6 +240,7 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
   lines.push(await workRulesetCheck(clients, config));
   lines.push(await chainRulesetCheck(clients, config));
   lines.push(approverCheck(env, { baseDir, now, platform, exec }));
+  lines.push(await webhookCheck(clients, config, { baseDir, ca: transport?.webhookCa }));
   return { ok: lines.every((l) => l.ok), lines };
 }
 

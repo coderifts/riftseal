@@ -1,8 +1,10 @@
 // The webhook receiver (GitHub "Validating webhook deliveries"): HMAC-SHA256 over the raw body bytes with the shared secret, the
 // header is `X-Hub-Signature-256: sha256=<64 hex>`, the comparison is constant-time (timingSafeEqual). Wrong or missing signature:
-// HTTP 401, without processing the body. The event name is `X-GitHub-Event`, the delivery id is `X-GitHub-Delivery`.
+// HTTP 401, without processing the body. The event name is `X-GitHub-Event`, the delivery id is `X-GitHub-Delivery`. live-7: a
+// request with a probe token (X-RiftSeal-Probe, probe.js) gets the probe echo header on its answer; the 401 is unchanged.
 import { createServer } from 'node:https';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { PROBE_ECHO, PROBE_HEADER, probeEcho } from './probe.js';
 
 export const MAX_WEBHOOK_BODY = 25 * 1024 * 1024; // GitHub sends payloads of at most 25 MB
 
@@ -20,7 +22,8 @@ export function verifySignature(secret, body, header) {
 /** @param o { key, cert, secret, onEvent: async (event, payload, deliveryId) => result } */
 export function createWebhookServer({ key, cert, secret, onEvent }) {
   return createServer({ key, cert }, (req, res) => {
-    const reply = (status, body) => { const b = Buffer.from(JSON.stringify(body)); res.writeHead(status, { 'content-type': 'application/json', 'content-length': b.length }); res.end(b); };
+    const echo = probeEcho(secret, req.headers[PROBE_HEADER]);
+    const reply = (status, body) => { const b = Buffer.from(JSON.stringify(body)); res.writeHead(status, { 'content-type': 'application/json', 'content-length': b.length, ...(echo ? { [PROBE_ECHO]: echo } : {}) }); res.end(b); };
     if (req.method !== 'POST') { reply(405, { error: 'POST' }); return; }
     const chunks = []; let n = 0;
     req.on('data', (c) => { n += c.length; if (n <= MAX_WEBHOOK_BODY) chunks.push(c); });

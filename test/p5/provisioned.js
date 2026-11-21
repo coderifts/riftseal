@@ -80,10 +80,13 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
   put(join(baseDir, 'secrets/webhook-secret'), `${WEBHOOK_SECRET}\n`, 0o600);
   const creds = { approver1: credential('approver'), approver2: credential('approver'), owner: credential('owner') };
   writeFileSync(join(baseDir, 'credentials.json'), JSON.stringify(Object.values(creds).map((c) => c.entry)));
+  // live-7: the check App delivers to the webhook listen address itself (no tunnel in a test); the env step reads it from the App
+  const hookPort = await freePort();
+  gw.mock.hookUrls = new Map([[gw.apps.check.appId, `https://127.0.0.1:${hookPort}/webhook`]]);
   const env = {
     RIFTSEAL_GITHUB_ORG: SCOPE.org, RIFTSEAL_GITHUB_REPOSITORY: `${SCOPE.owner}/${SCOPE.repo}`, RIFTSEAL_GITHUB_REPOSITORY_ID: String(SCOPE.repositoryId),
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
-    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
+    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${hookPort}`,
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
     // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports; approver-3b:
     // the operator's names (the environment file carries the RIFTSEAL_RUNTIME_ ones)
@@ -149,7 +152,7 @@ export async function runner(gw, m, args, env, session = async () => {}, { webho
   let sessionError = null;
   const code = await runCli(args, {
     env, baseDir: m.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, platform: m.seams?.platform, exec: m.seams?.exec,
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa }, platform: m.seams?.platform, exec: m.seams?.exec,
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: webhookCa };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());

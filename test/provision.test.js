@@ -64,7 +64,7 @@ async function provisionAll(gw, m) {
   return run;
 }
 
-test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, seven preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
+test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, eight preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
@@ -116,10 +116,10 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, seven
     assert.equal(run.out.includes(seed), false);
     const env = { ...envFile(m) };
     assert.equal(env.RIFTSEAL_RUNTIME_DIR, 'runtime');
-    // the preflight: seven PASS (the approver line with the trust measured through the seam)
+    // the preflight: eight PASS (the approver line with the trust measured through the seam; live-7: the webhook line)
     const pf = await runner(gw, m, ['preflight'], env);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 7);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 8);
     // the first serve runs: the store is provisioned and re-attested already
     const issuerPub = createPublicKey(issuerPriv);
     const executorKid = thumbprint(coseKeyFromKeyObject(createPublicKey(executorPriv)));
@@ -344,4 +344,42 @@ test('approver-3b env: adopted when its inputs are unchanged (also while the app
     assert.match((await provision(gw, moved, ['env'])).out, /^env: inputs changed \(not recorded by the earlier run\); the environment file is written again$/m);
     assert.match((await provision(gw, moved, ['env'])).out, /inputs unchanged, adopting the existing result/);
   } finally { if (busy.listening) await new Promise((r) => busy.close(r)); m.cleanup(); await gw.close(); }
+});
+
+test('live-7 env: the public webhook URL comes from the check App (GET /app/hook/config) into the environment file and the status; an operator export must be the App\'s; an unreadable App takes the earlier answer, else the question; a changed App URL rewrites the environment', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const fresh = await machine(gw);
+  try {
+    await provisionedRun(gw, m);
+    const url = gw.mock.hookUrls.get(gw.apps.check.appId);
+    const envPath = join(m.runtimeDir, ENV_FILE);
+    assert.ok(readFileSync(envPath, 'utf8').includes(`\nRIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=${url}\n`));
+    assert.ok((await provision(gw, m, ['status'])).out.includes(`webhook public URL: ${url} (from the check App; serve probes it every RIFTSEAL_GITHUB_PROBE_S seconds, default 300, and polls the PR and group heads every RIFTSEAL_GITHUB_POLL_S seconds, default 300; the preflight's webhook line probes it once)`));
+    // the operator's export: the App's own URL is fine; another one, or not https, is refused
+    assert.match((await provision(gw, { ...m, env: { ...m.env, RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: url } }, ['env'])).out, /inputs unchanged, adopting the existing result/);
+    const other = await provision(gw, { ...m, env: { ...m.env, RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: 'https://hooks.example/other' } }, ['env']);
+    assert.equal(other.err, `E_ENV: the check App delivers its webhooks to ${url}, not to RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL https://hooks.example/other; make them the same\n`);
+    const plain = await provision(gw, { ...m, env: { ...m.env, RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: 'http://hooks.example/x' } }, ['env']);
+    assert.equal(plain.err, 'E_OPERATOR_INPUT: RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: an https:// URL\n');
+    // the App URL changed (the tunnel got a new hostname): the environment is written again, the key named, not the value
+    gw.mock.hookUrls.set(gw.apps.check.appId, 'https://hooks.example/new');
+    const moved = await provision(gw, m, ['env']);
+    assert.match(moved.out, /^env: inputs changed \(RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL\); the environment file is written again$/m);
+    assert.ok(readFileSync(envPath, 'utf8').includes('\nRIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=https://hooks.example/new\n'));
+    // the App cannot be read: the earlier answer stands (the preflight compares it with the App)
+    const saved = gw.mock.hookUrls;
+    gw.mock.hookUrls = new Map(); gw.mock.webhook = null;
+    const unread = await provision(gw, m, ['env']);
+    assert.match(unread.out, /^env: the check App's webhook URL cannot be read \(GET \/app\/hook\/config answered 404\)$/m);
+    assert.match(unread.out, /inputs unchanged, adopting the existing result/);
+    // a fresh provisioning without an earlier answer asks for it
+    gw.mock.hookUrls = saved;
+    assert.equal((await provision(gw, fresh, ['keys', '--owner-key', fresh.ownerKey])).code, 0);
+    assert.equal((await provision(gw, fresh, ['apps'])).code, 0);
+    gw.mock.hookUrls = new Map();
+    const asked = await provision(gw, fresh, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes', 'public https:// URL GitHub delivers': 'https://hooks.example/asked' } });
+    assert.equal(asked.code, 0, asked.err);
+    assert.ok(readFileSync(join(fresh.runtimeDir, ENV_FILE), 'utf8').includes('\nRIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=https://hooks.example/asked\n'));
+  } finally { m.cleanup(); fresh.cleanup(); await gw.close(); }
 });

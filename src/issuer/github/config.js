@@ -82,10 +82,40 @@ export function parseListen(v) {
   return m && port >= 1 && port <= 65535 ? { host: m[1].replace(/^\[|\]$/g, ''), port } : null;
 }
 
-function webhookOf(env) {
+/**
+ * live-7: the public URL GitHub delivers the check App's webhooks to (a tunnel or a reverse proxy in front of the listen address):
+ * https://, no user info, no fragment. The provisioning takes it from the check App's webhook configuration (GET /app/hook/config).
+ */
+export function publicUrlIssue(v) {
+  let u;
+  try { u = new URL(v ?? ''); } catch { return 'an https:// URL'; }
+  if (u.protocol !== 'https:') return 'an https:// URL';
+  if (u.username || u.password || u.hash) return 'an https:// URL without user info and fragment';
+  return null;
+}
+
+function webhookOf(env, { provisioning }) {
   const secretPath = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE', (v) => (typeof v === 'string' && v.length > 0 ? v : null), 'the path of the webhook secret file');
   const listen = required(env, 'RIFTSEAL_GITHUB_WEBHOOK_LISTEN', parseListen, '"host:port"');
-  return { secretPath, listen, tlsKeyPath: `${LIVE_KEY_DIR}/github-webhook.key.pem`, tlsCertPath: `${LIVE_KEY_DIR}/github-webhook.cert.pem` };
+  // the provisioning steps before env do not have it yet (the env step reads it from the App); everyone else requires it
+  const publicUrl = provisioning && env.RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL === undefined ? null
+    : required(env, 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', (v) => (publicUrlIssue(v) ? null : v), 'the public https:// URL GitHub delivers the check App\'s webhooks to (riftseal-provision env reads it from the App)');
+  return { secretPath, listen, publicUrl, tlsKeyPath: `${LIVE_KEY_DIR}/github-webhook.key.pem`, tlsCertPath: `${LIVE_KEY_DIR}/github-webhook.cert.pem` };
+}
+
+/**
+ * live-7 (MIP 1.2as U-189): the webhook is the primary event source, the poll the fallback: RIFTSEAL_GITHUB_POLL_S (default 300,
+ * at least 60) for the open PR heads and the merge queue's group heads, RIFTSEAL_GITHUB_PROBE_S (default 300, at least 60) for the
+ * probe of the public webhook URL. There is no setting that turns either off.
+ */
+export const FALLBACK_DEFAULTS = Object.freeze({ pollS: 300, probeS: 300, minS: 60 });
+
+export function fallbackOf(env) {
+  const secs = (key, dflt) => {
+    if (env[key] === undefined || env[key] === '') return dflt;
+    return required(env, key, (v) => (/^[1-9][0-9]*$/.test(v) && Number(v) >= FALLBACK_DEFAULTS.minS ? Number(v) : null), `a whole number of seconds, at least ${FALLBACK_DEFAULTS.minS}`);
+  };
+  return { pollS: secs('RIFTSEAL_GITHUB_POLL_S', FALLBACK_DEFAULTS.pollS), probeS: secs('RIFTSEAL_GITHUB_PROBE_S', FALLBACK_DEFAULTS.probeS) };
 }
 
 /** The transition observation defaults (MIP 1.2as U-190): the poll interval and the observation window, in seconds. */
@@ -107,10 +137,12 @@ export function observeOf(env) {
 }
 
 /**
- * @param env an object shaped like process.env; @param mock { baseUrl, ca } the test mock (mandatory without LIVE)
- * @returns { live, baseUrl, ca, apps: { check | issuer | inventory | executor: { appId, installationId, keyPath } } | null, scope, webhook, observe }
+ * @param env an object shaped like process.env; @param mock { baseUrl, ca } the test mock (mandatory without LIVE); @param o
+ *   { provisioning } (only riftseal-provision, before its env step: the public webhook URL may be absent)
+ * @returns { live, baseUrl, ca, apps: { check | issuer | inventory | executor: { appId, installationId, keyPath } } | null, scope, webhook,
+ *   observe, fallback }
  */
-export function githubConfig(env, mock = null) {
+export function githubConfig(env, mock = null, { provisioning = false } = {}) {
   if (env.RIFTSEAL_GITHUB_LIVE !== '1') {
     if (!mock) throw new GithubConfigError('without RIFTSEAL_GITHUB_LIVE only the local mock can be used (no base URL)');
     return { live: false, baseUrl: mock.baseUrl, ca: mock.ca, apps: null };
@@ -123,5 +155,5 @@ export function githubConfig(env, mock = null) {
     if (!appId || !installationId) throw new GithubConfigError(`RIFTSEAL_GITHUB_${prefix}_APP_ID and _INSTALLATION_ID must be positive integers (decimal)`);
     apps[name] = { appId, installationId, keyPath: `${LIVE_KEY_DIR}/github-app-${name}.pem` };
   }
-  return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps, scope: scopeOf(env), webhook: webhookOf(env), observe: observeOf(env) };
+  return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps, scope: scopeOf(env), webhook: webhookOf(env, { provisioning }), observe: observeOf(env), fallback: fallbackOf(env) };
 }

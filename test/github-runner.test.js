@@ -1,4 +1,4 @@
-// Covers: no CONF row; the hosted path runner (P4a): the live configuration of the four Apps, the preflight (six checks, each with a
+// Covers: no CONF row; the hosted path runner (P4a): the live configuration of the four Apps, the preflight (eight checks, each with a
 // negative control) and the webhook service (src/executor/github-hook/service.js), all against the P3 mock GitHub world; the bin
 // (bin/riftseal-github.js) only on its fail-closed paths, because it always points at api.github.com and nothing here calls it.
 import { test } from 'node:test';
@@ -8,16 +8,23 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { createServer as httpsServer } from 'node:https';
+import { createWebhookServer } from '../src/executor/github-hook/webhook.js';
+import { probeWebhook } from '../src/executor/github-hook/probe.js';
 import { githubConfig, GithubConfigError, LIVE_BASE_URL, APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, requiredRepos } from '../src/issuer/github/config.js';
 import { preflight, formatLine, PREFLIGHT_CHECKS, permissionDiff } from '../src/issuer/github/preflight.js';
 import { appClients, readWebhookSecret, readWebhookTls, secretFileIssues } from '../src/issuer/github/live.js';
 import { startHostedService, logLine, CHECK_EVENTS } from '../src/executor/github-hook/service.js';
 import { HARNESS_FIELDS } from '../src/executor/harness-log.js';
-import { githubWorld, EVENTS, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt } from './p3/github-world.js';
+import { githubWorld, EVENTS, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt, settled } from './p3/github-world.js';
 import { protectedRuleset, pem } from './p3/github-mock.js';
 
 const BIN = new URL('../bin/riftseal-github.js', import.meta.url).pathname;
 const UID = process.getuid();
+// live-7: the webhook listen port of this file's deployments (the preflight's webhook line listens on it when serve is not running)
+const HOOK_PORT = await new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const PUBLIC_URL = `https://127.0.0.1:${HOOK_PORT}/webhook`;
 
 /** A base directory with the files of the live configuration (test App keys, test TLS pair, webhook secret), mode 0600. */
 function deployment(gw, { keyMode = 0o600 } = {}) {
@@ -33,11 +40,13 @@ function deployment(gw, { keyMode = 0o600 } = {}) {
   const env = {
     RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: SCOPE.org, RIFTSEAL_GITHUB_REPOSITORY: `${SCOPE.owner}/${SCOPE.repo}`, RIFTSEAL_GITHUB_REPOSITORY_ID: String(SCOPE.repositoryId),
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
-    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: '127.0.0.1:8443',
-    RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
+    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${HOOK_PORT}`,
+    RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: PUBLIC_URL, RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
   };
+  // the check App delivers to the deployment's public URL (GET /app/hook/config of the mock)
+  gw.mock.hookUrls = new Map([[gw.apps.check.appId, PUBLIC_URL]]);
   for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
-  return { baseDir, agentDir, env, cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
+  return { baseDir, agentDir, env, gwMock: gw.mock, cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
 }
 
 /** The preflight against the mock world (the transport points the clients at the mock; the bin never does). */
@@ -45,7 +54,7 @@ async function runPreflight(worldOptions = {}, edit = (d) => d) {
   const gw = await githubWorld(worldOptions);
   const d = edit(deployment(gw, worldOptions.deployment));
   try {
-    const r = await preflight({ env: d.env, baseDir: d.baseDir, uid: UID, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
+    const r = await preflight({ env: d.env, baseDir: d.baseDir, uid: UID, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') } });
     return { ...r, byCheck: Object.fromEntries(r.lines.map((l) => [l.check, l])) };
   } finally { d.cleanup(); await gw.close(); }
 }
@@ -56,14 +65,26 @@ test('P4a config: four Apps, the scope, the webhook secret file and listen addre
   const gwApps = { check: { appId: 1, installationId: 11 }, issuer: { appId: 2, installationId: 12 }, inventory: { appId: 3, installationId: 13 }, executor: { appId: 4, installationId: 14 } };
   const env = { RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: 'o', RIFTSEAL_GITHUB_REPOSITORY: 'o/r', RIFTSEAL_GITHUB_REPOSITORY_ID: '424242', RIFTSEAL_GITHUB_REF: 'refs/heads/main',
     RIFTSEAL_GITHUB_CHAIN_REPOSITORY: 'o/r-permits', RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: '424243', RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin',
-    RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: '0.0.0.0:8443' };
+    RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: '0.0.0.0:8443', RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: 'https://hooks.example/riftseal' };
   for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gwApps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gwApps[n].installationId) });
   const c = githubConfig(env);
   assert.equal(c.baseUrl, LIVE_BASE_URL);
   assert.deepEqual(Object.keys(c.apps), ['check', 'issuer', 'inventory', 'executor']);
   assert.deepEqual(c.apps.executor, { appId: 4, installationId: 14, keyPath: '.coderifts/keys/github-app-executor.pem' });
   assert.deepEqual(c.scope, { org: 'o', owner: 'o', repo: 'r', ref: 'refs/heads/main', repositoryId: 424242, chain: { owner: 'o', repo: 'r-permits', repositoryId: 424243 }, ownerLogin: 'owner-admin' });
-  assert.deepEqual(c.webhook, { secretPath: 'secrets/webhook-secret', listen: { host: '0.0.0.0', port: 8443 }, tlsKeyPath: '.coderifts/keys/github-webhook.key.pem', tlsCertPath: '.coderifts/keys/github-webhook.cert.pem' });
+  assert.deepEqual(c.webhook, { secretPath: 'secrets/webhook-secret', listen: { host: '0.0.0.0', port: 8443 }, publicUrl: 'https://hooks.example/riftseal', tlsKeyPath: '.coderifts/keys/github-webhook.key.pem', tlsCertPath: '.coderifts/keys/github-webhook.cert.pem' });
+  // live-7 (U-189): the poll and the probe intervals, default 300 s, at least 60 s, no off switch
+  assert.deepEqual(c.fallback, { pollS: 300, probeS: 300 });
+  assert.deepEqual(githubConfig({ ...env, RIFTSEAL_GITHUB_POLL_S: '60', RIFTSEAL_GITHUB_PROBE_S: '120' }).fallback, { pollS: 60, probeS: 120 });
+  for (const [k, v] of [['RIFTSEAL_GITHUB_POLL_S', '59'], ['RIFTSEAL_GITHUB_POLL_S', '0'], ['RIFTSEAL_GITHUB_PROBE_S', 'off'], ['RIFTSEAL_GITHUB_PROBE_S', '1.5']]) {
+    assert.throws(() => githubConfig({ ...env, [k]: v }), /must be a whole number of seconds, at least 60/, `${k}=${v}`);
+  }
+  for (const v of ['http://hooks.example/x', 'https://u:p@hooks.example/x', 'https://hooks.example/x#f', 'hooks.example/x']) {
+    assert.throws(() => githubConfig({ ...env, RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: v }), /RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL must be the public https:\/\/ URL/, v);
+  }
+  // only the provisioning before its env step may lack it
+  const { RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: _u, ...noUrl } = env;
+  assert.equal(githubConfig(noUrl, null, { provisioning: true }).webhook.publicUrl, null);
   // every value is required: dropping any one of them is a configuration error (no default, no skip)
   for (const k of Object.keys(env).filter((x) => x !== 'RIFTSEAL_GITHUB_LIVE')) {
     const { [k]: _dropped, ...without } = env;
@@ -83,12 +104,14 @@ test('P4a config: the required permissions and repo selections are the ones the 
   assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)', 'merge_queues: read (has none)'], extra: ['issues: write'] });
 });
 
-test('P4a preflight: on the mock world every one of the six checks passes', async () => {
+test('P4a preflight: on the mock world every one of the eight checks passes', async () => {
   const r = await runPreflight();
   assert.deepEqual(r.lines.map((l) => l.check), [...PREFLIGHT_CHECKS]);
   assert.deepEqual(r.lines.filter((l) => !l.ok).map(formatLine), []);
   assert.equal(r.ok, true);
   assert.match(formatLine(r.byCheck.inventory), /^PASS inventory: clean, no writer outside the executor/);
+  // live-7: serve is not running, so the preflight answers its own probe on the listen address
+  assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the preflight's own listener on 127.0.0.1:${HOOK_PORT} (serve is not running)`);
 });
 
 test('P4a preflight negative control 1 (config): a missing App ID, an inventory key with mode 0644, a key inside the agent working directory; the later checks do not run', async () => {
@@ -185,11 +208,11 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
   let svc = null;
   try {
     const parsed = githubConfig(d.env);
-    const config = { ...parsed, webhook: { ...parsed.webhook, listen: { host: '127.0.0.1', port: 0 } } };
+    const config = parsed; // live-7: the deployment's own listen port, which the public URL names (the probe reaches it)
     const clients = appClients(config, { baseDir: d.baseDir, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
     const notes = [];
     const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x), note: (m) => notes.push(m) };
-    svc = await startHostedService({ config, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l) });
+    svc = await startHostedService({ config, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l), probe: { ca: pem('ca.cert.pem') } });
     gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
     const pr = openPr(gw);
     const read = await deliverPr(gw, pr);
@@ -253,7 +276,7 @@ test('P4a secret files: missing, mode, owner and placement are measured, the cer
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('P4a bin: usage errors exit 2; preflight without a live configuration prints seven FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
+test('P4a bin: usage errors exit 2; preflight without a live configuration prints eight FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'rs-bin-'));
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
   try {
@@ -265,11 +288,79 @@ test('P4a bin: usage errors exit 2; preflight without a live configuration print
     const p = run(['preflight']);
     assert.equal(p.status, 1);
     const out = p.stdout.trim().split('\n');
-    assert.equal(out.length, 7); // approver-2: the approver check is the seventh
+    assert.equal(out.length, 8); // approver-2: the approver check is the seventh; live-7: the webhook check the eighth
     assert.equal(out[0], 'FAIL config: without RIFTSEAL_GITHUB_LIVE only the local mock can be used (no base URL)');
     assert.ok(out.slice(1).every((l) => /^FAIL [a-z-]+: not run: the configuration is not valid$/.test(l)));
     const s = run(['serve', '--runtime', 'runtime.js']);
     assert.equal(s.status, 2);
     assert.match(s.stderr, /^configuration: without RIFTSEAL_GITHUB_LIVE/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+/** An https listener on the deployment's webhook port: a receiver with `secret`, or a plain handler (530, a foreign 401). */
+async function occupyHook({ secret = null, handler = null } = {}) {
+  const s = secret ? createWebhookServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem'), secret, onEvent: async () => ({}) }) : httpsServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem') }, handler);
+  await new Promise((r) => s.listen(HOOK_PORT, '127.0.0.1', r));
+  return () => new Promise((r) => { s.closeAllConnections?.(); s.close(r); });
+}
+
+test('live-7 preflight webhook line: PASS from the running serve too; FAIL when the App delivers elsewhere, when its webhook configuration cannot be read, on 530 (with the tunnel and Recent Deliveries fix) and on a 401 without this deployment\'s echo', async () => {
+  // the listen address in use by a process with the deployment's secret (the running serve): it answers the probe
+  let close = await occupyHook({ secret: WEBHOOK_SECRET });
+  try {
+    const r = await runPreflight();
+    assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the process listening on 127.0.0.1:${HOOK_PORT} (the running serve)`);
+  } finally { await close(); }
+  // the check App delivers to another URL than the environment names
+  let r = await runPreflight({}, (d) => ({ ...d, env: { ...d.env, RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: 'https://hooks.example/other' } }));
+  assert.equal(formatLine(r.byCheck.webhook), `FAIL webhook: the check App delivers to ${PUBLIC_URL}, not to RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL https://hooks.example/other; make them the same (riftseal-provision env reads the URL from the App)`);
+  // the App's webhook configuration cannot be read (the mock answers 404 without a URL)
+  r = await runPreflight({}, (d) => { d.gwMock.hookUrls = new Map(); d.gwMock.webhook = null; return d; });
+  assert.equal(formatLine(r.byCheck.webhook), 'FAIL webhook: the check App\'s webhook configuration cannot be read (GET /app/hook/config answered 404)');
+  // the tunnel is down: the edge answers 530 (measured 2026-11-21, Cloudflare: no active tunnel connection)
+  close = await occupyHook({ handler: (req, res) => { req.resume(); res.writeHead(530); res.end('error code: 1033'); } });
+  try {
+    r = await runPreflight();
+    assert.equal(formatLine(r.byCheck.webhook), `FAIL webhook: E_WEBHOOK_UNREACHABLE: ${PUBLIC_URL} answered 530 (expected 401 from this runtime to an unsigned probe): GitHub's deliveries do not reach the runtime. Check that the tunnel or reverse proxy process that forwards ${PUBLIC_URL} to 127.0.0.1:${HOOK_PORT} is running, then redeliver the missed deliveries from the check App's Recent Deliveries (https://github.com/organizations/o/settings/apps/riftseal-check/advanced)`);
+    assert.equal(r.ok, false);
+  } finally { await close(); }
+  // another service answers 401 (or a receiver with another secret): not this deployment
+  close = await occupyHook({ secret: 'another-secret' });
+  try {
+    r = await runPreflight();
+    assert.match(formatLine(r.byCheck.webhook), /^FAIL webhook: E_WEBHOOK_FOREIGN: https:\/\/127\.0\.0\.1:\d+\/webhook answered 401, but without this deployment's probe echo \(another service answers the public URL\): GitHub's deliveries do not reach the runtime\./);
+  } finally { await close(); }
+});
+
+test('live-7 serve: the service runs the poll fallback and the probe: a PR whose delivery is lost gets its reading check from the poll; the probe of a dead public URL logs webhook.unreachable and polls at once; the service refuses to start without the public URL', async () => {
+  const gw = await githubWorld();
+  const d = deployment(gw);
+  const lines = []; const notes = [];
+  let svc = null;
+  try {
+    const config = githubConfig(d.env);
+    const clients = appClients(config, { baseDir: d.baseDir, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
+    const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x), note: (m) => notes.push(m) };
+    const start = (cfg) => startHostedService({ config: cfg, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l), probe: { ca: pem('ca.cert.pem') } });
+    await assert.rejects(() => start({ ...config, webhook: { ...config.webhook, publicUrl: null } }), /the configuration lacks the public webhook URL \(RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL\)/);
+    svc = await start(config);
+    gw.mock.webhook = { url: PUBLIC_URL, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
+    const pr = openPr(gw);
+    await settled(gw);
+    // the delivery is lost (the tunnel is down): no check run until the poll
+    assert.equal((await gw.mock.deliver('pull_request', { action: 'opened', pull_request: { number: pr.number, head: { sha: pr.prHead } }, installation: { id: gw.apps.check.installationId } }, { lose: true })).lost, true);
+    const t = await svc.fallback.tick();
+    assert.deepEqual(t.found.map((f) => [f.kind, f.head, f.outcome]), [['pr', pr.prHead, 'ok']]);
+    // the probe at start passed (nothing logged); a dead public URL: webhook.unreachable, then the poll at once (nothing new)
+    svc.fallback.probe = () => probeWebhook({ url: 'https://127.0.0.1:1/webhook', secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') });
+    await svc.fallback.probeOnce();
+    await svc.close(); svc = null;
+    const steps = lines.map((l) => JSON.parse(l).step);
+    assert.deepEqual(steps, ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'poll.pull_request.ok', 'webhook.unreachable', 'service.stopped']);
+    assert.ok(notes.includes('webhook: E_WEBHOOK_UNREACHABLE: no answer from https://127.0.0.1:1/webhook (ECONNREFUSED); the poll runs now instead of in up to 300 s'));
+  } finally {
+    if (svc) await svc.close();
+    d.cleanup();
+    await gw.close();
+  }
 });

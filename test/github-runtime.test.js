@@ -65,11 +65,14 @@ async function deployment(gw) {
   put(join(dir, RUNTIME_FILES.mandate), gw.mandateBytes, 0o644);
   put(join(dir, RUNTIME_FILES.mandateHistory), history, 0o644);
   put(join(dir, RUNTIME_FILES.ownerKey), gw.K.owner.publicKey.export({ type: 'spki', format: 'pem' }), 0o644);
+  // live-7: the public webhook URL is the listen address itself (no tunnel in a test), as the check App has it
+  const hookPort = await freePort();
+  gw.mock.hookUrls = new Map([[gw.apps.check.appId, `https://127.0.0.1:${hookPort}/webhook`]]);
   const env = {
     RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: SCOPE.org, RIFTSEAL_GITHUB_REPOSITORY: `${SCOPE.owner}/${SCOPE.repo}`, RIFTSEAL_GITHUB_REPOSITORY_ID: String(SCOPE.repositoryId),
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
-    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${await freePort()}`,
-    RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
+    RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${hookPort}`,
+    RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: `https://127.0.0.1:${hookPort}/webhook`, RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
     RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_RUNTIME_STORE_BACKEND: 'soft', RIFTSEAL_RUNTIME_PROFILE: 'solo', RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: ORIGIN,
     RIFTSEAL_RUNTIME_RP_ID: RP_ID, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
   };
@@ -84,7 +87,7 @@ async function cli(gw, d, args, session = async () => {}) {
   let sessionError = null;
   const code = await runCli(args, {
     env: d.env, baseDir: d.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca },
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') },
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());
@@ -390,7 +393,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     d = await deployment(gw);
     const pf = await cli(gw, d, ['preflight']);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 7);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 8); // live-7: the webhook line is the eighth
     unlinkSync(join(d.dir, RUNTIME_FILES.mandateHistory));
     let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);

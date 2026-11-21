@@ -97,6 +97,51 @@ Open lessons (U-189), recorded here, no code change in this release:
 - **The PR head check needs the polling fallback too.** The transition observation of U-190 polls only for the merge group; the
   hosted check on the PR head depends on the `pull_request` webhook alone.
 
+Both are addressed in live-7 (MIP 1.2as U-189), after the measurement of 2026-11-21 below (#47): the self-test's FAIL line names
+the cause from a probe of the public webhook URL, and `serve` polls the PR heads and the group heads as a fallback.
+
+## 2026-11-21: the tunnel down, a missed run (coderifts/demo #47)
+
+Recorded as the operator reported it (local time, CET).
+
+| Time | Event |
+|---|---|
+| 08:36 on | every delivery of the `riftseal-check` App got 530 from the tunnel's edge (Cloudflare: no active tunnel connection) |
+| after 08:45 | the tunnel process stopped some time after its restart at 08:45: `pgrep` empty, the edge said "does not have any active connection"; `serve` itself answered on its listen address (401 to an unsigned request) |
+| 17:10 | the self-test started; the Permit `5aa636d0…` was issued and PR #47 opened |
+| 17:10–17:25 | nothing noticed it: `serve` did not measure its public reachability, and the self-test only waited for the hosted check |
+| 17:30 | the tunnel restarted; `curl` to the public URL answered 401 |
+| 17:34 | the `pull_request` `opened` delivery redelivered by hand (Recent Deliveries, Redeliver): it arrived, the hosted check ran, the issuer: "activation rejected (issuer): activation_denied retry none: expired Permit" |
+| then | the self-test FAILed and cleaned up (#47 closed); the Permit `5aa636d0…` was abandoned |
+
+What it shows: a webhook path that is down is silent on both sides, and a Permit (5 minutes at the issuer, plus 30 s of leeway)
+does not survive a wait of more than its lifetime. The fix in live-7 (MIP 1.2as U-189): the poll fallback (the PR heads and the
+group heads every 300 s), the probe of the public webhook URL by `serve` (every 300 s) and by the preflight's eighth line, and the
+self-test's activation window and the cause in its FAIL line.
+
+## 2026-11-21: six PASS with a live tunnel (coderifts/demo #48)
+
+The self-test restarted at 17:36 with the tunnel running: six PASS within two minutes.
+
+| Item | Value |
+|---|---|
+| PR | coderifts/demo#48 |
+| Merge (the merge group head on `refs/heads/main`) | `7117948109fbd08aa603d490c74f7685f0b8f80c` |
+| Receipt sha256 | `f2e676512e60da38f559525073860761ba88348f9d351b1d485990bcd910ae64` |
+| Required checks | three: `riftseal`, `CodeRifts / issuer`, `CodeRifts / contract-gate` |
+| `CodeRifts / issuer` | `neutral` on the PR head, `success` on the group head with the summary "This check is required on main by the repository's rules" (that App, `cf864a03`, read the ruleset with Metadata read access, live) |
+| Transition observed | from the `push` event, +34 s after the consuming check completed |
+| COMMITTED | +34 s |
+| Approvals | through the approver service (the self-test's (d) line), its first live run; see the approver service section below |
+
+What it does not show: the approvers' key was the software authenticator's (`key_class` B), and the enforcement `observe` (the
+software store), as in the entries above.
+
+### The merge group build time
+
+The merge queue built the group within a minute twice (#44 and #48, 2026-11-21). The 12 minutes measured once (2026-11-19) is the
+exception, not the rule; the self-test keeps its 1800 s default for it.
+
 ## The approver service, first live run
 
 ### 2026-11-21: the provision approver step (macOS)
@@ -145,6 +190,7 @@ After the provision approver step of 6f5c06e, with the issuer `serve` and `rifts
 | m6, Chrome | the same, at the same time, and after a full restart of Chrome | the "Your connection is not private" page (in the localized UI of the browser), `net::ERR_CERT_AUTHORITY_INVALID` |
 | m7, Chrome | replaced by the setting without the host-name restriction: `security add-trusted-cert -r trustRoot -p ssl -k login.keychain-db <cert>`, then a Chrome restart | the lock icon, the page as in Safari |
 | m8, Chrome | — | `https://approve.riftseal.invalid:8444` typed into the address bar of a new tab became a Google search; `open -a "Google Chrome" <url>` opened the page |
+| m9, Firefox | the setting without the host-name restriction (m7) in the login keychain | the page opened without a warning (2026-11-21). Firefox's own handling of the macOS keychain (its enterprise roots setting) was not read: the Mozilla page could not be downloaded, so this row is the measurement only |
 
 What it shows: Safari takes the host-name-restricted macOS trust setting and Chrome does not; Chrome takes the setting without
 the restriction. `security verify-cert` passes in both cases, so it does not measure Chrome. This matches Chromium's
@@ -154,6 +200,13 @@ a restricted one, and the step prints `open` commands for the page.
 
 What it does not show: an approval with a hardware key, the enrollment, and the self-test through the service.
 
-#### The hardware key and the self-test through the service
+#### 2026-11-21: the self-test through the approver service (coderifts/demo #48)
+
+The first live run of the service path: the self-test's (d) line said "approvals: the approver service
+https://approve.riftseal.invalid:8444", and the approver window's log recorded the two approvals and their single hand-over to the
+agent. The run itself is the entry "2026-11-21: six PASS with a live tunnel" above. The approvals were made by the software
+authenticator through the service's page API (`key_class` B), not by a hardware key.
+
+#### The hardware key
 
 Not measured yet.

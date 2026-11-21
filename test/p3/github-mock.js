@@ -29,6 +29,10 @@ class HttpError extends Error {
 const ROUTES = [
   ['POST', /^\/app\/installations\/(\d+)\/access_tokens$/, 'jwt', null, 'accessToken'],
   ['GET', /^\/app\/installations\/(\d+)$/, 'jwt', null, 'getInstallation'],
+  // live-7: the App's webhook configuration (docs: GET /app/hook/config, JWT; url, content_type, secret, insecure_ssl)
+  ['GET', /^\/app\/hook\/config$/, 'jwt', null, 'hookConfig'],
+  // live-7: the open PRs of a repository (the poll fallback, U-189), with an ETag (304 on If-None-Match)
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, 'token', ['pull_requests', 'read'], 'listPulls'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/installation$/, 'jwt', null, 'repoInstallation'],
   ['GET', /^\/installation\/repositories$/, 'token', ['metadata', 'read'], 'installationRepos'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)$/, 'token', ['metadata', 'read'], 'getRepo'],
@@ -290,10 +294,33 @@ export class GithubMock {
   setRef(ref, sha, r = this.repo) { r.refs.set(ref, sha); }
   ref(ref, r = this.repo) { return r.refs.get(ref) ?? null; }
 
-  matchingRefs({ m }) {
+  matchingRefs({ m, headers = {} }) {
     const r = this.#repoOf(m);
     const prefix = `refs/${m[2]}`;
-    return [200, [...r.refs].filter(([k]) => k.startsWith(prefix)).map(([ref, sha]) => ({ ref, object: { type: 'commit', sha } }))];
+    return this.#conditional(headers, [...r.refs].filter(([k]) => k.startsWith(prefix)).map(([ref, sha]) => ({ ref, object: { type: 'commit', sha } })));
+  }
+
+  /** live-7: a list with an ETag of its content; If-None-Match with the current ETag → 304 without a body (a 304 is free on GitHub). */
+  #conditional(headers, list) {
+    const etag = `W/"${createHash('sha256').update(JSON.stringify(list)).digest('hex')}"`;
+    if (headers['if-none-match'] === etag) { this.notModified = (this.notModified ?? 0) + 1; return [304, null, { etag }]; }
+    return [200, list, { etag }];
+  }
+
+  /** live-7: the App's webhook configuration; `hookUrls` (App ID → URL), else the receiver URL of `webhook`; none → 404. */
+  hookConfig({ who }) {
+    const url = this.hookUrls?.get(who.app.appId) ?? this.webhook?.url ?? null;
+    if (!url) throw new HttpError(404, 'Not Found');
+    return [200, { content_type: 'json', insecure_ssl: '0', secret: '********', url }];
+  }
+
+  /** live-7: GET /repos/{o}/{r}/pulls: state (default open), base, newest first, paginated, with an ETag. */
+  listPulls({ m, query, headers = {} }) {
+    const r = this.#repoOf(m);
+    const state = query.state ?? 'open';
+    const all = [...r.pulls.values()].filter((p) => (state === 'all' || p.state === state) && (!query.base || p.base.ref === query.base)).sort((a, b) => b.number - a.number);
+    const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+    return this.#conditional(headers, all.slice((page - 1) * per, page * per));
   }
 
   createRef({ m, body }) {
@@ -375,6 +402,20 @@ export class GithubMock {
 
   isAncestor(a, b, r = this.repo) { return this.ancestors(b, r).has(a); }
 
+  /** The nearest common ancestor of two commits (breadth first from `b`), as compare's merge_base_commit. */
+  mergeBase(a, b, r = this.repo) {
+    const of = this.ancestors(a, r);
+    const seen = new Set(); const queue = [b];
+    while (queue.length) {
+      const s = queue.shift();
+      if (!s || seen.has(s)) continue;
+      if (of.has(s)) return s;
+      seen.add(s);
+      queue.push(...(r.commits.get(s)?.parents ?? []));
+    }
+    return null;
+  }
+
   #commitJson(c) {
     return { sha: c.sha, commit: { message: c.message, tree: { sha: c.tree } }, parents: c.parents.map((p) => ({ sha: p })) };
   }
@@ -417,7 +458,7 @@ export class GithubMock {
       const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
       list = ahead.slice(0, Math.min(ahead.length, this.compareCap)).slice((page - 1) * per, page * per);
     }
-    return [200, { status, ahead_by: ahead.length, behind_by: behind.length, total_commits: ahead.length, commits: list.map((s) => this.#commitJson(r.commits.get(s))) }];
+    return [200, { status, ahead_by: ahead.length, behind_by: behind.length, total_commits: ahead.length, merge_base_commit: { sha: this.mergeBase(base, head, r) }, commits: list.map((s) => this.#commitJson(r.commits.get(s))) }];
   }
 
   /** Commit List API (backwards from `sha`, in reverse time order, every ancestor). */
@@ -538,7 +579,10 @@ export class GithubMock {
 
   /** A single-PR (or multi-PR) group of the merge queue: the mock builds the head commit (parents: [base, PR head …]). */
   addMergeGroup({ headSha, baseSha, prs }) {
-    this.mergeGroups.set(headSha, { headSha, baseSha, prs, ref: `refs/heads/gh-readonly-queue/main/pr-${prs[0]}-${headSha}` });
+    const ref = `refs/heads/gh-readonly-queue/main/pr-${prs[0]}-${headSha}`;
+    this.mergeGroups.set(headSha, { headSha, baseSha, prs, ref });
+    // live-7: the group branch exists while the group does (the poll fallback lists them with matching-refs)
+    this.repo.refs.set(ref, headSha);
   }
 
   createCheckRun({ m, body, who }) {
@@ -642,12 +686,14 @@ export class GithubMock {
     if (this.faults?.neverMerge) return;
     if (this.faults?.destroyReason) {
       g.destroyed = true;
+      this.repo.refs.delete(g.ref);
       this.#automate('merge_group', { action: 'destroyed', reason: this.faults.destroyReason, merge_group: group, repository });
       return;
     }
     if (this.repo.refs.get('refs/heads/main') !== g.baseSha) return;
     this.repo.refs.set('refs/heads/main', g.headSha);
     g.merged = true;
+    this.repo.refs.delete(g.ref); // GitHub removes the group branch once the group is done
     for (const n of g.prs) { const pr = this.repo.pulls.get(n); if (pr) Object.assign(pr, { merged: true, state: 'closed', merge_commit_sha: g.headSha }); }
     this.afterMerge?.(g); // P9 (MIP-CONF-716): the test can simulate the ref moving on after the merge
     if (this.faults?.dropEvents) return;
@@ -688,7 +734,7 @@ export class GithubMock {
   }
 
   listCheckRuns({ m, query }) {
-    const runs = [...this.#repoOf(m).checkRuns.values()].filter((x) => x.head_sha === m[2] && (!query.check_name || x.name === query.check_name));
+    const runs = [...this.#repoOf(m).checkRuns.values()].filter((x) => x.head_sha === m[2] && (!query.check_name || x.name === query.check_name) && (!query.app_id || x.app?.id === Number(query.app_id)));
     const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
     return [200, { total_count: runs.length, check_runs: runs.slice((page - 1) * per, page * per) }];
   }

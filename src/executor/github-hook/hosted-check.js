@@ -47,15 +47,30 @@ export class HostedCheck {
     this.aud = `${o.app.appId}:${o.app.installationId}`;
     this.audit = [];
     this.runs = [];
+    this.inflight = new Map(); // live-7: `${kind}:${head}` → the run in flight (kind: pr, mg)
     this.observer = new TransitionObserver({
       app: o.app, scope: o.scope, cp: o.cp, writeReceipt: (r) => this.writeReceipt(r), now: () => o.cp.now(), ...(o.observe ?? {}),
       enforceFor: (e) => this.attesting === true && e.pr_count === 1 && this.enforceAllowed(),
     });
   }
 
+  /**
+   * live-7: one run per head at a time: a second request for a head in flight (a webhook redelivery, the poll fallback) gets the
+   * result of the run in flight instead of a second run. @param kind 'pr' (the reading check) or 'mg' (the consuming check)
+   */
+  once(kind, head, fn) {
+    const key = `${kind}:${head}`;
+    if (this.inflight.has(key)) return this.inflight.get(key);
+    const run = Promise.resolve().then(fn).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, run);
+    return run;
+  }
+
+  inFlight(kind, head) { return this.inflight.has(`${kind}:${head}`); }
+
   async handle(event, payload) {
-    if (event === 'pull_request' && ['opened', 'synchronize', 'reopened'].includes(payload.action)) return this.pullRequest(payload);
-    if (event === 'merge_group' && payload.action === 'checks_requested') return this.mergeGroup(payload);
+    if (event === 'pull_request' && ['opened', 'synchronize', 'reopened'].includes(payload.action)) return this.once('pr', payload.pull_request?.head?.sha, () => this.pullRequest(payload));
+    if (event === 'merge_group' && payload.action === 'checks_requested') return this.once('mg', payload.merge_group?.head_sha, () => this.mergeGroup(payload));
     // the step of a destroyed event is `merge_group.destroyed`; the observer's decision is its own step (transition.*)
     if (event === 'merge_group' && payload.action === 'destroyed') return { ok: null, state: 'DESTROYED', observed: (await this.observer.onMergeGroupDestroyed(payload))?.state ?? null };
     if (event === 'push') {

@@ -21,7 +21,7 @@ import { OPEN_ROUTES, ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../src/issuer/git
 import { makeWorld } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
 import {
-  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, macTrustSetting, openCommands, outputLine, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
+  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, macTrustSetting, nssDb, openCommands, outputLine, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
 } from '../src/provision/approver-step.js';
 import { approverPageCertificate, caCertificate, clientCertificate, p256, privatePem } from '../src/provision/material.js';
 
@@ -43,7 +43,20 @@ test('approver-3 operator commands, word for word: the hosts line (appends only 
   assert.deepEqual(openCommands('darwin', 'https://approve.riftseal.invalid:8444'), ['open -a "Google Chrome" https://approve.riftseal.invalid:8444', 'open -a Safari https://approve.riftseal.invalid:8444']);
   assert.deepEqual(openCommands('linux', 'https://approve.riftseal.invalid:8444'), ['xdg-open https://approve.riftseal.invalid:8444']);
   assert.deepEqual(openCommands('win32', 'https://approve.riftseal.invalid:8444'), []);
-  assert.deepEqual(trustCommand('linux', cert, RP), { command: `certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '${cert}'`, note: 'the NSS database of Chromium and Chrome; Firefox keeps its own certificate store, not covered by this command' });
+  // live-7: the NSS shared DB measured (Chromium docs/linux/cert_management.md): an existing $HOME/.pki/nssdb, else the M146 default
+  const legacy = nssDb({ home: '/home/u', exists: (p) => p === '/home/u/.pki/nssdb' });
+  assert.deepEqual(legacy, { dir: '/home/u/.pki/nssdb', shown: '$HOME/.pki/nssdb', why: 'the existing $HOME/.pki/nssdb, which Chromium keeps using', exists: true });
+  assert.deepEqual(trustCommand('linux', cert, RP, { nss: legacy }), { command: `certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '${cert}'`, note: 'the NSS database of Chromium and Chrome, $HOME/.pki/nssdb (the existing $HOME/.pki/nssdb, which Chromium keeps using); Firefox keeps its own certificate store, not covered by this command' });
+  const fresh = nssDb({ home: '/home/u', exists: (p) => p === '/home/u/.local/share/pki/nssdb' });
+  assert.deepEqual(fresh, { dir: '/home/u/.local/share/pki/nssdb', shown: '$HOME/.local/share/pki/nssdb', why: 'the default of Chromium since M146', exists: true });
+  assert.deepEqual(trustCommand('linux', cert, RP, { nss: fresh }), { command: `certutil -d sql:$HOME/.local/share/pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '${cert}'`, note: 'the NSS database of Chromium and Chrome, $HOME/.local/share/pki/nssdb (the default of Chromium since M146); Firefox keeps its own certificate store, not covered by this command' });
+  const none = nssDb({ home: '/home/u', exists: () => false });
+  assert.equal(none.exists, false);
+  assert.match(trustCommand('linux', cert, RP, { nss: none }).note, /\$HOME\/\.local\/share\/pki\/nssdb \(the default of Chromium since M146\); it does not exist yet: start Chromium or Chrome once to create it;/);
+  // the measurement reads the same database
+  const seen = [];
+  measureTrust('linux', cert, RP, (c, a) => { seen.push([c, ...a]); return { status: 0, stdout: '' }; }, { nss: legacy });
+  assert.deepEqual(seen, [['certutil', '-d', 'sql:/home/u/.pki/nssdb', '-L', '-n', RP]]);
   assert.deepEqual(trustCommand('win32', cert, RP), { command: null, note: `trusting the certificate on win32 is not measured; mark ${cert} trusted for approve.riftseal.invalid by hand` });
 });
 
