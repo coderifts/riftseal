@@ -6,12 +6,12 @@
 // process), the status lines, and the re-signature with the enrolled credentials. The operator commands are pinned word for word.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { X509Certificate } from 'node:crypto';
 import { githubWorld } from './p3/github-world.js';
-import { machine, provision, freePort } from './p5/provisioned.js';
+import { machine, provision, freePort, macTrustExec } from './p5/provisioned.js';
 import { APPROVER_FILES } from '../src/approver/config.js';
 import { ENV_FILE } from '../src/provision/steps.js';
 import { decode } from '../src/cbor.js';
@@ -21,7 +21,7 @@ import { OPEN_ROUTES, ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../src/issuer/git
 import { makeWorld } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
 import {
-  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, outputLine, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
+  APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, macTrustSetting, openCommands, outputLine, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
 } from '../src/provision/approver-step.js';
 import { approverPageCertificate, caCertificate, clientCertificate, p256, privatePem } from '../src/provision/material.js';
 
@@ -32,7 +32,17 @@ test('approver-3 operator commands, word for word: the hosts line (appends only 
   assert.deepEqual(hostsLines(RP), ['127.0.0.1 approve.riftseal.invalid', '::1 approve.riftseal.invalid']);
   assert.equal(hostsCommand(RP), "grep -qxF '127.0.0.1 approve.riftseal.invalid' /etc/hosts || echo '127.0.0.1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null; grep -qxF '::1 approve.riftseal.invalid' /etc/hosts || echo '::1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null");
   const cert = '/base/.coderifts/keys/approver-tls.cert.pem';
-  assert.deepEqual(trustCommand('darwin', cert, RP), { command: `security add-trusted-cert -r trustRoot -p ssl -s approve.riftseal.invalid -k "$HOME/Library/Keychains/login.keychain-db" '${cert}'`, note: 'the login keychain of this user, no sudo; macOS asks for the user password' });
+  // approver-3c: no host-name restriction (-s); a restricted setting is removed first, then added without it
+  const add = `security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" '${cert}'`;
+  assert.deepEqual(trustCommand('darwin', cert, RP), {
+    command: add,
+    replace: `security remove-trusted-cert '${cert}' && ${add}`,
+    note: 'the login keychain of this user, no sudo; macOS asks for the user password; no host-name restriction (-s): the certificate is CA:false and its only SAN is approve.riftseal.invalid, so the trust does not reach another name, and Chrome does not take a host-name-restricted trust setting (measured 2026-11-21)',
+  });
+  assert.equal(trustCommand('darwin', cert, RP).command.includes(' -s '), false);
+  assert.deepEqual(openCommands('darwin', 'https://approve.riftseal.invalid:8444'), ['open -a "Google Chrome" https://approve.riftseal.invalid:8444', 'open -a Safari https://approve.riftseal.invalid:8444']);
+  assert.deepEqual(openCommands('linux', 'https://approve.riftseal.invalid:8444'), ['xdg-open https://approve.riftseal.invalid:8444']);
+  assert.deepEqual(openCommands('win32', 'https://approve.riftseal.invalid:8444'), []);
   assert.deepEqual(trustCommand('linux', cert, RP), { command: `certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n approve.riftseal.invalid -i '${cert}'`, note: 'the NSS database of Chromium and Chrome; Firefox keeps its own certificate store, not covered by this command' });
   assert.deepEqual(trustCommand('win32', cert, RP), { command: null, note: `trusting the certificate on win32 is not measured; mark ${cert} trusted for approve.riftseal.invalid by hand` });
 });
@@ -71,7 +81,8 @@ test('approver-3 certificates on real X.509: the page certificate is a self-sign
 });
 
 test('approver-3 trust measurement: macOS security verify-cert (verified, not trusted, not available), Linux certutil, Windows not measured', () => {
-  assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ status: 0, stdout: '...certificate verification successful.\n' })), { state: 'verified', detail: 'security verify-cert: ...certificate verification successful.' });
+  // approver-3c: an unreadable certificate leaves the trust setting unmeasured; verify-cert alone does not measure Chrome
+  assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ status: 0, stdout: '...certificate verification successful.\n' })), { state: 'verified', detail: 'security verify-cert: ...certificate verification successful.; the certificate is not readable: Chrome\'s acceptance is measured only in the browser' });
   assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ status: 1, stderr: 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\n' })), { state: 'not_trusted', detail: 'security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED' });
   assert.deepEqual(measureTrust('darwin', '/c.pem', RP, () => ({ error: { code: 'ENOENT' } })), { state: 'not_measured', detail: 'the security command is not available' });
   const seen = [];
@@ -80,6 +91,53 @@ test('approver-3 trust measurement: macOS security verify-cert (verified, not tr
   assert.equal(measureTrust('linux', '/c.pem', RP, () => ({ status: 0, stdout: '' })).state, 'verified');
   assert.deepEqual(measureTrust('linux', '/c.pem', RP, () => ({ error: { code: 'ENOENT' } })), { state: 'not_measured', detail: 'the certutil command is not available (the NSS tools)' });
   assert.deepEqual(measureTrust('win32', '/c.pem', RP), { state: 'not_measured', detail: 'trust on win32 is not measured' });
+});
+
+test('approver-3c macOS trust setting: read from trust-settings-export by the certificate\'s SHA-1; a host-name restriction (kSecTrustSettingsPolicyString) makes verify-cert\'s pass "restricted"; no setting, a failing export or no plutil are named', async () => {
+  const { mkdtempSync: mk } = await import('node:fs');
+  const dir = mk(join((await import('node:os')).tmpdir(), 'rs-trust-test-'));
+  try {
+    const k = p256();
+    const file = join(dir, 'page.cert.pem');
+    writeFileSync(file, approverPageCertificate(k.material, RP, NOW));
+    const sha1 = new X509Certificate(readFileSync(file)).fingerprint.replaceAll(':', '');
+    const calls = [];
+    assert.deepEqual(macTrustSetting(file, macTrustExec({ calls })), { state: 'unrestricted', detail: 'the user trust setting has no host-name restriction' });
+    assert.equal(calls[0][0], 'security'); assert.equal(calls[0][1], 'trust-settings-export');
+    assert.deepEqual(calls[1].slice(0, 6), ['plutil', '-extract', `trustList.${sha1}.trustSettings`, 'xml1', '-o', '-']);
+    assert.equal(existsSync(calls[0][2]), false, 'the exported file is removed');
+    assert.deepEqual(macTrustSetting(file, macTrustExec({ setting: 'restricted' })), { state: 'restricted', detail: 'the user trust setting is restricted by host name' });
+    assert.deepEqual(macTrustSetting(file, macTrustExec({ setting: 'none' })), { state: 'none', detail: 'no user trust setting for this certificate' });
+    assert.deepEqual(macTrustSetting(file, (c) => (c === 'security' ? { status: 1, stdout: '', stderr: 'SecTrustSettingsCreateExternalRepresentation: No Trust Settings were found.\n' } : { status: 0 })), { state: 'not_measured', detail: 'security trust-settings-export: SecTrustSettingsCreateExternalRepresentation: No Trust Settings were found.' });
+    assert.deepEqual(macTrustSetting(file, (c) => (c === 'plutil' ? { error: { code: 'ENOENT' } } : { status: 0 })), { state: 'not_measured', detail: 'the plutil command is not available' });
+    // measureTrust: verified only with an unrestricted (or no) user setting; restricted with the restriction
+    assert.deepEqual(measureTrust('darwin', file, RP, macTrustExec({ setting: 'restricted' })), { state: 'restricted', detail: 'security verify-cert: ...certificate verification successful.; the user trust setting is restricted by host name' });
+    assert.equal(measureTrust('darwin', file, RP, macTrustExec({ setting: 'none' })).state, 'verified');
+    assert.equal(measureTrust('darwin', file, RP, macTrustExec({ trusted: false, setting: 'restricted' })).state, 'not_trusted');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('approver-3c step: a host-name-restricted trust setting (verify-cert passes, Chrome refuses): "verified for Safari, restricted by host name", the remove-and-add command, Enter, measured again; the status names it', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    // the operator's command changes the keychain: the seam the run holds answers from the current state
+    let keychain = macTrustExec({ setting: 'restricted' });
+    m.seams.exec = (c, a) => keychain(c, a);
+    const run = await provisioned(gw, m, { 'Press Enter after the trust command': () => { keychain = macTrustExec(); return ''; } });
+    assert.equal(run.code, 0, run.err);
+    const cert = join(m.baseDir, APPROVER_FILES.tlsCert);
+    const lines = run.out.split('\n');
+    const i = lines.indexOf('approver trust: verified for Safari, restricted by host name: Chrome does not take this setting (security verify-cert: ...certificate verification successful.; the user trust setting is restricted by host name)');
+    assert.ok(i >= 0);
+    assert.ok(lines[i + 1].startsWith('approver trust: replace it with a setting without the host-name restriction (the login keychain of this user'));
+    assert.equal(lines[i + 2], `    security remove-trusted-cert '${cert}' && security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" '${cert}'`);
+    assert.equal(lines[i + 3], 'approver trust: verified (security verify-cert: ...certificate verification successful.; the user trust setting has no host-name restriction)');
+    // still restricted after the Enter: exit 0, the status says it
+    m.seams.exec = macTrustExec({ setting: 'restricted' });
+    assert.equal((await provision(gw, m, ['approver'], { answers: { 'Press Enter after the trust command': '' } })).code, 0);
+    assert.match((await provision(gw, m, ['status'])).out, /^approver trust: verified for Safari, restricted by host name: Chrome does not take this setting \(/m);
+  } finally { m.cleanup(); await gw.close(); }
 });
 
 test('approver-3 ports: a free port; a port in use names its listening process (lsof), or says it is not known', async () => {
@@ -138,7 +196,9 @@ test('approver-3 step: issues the page and the client certificate, measures the 
     assert.match(run.out, /approver page certificate: issued: \.coderifts\/keys\/approver-tls\.cert\.pem, self-signed leaf for approve\.riftseal\.invalid, valid until .*, sha256 [0-9a-f]{64}/);
     // approver-3b: verified on the first measurement: the verified line only, no trust command (m4)
     assert.equal(run.out.includes('add-trusted-cert'), false);
-    assert.match(run.out, /approver trust: verified \(security verify-cert: \.\.\.certificate verification successful\.\)/);
+    assert.ok(run.out.includes(`${'approver trust: verified (security verify-cert: ...certificate verification successful.; the user trust setting has no host-name restriction)'}\n`));
+    // approver-3c: the closing lines open the page with a command (a hand-typed .invalid address may become a search)
+    assert.ok(run.out.includes(`approver: open the page with one of these (a .invalid name typed by hand into the address bar may be taken as a search (measured in Chrome)):\n    open -a "Google Chrome" ${m.env.RIFTSEAL_APPROVAL_ORIGIN}\n    open -a Safari ${m.env.RIFTSEAL_APPROVAL_ORIGIN}\n`));
     assert.match(run.out, /approver client certificate: issued: \.coderifts\/keys\/approver-client\.cert\.pem, spiffe:\/\/riftseal\.com\/workload\/approver, from the deployment CA/);
     assert.match(run.out, /approver: start the service with: node bin\/riftseal-approver\.js serve --env runtime\/riftseal\.env/);
     assert.match(run.out, /approver: the hardware keys: node bin\/riftseal-approver\.js enroll --env runtime\/riftseal\.env \(each key is appended to runtime\/approver-credentials\.json; add the owner credential to that file\), then riftseal-provision run --credentials runtime\/approver-credentials\.json re-signs the mandate/);
@@ -223,28 +283,27 @@ test('approver-3b trust: not trusted on the first measurement: the state, the co
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    let trusted = false;
-    m.seams.exec = (cmd) => (cmd === 'security' ? (trusted ? VERIFIED : NOT_TRUSTED) : { status: 1 });
-    const run = await provisioned(gw, m, { 'Press Enter after the trust command': () => { trusted = true; return ''; } });
+    let keychain = macTrustExec({ trusted: false });
+    m.seams.exec = (c, a) => keychain(c, a);
+    const run = await provisioned(gw, m, { 'Press Enter after the trust command': () => { keychain = macTrustExec(); return ''; } });
     assert.equal(run.code, 0, run.err);
     const cmd = trustCommand('darwin', join(m.baseDir, APPROVER_FILES.tlsCert), RP).command;
     const at = (t) => run.out.indexOf(t);
     assert.ok(at('approver trust: not trusted (security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED)') >= 0);
     assert.ok(at(`    ${cmd}\n`) > at('approver trust: not trusted'));
-    assert.ok(at('approver trust: verified (security verify-cert: ...certificate verification successful.)') > at(`    ${cmd}\n`), 'measured again after the Enter');
+    assert.ok(at('approver trust: verified (security verify-cert: ...certificate verification successful.; the user trust setting has no host-name restriction)') > at(`    ${cmd}\n`), 'measured again after the Enter');
     // still not trusted after the Enter: the step does not block, the status and the preflight say it
-    trusted = false;
-    m.seams.exec = (c) => (c === 'security' ? NOT_TRUSTED : { status: 1 });
+    m.seams.exec = macTrustExec({ trusted: false });
     const still = await provision(gw, m, ['approver'], { answers: { 'Press Enter after the trust command': '' } });
     assert.equal(still.code, 0, still.err);
     assert.ok(still.out.trimEnd().split('\n').includes('approver trust: not trusted (security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED)'));
     assert.match((await provision(gw, m, ['status'])).out, /^approver trust: not trusted \(security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\)$/m);
     // verified at once (m4): only the verified line; no question is asked (an unexpected question fails the run)
-    m.seams.exec = (c) => (c === 'security' ? VERIFIED : { status: 1 });
+    m.seams.exec = macTrustExec();
     const ok = await provision(gw, m, ['approver']);
     assert.equal(ok.code, 0, ok.err);
     assert.equal(ok.out.includes('add-trusted-cert'), false);
-    assert.equal(ok.out.split('\n').filter((l) => l.startsWith('approver trust:')).join('\n'), 'approver trust: verified (security verify-cert: ...certificate verification successful.)');
+    assert.equal(ok.out.split('\n').filter((l) => l.startsWith('approver trust:')).join('\n'), 'approver trust: verified (security verify-cert: ...certificate verification successful.; the user trust setting has no host-name restriction)');
   } finally { m.cleanup(); await gw.close(); }
 });
 
@@ -253,7 +312,7 @@ test('approver-3b no terminal: without a TTY the trust part prints the command, 
   const m = await machine(gw);
   try {
     m.seams.interactive = false;
-    m.seams.exec = (c) => (c === 'security' ? NOT_TRUSTED : { status: 1 });
+    m.seams.exec = macTrustExec({ trusted: false });
     const run = await provisioned(gw, m); // no answer for an Enter question: asking one would fail the run
     assert.equal(run.code, 0, run.err);
     // in order: the measurement, the command, no wait, the same measurement (then the status block of run)

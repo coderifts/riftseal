@@ -263,6 +263,8 @@ export function approverCheck(env, { baseDir, now, platform = process.platform, 
   const certPath = resolve(baseDir, cfg.tlsCert);
   const trust = measureTrust(platform, certPath, cfg.rpId, exec);
   const base = `${cfg.origin} (RP ID ${cfg.rpId}), the page certificate is a leaf for ${cfg.rpId}, valid until ${new X509Certificate(certPem).validTo}`;
+  // approver-3c: verify-cert passes with a host-name-restricted setting, which Chrome does not take (measured); fail closed with the fix
+  if (trust.state === 'restricted') return fail('approver', `${base}; trusted for Safari, but restricted by host name, which Chrome does not take: ${trust.detail}; run: ${trustCommand(platform, certPath, cfg.rpId).replace}`);
   if (trust.state === 'not_trusted') return fail('approver', `${base}; the browser does not trust it: ${trust.detail}; run: ${trustCommand(platform, certPath, cfg.rpId).command ?? trustCommand(platform, certPath, cfg.rpId).note}`);
   return pass('approver', `${base}; trust ${trust.state === 'verified' ? 'verified' : 'not measured'} (${trust.detail})`);
 }

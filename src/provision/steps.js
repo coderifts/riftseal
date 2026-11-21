@@ -20,7 +20,7 @@ import { openFileStore } from '../store/soft/file-store.js';
 import { restClient } from '../issuer/github/rest.js';
 import { permissionIssues } from '../issuer/github/preflight.js';
 import { APPROVER_DEFAULT_AGENT_PORT, APPROVER_DEFAULT_PORT, APPROVER_FILES, ApproverConfigError, approverConfig, approverConfigured } from '../approver/config.js';
-import { APPROVER_ORIGIN, APPROVER_RP_ID, approverParts, portUse } from './approver-step.js';
+import { APPROVER_ORIGIN, APPROVER_RP_ID, OPEN_NOTE, approverParts, openCommands, portUse, trustLabel } from './approver-step.js';
 import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '../issuer/github/writer-baseline.js';
 import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
@@ -528,6 +528,13 @@ async function approvalInputs(ctx) {
   return { origin, rpId };
 }
 
+/** approver-3c: how the operator opens the page once the service runs (a command, not the address bar). */
+function openPageLines(ctx, origin) {
+  const cmds = openCommands(ctx.platform ?? process.platform, origin);
+  if (!cmds.length) return [`approver: open ${origin} in the browser with the full https:// address (${OPEN_NOTE})`];
+  return [`approver: open the page with one of these (${OPEN_NOTE}):`, ...cmds.map((c) => `    ${c}`)];
+}
+
 export async function approverStep(ctx) {
   const { journal } = ctx;
   journal.requireBefore('approver');
@@ -542,6 +549,7 @@ export async function approverStep(ctx) {
   const envRel = rel(ctx, join(ctx.runtimeDir, ENV_FILE));
   ctx.out([
     `approver: start the service with: node bin/riftseal-approver.js serve --env ${envRel}`,
+    ...openPageLines(ctx, origin),
     `approver: the hardware keys: node bin/riftseal-approver.js enroll --env ${envRel} (each key is appended to ${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}; add the owner credential to that file), then riftseal-provision run --credentials ${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials} re-signs the mandate`,
     '',
   ].join('\n'));
@@ -618,7 +626,7 @@ function approverStatus(ctx) {
   const lines = [
     `approver hosts: ${r?.hosts ? `measured (127.0.0.1 and ::1${r.hosts.difference ? `; ${r.hosts.difference}` : ''})` : 'not measured (riftseal-provision approver)'}`,
     `approver page certificate: ${existsSync(at(APPROVER_FILES.tlsCert)) ? `${APPROVER_FILES.tlsCert}${r?.page_cert ? `, valid until ${r.page_cert.valid_to}` : ''}` : 'missing (riftseal-provision approver)'}`,
-    `approver trust: ${r?.trust ? `${r.trust.state.replace('_', ' ')} (${r.trust.detail})` : 'not measured (riftseal-provision approver)'}`,
+    `approver trust: ${r?.trust ? trustLabel(r.trust) : 'not measured (riftseal-provision approver)'}`,
     `approver client certificate: ${existsSync(at(APPROVER_FILES.clientCert)) ? `${APPROVER_FILES.clientCert} (${r?.client_cert?.spiffe_id ?? 'not measured by this journal'})` : 'missing (riftseal-provision approver)'}`,
   ];
   let envText = '';

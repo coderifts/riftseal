@@ -15,6 +15,7 @@ import { approverPageCertificate, caCertificate, p256, privatePem } from '../src
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../src/issuer/github/runtime.js';
 import { makeWorld } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
+import { macTrustExec } from './p5/provisioned.js';
 
 const RP = 'approve.riftseal.invalid';
 const NOW = 1795000000;
@@ -46,18 +47,20 @@ test('approver-2/3 preflight: not configured passes and says so; a configured se
   const dir = mkdtempSync(join(tmpdir(), 'rs-approver-pf-'));
   try {
     const now = () => NOW;
-    const trusted = (cmd) => (cmd === 'security' ? { status: 0, stdout: '...certificate verification successful.\n', stderr: '' } : { status: 1 });
+    const trusted = macTrustExec();
     const o = { baseDir: dir, now, platform: 'darwin', exec: trusted };
     assert.equal(formatLine(approverCheck({}, o)), 'PASS approver: no approver service configured (the approvals go through riftseal-approve or the selftest)');
     const k = p256();
     const put = (cert, key = k) => { writeFileSync(join(dir, 'approver.cert.pem'), cert); writeFileSync(join(dir, 'approver.key.pem'), privatePem(key.privateKey)); };
     put(approverPageCertificate(k.material, RP, NOW));
-    assert.match(formatLine(approverCheck(base(), o)), /^PASS approver: https:\/\/approve\.riftseal\.invalid:8444 \(RP ID approve\.riftseal\.invalid\), the page certificate is a leaf for approve\.riftseal\.invalid, valid until .*; trust verified \(security verify-cert: \.\.\.certificate verification successful\.\)$/);
+    assert.match(formatLine(approverCheck(base(), o)), /^PASS approver: https:\/\/approve\.riftseal\.invalid:8444 \(RP ID approve\.riftseal\.invalid\), the page certificate is a leaf for approve\.riftseal\.invalid, valid until .*; trust verified \(security verify-cert: \.\.\.certificate verification successful\.; the user trust setting has no host-name restriction\)$/);
+    // approver-3c: verify-cert passes with a host-name-restricted setting, which Chrome does not take: FAIL with the replace command
+    assert.match(formatLine(approverCheck(base(), { ...o, exec: macTrustExec({ setting: 'restricted' }) })), /^FAIL approver: .*; trusted for Safari, but restricted by host name, which Chrome does not take: security verify-cert: \.\.\.certificate verification successful\.; the user trust setting is restricted by host name; run: security remove-trusted-cert '.*approver\.cert\.pem' && security add-trusted-cert -r trustRoot -p ssl -k "\$HOME\/Library\/Keychains\/login\.keychain-db" '.*approver\.cert\.pem'$/);
     // the trust: not measurable (no command on the OS) passes and says so; measured and not trusted fails with the command
     assert.match(formatLine(approverCheck(base(), { ...o, platform: 'win32' })), /; trust not measured \(trust on win32 is not measured\)$/);
     assert.match(formatLine(approverCheck(base(), { ...o, exec: () => ({ error: { code: 'ENOENT' } }) })), /; trust not measured \(the security command is not available\)$/);
     const untrusted = formatLine(approverCheck(base(), { ...o, exec: () => ({ status: 1, stdout: '', stderr: 'Cert Verify Result: CSSMERR_TP_NOT_TRUSTED\n' }) }));
-    assert.match(untrusted, /^FAIL approver: .*; the browser does not trust it: security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED; run: security add-trusted-cert -r trustRoot -p ssl -s approve\.riftseal\.invalid -k "\$HOME\/Library\/Keychains\/login\.keychain-db" '.*approver\.cert\.pem'$/);
+    assert.match(untrusted, /^FAIL approver: .*; the browser does not trust it: security verify-cert: Cert Verify Result: CSSMERR_TP_NOT_TRUSTED; run: security add-trusted-cert -r trustRoot -p ssl -k "\$HOME\/Library\/Keychains\/login\.keychain-db" '.*approver\.cert\.pem'$/);
     const fix = 'run riftseal-provision approver (it issues a self-signed leaf certificate for approve.riftseal.invalid into approver.cert.pem and approver.key.pem)';
     put(approverPageCertificate(k.material, 'approve.riftseal.com', NOW));
     assert.equal(formatLine(approverCheck(base(), o)), `FAIL approver: the certificate approver.cert.pem: it is not for approve.riftseal.invalid (its DNS names: approve.riftseal.com); ${fix}`);

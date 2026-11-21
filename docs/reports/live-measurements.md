@@ -134,4 +134,26 @@ approval in the browser were not run; the next run supplies them.
 
 ### The service and the browser
 
+#### 2026-11-21: the page in Safari and Chrome (macOS)
+
+After the provision approver step of 6f5c06e, with the issuer `serve` and `riftseal-approver serve` running (the page on
+127.0.0.1 and ::1 port 8444, the agent API on 8445). Recorded as the operator reported it.
+
+| | Trust setting in the login keychain | Result |
+|---|---|---|
+| m5, Safari | `security add-trusted-cert -r trustRoot -p ssl -s approve.riftseal.invalid -k login.keychain-db` (the provision command of 6f5c06e); `security verify-cert`: verification successful | `https://approve.riftseal.invalid:8444` opened without a warning; the page showed "RiftSeal approval … No pending requests." |
+| m6, Chrome | the same, at the same time, and after a full restart of Chrome | the "Your connection is not private" page (in the localized UI of the browser), `net::ERR_CERT_AUTHORITY_INVALID` |
+| m7, Chrome | replaced by the setting without the host-name restriction: `security add-trusted-cert -r trustRoot -p ssl -k login.keychain-db <cert>`, then a Chrome restart | the lock icon, the page as in Safari |
+| m8, Chrome | — | `https://approve.riftseal.invalid:8444` typed into the address bar of a new tab became a Google search; `open -a "Google Chrome" <url>` opened the page |
+
+What it shows: Safari takes the host-name-restricted macOS trust setting and Chrome does not; Chrome takes the setting without
+the restriction. `security verify-cert` passes in both cases, so it does not measure Chrome. This matches Chromium's
+`net/cert/internal/trust_store_mac.cc`, which skips a trust setting that carries `kSecTrustSettingsPolicyString` (read
+2026-11-21, main branch). The fix in approver-3c: the macOS command has no `-s`, the step reads the user trust setting and names
+a restricted one, and the step prints `open` commands for the page.
+
+What it does not show: an approval with a hardware key, the enrollment, and the self-test through the service.
+
+#### The hardware key and the self-test through the service
+
 Not measured yet.

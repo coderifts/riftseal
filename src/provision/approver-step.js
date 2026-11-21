@@ -10,7 +10,8 @@
 //   (e) the environment variables come in the env step (approverVars), after the four files.
 import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { join } from 'node:path';
 import { APPROVER_FILES, originIssue } from '../approver/config.js';
@@ -85,10 +86,23 @@ export function pageCertIssue({ certPem, keyPem, rpId, now }) {
 
 // ---- (c) trust ----
 
-/** The one-line command that marks the leaf trusted for this name only, by OS; `note` is what the command does not cover. */
+const LOGIN_KEYCHAIN = '"$HOME/Library/Keychains/login.keychain-db"';
+
+/**
+ * Why the macOS command has no host-name restriction (`-s`), as the step and the README say it (approver-3c).
+ * @param rpId the only DNS name of the page certificate
+ */
+export const UNRESTRICTED_REASON = (rpId) => `no host-name restriction (-s): the certificate is CA:false and its only SAN is ${rpId}, so the trust does not reach another name, and Chrome does not take a host-name-restricted trust setting (measured 2026-11-21)`;
+
+/**
+ * The one-line command that marks the leaf trusted, by OS; `note` is what the command does not cover. On macOS the trust setting
+ * has no host-name restriction (approver-3c, measured: Chrome ignored the `-s` setting that Safari took; Chromium's TrustStoreMac
+ * skips a trust setting with kSecTrustSettingsPolicyString); `replace` removes a restricted setting first and adds the unrestricted one.
+ */
 export function trustCommand(platform, certPath, rpId) {
   if (platform === 'darwin') {
-    return { command: `security add-trusted-cert -r trustRoot -p ssl -s ${rpId} -k "$HOME/Library/Keychains/login.keychain-db" '${certPath}'`, note: 'the login keychain of this user, no sudo; macOS asks for the user password' };
+    const add = `security add-trusted-cert -r trustRoot -p ssl -k ${LOGIN_KEYCHAIN} '${certPath}'`;
+    return { command: add, replace: `security remove-trusted-cert '${certPath}' && ${add}`, note: `the login keychain of this user, no sudo; macOS asks for the user password; ${UNRESTRICTED_REASON(rpId)}` };
   }
   if (platform === 'linux') {
     return { command: `certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n ${rpId} -i '${certPath}'`, note: 'the NSS database of Chromium and Chrome; Firefox keeps its own certificate store, not covered by this command' };
@@ -96,10 +110,6 @@ export function trustCommand(platform, certPath, rpId) {
   return { command: null, note: `trusting the certificate on ${platform} is not measured; mark ${certPath} trusted for ${rpId} by hand` };
 }
 
-/**
- * The trust measurement, where one exists. @param exec (cmd, args) => { status, stdout, stderr, error } (spawnSync shape)
- * @returns { state: 'verified' | 'not_trusted' | 'not_measured', detail }
- */
 /**
  * approver-3b: the line of a command's output that says something (measured 2026-11-21: the first line of a failing
  * `security verify-cert` is "---"): the verdict line ("Cert Verify Result", "verification"), else the first line that is not only
@@ -110,6 +120,34 @@ export function outputLine(text) {
   return lines.find((l) => /cert verify result|verification|error/i.test(l)) ?? lines[0] ?? '';
 }
 
+/**
+ * approver-3c: the user-domain trust setting of this certificate on macOS, from `security trust-settings-export` (the entries are
+ * keyed by the certificate's SHA-1) and `plutil -extract trustList.<SHA-1>.trustSettings`. `security verify-cert` passes with a
+ * host-name-restricted setting that Chrome does not take, so it is not a sufficient measurement on its own.
+ * @returns { state: 'unrestricted' | 'restricted' | 'none' | 'not_measured', detail }
+ */
+export function macTrustSetting(certPath, exec) {
+  let sha1;
+  try { sha1 = new X509Certificate(readFileSync(certPath)).fingerprint.replaceAll(':', ''); } catch { return { state: 'not_measured', detail: 'the certificate is not readable' }; }
+  const dir = mkdtempSync(join(tmpdir(), 'rs-trust-'));
+  try {
+    const file = join(dir, 'trust-settings.plist');
+    const ex = exec('security', ['trust-settings-export', file]);
+    if (ex.error?.code === 'ENOENT' || ex.status !== 0) return { state: 'not_measured', detail: `security trust-settings-export: ${outputLine(`${ex.stdout ?? ''}${ex.stderr ?? ''}`) || `exit ${ex.status}`}` };
+    const r = exec('plutil', ['-extract', `trustList.${sha1}.trustSettings`, 'xml1', '-o', '-', file]);
+    if (r.error?.code === 'ENOENT') return { state: 'not_measured', detail: 'the plutil command is not available' };
+    if (r.status !== 0) return { state: 'none', detail: 'no user trust setting for this certificate' };
+    return /<key>kSecTrustSettingsPolicyString<\/key>/.test(r.stdout ?? '')
+      ? { state: 'restricted', detail: 'the user trust setting is restricted by host name' }
+      : { state: 'unrestricted', detail: 'the user trust setting has no host-name restriction' };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * The trust measurement, where one exists. @param exec (cmd, args) => { status, stdout, stderr, error } (spawnSync shape)
+ * @returns { state: 'verified' | 'restricted' | 'not_trusted' | 'not_measured', detail }; `restricted` (macOS): verify-cert passes,
+ *   but the user trust setting carries a host-name restriction, which Chrome does not take
+ */
 export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' })) {
   const run = (cmd, args) => {
     const r = exec(cmd, args);
@@ -119,7 +157,10 @@ export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSyn
   if (platform === 'darwin') {
     const r = run('security', ['verify-cert', '-c', certPath, '-p', 'ssl', '-s', rpId]);
     if (!r) return { state: 'not_measured', detail: 'the security command is not available' };
-    return r.status === 0 ? { state: 'verified', detail: `security verify-cert: ${r.text}` } : { state: 'not_trusted', detail: `security verify-cert: ${r.text || `exit ${r.status}`}` };
+    if (r.status !== 0) return { state: 'not_trusted', detail: `security verify-cert: ${r.text || `exit ${r.status}`}` };
+    const setting = macTrustSetting(certPath, exec);
+    if (setting.state === 'restricted') return { state: 'restricted', detail: `security verify-cert: ${r.text}; ${setting.detail}` };
+    return { state: 'verified', detail: `security verify-cert: ${r.text}; ${setting.state === 'not_measured' ? `${setting.detail}: Chrome's acceptance is measured only in the browser` : setting.detail}` };
   }
   if (platform === 'linux') {
     const r = run('certutil', ['-d', `sql:${process.env.HOME}/.pki/nssdb`, '-L', '-n', rpId]);
@@ -144,6 +185,12 @@ export function clientCertIssue({ certPem, keyPem, caPem, spiffeId, now }) {
   try { key = createPrivateKey(keyPem); } catch { return 'its key file is not a readable private key'; }
   if (!cert.checkPrivateKey(key)) return 'the key file is not the key of this certificate';
   return null;
+}
+
+/** The trust measurement as the step and the status name it. */
+export function trustLabel(trust) {
+  if (trust.state === 'restricted') return `verified for Safari, restricted by host name: Chrome does not take this setting (${trust.detail})`;
+  return `${trust.state.replace('_', ' ')} (${trust.detail})`;
 }
 
 /**
@@ -206,13 +253,16 @@ export async function approverParts(ctx, { origin, rpId, caKeyPath, put, measure
   let trust = measureTrust(platform, certFile, rpId, ctx.exec);
   if (trust.state !== 'verified') {
     const tc = trustCommand(platform, certFile, rpId);
-    out(`approver trust: ${trust.state.replace('_', ' ')} (${trust.detail})`);
-    out(tc.command ? `approver trust: mark the page certificate trusted for ${rpId} only (${tc.note}):\n    ${tc.command}` : `approver trust: ${tc.note}`);
-    if (tc.command && trust.state === 'not_trusted' && await waitForOperator(ctx, 'trust', `Press Enter after the trust command has run (the provisioning measures the trust of ${rpId} again): `)) {
+    out(`approver trust: ${trustLabel(trust)}`);
+    // approver-3c: a host-name-restricted setting is replaced (removed, then added without the restriction)
+    if (trust.state === 'restricted' && tc.replace) out(`approver trust: replace it with a setting without the host-name restriction (${tc.note}):\n    ${tc.replace}`);
+    else out(tc.command ? `approver trust: mark the page certificate trusted (${tc.note}):\n    ${tc.command}` : `approver trust: ${tc.note}`);
+    const waitable = tc.command && (trust.state === 'not_trusted' || trust.state === 'restricted');
+    if (waitable && await waitForOperator(ctx, 'trust', `Press Enter after the trust command has run (the provisioning measures the trust of ${rpId} again): `)) {
       trust = measureTrust(platform, certFile, rpId, ctx.exec);
     }
   }
-  out(`approver trust: ${trust.state.replace('_', ' ')} (${trust.detail})`);
+  out(`approver trust: ${trustLabel(trust)}`);
   result.trust = trust;
 
   // (d) the client certificate
@@ -232,6 +282,18 @@ export async function approverParts(ctx, { origin, rpId, caKeyPath, put, measure
   const issues = measure([APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey], [APPROVER_FILES.tlsCert, APPROVER_FILES.clientCert], [APPROVER_FILES.tlsKey, APPROVER_FILES.clientKey]);
   if (issues.length) throw new ProvisionError('E_APPROVER', `the approver files: ${issues.join('; ')}`);
   return result;
+}
+
+// ---- (f) opening the page (approver-3c) ----
+
+/** Why the page is opened by a command: measured 2026-11-21, the address typed by hand into Chrome's address bar became a search. */
+export const OPEN_NOTE = 'a .invalid name typed by hand into the address bar may be taken as a search (measured in Chrome)';
+
+/** The commands that open the approver page in a browser, by OS (the origin is checked https://, no shell characters). */
+export function openCommands(platform, origin) {
+  if (platform === 'darwin') return [`open -a "Google Chrome" ${origin}`, `open -a Safari ${origin}`];
+  if (platform === 'linux') return [`xdg-open ${origin}`];
+  return [];
 }
 
 // ---- (e) the ports of the environment ----

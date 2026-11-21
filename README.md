@@ -120,12 +120,20 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
     ```
     grep -qxF '127.0.0.1 approve.riftseal.invalid' /etc/hosts || echo '127.0.0.1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null; grep -qxF '::1 approve.riftseal.invalid' /etc/hosts || echo '::1 approve.riftseal.invalid' | sudo tee -a /etc/hosts >/dev/null
     ```
-  - the trust of the page certificate for that name only, printed only when the first measurement is not "verified". On macOS,
-    into the user's login keychain, no sudo, macOS asks for the user password (measured afterwards with
-    `security verify-cert -c <cert> -p ssl -s approve.riftseal.invalid`):
+  - the trust of the page certificate, printed only when the first measurement is not "verified". On macOS, into the user's
+    login keychain, no sudo, macOS asks for the user password:
     ```
-    security add-trusted-cert -r trustRoot -p ssl -s approve.riftseal.invalid -k "$HOME/Library/Keychains/login.keychain-db" '<base>/.coderifts/keys/approver-tls.cert.pem'
+    security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" '<base>/.coderifts/keys/approver-tls.cert.pem'
     ```
+    The trust setting has no host-name restriction (`-s`): the certificate is CA:false and its only SAN is
+    `approve.riftseal.invalid`, so the trust does not reach another name, and Chrome does not take a host-name-restricted trust
+    setting (measured 2026-11-21: Safari opened the page with the `-s` setting, Chrome answered `net::ERR_CERT_AUTHORITY_INVALID`
+    until the setting had no restriction; Chromium's `net/cert/internal/trust_store_mac.cc` skips a trust setting that carries
+    `kSecTrustSettingsPolicyString`). `security verify-cert -c <cert> -p ssl -s approve.riftseal.invalid` passes with the
+    restricted setting too, so the step also reads the user trust setting of the certificate (`security trust-settings-export`,
+    the entry under the certificate's SHA-1). A restricted one is "verified for Safari, restricted by host name: Chrome does not
+    take this setting", with `security remove-trusted-cert '<cert>' && security add-trusted-cert …` (the same command as above),
+    and the preflight fails on it. Whether Chrome itself accepts the page is measured only in the browser.
     On Linux, into the NSS database of Chromium and Chrome (Firefox keeps its own certificate store, not covered by this command;
     measured with `certutil -L -n`):
     ```
@@ -133,7 +141,10 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
     ```
     On Windows the trust step is not measured. A trust that is not established does not stop the provisioning; the preflight's
     approver line states the measurement and fails on a certificate the OS measurably does not trust.
-  The step ends with the start command (`riftseal-approver serve --env runtime/riftseal.env`) and the way in for the hardware keys:
+  The step ends with the start command (`riftseal-approver serve --env runtime/riftseal.env`), the commands that open the page
+  (macOS `open -a "Google Chrome" https://approve.riftseal.invalid:8444` and `open -a Safari https://approve.riftseal.invalid:8444`,
+  Linux `xdg-open https://approve.riftseal.invalid:8444`; a `.invalid` name typed by hand into the address bar may be taken as a
+  search, measured in Chrome), and the way in for the hardware keys:
   `riftseal-approver enroll`, then `riftseal-provision run --credentials <file>`, which signs the mandate again when the credentials
   file is not the one signed before (the next `mandate_version`). Until two hardware keys are in the signed mandate,
   `riftseal-provision status` says that the solo approver is still the software authenticator, not a hardware key.

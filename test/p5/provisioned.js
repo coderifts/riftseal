@@ -36,6 +36,34 @@ export function credential(role) {
  * The machine before provisioning: the existing P4a files (the four App keys, the webhook TLS pair and secret: "adopt existing"),
  * an agent working directory, a place for the owner key outside the base, the approvers' credentials file, the P4a environment.
  */
+// approver-3c: the user trust setting of the page certificate as `plutil -extract trustList.<SHA-1>.trustSettings xml1 -o -` printed
+// it on 2026-11-21 (the unrestricted setting); the restricted one adds the policy string as `add-trusted-cert -s <name>` writes it
+const plistOf = (restricted) => ['<?xml version="1.0" encoding="UTF-8"?>', '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+  '<plist version="1.0">', '<array>', '\t<dict>', '\t\t<key>kSecTrustSettingsPolicy</key>', '\t\t<data>', '\t\tKoZIhvdjZAED', '\t\t</data>',
+  '\t\t<key>kSecTrustSettingsPolicyName</key>', '\t\t<string>sslServer</string>',
+  ...(restricted ? ['\t\t<key>kSecTrustSettingsPolicyString</key>', '\t\t<string>approve.riftseal.invalid</string>'] : []),
+  '\t</dict>', '</array>', '</plist>', ''].join('\n');
+
+/**
+ * The macOS trust commands as a seam: `security verify-cert` (trusted or not), `security trust-settings-export`, and `plutil` with
+ * the user trust setting of the certificate (`setting`: 'unrestricted', 'restricted' or 'none'); `calls` records the argv.
+ */
+export function macTrustExec({ trusted = true, setting = 'unrestricted', calls = null } = {}) {
+  return (cmd, args = []) => {
+    calls?.push([cmd, ...args]);
+    if (cmd === 'security' && args[0] === 'verify-cert') {
+      return trusted ? { status: 0, stdout: '...certificate verification successful.\n', stderr: '' } : { status: 1, stdout: '---\nCert Verify Result: CSSMERR_TP_NOT_TRUSTED\n', stderr: '' };
+    }
+    if (cmd === 'security' && args[0] === 'trust-settings-export') return { status: 0, stdout: '...Trust Settings exported successfully.\n', stderr: '' };
+    if (cmd === 'plutil') {
+      return setting === 'none'
+        ? { status: 1, stdout: '', stderr: `${args.at(-1)}: Could not extract value, error: No value at that key path or invalid key path: ${args[1]}\n` }
+        : { status: 0, stdout: plistOf(setting === 'restricted'), stderr: '' };
+    }
+    return { status: 1, stdout: '', stderr: '' };
+  };
+}
+
 export async function machine(gw, { webhook = true, approval = null } = {}) {
   const baseDir = mkdtempSync(join(tmpdir(), 'rs-provision-'));
   const ownerDir = mkdtempSync(join(tmpdir(), 'rs-owner-'));
@@ -72,7 +100,7 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
   const seams = {
     hosts: { file: hostsFile, lookup: async (n) => (readFileSync(hostsFile, 'utf8').includes(` ${n}`) ? [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }] : []) },
     platform: 'darwin',
-    exec: (cmd) => (cmd === 'security' ? { status: 0, stdout: '...certificate verification successful.\n', stderr: '' } : { status: 1, stdout: '', stderr: '' }),
+    exec: macTrustExec(),
   };
   const m = {
     seams, hostsFile,
