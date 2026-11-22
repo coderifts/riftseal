@@ -5,14 +5,28 @@ import { request } from 'node:https';
 
 function jsonCall({ host, port, servername, tls, headers = {} }) {
   return (method, path, body) => new Promise((resolve, reject) => {
+    // live-pr-app-2: as the issuer client (live-pr-app-1): every outcome settles the call once; a body that is not JSON, a response
+    // error and a response cut off before its end reject (a cut-off response left the call open for ever); an empty body is null
+    let settled = false;
+    const done = (f) => (v) => { if (!settled) { settled = true; f(v); } };
+    const ok = done(resolve); const fail = done(reject);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const req = request({ host, port, path, method, servername, ...tls, timeout: 10000, headers: { ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}), ...headers } }, (res) => {
       const c = [];
       res.on('data', (x) => c.push(x));
-      res.on('end', () => { let json = null; try { json = JSON.parse(Buffer.concat(c).toString('utf8')); } catch { json = null; } resolve({ status: res.statusCode, json }); });
+      res.on('error', (e) => fail(new Error(`${method} ${path} on the approver service: the response failed (${e.code ?? e.message})`)));
+      res.on('close', () => { if (!res.complete) fail(new Error(`${method} ${path} on the approver service: the response was cut off before its end`)); });
+      res.on('end', () => {
+        const text = Buffer.concat(c).toString('utf8');
+        let json = null;
+        if (text.length) {
+          try { json = JSON.parse(text); } catch (e) { fail(new Error(`${method} ${path} on the approver service: the response body is not JSON (${e.message})`)); return; }
+        }
+        ok({ status: res.statusCode, json });
+      });
     });
     req.on('timeout', () => req.destroy(new Error(`timeout: ${method} ${path} on the approver service`)));
-    req.on('error', reject);
+    req.on('error', fail);
     if (payload) req.write(payload);
     req.end();
   });

@@ -239,3 +239,23 @@ test('live-pr-app-1 issuer client (the approver\'s and the agent\'s): a body tha
     } finally { await new Promise((r) => srv.close(r)); }
   }
 });
+
+test('live-pr-app-2 approver client (the self-test side, jsonCall): a body that is not JSON rejects, a response cut off before its end rejects instead of hanging, an empty body is null', async () => {
+  const { approverPageClient } = await import('../src/approver/client.js');
+  const page = p256();
+  const cert = approverPageCertificate(page.material, RP, Math.floor(Date.now() / 1000));
+  for (const mode of ['notjson', 'cut', 'empty']) {
+    const srv = httpsServer({ key: privatePem(page.privateKey), cert }, (req, res) => {
+      if (mode === 'notjson') { res.writeHead(200, { 'content-type': 'application/json', 'content-length': 5 }); res.end('<html'); }
+      if (mode === 'cut') { res.writeHead(200, { 'content-type': 'application/json', 'content-length': 100 }); res.write('{"requests":'); setTimeout(() => req.socket.destroy(), 30); }
+      if (mode === 'empty') { res.writeHead(204); res.end(); }
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const c = approverPageClient({ port: srv.address().port, rpId: RP, origin: `https://${RP}`, ca: cert });
+      const r = await Promise.race([c.requests().then((x) => x, (e) => e.message), pause(2000).then(() => 'hung')]);
+      if (mode === 'empty') assert.deepEqual(r, { status: 204, json: null });
+      else assert.match(r, mode === 'notjson' ? /^GET \/api\/requests on the approver service: the response body is not JSON \(/ : /^GET \/api\/requests on the approver service: the response (was cut off before its end|failed \()/, mode);
+    } finally { await new Promise((r) => srv.close(r)); }
+  }
+});

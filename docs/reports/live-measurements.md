@@ -137,7 +137,9 @@ the issuance: the PR head poll at most 60 s, the group head poll at most another
 queue's group build (within a minute twice on 2026-11-21, 12 minutes once on 2026-11-19: a group build that slow would outlast the
 Permit with or without the poll). On the mock with a fake clock: the issuance probe failed, the PR head was checked at once and the
 group head consumed at +120 s. Live on 2026-11-22 (the entry below): detection at the configured interval, the degraded mode, and
-the recovery. The probe at Permit issuance and a group-head poll with no delivery stay mock-only: that run issued no Permit.
+the recovery. The probe at Permit issuance and a group-head poll with no delivery stay mock-only: that run issued no Permit. The
+executor PR App run of the same day (the last entry) issued a Permit with the tunnel up; a passing issuance probe logs nothing, so
+it did not measure the probe either.
 
 ## 2026-11-22: the poll fallback live
 
@@ -276,3 +278,99 @@ authenticator through the service's page API (`key_class` B), not by a hardware 
 #### The hardware key
 
 Not measured yet.
+
+## 2026-11-22: the executor PR App live
+
+Recorded as the operator reported it (Peter's machine, macOS, Cloudflare Tunnel; the code of `83bbabc` for `serve` and the
+approver; local time CET, the GitHub times in UTC). The first live run with the executor PR App (agent-auth-2a) as the agent's
+GitHub identity: the App `coderifts-riftseal-pr`, app id 5872922, installation 184620505, on `coderifts/demo` only, with Contents
+read and write, Pull requests read and write, Checks read, Commit statuses read and Metadata read.
+
+### Provision
+
+| Item | Value |
+|---|---|
+| apps step | "apps: inputs changed (not recorded by the earlier run); the App installations are measured again", then "the five existing App installations adopted (check, issuer, inventory, executor, pr)" |
+| writers step, the gh CLI token (an OAuth app token) | the 403 that names the endpoint and the token it needs (live-pr-app-1) |
+| writers step, `GH_TOKEN` a personal access token (classic) with only the `read:org` scope, 7 days, read once | passed: "not writer railway-app: selected, not reaching the repo…", "not writer cloudflare-workers-and-pages: …" |
+| writers step, four runs that day | four signatures with four digests (`55da1c11…`, `659ccd43…`, `480ff4b9…`, `3cd82f87…`), the inventory unchanged ("updated_at unchanged"); each run asked for the token |
+| env step | "inputs changed (header writer baseline)", 39 variables; `E_ENV` once (the approver was running on port 8444); then "all steps done" |
+| preflight | nine PASS; line 1 "5 Apps" |
+
+So `GET /user/installations/{installation_id}/repositories` answered a classic personal access token with `read:org` alone. That
+is measured; the GitHub documentation names no scope for a classic token on this endpoint. The four signatures over an unchanged
+inventory (each signature has its own `iat`, so its own digest) and the env rewrites they caused are closed in live-pr-app-2: an
+unchanged inventory adopts the signed baseline without the owner token.
+
+### serve and the approver
+
+| Time (CET) | Unix | Event |
+|---|---|---|
+| 12:40:45 | 1795347645 | issuer.listening |
+| 12:41:11 | 1795347671 | service.listening. Writer epoch 15, observe |
+
+The approver ran the new code (live-pr-app-1). An earlier instance stopped on Ctrl+C with `EXIT:0`.
+
+### The self-test, six PASS
+
+| Item | Value |
+|---|---|
+| (a) agent identity | "the App installation 184620505 (coderifts-riftseal-pr), an installation token, not an account's" |
+| (b) jti | `412767be9362e8fba17aee06319f4efd`, display_digest `fb06d1f9…`, activation window until 2026-11-22T11:51:18Z |
+| (c) PR | coderifts/demo#51, check run 137197370519; required checks `CodeRifts / issuer` neutral, `CodeRifts / contract-gate` success, `riftseal` success |
+| Merge (the merge group head) | `524dc40d82b63cf55af96bacf7085a1ce41a9d8e`, check run 137197621580; the riftseal check completed 11:47:30Z |
+| (d) receipt sha256 | `52837aafe3b52d3e80205a8be18d9ae06987db57bffb403817c57672cae55fd7` |
+| Verifier | exit 0, `proves: decision`, `enforcement: observe` |
+| Transition | observed from `merge_group.destroyed`, +3 s; COMMITTED 11:47:33Z |
+| Approvals | through the approver service |
+| (e) replay | refused, check run 137197668770 |
+| Cleanup | PR #52 closed, both branches deleted |
+
+Measured on GitHub after the run:
+
+| Object | Author / actor |
+|---|---|
+| PR #51 | author `app/coderifts-riftseal-pr` |
+| PR head commit `329fd05` | author `coderifts-riftseal-pr[bot]` |
+| Merge commit | author `coderifts-riftseal-pr[bot]`, committer `GitHub`, parents `7117948` and `329fd05` |
+| mergedBy | `app/coderifts-riftseal-pr` |
+| The owner login | nowhere on these objects |
+| `enqueuePullRequest` (GraphQL) | passed with the App installation token |
+
+What it shows, live:
+
+- The agent's identity on GitHub is the App installation, not an account. GitHub names the App as the PR's author, the commits'
+  author and the merger; the owner's login is not on them.
+- The merge queue accepts the App installation token for `enqueuePullRequest`.
+- The preflight's nine lines pass with the PR App, and the PR App's reads of its PR's check runs and commit statuses work on the
+  work repository with its five permissions (the self-test waited on them).
+- The `merge_group.destroyed` path of the transition observer (+3 s; the earlier runs saw the `push` event at +33 s and +34 s).
+
+What it does not show:
+
+- **The cause of `E_NO_TRANSLATOR`** (live-pr-app-1, l15). Before `83bbabc` the self-test's (b) step got it twice; with `83bbabc`
+  the same self-test passed at its first try. The cause is not measured, and the hint line that names it did not run live.
+- **The cause of the approver's exit** in live-pr-app-1 (l14). It did not recur; the new exit lines did not run live except the
+  Ctrl+C stop (`EXIT:0`).
+- **The form of a bypass actor live.** Whether an App listed as a ruleset bypass actor appears as `actor_type: Integration` with
+  its App ID (the preflight's `pr-app` line assumes so) was not measured: the PR App is no bypass actor, so the line passed on the
+  absence.
+- The approvers' key was the software authenticator's (`key_class` B), and the enforcement `observe` (the software store), as in
+  the entries above.
+
+### Live status of the mock measurements (agent-auth series, live-7)
+
+| Measured first on the mock | Live |
+|---|---|
+| agent-auth-1: the (a) line names the agent's identity | live on 2026-11-22 (this entry), the App installation; the account-token form of the line did not run live (the 2026-11-21 runs predate it; their identity was measured afterwards) |
+| agent-auth-2a: the PR App as the agent (its installation token, no account token) | live on 2026-11-22 (this entry) |
+| agent-auth-2a: the PR and the commits authored by the App | live on 2026-11-22: `app/coderifts-riftseal-pr` and `coderifts-riftseal-pr[bot]` |
+| agent-auth-2a: `enqueuePullRequest` with an App installation token | live on 2026-11-22 |
+| agent-auth-2a: the preflight's nine lines with the PR App | live on 2026-11-22, nine PASS |
+| agent-auth-2a: the PR App's reads of check runs and commit statuses (Checks read, Commit statuses read) | live on 2026-11-22 on `coderifts/demo` (the work repo's visibility is not recorded in this entry) |
+| agent-auth-2a: a PR App listed as a bypass actor fails the `pr-app` line by name | not live (mock only): the live run passed on its absence |
+| agent-auth-2a: the writer count at consumption (`E_INVENTORY_WRITERS` in observe) | not live as a refusal: the live inventory had no writer, and the receipt verified |
+| live-pr-app-1: the named `E_NO_TRANSLATOR` hint | not live: the error did not recur with `83bbabc` |
+| live-pr-app-1: the approver's exit lines (70, 129, 1) | not live; only the Ctrl+C stop with exit 0 |
+| live-7c: the probe at Permit issuance | not measured: this run issued a Permit with the tunnel up, so the code probed at the issuance, but a passing probe logs nothing |
+| live-7/7b: a group-head poll with no delivery | not live: the deliveries arrived |

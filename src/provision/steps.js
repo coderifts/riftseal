@@ -318,8 +318,9 @@ async function allPages(call, path, key) {
 
 /**
  * Measures, with the owner's own token, which other Apps' `contents: write` installations reach the work repo and the chain repo,
- * and signs the result as the writer baseline (runtime/writer-baseline.cose). Every run measures again (after the owner narrows an
- * installation, the step is run again); a baseline file that this journal did not write is not overwritten.
+ * and signs the result as the writer baseline (runtime/writer-baseline.cose). A run measures again only when the installations
+ * changed since the signed baseline (live-pr-app-2: narrowing an installation moves its updated_at); with the recorded inventory
+ * unchanged it adopts the baseline without the owner token. A baseline file that this journal did not write is not overwritten.
  */
 export async function writersStep(ctx) {
   const { journal } = ctx;
@@ -328,12 +329,15 @@ export async function writersStep(ctx) {
   if (existsSync(file) && journal.state('writers') === 'pending') throw new ProvisionError('E_WRITER_BASELINE_EXISTS', `${file} exists and this journal did not write it; it is not replaced`);
   const config = provisionConfig(journal);
   const { scope } = config;
+  const own = appNamesOf(config).map((n) => config.apps[n].appId);
+  // live-pr-app-2 (l16): an unchanged inventory adopts the signed baseline (no owner token, no new signature, the same digest)
+  const adopted = await adoptWriters(ctx, { config, own, file });
+  if (adopted) return adopted;
   const token = ownerToken(ctx);
   const rest = restClient({ baseUrl: ctx.transport?.baseUrl ?? config.baseUrl, ca: ctx.transport?.ca ?? config.ca });
   const call = (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` });
   const org = await allPages(call, `/orgs/${scope.org}/installations`, 'installations');
   if (org.status !== 200) throw new ProvisionError('E_WRITER_BASELINE', `GET /orgs/${scope.org}/installations with the owner token: HTTP ${org.status} (the owner must be an owner of the organization)`);
-  const own = appNamesOf(config).map((n) => config.apps[n].appId);
   const entries = [];
   for (const i of org.items.filter((x) => x.permissions?.contents === 'write' && !own.includes(x.app_id))) {
     let work = true; let chain = true;
@@ -367,8 +371,47 @@ export async function writersStep(ctx) {
     ...verdict.map((v) => `  ${v.writer ? 'writer    ' : 'not writer'} ${v.slug}: ${v.reason}`),
     `signed by the owner: ${rel(ctx, file)} (digest ${hex(opened.digest)})`, '',
   ].join('\n'));
-  journal.finish('writers', ctx.now(), { file: rel(ctx, file), digest: hex(opened.digest), installations: entries.length, writers, not_writers: others });
+  journal.finish('writers', ctx.now(), { file: rel(ctx, file), digest: hex(opened.digest), installations: entries.length, writers, not_writers: others, inventory: inventoryRecord(org.items, { own, scope }) });
   return { writers, notWriters: others };
+}
+
+/**
+ * live-pr-app-2 (l16): what the writer baseline was measured from, as the journal keeps it: the organization's installations of
+ * the other Apps (id, App, contents permission, repository selection, updated_at as an instant: a user token sees the user's time
+ * zone, an App token UTC, U-188), the deployment's own App IDs and the two repository IDs. No token, no repository list.
+ */
+function inventoryRecord(items, { own, scope }) {
+  const instant = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : `unparsed:${v ?? ''}`; };
+  return {
+    own: [...own].sort((a, b) => a - b), work_repository_id: scope.repositoryId, chain_repository_id: scope.chain.repositoryId,
+    installations: items.filter((x) => !own.includes(x.app_id)).map((x) => ({
+      id: x.id, app_id: x.app_id, contents: x.permissions?.contents ?? null, repository_selection: x.repository_selection ?? null, updated_at: instant(x.updated_at),
+    })).sort((a, b) => a.id - b.id),
+  };
+}
+
+/**
+ * A done writers step is adopted only when the organization's installations read now (with the inventory App, as the hosted
+ * inventory reads them) are the ones the journal recorded and the signed baseline file is the one it wrote (its digest, opened with
+ * the owner key). Fail closed: no recorded inventory (an earlier version), a read that fails, any difference: null, and the step
+ * measures with the owner token and signs again.
+ */
+async function adoptWriters(ctx, { config, own, file }) {
+  const before = ctx.journal.result('writers');
+  if (!ctx.journal.done('writers') || !before?.inventory || !existsSync(file)) return null;
+  let clients;
+  try { clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport }); } catch { return null; }
+  const now = await allPages((m, p, o) => clients.inventory.call(m, p, o), `/orgs/${config.scope.org}/installations`, 'installations');
+  if (now.status !== 200) { ctx.out(`writers: the installations cannot be read with the inventory App (HTTP ${now.status}); measured again\n`); return null; }
+  if (JSON.stringify(inventoryRecord(now.items, { own, scope: config.scope })) !== JSON.stringify(before.inventory)) {
+    ctx.out('writers: the installations changed since the signed writer baseline; measured again\n');
+    return null;
+  }
+  let opened;
+  try { opened = openWriterBaseline(new Uint8Array(readFileSync(file)), { ownerKey: ownerSigner(ctx).publicKey, scope: config.scope }); } catch { return null; }
+  if (hex(opened.digest) !== before.digest) return null;
+  ctx.out(`writers: done (${ctx.journal.data.steps.writers.at}), the ${before.inventory.installations.length} other App installation(s) unchanged (updated_at unchanged), adopting the signed writer baseline (digest ${before.digest}); no owner token needed\n`);
+  return { writers: before.writers, notWriters: before.not_writers };
 }
 
 /** Whether the deployment has a writer baseline, as status and env name it. */

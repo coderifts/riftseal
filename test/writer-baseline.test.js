@@ -153,9 +153,55 @@ test('live-pr-app-1 provision writers (l10): the owner\'s gh OAuth app token rea
     assert.equal(`${bad.out}${bad.err}`.includes('gho_owner-oauth-test'), false, 'the token is never printed');
     assert.throws(() => readFileSync(join(m.runtimeDir, WRITER_BASELINE_FILE)), /ENOENT/, 'fail closed: no baseline');
     for (const token of ['ghu_owner-app-user-test', m.env.GH_TOKEN]) {
+      // live-pr-app-2: each token measures on a fresh journal step (an unchanged inventory would adopt the first one's baseline)
+      if (token === m.env.GH_TOKEN) gw.mock.otherInstallations[0].updated_at = '2026-11-20T10:00:00Z';
       const ok = await provision(gw, { ...m, env: { ...m.env, GH_TOKEN: token } }, ['writers']);
       assert.equal(ok.code, 0, ok.err);
       assert.match(ok.out, /not writer saas-linter: selected, not reaching the repo per the writer baseline, updated_at unchanged/);
     }
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('live-pr-app-2 provision writers (l16): an unchanged inventory (the installations and their updated_at, read with the inventory App) adopts the signed baseline: no owner token, no new signature, the same digest, and the env step is not rewritten; a change measures and signs again; a journal without a recorded inventory measures (fail closed)', async () => {
+  const gw = await githubWorld({ setup: (mock) => { mock.otherInstallations.push({ ...SAAS }); } });
+  const m = await machine(gw);
+  const yes = { answers: { 'Type "yes"': 'yes' } };
+  const runArgs = ['run', '--credentials', 'credentials.json'];
+  const baselineFile = join(m.runtimeDir, WRITER_BASELINE_FILE);
+  const journalFile = join(m.runtimeDir, 'provision-journal.json');
+  const userCalls = (from) => gw.mock.log.slice(from).filter((c) => c.auth === 'user');
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    let r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    const first = readFileSync(baselineFile);
+    const digest = JSON.parse(readFileSync(journalFile, 'utf8')).steps.writers.result.digest;
+    // the same inventory: adopted, with a token the mock does not know (a use of it would fail the step)
+    let from = gw.mock.log.length;
+    r = await provision(gw, { ...m, env: { ...m.env, GH_TOKEN: 'not-a-token-of-the-mock' } }, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, new RegExp(`^writers: done \\(\\d+\\), the 1 other App installation\\(s\\) unchanged \\(updated_at unchanged\\), adopting the signed writer baseline \\(digest ${digest}\\); no owner token needed$`, 'm'));
+    assert.deepEqual(userCalls(from), [], 'no call with a user token');
+    assert.ok(readFileSync(baselineFile).equals(first), 'not signed again');
+    assert.match(r.out, /^env: done \(\d+\), inputs unchanged, adopting the existing result$/m);
+    // the owner narrows the installation (its updated_at moves): measured with the owner token and signed again
+    gw.mock.setInstallationRepos(SAAS.id, ['o/other'], '2026-11-22T10:00:00Z');
+    from = gw.mock.log.length;
+    r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^writers: the installations changed since the signed writer baseline; measured again$/m);
+    assert.ok(userCalls(from).length > 0, 'measured with the owner token');
+    const second = JSON.parse(readFileSync(journalFile, 'utf8')).steps.writers.result.digest;
+    assert.notEqual(second, digest);
+    assert.match(r.out, /^env: inputs changed \(header writer baseline\)/m);
+    // a journal of an earlier version (no recorded inventory): measured, not adopted
+    const j = JSON.parse(readFileSync(journalFile, 'utf8'));
+    delete j.steps.writers.result.inventory;
+    writeFileSync(journalFile, JSON.stringify(j));
+    from = gw.mock.log.length;
+    r = await provision(gw, m, ['writers']);
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.out, /adopting the signed writer baseline/);
+    assert.ok(userCalls(from).length > 0);
   } finally { m.cleanup(); await gw.close(); }
 });
