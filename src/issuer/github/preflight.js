@@ -9,7 +9,9 @@
 // 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
 // 7 approver: the approver service's configuration, page certificate and trust (approver-2, approver-3); 8 webhook: the check App
-// delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189).
+// delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189). A pass
+// also counts the open pull requests on the protected branch with no riftseal check run yet (live-7d); a count that cannot be
+// read stays a pass.
 // A check that cannot run because an earlier one failed fails too.
 import { createPublicKey, X509Certificate } from 'node:crypto';
 import { ApproverConfigError, approverConfig, approverConfigured } from '../../approver/config.js';

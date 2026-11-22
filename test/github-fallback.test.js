@@ -11,7 +11,7 @@ import { createServer as netServer } from 'node:net';
 import { createHmac } from 'node:crypto';
 import { githubWorld, openPr, mergeGroup, settled, SCOPE, WEBHOOK_SECRET, FILES } from './p3/github-world.js';
 import { pem } from './p3/github-mock.js';
-import { FallbackPoller, DEGRADED_INTERVAL_S } from '../src/executor/github-hook/fallback.js';
+import { FallbackPoller, DEGRADED_INTERVAL_S, forecastDetail, openPullsMissingCheck } from '../src/executor/github-hook/fallback.js';
 import { probeWebhook, probeEcho, PROBE_ECHO } from '../src/executor/github-hook/probe.js';
 import { createWebhookServer, signatureOf } from '../src/executor/github-hook/webhook.js';
 import { CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
@@ -335,4 +335,47 @@ test('live-7c probe at the Permit issuance: the tunnel dies after the last sched
     await gw.hook.observer.poll();
     assert.equal(gw.hook.observer.resultOfHead(head)?.state, 'COMMITTED', 'consumed within 120 s of the issuance, without any delivery');
   } finally { await p.stop(); await gw.close(); }
+});
+
+const shaOf = (n) => n.toString(16).padStart(40, '0');
+
+test('live-7d forecast: every open PR on the protected branch, one check-run read per head, past the first page, and no queue read; a riftseal check run from the check App is not counted, another name or another App is', async () => {
+  const gw = await githubWorld();
+  try {
+    const main = gw.mock.ref('refs/heads/main');
+    const stamp = (head, name, appId) => {
+      const id = gw.mock.repo.checkRuns.size + 1;
+      gw.mock.repo.checkRuns.set(id, { id, name, head_sha: head, status: 'completed', conclusion: 'failure', app: { id: appId } });
+    };
+    // 101 open PRs: page 1 is numbers 101..2, page 2 is number 1. The check App's riftseal run is on number 101, so a first-page-only count is 99; the full count is 100
+    for (let i = 1; i <= 101; i += 1) gw.mock.addPull({ number: i, head: shaOf(i), baseSha: main });
+    stamp(shaOf(101), CHECK_NAME, gw.apps.check.appId);
+    stamp(shaOf(2), 'other-check', gw.apps.check.appId);
+    stamp(shaOf(3), CHECK_NAME, 999999);
+    gw.mock.addPull({ number: 200, head: shaOf(200), baseSha: main, base: 'other' });
+    gw.mock.addPull({ number: 201, head: shaOf(201), baseSha: main });
+    gw.mock.repo.pulls.get(201).state = 'closed';
+    const { out, calls } = await callsOf(gw, () => openPullsMissingCheck({ app: gw.gh.check, scope: SCOPE }));
+    assert.deepEqual(out, { missing: 100, branch: 'main' });
+    assert.equal(forecastDetail(out), '100 open pull requests on main have no riftseal check run yet; the first poll will run the reading check on them');
+    assert.equal(calls.filter((c) => c.path === '/repos/o/r/pulls').length, 2, 'the list is read past the first page');
+    assert.equal(calls.filter((c) => c.path.endsWith('/check-runs')).length, 101);
+    assert.equal(calls.some((c) => c.path.includes('matching-refs')), false, 'the forecast does not read the merge queue');
+    // a head that is not a commit: no count
+    gw.mock.addPull({ number: 300, head: 'not-a-sha', baseSha: main });
+    const bad = await openPullsMissingCheck({ app: gw.gh.check, scope: SCOPE });
+    assert.deepEqual(bad, { error: 'a PR without a head commit', branch: 'main' });
+    assert.equal(Object.hasOwn(bad, 'missing'), false);
+    assert.match(forecastDetail(bad), /^the open pull requests on main could not be counted \(a PR without a head commit\); the first poll retries$/);
+  } finally { await gw.close(); }
+});
+
+test('live-7d forecast: a failed list is an error, not a count', async () => {
+  const gw = await githubWorld();
+  try {
+    gw.mock.listPulls = () => { throw new Error('boom'); };
+    const out = await openPullsMissingCheck({ app: gw.gh.check, scope: SCOPE });
+    assert.deepEqual(out, { error: 'GET /repos/o/r/pulls answered 500', branch: 'main' });
+    assert.equal(forecastDetail(out), 'the open pull requests on main could not be counted (GET /repos/o/r/pulls answered 500); the first poll retries');
+  } finally { await gw.close(); }
 });

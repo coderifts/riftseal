@@ -14,6 +14,7 @@
 // runtime is degraded: the poll and the probe both run every DEGRADED_INTERVAL_S (60 s, the allowed minimum), so the PR head poll and
 // the group head poll take at most 120 s together plus the checks, inside the Permit's window of 5 min 30 s. At the first passing
 // probe both go back to their configured intervals. Each change of mode is logged once.
+// live-7d: openPullsMissingCheck is that open-PR read once, for the preflight (no queue read). A failed read is a sentence, not a code.
 import { CHECK_NAME } from './hosted-check.js';
 import { FALLBACK_DEFAULTS } from '../../issuer/github/config.js';
 
@@ -194,4 +195,41 @@ export class FallbackPoller {
     for (const k of Object.keys(this.timers)) { this.clock.clearTimeout(this.timers[k]); this.timers[k] = null; }
     await Promise.allSettled([this.busy, this.probing].filter(Boolean));
   }
+}
+
+/**
+ * Open pull requests on the protected branch with no riftseal check run from the check App (live-7d).
+ * The same list as the poll's first tick (per_page 100, at most 10 pages) and the same check-run read per head.
+ * No merge-queue read. A failed read is { error, branch }, not a partial count.
+ * @returns {{ missing: number, branch: string } | { error: string, branch: string }}
+ */
+export async function openPullsMissingCheck({ app, scope }) {
+  const branch = scope.ref.replace(/^refs\/heads\//, '');
+  const base = `/repos/${scope.owner}/${scope.repo}`;
+  const path = `${base}/pulls`;
+  const query = { state: 'open', base: branch, per_page: PER_PAGE };
+  const first = await app.call('GET', path, { query });
+  if (first.status !== 200 || !Array.isArray(first.body)) return { error: `GET ${path} ${said(first)}`, branch };
+  const list = [...first.body];
+  for (let page = 2, last = first.body; last.length === PER_PAGE && page <= MAX_PAGES; page += 1) {
+    const r = await app.call('GET', path, { query: { ...query, page } });
+    if (r.status !== 200 || !Array.isArray(r.body)) return { error: `GET ${path} page ${page} ${said(r)}`, branch };
+    list.push(...r.body);
+    last = r.body;
+  }
+  let missing = 0;
+  for (const pr of list) {
+    const head = pr?.head?.sha;
+    if (!SHA.test(head ?? '')) return { error: 'a PR without a head commit', branch };
+    const r = await app.call('GET', `${base}/commits/${head}/check-runs`, { query: { check_name: CHECK_NAME, app_id: app.appId, filter: 'all', per_page: 1 } });
+    if (r.status !== 200 || typeof r.body?.total_count !== 'number') return { error: `GET check-runs of ${head} ${said(r)}`, branch };
+    if (r.body.total_count === 0) missing += 1;
+  }
+  return { missing, branch };
+}
+
+/** The preflight's sentence for that forecast. A failure stays a sentence. */
+export function forecastDetail(forecast) {
+  if (forecast.error) return `the open pull requests on ${forecast.branch} could not be counted (${forecast.error}); the first poll retries`;
+  return `${forecast.missing} open pull requests on ${forecast.branch} have no riftseal check run yet; the first poll will run the reading check on them`;
 }

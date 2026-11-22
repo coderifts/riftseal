@@ -123,14 +123,61 @@ Closed in live-7b (the open point of live-7: a 300 s poll can come after a 300 s
 300 s (a security property). While the probe of the public URL fails, the poll and the probe run every 60 s, and the first passing
 probe sets them back to 300 s. On the mock with a fake clock and no delivery at all, the PR head was checked at +60 s and the group
 head consumed at +120 s, inside the Permit's 5 min 30 s; at the 300 s interval the group head poll came at +600 s and the
-activation was denied (expired Permit). This is a mock measurement; the degraded mode has not run live yet.
+activation was denied (expired Permit). This is a mock measurement. Live on 2026-11-22 (the entry below): detection at the
+configured interval, the degraded mode, and the recovery. Not live: the probe at Permit issuance, and a group-head poll with no
+delivery (that run issued no Permit).
 
 Closed further in live-7c: the probe also runs at every Permit issuance, so a webhook path that died after the last scheduled probe
 (up to 300 s before) is found when the Permit is issued, not up to 300 s later. The worst case without any delivery, counted from
 the issuance: the PR head poll at most 60 s, the group head poll at most another 60 s, plus the time of the checks and of the merge
 queue's group build (within a minute twice on 2026-11-21, 12 minutes once on 2026-11-19: a group build that slow would outlast the
 Permit with or without the poll). On the mock with a fake clock: the issuance probe failed, the PR head was checked at once and the
-group head consumed at +120 s.
+group head consumed at +120 s. Live on 2026-11-22 (the entry below): detection at the configured interval, the degraded mode, and
+the recovery. The probe at Permit issuance and a group-head poll with no delivery stay mock-only: that run issued no Permit.
+
+## 2026-11-22: the poll fallback live
+
+Recorded as the operator reported it (Peter's machine, macOS, Cloudflare Tunnel, local time CET). `serve` ran the code from
+`dbe8c57` through `cdbb8df`. The self-test did not run, and no Permit was issued.
+
+### Provision and preflight
+
+| Item | Value |
+|---|---|
+| `riftseal-provision env` | "inputs changed (RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL); the environment file is written again", 37 variables |
+| GET /app/hook/config | the check App answered (the point live-7 had not measured) |
+| Preflight | eight PASS |
+| Line 8 | "the public URL reached this runtime (401 to an unsigned probe); https://hook.riftseal.com/webhook, answered by the preflight's own listener on 127.0.0.1:8787 (serve is not running)" |
+
+### serve
+
+| Time (CET) | Unix | Event |
+|---|---|---|
+| 07:48:16 | 1795330096 | issuer.listening. Store: 6 records. Writer epoch: 12 |
+| 07:48:40 | 1795330120 | service.listening, 24 s later |
+| 07:49:35 | | the tunnel process stopped (Ctrl+C) |
+| 07:53:40 | 1795330420 | webhook.unreachable, exactly 300 s after service.listening. Quoted as reported, not reconstructed: "E_WEBHOOK_UNREACHABLE: … answered 530 …; the poll runs every 60 s until the public URL answers again (the first one now)" |
+| 07:53:43–07:53:51 | 1795330423–1795330431 | the immediate poll, 8 s. Seven open pull requests on the demo repository that had never had a riftseal check run (#36, #33, #29, #28, #26, #5, #4) each got the reading check and a denied check run. `gh pr checks 36`: "riftseal fail" |
+| 07:54:57 | | the tunnel was back |
+| 07:55:41 | 1795330541 | webhook.reachable, 44 s after the tunnel was back and 121 s after the unreachable probe. "the poll is back to every 300 s" |
+
+The startup probe logged nothing (it passed). The operator reported that with the start, not as its own timestamp. A clock time in
+the table next to a unix value is that value in CET. 07:48:16, 07:53:40 and 07:55:41 are the operator's, and they match the
+conversion. 07:48:40, 07:53:43 and 07:53:51 are the conversion of the unix values the operator gave.
+
+What it shows, live:
+
+- Detection at the scheduled interval. The probe that found the tunnel down ran 300 s after service.listening, the configured interval.
+- The degraded mode. That probe logged webhook.unreachable, and the poll ran at once.
+- The recovery. After the tunnel was back, webhook.reachable logged once and the poll returned to every 300 s.
+
+What it does not show:
+
+- The probe at Permit issuance. This run issued no Permit, so that probe did not run.
+- A group-head poll with no delivery. No merge group was observed. The seven checks were reading checks on old open pull requests.
+- A self-test. None ran.
+
+The seven denied check runs are the required check on open pull requests that had no Permit and no riftseal check run. They are not a self-test cleanup. The eighth preflight line of this run did not name them: it is the line in the table above.
 
 ## 2026-11-21: six PASS with a live tunnel (coderifts/demo #48)
 

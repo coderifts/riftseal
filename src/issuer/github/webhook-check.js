@@ -3,9 +3,12 @@
 // runtime. The preflight runs before serve or next to it: when the webhook listen address is free it answers its own probe with a
 // short-lived listener (the same TLS key and certificate and the same secret as serve); when the address is in use the running
 // process answers. Either way only a process that holds the webhook secret gives the probe echo, so a 401 from another service on
-// the public URL is not a pass.
+// the public URL is not a pass. A pass also says how many open pull requests on the protected branch have no riftseal check run
+// yet (live-7d): the same list the poll's first tick reads, plus one check-run read per head. A count that cannot be read stays
+// a pass and says so.
 import { createWebhookServer } from '../../executor/github-hook/webhook.js';
 import { probeWebhook } from '../../executor/github-hook/probe.js';
+import { forecastDetail, openPullsMissingCheck } from '../../executor/github-hook/fallback.js';
 import { readWebhookSecret, readWebhookTls } from './live.js';
 
 const pass = (detail) => ({ check: 'webhook', ok: true, detail });
@@ -21,6 +24,16 @@ async function ownListener({ host, port }, tls, secret) {
     throw e;
   }
   return { close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); }) };
+}
+
+/** The forecast sentence. A throw stays a pass: the preflight does not catch one from this check. */
+async function forecastOf(app, scope) {
+  const branch = String(scope?.ref ?? '').replace(/^refs\/heads\//, '');
+  try {
+    return forecastDetail(await openPullsMissingCheck({ app, scope }));
+  } catch (e) {
+    return `the open pull requests on ${branch} could not be counted (got no answer (${e?.message ?? e})); the first poll retries`;
+  }
 }
 
 /** The slug of the check App (for the settings path of its Recent Deliveries). */
@@ -45,7 +58,7 @@ export async function webhookCheck(clients, config, { baseDir, ca = undefined, p
   let r;
   try { r = await probe({ url, secret, ca }); } finally { await own?.close(); }
   const by = own ? `the preflight's own listener on ${host}:${port} (serve is not running)` : `the process listening on ${host}:${port} (the running serve)`;
-  if (r.ok) return pass(`the public URL reached this runtime (401 to an unsigned probe); ${url}, answered by ${by}`);
+  if (r.ok) return pass(`the public URL reached this runtime (401 to an unsigned probe); ${url}, answered by ${by}; ${await forecastOf(clients.check, config.scope)}`);
   const slug = await slugOf(clients.check);
   return fail(`${r.code}: ${r.detail}: GitHub's deliveries do not reach the runtime. Check that the tunnel or reverse proxy process that forwards ${url} to ${host}:${port} is running, then redeliver the missed deliveries from the check App's Recent Deliveries (https://github.com/organizations/${config.scope.org}/settings/apps/${slug}/advanced)`);
 }

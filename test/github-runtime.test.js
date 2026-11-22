@@ -768,5 +768,6 @@ test('live-7c serve: every issued Permit (permit.issued) runs the probe of the p
     assert.equal(steps.filter((s) => s === 'webhook.unreachable').length, 1);
     assert.equal(steps[issued + 1], 'webhook.unreachable', 'the degraded mode starts right after the issuance');
     assert.match(run.err, /runtime: webhook: E_WEBHOOK_UNREACHABLE: answered 530; the poll runs every 60 s until the public URL answers again \(the first one now\)/);
+    assert.equal(run.err.includes('the runtime offers no permit-issued hook'), false, 'the repository runtime offers onPermitIssued');
   } finally { d?.cleanup(); await gw.close(); }
 });

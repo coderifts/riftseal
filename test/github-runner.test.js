@@ -18,6 +18,7 @@ import { appClients, readWebhookSecret, readWebhookTls, secretFileIssues } from 
 import { startHostedService, logLine, CHECK_EVENTS } from '../src/executor/github-hook/service.js';
 import { HARNESS_FIELDS } from '../src/executor/harness-log.js';
 import { githubWorld, EVENTS, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt, settled } from './p3/github-world.js';
+import { CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
 import { protectedRuleset, pem } from './p3/github-mock.js';
 
 const BIN = new URL('../bin/riftseal-github.js', import.meta.url).pathname;
@@ -111,7 +112,7 @@ test('P4a preflight: on the mock world every one of the eight checks passes', as
   assert.equal(r.ok, true);
   assert.match(formatLine(r.byCheck.inventory), /^PASS inventory: clean, no writer outside the executor/);
   // live-7: serve is not running, so the preflight answers its own probe on the listen address
-  assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the preflight's own listener on 127.0.0.1:${HOOK_PORT} (serve is not running)`);
+  assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the preflight's own listener on 127.0.0.1:${HOOK_PORT} (serve is not running); 0 open pull requests on main have no riftseal check run yet; the first poll will run the reading check on them`);
 });
 
 test('P4a preflight negative control 1 (config): a missing App ID, an inventory key with mode 0644, a key inside the agent working directory; the later checks do not run', async () => {
@@ -309,7 +310,7 @@ test('live-7 preflight webhook line: PASS from the running serve too; FAIL when 
   let close = await occupyHook({ secret: WEBHOOK_SECRET });
   try {
     const r = await runPreflight();
-    assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the process listening on 127.0.0.1:${HOOK_PORT} (the running serve)`);
+    assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the process listening on 127.0.0.1:${HOOK_PORT} (the running serve); 0 open pull requests on main have no riftseal check run yet; the first poll will run the reading check on them`);
   } finally { await close(); }
   // the check App delivers to another URL than the environment names
   let r = await runPreflight({}, (d) => ({ ...d, env: { ...d.env, RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: 'https://hooks.example/other' } }));
@@ -358,9 +359,41 @@ test('live-7 serve: the service runs the poll fallback and the probe: a PR whose
     const steps = lines.map((l) => JSON.parse(l).step);
     assert.deepEqual(steps, ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'poll.pull_request.ok', 'webhook.unreachable', 'service.stopped']);
     assert.ok(notes.includes('webhook: E_WEBHOOK_UNREACHABLE: no answer from https://127.0.0.1:1/webhook (ECONNREFUSED); the poll runs every 60 s until the public URL answers again (the first one now)'));
+    // live-7d: this runtime is built by hand and has no onPermitIssued, so the missing issuance probe is logged once
+    assert.equal(notes.filter((n) => n === 'the runtime offers no permit-issued hook; the probe runs only on its schedule').length, 1);
   } finally {
     if (svc) await svc.close();
     d.cleanup();
     await gw.close();
   }
+});
+
+const shaOf = (n) => n.toString(16).padStart(40, '0');
+const ownListenerPass = `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the preflight's own listener on 127.0.0.1:${HOOK_PORT} (serve is not running)`;
+
+test('live-7d preflight webhook line: open PRs on the protected branch with no riftseal check run are counted, and the line stays PASS', async () => {
+  const r = await runPreflight({ setup: (mock, apps) => {
+    const main = mock.ref('refs/heads/main');
+    const stamp = (head, name, appId) => {
+      const id = mock.repo.checkRuns.size + 1;
+      mock.repo.checkRuns.set(id, { id, name, head_sha: head, status: 'completed', conclusion: 'failure', app: { id: appId } });
+    };
+    mock.addPull({ number: 1, head: shaOf(1), baseSha: main });
+    stamp(shaOf(1), CHECK_NAME, 999999); // another App's riftseal check run does not count
+    mock.addPull({ number: 2, head: shaOf(2), baseSha: main });
+    stamp(shaOf(2), 'other-check', apps.check.appId); // a differently named check run is still missing
+    mock.addPull({ number: 3, head: shaOf(3), baseSha: main });
+    stamp(shaOf(3), CHECK_NAME, apps.check.appId); // the check App already has one
+    mock.addPull({ number: 4, head: shaOf(4), baseSha: main, base: 'other' });
+    mock.addPull({ number: 5, head: shaOf(5), baseSha: main });
+    mock.repo.pulls.get(5).state = 'closed';
+  } });
+  assert.equal(r.ok, true);
+  assert.equal(formatLine(r.byCheck.webhook), `${ownListenerPass}; 2 open pull requests on main have no riftseal check run yet; the first poll will run the reading check on them`);
+});
+
+test('live-7d preflight webhook line: a forecast that cannot read the open PRs stays PASS and does not state a count', async () => {
+  const r = await runPreflight({ setup: (mock) => { mock.listPulls = () => { throw new Error('boom'); }; } });
+  assert.equal(r.ok, true);
+  assert.equal(formatLine(r.byCheck.webhook), `${ownListenerPass}; the open pull requests on main could not be counted (GET /repos/o/r/pulls answered 500); the first poll retries`);
 });

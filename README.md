@@ -205,7 +205,10 @@ Install list for the self-test and the hosted service:
   check App's token, conditionally (a 304 costs nothing), and runs the hosted check on every head that carries no `riftseal` check
   run of the check App, the same check a delivery would run, once per head; a request that fails makes no check run (`E_POLL` in the
   runtime log, the next tick retries). A tick costs two requests when nothing changed (both 304), plus one check-run lookup per
-  new head. The transition of a group stays with the U-190 observation. `RIFTSEAL_GITHUB_PROBE_S` (default `300`, at least `60`):
+  new head. On an existing repository the first poll looks at every pull request open against the protected branch and, where
+  the check App has no riftseal check run, runs the reading check: an old pull request with no Permit gets a denied check, which
+  is what the required check is for, at a cost of one App call plus the check per pull request, once, with no limit and no switch.
+  The transition of a group stays with the U-190 observation. `RIFTSEAL_GITHUB_PROBE_S` (default `300`, at least `60`):
   the service probes `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL` with an unsigned POST; the pass is its own 401 with a probe echo keyed from
   the webhook secret (a 401 from another service is `E_WEBHOOK_FOREIGN`, any other answer `E_WEBHOOK_UNREACHABLE`); a failed probe
   logs `webhook.unreachable` and polls at once. While the probe fails, the poll and the probe both run every 60 s (the minimum);
@@ -215,7 +218,8 @@ Install list for the self-test and the hosted service:
   build, inside the 300 s lifetime of a default Permit (and its 30 s of leeway) even without any delivery. Neither has a setting
   that turns it off. `riftseal-provision env` reads the public
   URL from the check App's webhook configuration (GET /app/hook/config); the preflight's eighth line compares the two and probes the
-  URL once (it answers with its own listener when serve is not running).
+  URL once (it answers with its own listener when serve is not running), and on a pass names how many open pull requests on the
+  protected branch have no riftseal check run yet.
 
 ## Deployment obligations
 
