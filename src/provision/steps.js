@@ -4,7 +4,7 @@
 // (src/issuer/github/config.js); the placement, mode and owner of every file get the P4a measurement (secretFileIssues), and the
 // owner signing key gets the MIP-DIV-21 / MIP-CONF-768 measurement (ownerKeyIssues) before the step is done.
 import { execFileSync } from 'node:child_process';
-import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { decode } from '../cbor.js';
@@ -26,6 +26,7 @@ import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
 import { SOFTWARE_MARKER, softwareAuthenticator } from './software-authenticator.js';
 import { checkEnrollRequest, SPIFFE_ID } from './agent.js';
+import { AGENT_CONFIG_FILE, AGENT_CONFIG_FORMAT, LIVE_GITHUB_API } from '../agent/request.js';
 import { credentialEntries, describe, historyPayload, mandateBase, mandateDigestOf, policyDigestOf, policyPayload, signObject } from './objects.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
@@ -68,7 +69,7 @@ export const OPERATOR_INPUTS = Object.freeze({
 
 /**
  * agent-auth-2a (D4): the executor's PR App, optional: its two IDs come from the operator's environment (or the journal), never
- * from a question, so a deployment without it keeps the agent on the token of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN).
+ * from a question; agent-auth-3: without it the agent has no GitHub token (riftseal-agent request takes it only from the PR App).
  */
 export const PR_APP_KEYS = Object.freeze(['RIFTSEAL_GITHUB_PR_APP_ID', 'RIFTSEAL_GITHUB_PR_INSTALLATION_ID']);
 
@@ -255,10 +256,10 @@ export async function appsStep(ctx) {
   const inputs = appsInputs(ctx);
   const result = { apps: Object.fromEntries(names.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}`, inputs_sha256: inputsDigest(inputs), inputs };
   ctx.out(`apps: the ${names.length === 5 ? 'five' : 'four'} existing App installations adopted (${names.join(', ')}); key files, webhook files and installation permissions measured\n`);
-  // agent-auth-2a: the executor's PR App, adopted when given, else what to create (the agent keeps the account token meanwhile)
+  // agent-auth-2a: the executor's PR App, adopted when given, else what to create (agent-auth-3: no agent PR without it)
   ctx.out(config.apps.pr
     ? `apps: the executor PR App (app id ${config.apps.pr.appId}, installation ${config.apps.pr.installationId}) opens the PR with its own identity; the preflight's pr-app line measures that it is no bypass actor\n`
-    : `apps: no executor PR App (${PR_APP_KEYS.join(', ')} not given); the self-test agent uses the token of an account meanwhile. To give it its own identity: ${prAppInstructions(config.scope)}\n`);
+    : `apps: no executor PR App (${PR_APP_KEYS.join(', ')} not given); the agent cannot open a PR without it (riftseal-agent request takes its GitHub token only from the executor PR App), and the preflight's pr-app line fails until it is configured. Create and install it: ${prAppInstructions(config.scope)}\n`);
   journal.finish('apps', ctx.now(), result);
   return result;
 }
@@ -281,7 +282,43 @@ export async function agentApprove(ctx, { requestPath, code, outDir }) {
   put(join(out, 'issuer-ca.pem'), readFileSync(join(ctx.baseDir, ISSUER_TLS_PUBLIC.clientCa)), 0o644);
   journal.addAgent({ spiffe_id: r.spiffeId, key_fingerprint: fingerprint(r.publicKey), cert_sha256: sha256Hex(cert), approved_at: now });
   ctx.out(`agent ${r.spiffeId} approved: ${join(out, 'agent.cert.pem')} and ${join(out, 'issuer-ca.pem')} go back to the agent; it joins scope.workloads when the mandate is signed\n`);
+  writeAgentConfig(ctx, out, r.spiffeId);
   return { spiffeId: r.spiffeId };
+}
+
+/**
+ * agent-auth-3: the agent's configuration (agent.json in its directory, src/agent/request.js): the issuer endpoint's address and the
+ * work repository with its ID and ref, as this provisioning knows them. No secret: the agent's credential is its key and certificate.
+ * Without the apps step the work repository is not known yet: the line says to write it later with `agent config`.
+ */
+function writeAgentConfig(ctx, out, spiffeId) {
+  const issuer = ctx.journal.result('keys')?.issuer_listen;
+  const repository = answerOf(ctx, 'RIFTSEAL_GITHUB_REPOSITORY'); const repositoryId = Number(answerOf(ctx, 'RIFTSEAL_GITHUB_REPOSITORY_ID')); const ref = answerOf(ctx, 'RIFTSEAL_GITHUB_REF');
+  if (!issuer || !repository || !Number.isSafeInteger(repositoryId) || !ref) {
+    ctx.out(`agent configuration: not written yet (the work repository is known after the apps step): riftseal-provision agent config --out ${out}\n`);
+    return null;
+  }
+  // agent-auth-3: the GitHub API the agent pushes to, from this provisioning (the CLI never has a test transport: api.github.com
+  // with the system CAs; a test's provisioning names its mock and the mock's CA)
+  const github = ctx.transport?.baseUrl ? { github_api: ctx.transport.baseUrl, ...(ctx.transport.ca ? { github_ca_pem: String(ctx.transport.ca) } : {}) } : { github_api: LIVE_GITHUB_API };
+  const config = { format: AGENT_CONFIG_FORMAT, spiffe_id: spiffeId, issuer, repository, repository_id: repositoryId, ref, ...github };
+  put(join(out, AGENT_CONFIG_FILE), `${JSON.stringify(config, null, 2)}\n`, 0o644);
+  ctx.out(`agent configuration: ${join(out, AGENT_CONFIG_FILE)} (issuer ${issuer}, ${repository} ${ref}, GitHub API ${config.github_api}); it goes back to the agent with the certificate\n`);
+  return config;
+}
+
+/** `riftseal-provision agent config --out <dir>`: agent.json for an agent this journal approved (the SPIFFE ID of its certificate). */
+export function agentConfig(ctx, { outDir }) {
+  const out = resolve(ctx.baseDir, outDir);
+  let cert;
+  try { cert = readFileSync(join(out, 'agent.cert.pem')); } catch { throw new ProvisionError('E_AGENT_CONFIG', `${join(out, 'agent.cert.pem')} cannot be read: agent config writes the configuration of an approved agent`); }
+  const spiffeId = /URI:(spiffe:\/\/[^,\s]+)/.exec(new X509Certificate(cert).subjectAltName ?? '')?.[1];
+  if (!spiffeId || !(ctx.journal.data.agents ?? []).some((x) => x.spiffe_id === spiffeId && x.cert_sha256 === sha256Hex(cert))) {
+    throw new ProvisionError('E_AGENT_CONFIG', `${join(out, 'agent.cert.pem')} is not a certificate this provisioning issued (riftseal-provision agent approve)`);
+  }
+  const config = writeAgentConfig(ctx, out, spiffeId);
+  if (!config) throw new ProvisionError('E_AGENT_CONFIG', 'the work repository is not known: run riftseal-provision apps first');
+  return config;
 }
 
 // ---- writers (the owner-signed writer baseline, MIP 1.2as U-188) ----
@@ -798,11 +835,11 @@ export function status(ctx) {
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(...approverStatus(ctx));
   // live-7 (U-189): the webhook path; the status itself does not probe (no network), serve and the preflight do
-  // agent-auth-2a: the executor's PR App (the agent's own GitHub identity), or the account token the agent uses without it
+  // agent-auth-2a: the executor's PR App (the agent's own GitHub identity; agent-auth-3: the only one)
   const pr = PR_APP_KEYS.map((k) => journal.answer(k));
   lines.push(pr.every(Boolean)
     ? `executor PR App: app id ${pr[0]}, installation ${pr[1]} (the agent's own GitHub identity; its private key ${LIVE_KEY_DIR}/github-app-pr.pem stays on this machine)`
-    : 'executor PR App: not configured (the self-test agent uses the token of an account, RIFTSEAL_SELFTEST_GITHUB_TOKEN)');
+    : 'executor PR App: not configured: the agent cannot open a PR (riftseal-agent request takes its GitHub token only from it) and the preflight\'s pr-app line fails; riftseal-provision apps prints what to create');
   const url = journal.answer(PUBLIC_URL);
   lines.push(url
     ? `webhook public URL: ${url} (from the check App; serve probes it every RIFTSEAL_GITHUB_PROBE_S seconds, default 300, and polls the PR and group heads every RIFTSEAL_GITHUB_POLL_S seconds, default 300; the preflight's webhook line probes it once)`

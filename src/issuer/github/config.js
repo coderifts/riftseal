@@ -10,8 +10,9 @@ export const LIVE_KEY_DIR = '.coderifts/keys';
 
 /**
  * The Apps in a fixed order, with the prefix of their environment variables. agent-auth-2a (D4): `pr`, the executor's PR App, opens
- * the PR in the work repo with its own identity (MIP-GIT-15, MIP-GIT-8): optional, since the self-test agent can still use the token
- * of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN); with neither of its two variables it is not configured.
+ * the PR in the work repo with its own identity (MIP-GIT-15, MIP-GIT-8); agent-auth-3: the executor issues its installation tokens to
+ * the enrolled agent, which has no other GitHub credential. Optional in the configuration (with neither of its two variables it is not
+ * configured), but without it no agent PR can be opened.
  */
 export const APP_NAMES = Object.freeze(['check', 'issuer', 'inventory', 'executor', 'pr']);
 export const OPTIONAL_APPS = Object.freeze(['pr']);

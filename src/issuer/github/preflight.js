@@ -167,11 +167,12 @@ async function inventoryCheck(clients, config, { env, baseDir }) {
 /**
  * 9 pr-app (agent-auth-2a, MIP-GIT-8, MIP-GIT-15): the executor's PR App, when configured, is no bypass actor of a ruleset of the
  * work repo or of the Permit chain repo, read from the bypass_actors lists the inventory has just read (its permissions and its
- * repositories are on the permissions and installation-repositories lines). Not configured: a pass that says the agent uses the
- * token of an account.
+ * repositories are on the permissions and installation-repositories lines). Not configured: a FAIL (agent-auth-3: the agent has no
+ * other GitHub credential, so no agent PR can be opened), naming where the instructions are.
  */
 export async function prAppCheck(clients, config, inv) {
-  if (!config.apps.pr) return pass('pr-app', 'no executor PR App configured; the self-test agent uses the token of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN)');
+  // agent-auth-3: the configuration may lack it (the provisioning order), the preflight does not: without it no agent PR exists
+  if (!config.apps.pr) return fail('pr-app', 'no executor PR App configured: the agent cannot open a PR (riftseal-agent request takes its GitHub token only from the executor PR App); create and install it (riftseal-provision apps prints what)');
   const { appId, installationId } = config.apps.pr;
   const snap = inv?.prevOwn;
   if (!Array.isArray(snap?.rulesets)) return fail('pr-app', 'not run: the inventory could not read the rulesets of the work repo');

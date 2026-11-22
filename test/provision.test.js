@@ -66,6 +66,7 @@ async function provisionAll(gw, m) {
 
 test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, nine preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
   const gw = await githubWorld();
+  addPrApp(gw); // agent-auth-3: the preflight's pr-app line fails without it
   const m = await machine(gw);
   try {
     const keys = await provision(gw, m, ['keys', '--owner-key', m.ownerKey]);
@@ -384,7 +385,7 @@ test('live-7 env: the public webhook URL comes from the check App (GET /app/hook
   } finally { m.cleanup(); fresh.cleanup(); await gw.close(); }
 });
 
-test('agent-auth-2a provision: without the executor PR App the apps step says what to create and where to install it, and status says the agent uses an account token; with its two IDs it is adopted and measured, the env file carries them, and status names it', async () => {
+test('agent-auth-2a provision: without the executor PR App the apps step says what to create and where to install it, and status says the agent cannot open a PR and the preflight fails; with its two IDs it is adopted and measured, the env file carries them, and status names it', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   /** keys, apps (its output), and run */
@@ -399,8 +400,8 @@ test('agent-auth-2a provision: without the executor PR App the apps step says wh
   try {
     const run = await steps(gw, m);
     assert.match(run.out, /^apps: the four existing App installations adopted \(check, issuer, inventory, executor\); /m);
-    assert.ok(run.out.includes('apps: no executor PR App (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID not given); the self-test agent uses the token of an account meanwhile. To give it its own identity: create a GitHub App for the executor\'s PR (no webhook, no events) with exactly Contents: read and write, Pull requests: read and write, Checks: read-only, Commit statuses: read-only, Metadata: read-only; install it on o/r only ("Only select repositories"), not on the Permit repository o/r-permits; never add it to a ruleset\'s bypass list; put its private key at .coderifts/keys/github-app-pr.pem (mode 0600); then export RIFTSEAL_GITHUB_PR_APP_ID and RIFTSEAL_GITHUB_PR_INSTALLATION_ID and run riftseal-provision run (the env step writes them; the preflight\'s pr-app line measures the App)\n'));
-    assert.match((await provision(gw, m, ['status'])).out, /^executor PR App: not configured \(the self-test agent uses the token of an account, RIFTSEAL_SELFTEST_GITHUB_TOKEN\)$/m);
+    assert.ok(run.out.includes('apps: no executor PR App (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID not given); the agent cannot open a PR without it (riftseal-agent request takes its GitHub token only from the executor PR App), and the preflight\'s pr-app line fails until it is configured. Create and install it: create a GitHub App for the executor\'s PR (no webhook, no events) with exactly Contents: read and write, Pull requests: read and write, Checks: read-only, Commit statuses: read-only, Metadata: read-only; install it on o/r only ("Only select repositories"), not on the Permit repository o/r-permits; never add it to a ruleset\'s bypass list; put its private key at .coderifts/keys/github-app-pr.pem (mode 0600); then export RIFTSEAL_GITHUB_PR_APP_ID and RIFTSEAL_GITHUB_PR_INSTALLATION_ID and run riftseal-provision run (the env step writes them; the preflight\'s pr-app line measures the App)\n'));
+    assert.match((await provision(gw, m, ['status'])).out, /^executor PR App: not configured: the agent cannot open a PR \(riftseal-agent request takes its GitHub token only from it\) and the preflight's pr-app line fails; riftseal-provision apps prints what to create$/m);
     assert.equal(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').includes('RIFTSEAL_GITHUB_PR_'), false);
   } finally { m.cleanup(); await gw.close(); }
   const gw2 = await githubWorld();

@@ -53,8 +53,10 @@ function deployment(gw, { keyMode = 0o600 } = {}) {
 /** The preflight against the mock world (the transport points the clients at the mock; the bin never does). */
 async function runPreflight(worldOptions = {}, edit = (d) => d) {
   const gw = await githubWorld(worldOptions);
-  // agent-auth-2a: `prApp` adds the executor PR App (addPrApp options), `prSetup(gw)` changes the world after it
-  if (worldOptions.prApp) { addPrApp(gw, worldOptions.prApp); worldOptions.prSetup?.(gw); }
+  // agent-auth-2a: `prApp` adds the executor PR App (addPrApp options), `prSetup(gw)` changes the world after it; agent-auth-3: the
+  // PR App is there by default (the preflight fails without it), `prApp: null` leaves it out
+  const prApp = worldOptions.prApp === undefined ? {} : worldOptions.prApp;
+  if (prApp) { addPrApp(gw, prApp); worldOptions.prSetup?.(gw); }
   const d = edit(deployment(gw, worldOptions.deployment));
   try {
     const r = await preflight({ env: d.env, baseDir: d.baseDir, uid: UID, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') } });
@@ -121,8 +123,10 @@ test('P4a preflight: on the mock world every one of the nine checks passes', asy
   assert.match(formatLine(r.byCheck.inventory), /^PASS inventory: clean, no writer outside the executor/);
   // live-7: serve is not running, so the preflight answers its own probe on the listen address
   assert.equal(formatLine(r.byCheck.webhook), `PASS webhook: the public URL reached this runtime (401 to an unsigned probe); ${PUBLIC_URL}, answered by the preflight's own listener on 127.0.0.1:${HOOK_PORT} (serve is not running); 0 open pull requests on main have no riftseal check run yet; the first poll will run the reading check on them`);
-  // agent-auth-2a: without the executor PR App the ninth line passes and says what the agent uses
-  assert.equal(formatLine(r.byCheck['pr-app']), 'PASS pr-app: no executor PR App configured; the self-test agent uses the token of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN)');
+  // agent-auth-3: without the executor PR App the ninth line fails (the agent has no other GitHub credential), the others pass
+  const none = await runPreflight({ prApp: null });
+  assert.deepEqual(none.lines.filter((l) => !l.ok).map(formatLine), ['FAIL pr-app: no executor PR App configured: the agent cannot open a PR (riftseal-agent request takes its GitHub token only from the executor PR App); create and install it (riftseal-provision apps prints what)']);
+  assert.equal(none.ok, false);
 });
 
 test('P4a preflight negative control 1 (config): a missing App ID, an inventory key with mode 0644, a key inside the agent working directory; the later checks do not run', async () => {
@@ -414,7 +418,7 @@ test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: nine PASS
   assert.equal(r.lines.length, 9);
   // live-pr-app-1 (l12): the config line counts the configured Apps (it said "4 Apps" with five)
   assert.match(formatLine(r.byCheck.config), /^PASS config: 5 Apps, o\/r refs\/heads\/main, chain o\/r-permits, /);
-  assert.match(formatLine((await runPreflight()).byCheck.config), /^PASS config: 4 Apps, /);
+  assert.match(formatLine((await runPreflight({ prApp: null })).byCheck.config), /^PASS config: 4 Apps, /);
   assert.equal(formatLine(r.byCheck['pr-app']), 'PASS pr-app: the executor PR App (app id 990101, installation 990111) is no bypass actor of a ruleset of the work repo or the Permit repo; its permissions and its repositories are on the lines above (MIP-GIT-8, MIP-GIT-15)');
   assert.match(formatLine(r.byCheck.inventory), /^PASS inventory: clean, no writer outside the executor/);
   // it reaches the Permit repo too (MIP-GIT-8)

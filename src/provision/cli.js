@@ -9,6 +9,8 @@
 //                                                 `selected` installation's repositories need a GitHub App user access token or a
 //                                                 personal access token (classic) of the owner in GH_TOKEN (not the gh OAuth token)
 //   agent approve --request <file> --out <dir> [--code <6 digits>]   check the pairing code, issue the agent client certificate
+//                                                 and write the agent's configuration (agent.json: the issuer address, the work repo)
+//   agent config --out <dir>                      agent-auth-3: agent.json for an agent approved earlier (its certificate in <dir>)
 //   credentials --software-authenticator [--state <path>]   two approvers and the owner credential from the software authenticator
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials
 //   sign    [--credentials <file>] [--m <n>]      policy, mandate, mandate history: shown in full, signed after an explicit "yes";
@@ -26,9 +28,9 @@
 // Exit: 0 done, 1 a provisioning check failed (ProvisionError), 2 usage.
 import { resolve } from 'node:path';
 import { Journal, ProvisionError } from './journal.js';
-import { agentApprove, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
+import { agentApprove, agentConfig, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
@@ -63,9 +65,10 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
   const cmd = words.join(' ');
-  const known = ['keys', 'apps', 'writers', 'agent approve', 'credentials', 'sign', 'store', 'approver', 'env', 'status', 'run'];
+  const known = ['keys', 'apps', 'writers', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'status', 'run'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
+  if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
     const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, transport, faults, hosts, platform, exec, interactive, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
@@ -73,6 +76,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     if (cmd === 'keys') await keysStep(ctx);
     else if (cmd === 'apps') await appsStep(ctx);
     else if (cmd === 'agent approve') await agentApprove(ctx, { requestPath: o.request, code: o.code, outDir: o.out });
+    else if (cmd === 'agent config') agentConfig(ctx, { outDir: o.out });
     else if (cmd === 'credentials') await credentialsStep(ctx);
     else if (cmd === 'writers') await writersStep(ctx);
     else if (cmd === 'sign') await sign();

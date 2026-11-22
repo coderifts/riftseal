@@ -53,6 +53,8 @@ import { pinnedRegistry } from '../../xlt/pinned.js';
 import { fetchTree, treeSha256 } from '../../executor/github-hook/tree.js';
 import { OBSERVE_FILE } from '../../executor/github-hook/observer.js';
 import { SignCountBook, SIGN_COUNT_FILE } from '../sign-counts.js';
+import { approverConfig, approverConfigured, ApproverConfigError } from '../../approver/config.js';
+import { executorRoutes } from './executor-api.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -316,8 +318,24 @@ export default async function runtime({ config, clients, env = process.env, base
   let permitIssued = () => {};
   // the issuer endpoint for the agent (MIP-WIRE-18, MIP-PROTO-7): mTLS with a mandatory client certificate, only the open routes
   const readPem = (path) => { try { return readFileSync(resolve(baseDir, path)); } catch { throw new GithubConfigError(`${path} cannot be read`); } };
+  // agent-auth-3 (D6 b, MIP-GIT-15): the executor surface for the enrolled agent on the same mTLS endpoint: the deployment data, the
+  // PR App token narrowed to the work repo, and the Permit published with the executor App plus the activation evidence (the agent
+  // holds no GitHub credential and no executor key)
+  let approver = null;
+  if (approverConfigured(env)) {
+    let cfg;
+    try { cfg = approverConfig(env); } catch (e) {
+      if (e instanceof ApproverConfigError) throw new GithubConfigError(`approver service: ${e.message}`);
+      throw e;
+    }
+    approver = { agent_port: cfg.agentPort, rp_id: cfg.rpId, origin: cfg.origin, ca: readPem(cfg.tlsCert).toString('utf8') };
+  }
+  const executor = executorRoutes({
+    iss, config, clients, executorKey, executorCoseKey: executorSigner.coseKey, targetScope, consumptionPointId: CONSUMPTION_POINT_ID,
+    policyBytes, mandateBytes, approver, now, log, step,
+  });
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
-    routes: OPEN_ROUTES,
+    routes: OPEN_ROUTES, executor,
     onPermit: (r) => {
       step(r.ok ? 'permit.issued' : `permit.rejected.${r.code}`);
       if (r.ok) permitIssued();

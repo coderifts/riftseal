@@ -75,8 +75,11 @@ The test CA and client certificates for the mutual TLS endpoints are under `conf
 
 ## Self-test of a hosted solo deployment
 
-`bin/riftseal-selftest.js` (`src/selftest/`) runs next to a provisioned `bin/riftseal-github.js serve`, in the role of the agent, and
-performs a real merge in the work repository: a canary tree, the approvals, the Permit over mutual TLS, the PR and the merge queue,
+`bin/riftseal-selftest.js` (`src/selftest/`) runs next to a provisioned `bin/riftseal-github.js serve` and `riftseal-approver serve`
+and performs a real merge in the work repository. Its PR part is the agent's own command: `riftseal-agent request` as a child
+process with the agent directory only (no App key, no executor or issuer key, no GitHub token; agent-auth-3), the self-test
+playing the approvers' browser; then the self-test itself enqueues, waits, verifies and replays: a canary tree, the approvals,
+the Permit over mutual TLS, the PR and the merge queue,
 the verification of the receipt and the refusal of a replay, one PASS / FAIL line per step (`node --test test/selftest.test.js` runs
 it against the mock GitHub). The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
 is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor. The whole run has a time limit of 1800 s by default
@@ -186,24 +189,41 @@ Install list for the self-test and the hosted service:
   (`merge_queue_entry` is not `merge_group`: with only that one GitHub delivered no merge group event, measured 2026-11-20); the
   inventory App `branch_protection_rule` and `repository_ruleset`. The preflight and `riftseal-provision apps` read them from the
   installation and name a missing one with the App's slug and the settings path.
-- `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's GitHub access, today the token of an account, which needs Contents write and Pull
-  requests write on the work repository (with Metadata read-only and Commit statuses read-only; a fine-grained token on the work
-  repository only is enough). If it is the owner's account, the agent acts in the owner's name: the PR and its commits are the
-  owner's. The self-test's (a) line names the account (GET /user) and where it stands in the inventory's writer count. A
-  fine-grained token has no Checks permission; the check runs of a public repository are readable without one. With the executor
-  PR App configured (below) the account token is not needed: the self-test does not read `RIFTSEAL_SELFTEST_GITHUB_TOKEN` (by
-  the code), and the agent-side calls use the App's installation token (live on 2026-11-22: the (a) line named the App
-  installation, and `enqueuePullRequest` passed with its token). The self-test counts another App's required
-  check as GitHub does (success, skipped or neutral), and the hosted `riftseal` check only on success (MIP-GIT-16).
-- The executor PR App (optional; MIP 1.2as U-194, MIP-GIT-8, MIP-GIT-15): the App the executor opens the PR with, so the agent
-  acts under the deployment's own identity rather than an account's. Exactly Contents read and write, Pull requests read and
+- The agent's GitHub access (agent-auth-3, Peter's decision D6 b, MIP 1.2as U-195): the agent holds no GitHub credential of its
+  own. For each request it gets a one-hour installation token of the executor PR App (below) from the hosted runtime over mTLS
+  (its client certificate; the runtime issues it only to a workload of the mandate's `scope.workloads`, narrowed to the work
+  repository), and it pushes the tree and opens the PR with it; the App's private key stays on the deployment's machine. On one
+  machine the path is the same; there is no account token any more (`RIFTSEAL_SELFTEST_GITHUB_TOKEN` is gone, by the code).
+  The self-test counts another App's required check as GitHub does (success, skipped or neutral), and the hosted `riftseal`
+  check only on success (MIP-GIT-16).
+- `riftseal-agent request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]`: the agent's own command. The
+  agent directory holds its key, its certificate, the issuer CA and `agent.json` (the issuer address, the work repository and its
+  ref, and `github_api`, the GitHub API the agent pushes to: `https://api.github.com` with the system CAs, as the provisioning
+  writes it; the address comes from that configuration, never from an environment variable; `riftseal-provision agent approve`
+  writes it, `riftseal-provision agent config --out <dir>` writes it for an agent approved earlier). The tree is the directory's full content without `.git` (its files, executable bits and symlinks); its tree_sha256
+  is computed locally with the code of the self-test canary. The command reads the deployment over mTLS (the work repository and
+  ref must be the ones `agent.json` names), takes a PR token, reads the protected ref's head, pushes the missing blobs and the
+  tree, seals the package, puts the approval request down at the approver service and waits for the approvers, requests the
+  Permit, has the executor publish the Permit and sign its activation evidence (the agent holds no executor key; the executor signs
+  it only for the parent and the tree of the Permit's own binding, reading the tree through the check App), and creates the
+  commit with the four trailers (`CodeRifts-Permit`, `CodeRifts-Package`, `CodeRifts-Permit-Digest`, `Permit-Proof`), the branch
+  and the PR. It does not enqueue and does not merge. It prints the PR URL, the jti and the end of the activation window; the
+  token stays in the process (never printed, never written) and is revoked at the end of the run, after the PR and on every
+  failure (`DELETE /installation/token`); a revocation that fails is said in the output, the exit code stays the run's. Exit 0 the PR is open, 1 a refusal or a failure (named), 2 usage
+  or an unreadable agent directory, 130 / 143 on SIGINT / SIGTERM (the tokens revoked first, then the line "request: interrupted
+  (<signal>); tokens revoked"). The executor hands a token out only when GitHub's answer names exactly the work repository with
+  `repository_selection` `selected`, otherwise it revokes it. The self-test runs it as a child process with the agent directory only, then enqueues,
+  waits, verifies, replays and cleans up with the PR App's token in its own process.
+- The executor PR App (MIP 1.2as U-194, U-195, MIP-GIT-8, MIP-GIT-15): the App whose installation tokens the agent pushes and opens
+  the PR with, so the agent acts under the deployment's own identity rather than an account's; optional in the configuration,
+  but without it no agent PR can be opened. Exactly Contents read and write, Pull requests read and
   write, Checks read-only, Commit statuses read-only and Metadata read-only, no webhook events; installed on the work repository only (not on the Permit repository); never a
   bypass actor of a ruleset; its private key at `.coderifts/keys/github-app-pr.pem` (0600) on the deployment's machine; its IDs in
   `RIFTSEAL_GITHUB_PR_APP_ID` and `RIFTSEAL_GITHUB_PR_INSTALLATION_ID` (both or neither). `riftseal-provision apps` adopts it when
   the IDs are given and otherwise prints what to create; the preflight measures its permissions, its repositories and, on its
   ninth line (`pr-app`), that it is no bypass actor. It is one of the deployment's own Apps, so it is not a writer outside the
-  executor. The self-test then takes a one-hour installation token from it for every agent-side call, the reads of its PR's check
-  runs and commit statuses included, on a private work repository too (measured on the mock's private repository); a read the
+  executor. The self-test takes a one-hour installation token from it for its own calls (the enqueue, the waits, the replay, the
+  cleanup), the reads of its PR's check runs and commit statuses included, on a private work repository too (measured on the mock's private repository); a read the
   token is refused (401, 403, 404) is a FAIL with the status and the endpoint, not a wait. Measured live on 2026-11-22
   (`coderifts/demo`, `docs/reports/live-measurements.md`): GitHub names the App as the PR's author (`app/<slug>`), as the author
   of the PR head commit and of the merge commit (`<slug>[bot]`; the merge commit's committer is `GitHub`) and as the merger; the

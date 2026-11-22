@@ -1,75 +1,57 @@
 // `riftseal selftest`: the onboarding acceptance run of the hosted solo profile, next to a running `riftseal-github serve`, in the role
 // of the agent. It reads the deployment from the provisioned environment file and performs a real merge in the work repository:
-//   (a) a canary tree pushed to the work repo with the agent's own GitHub access (RIFTSEAL_SELFTEST_GITHUB_TOKEN; never logged);
-//   (b) the issuer nonce (POST /v1/approval), two approvals from the software authenticator over the rendering of the sealed binding,
-//       and the Permit request over mTLS with the agent certificate;
-//   (c) the Permit published to the chain repo (executor App), the PR with the trailers, the hosted check's run on the PR head, the PR
-//       enqueued into the merge queue (GraphQL enqueuePullRequest), the merge;
+//   (a) agent-auth-3 (D6 b): the agent's own command, `riftseal-agent request`, run as a child process with the agent directory only
+//       (no App key, no executor or issuer key, no GitHub token): the canary tree (the protected ref's tree and a canary file), the
+//       approvals through the approver service (the self-test plays the browser with the software authenticator), the Permit over
+//       mTLS, the Permit published and the activation evidence signed by the executor, the PR pushed with the PR App token the
+//       executor issued to the workload; there is no account-token fallback (without the PR App the (a) line FAILs by name);
+//   (b) the Permit the agent got, read back from the chain by the PR head's trailers and verified with the issuer key;
+//   (c) the hosted check's run on the PR head, the PR enqueued into the merge queue (GraphQL enqueuePullRequest) with the PR App's
+//       installation token, the merge;
 //   (d) the receipt from the runtime's receipt directory, verified here (the bundle from the runtime files and the issuer snapshots);
 //   (e) replay: a second PR with the same Permit must be refused by the hosted check (the code is printed);
 //   (f) the summary: one PASS / FAIL line per step, the URLs and the receipt digest; exit 0 only if every line is PASS.
 // Every wait has one deadline (default 10 minutes in all) and fails closed on it.
+import { spawn } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, randomBytes, X509Certificate } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { decode, encode } from '../cbor.js';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
-import { digest } from '../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
 import { githubConfig, GithubConfigError } from '../issuer/github/config.js';
 import { appClients } from '../issuer/github/live.js';
 import { restClient } from '../issuer/github/rest.js';
-import { CONSUMPTION_POINT_ID, OBSERVATION_FILE, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
-import { targetScopeHash } from '../issuer/activation.js';
-import { sealPackage, gitBinding } from '../executor/package.js';
-import { permitRequest, assembleBundle } from '../executor/stub.js';
-import { activationEvidence } from '../executor/receipt.js';
+import { OBSERVATION_FILE, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
+import { assembleBundle } from '../executor/stub.js';
 import { issuerClient } from '../executor/client.js';
-import { trailerBlock } from '../executor/github-hook/trailers.js';
-import { publishPermit, permitDigest } from '../executor/github-hook/permit-chain.js';
+import { permitTrailers, parseTrailers } from '../executor/github-hook/trailers.js';
+import { findPermit } from '../executor/github-hook/permit-chain.js';
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
 import { CHECK_NAME } from '../executor/github-hook/hosted-check.js';
-import { approverRequest } from '../approver/approval.js';
 import { rulesetsFor, requiredChecksOf } from '../issuer/github/preflight.js';
-import { loginWriterStatus, readWriteCollaborators } from '../issuer/github/inventory.js';
-import { pinnedRegistry } from '../xlt/pinned.js';
-import { BUILTINS, descriptorOf } from '../xlt/registry.js';
-import { TestAuthenticator } from '../ui/test-authenticator.js';
 import { verifyBundle } from '../verifier/index.js';
 import { loadSoftwareAuthenticator, softwareAssertion, SOFTWARE_MARKER } from '../provision/software-authenticator.js';
 import { approverConfig, ApproverConfigError } from '../approver/config.js';
-import { approverAgentClient, approverPageClient } from '../approver/client.js';
+import { approverPageClient } from '../approver/client.js';
 import { probeWebhook } from '../executor/github-hook/probe.js';
 import { LEEWAY } from '../issuer/constants.js';
 
-export const TOKEN_ENV = 'RIFTSEAL_SELFTEST_GITHUB_TOKEN';
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
 export const DEFAULT_TIMEOUT_S = 1800;
 export const DEFAULT_POLL_S = 3;
 /** The Permit request waits for the issuer's own GitHub fetch (MIP-XLT-10): at most 120 s and never more than --timeout. */
 export const PERMIT_TIMEOUT_S = 120;
 const CANARY_FILE = 'riftseal-selftest.txt';
-const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
-const M = (e) => new Map(e);
+const AGENT_BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'riftseal-agent.js');
 const hex = (b) => Buffer.from(b).toString('hex');
-const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
 /**
- * agent-auth-1: the agent's GitHub credential, behind one interface, so that the kind of credential changes without touching the
- * calls. `authorization()` gives the Authorization header of one call (a token that renews, such as an App installation token,
- * fits); `kind` is `user` (a personal or OAuth token of an account: GET /user names it) or `app` (an installation token:
- * `identity()` gives { installationId, slug }).
- */
-export function envTokenCredential(processEnv) {
-  const token = processEnv[TOKEN_ENV];
-  if (!token) throw new SelftestError(`${TOKEN_ENV} is not set: the agent pushes the canary tree and opens the PR with its own GitHub access`);
-  return { kind: 'user', source: TOKEN_ENV, authorization: async () => `token ${token}` };
-}
-
-/**
- * agent-auth-2a (D4): the executor's PR App as the agent's credential: an installation token of one hour from the GithubApp client
- * (renewed before it expires); the App's private key stays on the deployment's side. The identity is the installation and the
- * App's slug as GitHub names it.
+ * agent-auth-2a (D4): the executor's PR App as the self-test's own GitHub credential (the enqueue, the waits, the replay, the cleanup):
+ * an installation token of one hour from the GithubApp client (renewed before it expires); the App's private key stays on the
+ * deployment's side. agent-auth-3: the agent's PR itself is the child process's, with the token the executor issues to the workload.
  */
 export function appCredential(app) {
   return {
@@ -86,31 +68,13 @@ export function appCredential(app) {
   };
 }
 
-/** The agent's GitHub client: every agent-side call of the self-test goes through it, with the credential's header. */
+/** The self-test's GitHub client: every call goes through it, with the credential's header. */
 export function agentClient(rest, credential) {
   return { call: async (method, path, o = {}) => rest.call(method, path, { ...o, auth: await credential.authorization() }) };
 }
 
-/**
- * agent-auth-1: who the agent is on GitHub, and where it stands in the inventory's writer count (the inventory's own rule,
- * loginWriterStatus, over the collaborators the inventory App reads). The line informs; it never fails the step.
- * @param d { credential, agentGh, clients: { inventory }, config: { scope } }
- */
-export async function agentIdentity(d) {
-  if (d.credential.kind === 'app') {
-    const who = await d.credential.identity();
-    return `agent identity: the App installation ${who.installationId} (${who.slug}), an installation token, not an account's`;
-  }
-  const u = await d.agentGh.call('GET', '/user');
-  const login = u.status === 200 && typeof u.body?.login === 'string' ? u.body.login : null;
-  if (!login) return `agent identity: not measured (GET /user answered ${u.status || 'nothing'})`;
-  const collab = await readWriteCollaborators(d.clients.inventory, d.config.scope);
-  if (!collab.ok) return `agent identity: ${login}; its place in the writer count is not measured (${collab.reason})`;
-  const status = loginWriterStatus(login, { collaborators: collab.collaborators, ownerLogin: d.config.scope.ownerLogin });
-  if (status === 'owner') return `agent identity: ${login}, the installation's owner login (exempt from the writer count)`;
-  if (status === 'counted') return `agent identity: ${login}, a collaborator with write access (counted as a writer outside the executor)`;
-  return `agent identity: ${login}, not a collaborator with write access (not counted as a writer)`;
-}
+/** agent-auth-3: without the PR App the agent has no GitHub token at all; the (a) line names it (no account-token fallback). */
+export const NO_PR_APP = 'no executor PR App is configured (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID): the agent gets its GitHub token only from the executor PR App, and there is no account-token fallback';
 
 export class SelftestError extends Error {
   constructor(message) { super(message); this.name = 'SelftestError'; }
@@ -124,7 +88,7 @@ export function readEnvFile(path) {
 }
 
 /** The deployment as the agent and the executor on this machine see it. */
-function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv, transport, now, credential: given = null }) {
+function deployment({ envFile, baseDir, agentDir, authenticatorPath, transport, now }) {
   const env = readEnvFile(resolve(baseDir, envFile));
   let config; let rc;
   try { config = githubConfig(env); rc = runtimeConfig(env, baseDir); } catch (e) {
@@ -136,7 +100,6 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
   const open = (f, typ) => { const bytes = new Uint8Array(read(join(rc.dir, f))); const o = coseVerify(bytes, ownerKey, { expectedTyp: typ }); return { bytes, raw: o.payload, payload: decode(o.payload) }; };
   const policy = open(RUNTIME_FILES.policy, 'application/vnd.riftseal.policy.v1+cwt');
   const mandate = open(RUNTIME_FILES.mandate, 'application/vnd.riftseal.mandate.v1+cwt');
-  const executorKey = createPrivateKey(read(join(baseDir, RUNTIME_KEYS.executor)));
   const issuerPublic = createPublicKey(createPrivateKey(read(join(baseDir, RUNTIME_KEYS.issuer))));
   const cert = read(join(agentDir, 'agent.cert.pem'));
   const workloadId = /URI:(spiffe:\/\/[^,\s]+)/.exec(new X509Certificate(cert).subjectAltName ?? '')?.[1];
@@ -144,11 +107,11 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
   const listen = /^(.*):(\d+)$/.exec(env.RIFTSEAL_ISSUER_LISTEN);
   const rest = restClient({ baseUrl: transport?.baseUrl ?? config.baseUrl, ca: transport?.ca ?? config.ca });
   const clients = appClients(config, { baseDir, now, transport });
-  // agent-auth-2a: a configured PR App is the agent's credential; without it the token of an account (the default, unchanged)
-  const credential = given ?? (clients.pr ? appCredential(clients.pr) : envTokenCredential(processEnv));
-  const agentGh = agentClient(rest, credential);
+  // agent-auth-3: the PR App is the self-test's own credential; without it there is none (the (a) line FAILs with NO_PR_APP)
+  const credential = clients.pr ? appCredential(clients.pr) : null;
+  const agentGh = agentClient(rest, credential ?? { authorization: async () => { throw new SelftestError(NO_PR_APP); } });
   return {
-    env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh, credential, baseDir,
+    env, config, rc, policy, mandate, issuerPublic, workloadId, agentGh, credential, baseDir, agentDir,
     agentTls: { key: read(join(agentDir, 'agent.key.pem')), cert },
     clients,
     issuer: issuerClient({ host: listen[1], port: Number(listen[2]), tls: { key: read(join(agentDir, 'agent.key.pem')), cert, ca: read(join(agentDir, 'issuer-ca.pem')) } }),
@@ -192,13 +155,6 @@ async function webhookDiagnosis(d, o, waitedS) {
   const head = `no ${CHECK_NAME} check on the PR head after ${waitedS} s; the public webhook URL ${d.config.webhook.publicUrl} answered`;
   if (r.status === 401) return `${head} 401: the runtime is reachable, the delivery is missing or late (see the App's Recent Deliveries)`;
   return `${head} ${r.status ?? `nothing (${r.detail})`} (expected 401): the deliveries did not reach the runtime`;
-}
-
-/** An issuer refusal as the response gives it: the HTTP status, and the MIP-PROTO-8 code, field_path and hint when the body has them. */
-function refusal(what, r) {
-  const g = (k) => (r.body instanceof Map ? r.body.get(k) : undefined);
-  const parts = [`HTTP ${r.status}`, g('code'), g('field_path') !== undefined ? `field_path ${g('field_path') || '(empty)'}` : null].filter(Boolean);
-  return `${what} refused: ${parts.join(' ')}${g('hint') ? `: ${g('hint')}` : ''}`;
 }
 
 const ok = (s, what) => { if (s.status < 200 || s.status > 299) throw new SelftestError(`${what}: HTTP ${s.status}${s.body?.message ? ` (${s.body.message})` : ''}`); return s.body; };
@@ -264,7 +220,7 @@ function hostedConclusion(run, what) {
   throw new SelftestError(`${what} concluded ${run.conclusion}${rule}: ${run.output?.title ?? ''} ${run.output?.summary ?? ''}`.trim());
 }
 
-/** The required checks of the protected branch, from the work repo's rulesets (the preflight's source), read with the agent token. */
+/** The required checks of the protected branch, from the work repo's rulesets (the preflight's source), read with the self-test's PR App token. */
 async function requiredChecks(d) {
   const r = await rulesetsFor(d.agentGh, d.config.scope, d.config.scope.ref);
   if (r.error) throw new SelftestError(`the work repo rulesets: ${r.error}`);
@@ -337,34 +293,107 @@ function timeline(ctx, obs) {
   return `jti ${jti}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}; transition observed ${isoUtc(obs.observed_at)} by ${obs.observed_by} (+${since(ctx.checkCompletedAt, obs.observed_at)}); COMMITTED ${isoUtc(obs.committed_at)} (+${since(ctx.checkCompletedAt, obs.committed_at)})`;
 }
 
-/**
- * approver-2: the approvals through the approver service: the agent puts down the binding over the service's mTLS API, the
- * software authenticator plays the browser on the page API (the options, the assertion), the agent takes the records.
- */
-async function approveViaService(d, pkg, material) {
+/** approver-2: the approver service's configuration and its page certificate (the self-test trusts the page with it). */
+function approverOf(d) {
   let cfg;
   try { cfg = approverConfig(d.env); } catch (e) {
-    if (e instanceof ApproverConfigError) throw new SelftestError(`approver service: ${e.message}`);
+    if (e instanceof ApproverConfigError) throw new SelftestError(`approver service: ${e.message} (agent-auth-3: the agent asks for the approvals only through it)`);
     throw e;
   }
   let ca;
   try { ca = readFileSync(resolve(d.baseDir, cfg.tlsCert)); } catch { throw new SelftestError(`approver service: ${cfg.tlsCert} cannot be read`); }
-  const agent = approverAgentClient({ port: cfg.agentPort, rpId: cfg.rpId, ca, ...d.agentTls });
+  return { cfg, ca };
+}
+
+/**
+ * The approvers' side of the approver service: the software authenticator plays the browser on the page API (the options, the
+ * assertion) for the request the agent put down (agent-auth-3: the agent is the child process; it takes the records itself).
+ */
+async function approveAsBrowser(d, { cfg, ca }, id) {
   const page = approverPageClient({ port: cfg.port, rpId: cfg.rpId, origin: cfg.origin, ca });
   const said = (what, r) => `approver service: ${what}: HTTP ${r.status}${r.json?.error ? `: ${r.json.error}` : ''}`;
-  let put;
-  try { put = await agent.submit({ package_hex: Buffer.from(encode(pkg)).toString('hex'), binding_index: 0, material, count: 2 }); } catch (e) { throw new SelftestError(`approver service: the agent API on port ${cfg.agentPort} does not answer (${e.message}); is riftseal-approver serve running?`); }
-  if (put.status !== 201) throw new SelftestError(said('the approval request', put));
   for (const who of ['approver1', 'approver2']) {
-    const o = await page.options(put.json.id);
+    const o = await page.options(id);
     if (o.status !== 200) throw new SelftestError(said('the approval options', o));
-    const a = await page.assertion(put.json.id, softwareAssertion(d.creds[who], o.json.publicKey, { origin: cfg.origin, rpId: cfg.rpId }));
+    const a = await page.assertion(id, softwareAssertion(d.creds[who], o.json.publicKey, { origin: cfg.origin, rpId: cfg.rpId }));
     if (a.status !== 200) throw new SelftestError(said(`the approval of ${who}`, a));
   }
-  const done = await agent.take(put.json.id);
-  if (done.status !== 200 || done.json?.state !== 'ready') throw new SelftestError(said('the approval records', done));
-  const recs = done.json.records_hex.map((h) => decode(new Uint8Array(Buffer.from(h, 'hex'))));
-  return { recs, shown: recs[0].get('content')[2] };
+}
+
+/**
+ * agent-auth-3: the canary directory: the protected ref's tree (read with the self-test's PR App token) and the canary file, as the
+ * agent's working copy would hold it. A submodule cannot be a file in a directory: refused by name.
+ */
+async function canaryDirectory(d, stamp) {
+  const { owner, repo, ref } = d.config.scope;
+  const base = `/repos/${owner}/${repo}`;
+  const head = ok(await d.agentGh.call('GET', `${base}/git/ref/${ref.replace(/^refs\//, '')}`), 'protected ref').object.sha;
+  const commit = ok(await d.agentGh.call('GET', `${base}/git/commits/${head}`), 'base commit');
+  const entries = await fetchTree(d.agentGh, { owner, repo }, commit.tree.sha);
+  const dir = mkdtempSync(join(tmpdir(), 'riftseal-canary-'));
+  for (const e of entries) {
+    if (e.mode === '160000') throw new SelftestError(`the work repo's tree holds a submodule (${e.path}): the canary directory cannot carry it`);
+    mkdirSync(dirname(join(dir, e.path)), { recursive: true });
+    if (e.mode === '120000') symlinkSync(e.target, join(dir, e.path));
+    else writeFileSync(join(dir, e.path), e.content, { mode: e.mode === '100755' ? 0o755 : 0o644 });
+  }
+  const canary = Buffer.from(`riftseal selftest ${stamp}\n`);
+  writeFileSync(join(dir, CANARY_FILE), canary);
+  const expected = treeSha256([...entries.filter((e) => e.path !== CANARY_FILE), { path: CANARY_FILE, mode: '100644', content: new Uint8Array(canary) }]);
+  return { dir, head, expected };
+}
+
+/** How long the self-test waits for a stopped agent child process to exit (it revokes its tokens first). */
+export const AGENT_STOP_S = 10;
+
+/** The named lines of `riftseal-agent request` (src/agent/request.js). */
+const AGENT_LINES = {
+  approval: /^approval request ([A-Za-z0-9_-]{16}): /m,
+  token: /^github: an installation token of the executor PR App \(installation (\d+), (\S+) only\), expires (\S+); held in this process only$/m,
+  tree: /^tree: ([0-9a-f]{40}) on ([0-9a-f]{40}) \(\d+ files, tree_sha256 ([0-9a-f]{64})\)$/m,
+  permit: /^permit: jti ([0-9a-f]{32}), display_digest ([0-9a-f]{64}), /m,
+  window: /^activation window ends: (\S+) /m,
+  pr: /^pr: (\S+) \(#(\d+), branch (\S+), head ([0-9a-f]{40})\)$/m,
+};
+
+/**
+ * agent-auth-3: `riftseal-agent request` as a child process: the agent directory is all it gets (its arguments: the directory, the
+ * canary tree, the message, the branch; its environment: PATH only). The self-test approves on the
+ * page API as soon as the child names its approval request. @returns the child's stdout and the parsed lines
+ */
+function runAgentRequest(d, o, { tree, message, branch, approver }) {
+  // the GitHub API comes from the agent directory's agent.json (the provisioning wrote it), not from the environment
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
+  const child = spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', d.agentDir, '--tree', tree, '--message', message, '--branch', branch], { cwd: d.agentDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = ''; let stderr = ''; let approving = null; let approvalError = null; let killTimer = null;
+  return new Promise((done, fail) => {
+    child.stdout.on('data', (c) => {
+      stdout += c;
+      const m = AGENT_LINES.approval.exec(stdout);
+      // agent-auth-3: a failed approval stops the child with SIGTERM (it revokes its tokens and exits 143); the self-test waits for
+      // its exit, at most AGENT_STOP_S, then SIGKILL (a token that could not be revoked then lives until its expiry: said in the line)
+      if (m && !approving) {
+        approving = approveAsBrowser(d, approver, m[1]).catch((e) => {
+          approvalError = e;
+          child.kill('SIGTERM');
+          killTimer = setTimeout(() => child.kill('SIGKILL'), AGENT_STOP_S * 1000);
+        });
+      }
+    });
+    child.stderr.on('data', (c) => { stderr += c; });
+    child.on('error', (e) => fail(new SelftestError(`riftseal-agent request did not start: ${e.message}`)));
+    child.on('close', async (code, signal) => {
+      await approving;
+      clearTimeout(killTimer);
+      const last = stderr.trim().split('\n').at(-1) ?? '';
+      if (approvalError) { fail(new SelftestError(`${approvalError.message}; riftseal-agent request stopped (${signal === 'SIGKILL' ? `SIGKILL after ${AGENT_STOP_S} s: its tokens may not be revoked` : `exit ${code}: ${last}`})`)); return; }
+      if (code !== 0) { fail(new SelftestError(`riftseal-agent request exited ${code}: ${last}`)); return; }
+      const got = Object.fromEntries(Object.entries(AGENT_LINES).map(([k, re]) => [k, re.exec(stdout)]));
+      const missing = Object.keys(got).filter((k) => !got[k]);
+      if (missing.length) { fail(new SelftestError(`riftseal-agent request printed no ${missing.join(', ')} line`)); return; }
+      done({ stdout, got });
+    });
+  });
 }
 
 /** Closes the unmerged self-test PRs and deletes the self-test branches; never throws. @returns the cleanup line */
@@ -399,8 +428,8 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
 }
 
 /**
- * @param o { envFile, baseDir, agentDir, authenticatorPath, yes, ask, out, processEnv, now () => s, transport (tests only),
- *   timeoutS, pollS, sleep (ms) => Promise, credential (the agent's GitHub credential; default: envTokenCredential(processEnv)) }
+ * @param o { envFile, baseDir, agentDir, authenticatorPath, yes, ask, out, now () => s, transport (tests only: the mock's GitHub
+ *   API, also handed to the agent's child process), timeoutS, pollS, sleep (ms) => Promise }
  * @returns { rows, exitCode }
  */
 export async function runSelftest(o) {
@@ -408,63 +437,53 @@ export async function runSelftest(o) {
   const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
   const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), now: o.now });
   const d = deployment(o);
-  const { owner, repo, ref, repositoryId } = d.config.scope;
+  const { owner, repo, ref } = d.config.scope;
   const base = `/repos/${owner}/${repo}`;
   o.out(`The self-test performs a real merge into ${owner}/${repo} ${ref}: a canary file ${CANARY_FILE}, a PR and a merge queue entry, approved by the ${SOFTWARE_MARKER}.\n`);
   if (!o.yes && (await o.ask('Type "yes" to run it: ')).trim() !== 'yes') { o.out('not run: the answer was not "yes"\n'); return { rows, exitCode: 1 }; }
   const stamp = `${o.now()}-${randomBytes(3).toString('hex')}`;
   const ctx = {};
   const steps = [
-    ['(a) canary tree in the work repo', async () => {
-      const head = ok(await d.agentGh.call('GET', `${base}/git/ref/${ref.replace(/^refs\//, '')}`), 'protected ref');
-      ctx.parent = head.object.sha;
-      const parentCommit = ok(await d.agentGh.call('GET', `${base}/git/commits/${ctx.parent}`), 'base commit');
-      const blob = ok(await d.agentGh.call('POST', `${base}/git/blobs`, { body: { content: Buffer.from(`riftseal selftest ${stamp}\n`).toString('base64'), encoding: 'base64' } }), 'blob');
-      ctx.treeOid = ok(await d.agentGh.call('POST', `${base}/git/trees`, { body: { base_tree: parentCommit.tree.sha, tree: [{ path: CANARY_FILE, mode: '100644', type: 'blob', sha: blob.sha }] } }), 'tree').sha;
-      ctx.treeSha256 = treeSha256(await fetchTree(d.agentGh, { owner, repo }, ctx.treeOid));
-      // agent-auth-1: who pushed it, measured (the line informs, it does not fail the step)
-      return `tree ${ctx.treeOid} on ${ctx.parent}; ${await agentIdentity(d).catch((e) => `agent identity: not measured (${e.message})`)}`;
+    ['(a) the agent\'s PR (riftseal-agent request)', async () => {
+      if (!d.credential) throw new SelftestError(NO_PR_APP);
+      const approver = approverOf(d);
+      ctx.branch = `riftseal-selftest-${stamp}`;
+      const canary = await canaryDirectory(d, stamp);
+      let r;
+      try {
+        r = await runAgentRequest(d, o, { tree: canary.dir, message: `riftseal selftest ${stamp}`, branch: ctx.branch, approver });
+      } finally { rmSync(canary.dir, { recursive: true, force: true }); }
+      const [, treeOid, parent, treeHex] = r.got.tree;
+      ctx.parent = parent; ctx.treeOid = treeOid; ctx.head = r.got.pr[4]; ctx.prNumber = Number(r.got.pr[2]);
+      ctx.approvalPath = `the approver service ${approver.cfg.origin}`;
+      // the agent read the head itself: the canary tree is the one the self-test built only on that same head
+      if (parent !== canary.head || treeHex !== hex(canary.expected)) throw new SelftestError(`the agent's tree ${treeOid} on ${parent} is not the canary tree on ${canary.head} (the protected ref moved meanwhile?)`);
+      const pr = ok(await d.agentGh.call('GET', `${base}/pulls/${ctx.prNumber}`), 'pull request');
+      ctx.pr = pr;
+      const who = await d.credential.identity().catch(() => null);
+      return `tree ${treeOid} on ${parent}, PR #${ctx.prNumber} by riftseal-agent request (a child process with the agent directory only: no App key, no executor or issuer key, no GitHub token of its own); agent identity: the PR's author ${pr.user?.login ?? '—'}, with a token of the App installation ${r.got.token[1]}${who?.slug ? ` (${who.slug})` : ''} issued to the workload by the executor, expiring ${r.got.token[3]}`;
     }],
     ['(b) approvals and the Permit over mTLS', async () => {
-      const targetScope = M([['repository_id', repositoryId], ['installation_id', d.config.apps.check.installationId], ['ref', ref], ['repository_full_name', `${owner}/${repo}`]]);
-      ctx.targetScope = targetScope;
-      ctx.sealed = sealPackage({
-        bindings: [gitBinding({ repositoryId, ref, parentOid: raw(ctx.parent), treeSha256: ctx.treeSha256, domain: `github:${owner}/${repo}#selftest-${stamp}` })],
-        policyDigest: digest('policy-digest', d.policy.raw), mandateDigest: digest('mandate-digest', d.mandate.raw), workloadId: d.workloadId, executorId: 'riftseal-selftest',
-        expiresAt: o.now() + 3600, commitments: [{ path: ['base_versions', ref], value: ctx.parent }], translators: [GIT],
-      });
-      const material = { kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: ctx.parent, tree_sha256: hex(ctx.treeSha256) } };
-      const registry = pinnedRegistry({ policy: d.policy.payload, mandate: d.mandate.payload });
-      let recs = []; let shown = null;
-      // approver-2: through the approver service when the deployment configures it (its agent API), else the direct path
-      if (d.env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT !== undefined) {
-        ({ recs, shown } = await approveViaService(d, ctx.sealed.pkg, material));
-        ctx.approvalPath = `the approver service ${d.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN}`;
-      } else ctx.approvalPath = 'direct, the software authenticator signing (no approver service configured)';
-      if (!recs.length) for (const who of ['approver1', 'approver2']) {
-        const n = await d.issuer.call('POST', '/v1/approval', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]));
-        if (n.status !== 200) throw new SelftestError(refusal('approval nonce', n));
-        const a = approverRequest({ pkg: ctx.sealed.pkg, bindingIndex: 0, material, policy: d.policy.payload, mandate: d.mandate.payload, nonce: n.body.get('nonce') });
-        const device = new TestAuthenticator({ cred: d.creds[who], registry, schemas: {}, now: o.now, rpId: d.env.RIFTSEAL_RUNTIME_RP_ID, origin: d.env.RIFTSEAL_RUNTIME_APPROVAL_ORIGIN });
-        recs.push(device.sign(a.request, { pkg: ctx.sealed.pkg, material }));
-        shown = a.displayDigest;
-      }
-      const req = permitRequest({ pkg: ctx.sealed.pkg, aud: `${d.config.apps.check.appId}:${d.config.apps.check.installationId}`, executorKid: thumbprint(coseKeyFromKeyObject(createPublicKey(d.executorKey))), targetScope, approvals: recs, displayDigest: shown, taskId: `selftest-${stamp}`, gitTreeOid: raw(ctx.treeOid) });
-      const r = await d.issuer.call('POST', '/v1/permit', req, { timeoutMs: Math.min(PERMIT_TIMEOUT_S, o.timeoutS ?? DEFAULT_TIMEOUT_S) * 1000 });
-      if (r.status !== 200) throw new SelftestError(refusal('Permit request', r));
-      ctx.permitBytes = r.body.get('permit');
+      // the Permit the agent got: by the PR head's trailers on the chain (the executor published it), verified with the issuer key
+      const commit = ok(await d.agentGh.call('GET', `${base}/git/commits/${ctx.head}`), 'the PR head commit');
+      const t = permitTrailers(commit.message);
+      if (!t.ok) throw new SelftestError(`the PR head ${ctx.head}: ${t.reason}`);
+      const found = await findPermit(d.clients.check, d.config.scope.chain, t.permitDigest);
+      if (!found) throw new SelftestError(`the Permit ${t.permitDigest} of the PR head is not on the chain`);
+      ctx.permitBytes = found.permitBytes;
       ctx.permit = decode(coseVerify(ctx.permitBytes, d.issuerPublic).payload);
+      if (hex(ctx.permit.get(7)) !== t.jti) throw new SelftestError(`the chain's Permit is jti ${hex(ctx.permit.get(7))}, the PR head names ${t.jti}`);
+      ctx.sealed = { pkg: found.packagePayload, digest: ctx.permit.get('package_digest') };
+      const trailers = parseTrailers(commit.message);
+      ctx.trailers = [...trailers].map(([k, v]) => `${k}: ${v}`).join('\n');
+      const shown = (ctx.permit.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')))?.get('content')[2];
       // live-7: the waits that need the activation still to come end with the Permit's activation window
       const w = activationWindow(ctx.permit);
       ctx.window = { notAfter: w.notAfter, expired: `the Permit's activation window has passed (${w.text})` };
-      return `jti ${hex(ctx.permit.get(7))}, display_digest ${hex(shown)}, ${w.text}`;
+      return `jti ${t.jti}, display_digest ${shown ? hex(shown) : '—'}, ${w.text}`;
     }],
     ['(c) PR, the hosted check on the PR head', async () => {
-      const proof = activationEvidence({ jti: ctx.permit.get(7), aud: ctx.permit.get(3), iat: o.now(), packageDigest: ctx.sealed.digest, consumptionPointId: CONSUMPTION_POINT_ID, targetScopeHash: targetScopeHash(ctx.targetScope), nonce: new Uint8Array(Buffer.concat([raw(ctx.parent), raw(ctx.treeOid)])) }, d.executorKey);
-      await publishPermit(d.clients.executor, d.config.scope.chain, { permitBytes: ctx.permitBytes, packagePayload: ctx.sealed.pkg });
-      ctx.trailers = trailerBlock({ jti: hex(ctx.permit.get(7)), packageDigest: hex(ctx.sealed.digest), permitDigest: hex(permitDigest(ctx.permitBytes)), proof });
-      ctx.branch = `riftseal-selftest-${stamp}`;
-      const p = await pullRequest(d, { parent: ctx.parent, treeOid: ctx.treeOid, trailers: ctx.trailers, branch: ctx.branch, title: `riftseal selftest ${stamp}` });
+      const p = { head: ctx.head, pr: ctx.pr };
       ctx.pr = p.pr;
       const run = await prHeadCheck(d, until, o, ctx, p.head);
       ctx.prCheckUrl = run.html_url;

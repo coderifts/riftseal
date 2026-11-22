@@ -125,10 +125,11 @@ export async function walkChain(app, repo, { from, to = null, max = CHAIN_WALK_M
 
 /**
  * Searches the chain by Permit digest (with the check's read permission). The package digest must be the Permit `package_digest`.
- * @returns { permitBytes, permitPayload, packagePayload, oid, depth } or null (not on the chain, or beyond the limit)
+ * @returns { permitBytes, permitPayload, packagePayload, oid, depth } or null (not on the chain, or beyond the limit; agent-auth-3:
+ *   with `strict` the limit is a ChainError, so that "not on the chain" means the walk reached the chain's start)
  */
-export async function findPermit(app, repo, permitDigestHex, { max = CHAIN_WALK_MAX } = {}) {
-  return findPermitBy(app, repo, (permitBytes) => hex(permitDigest(permitBytes)) === permitDigestHex, { max });
+export async function findPermit(app, repo, permitDigestHex, { max = CHAIN_WALK_MAX, strict = false } = {}) {
+  return findPermitBy(app, repo, (permitBytes) => hex(permitDigest(permitBytes)) === permitDigestHex, { max, strict });
 }
 
 /**
@@ -136,7 +137,7 @@ export async function findPermit(app, repo, permitDigestHex, { max = CHAIN_WALK_
  * because the Permit-Digest trailer is not required there, MIP-GIT-12); the walk and element check are those of findPermit.
  * @param match (permitBytes) => bool
  */
-export async function findPermitBy(app, repo, match, { max = CHAIN_WALK_MAX } = {}) {
+export async function findPermitBy(app, repo, match, { max = CHAIN_WALK_MAX, strict = false } = {}) {
   const head = await app.call('GET', refPath(repo));
   if (head.status === 404) return null;
   if (head.status !== 200) throw new ChainError(`the chain ref cannot be read (HTTP ${head.status})`);
@@ -152,5 +153,6 @@ export async function findPermitBy(app, repo, match, { max = CHAIN_WALK_MAX } = 
     }
     oid = e.previous;
   }
+  if (strict && oid) throw new ChainError(`the chain walk reached the ${max} element limit before the chain's start`);
   return null;
 }

@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193 and U-194, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194 and U-195, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189) and MIP-CONF-865 (U-194), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194) and MIP-CONF-866 (U-195), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -70,6 +70,16 @@ CONF_865 = ("| MIP-CONF-865 | negative | The executor's PR App installed on the 
             "appears between the issuance and the consumption: in `observe` the consumption is rejected, naming the writers "
             "(E_INVENTORY_WRITERS), and nothing is consumed; with an attesting store the consumption goes on and the receipt carries "
             "`ENFORCE_ACTIVE` without `INVENTORY_CLEAN`. | T23 | TL; 1.2as U-194 |")
+CONF_866 = ("| MIP-CONF-866 | negative | A workload that is not in the mandate's `scope.workloads` asks the executor for the PR App's "
+            "installation token (or for the deployment, or for the activation evidence of a Permit); and an enrolled workload asks for the "
+            "token while no executor PR App is configured: each request is refused by name (E_EXECUTOR_REFUSED, naming the workload), "
+            "logged and audited, and no token is issued; a token that is issued is narrowed to the work repository, and it appears in no "
+            "log, no output and no file of the agent; the activation evidence is refused (E_EXECUTOR_REFUSED, naming parent_oid and "
+            "tree_oid) for a parent or a tree that is not the Permit's own binding (its action_digest, the tree read through the check "
+            "App), and nothing is published; a token whose GitHub answer does not name exactly the work repository with "
+            "`repository_selection` `selected` (an empty or missing list, a second repository, an entry without `full_name`, `all`) is "
+            "revoked by the executor and not handed out (E_EXECUTOR_REFUSED); and a Permit chain that cannot be read, or whose walk "
+            "reaches its limit, refuses the activation evidence (E_EXECUTOR_REFUSED) and nothing is published. | T23 | TL; 1.2as U-195 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -78,9 +88,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-four items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864 and MIP-CONF-865, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-five items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865 and MIP-CONF-866, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -109,7 +119,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -230,6 +240,22 @@ EDITS = [
     ("| MIP-GIT-23 | MUST | MIP-CONF-227, MIP-CONF-324 | ", "| MIP-GIT-23 | MUST | MIP-CONF-227, MIP-CONF-324, MIP-CONF-865 | "),
     ("MIP-CONF-822, MIP-CONF-823 | — | — | T23, T41, T45 | consumption point |", "MIP-CONF-822, MIP-CONF-823, MIP-CONF-865 | — | — | T23, T41, T45 | consumption point |"),
     ("| T23 | violation of writer-exclusivity (external writer) | ", "append:MIP-CONF-865"),
+    # U-195 (agent-auth-3, D6 b): the sandbox holds no standing GitHub credential; the executor issues the PR App's one-hour token
+    # to the enrolled workload over mTLS (MIP-GIT-15, MIP-GIT-8); applied on the U-194 text above
+    ("On hosted git the executor opens the PR with its own App (the executor's PR App, MIP-GIT-8)",
+     "On hosted git the sandbox pushes the tree and opens the PR with the executor's PR App token, issued to the enrolled workload by "
+     "the executor for one hour over mTLS; the sandbox holds no standing GitHub credential (the executor's PR App, MIP-GIT-8; "
+     "1.2as U-195)"),
+    ("the identity matrix: the identity of the sandbox does not read the Permit repo, ",
+     "the identity matrix: the identity of the sandbox does not read the Permit repo and holds no standing GitHub credential: it "
+     "pushes to the work repository only with an installation token of the executor's PR App that the executor issues for one hour "
+     "over mTLS to an enrolled workload (one of the mandate's `scope.workloads`), narrowed to the work repository; the executor "
+     "refuses any other workload by name (E_EXECUTOR_REFUSED; 1.2as U-195); "),
+    ("MIP-CONF-822, MIP-CONF-823, MIP-CONF-865 | — | — | T23, T41, T45 | consumption point |",
+     "MIP-CONF-822, MIP-CONF-823, MIP-CONF-865, MIP-CONF-866 | — | — | T23, T41, T45 | consumption point |"),
+    ("MIP-CONF-476, MIP-CONF-477 | app | atomic_on_write | T27, T45 | consumption point |",
+     "MIP-CONF-476, MIP-CONF-477, MIP-CONF-866 | app | atomic_on_write | T27, T45 | consumption point |"),
+    ("| T23 | violation of writer-exclusivity (external writer) | ", "append:MIP-CONF-866"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -384,7 +410,7 @@ ITEMS_12AS = [
      "bypass actor, not on the Permit repository; the preflight measures it on its permissions, its repositories and a ninth line (no "
      "bypass actor of a ruleset of the work repository or of the Permit repository, read from the inventory's bypass_actors lists); it "
      "is optional, without it the "
-     "self-test agent uses the token of an account. The deployment's own Apps (the hosted check's, the issuer's, the inventory's, the "
+     "self-test agent uses the token of an account (superseded by U-195: no account token). The deployment's own Apps (the hosted check's, the issuer's, the inventory's, the "
      "executor's publishing App and its PR App) are not writers outside the executor. Measured on the mock 2026-11-22: a contents: write "
      "App outside the deployment that appeared between the issuance and the consumption was counted as a writer, yet the consumption "
      "in observe went through and the receipt claimed INVENTORY_CLEAN, the inventory state being the two reads' agreement and the count "
@@ -395,6 +421,25 @@ ITEMS_12AS = [
      "schemas/ are unchanged); the count is in the runtime log and in the check run summary. New negative test MIP-CONF-865 (T23); new "
      "code E_INVENTORY_WRITERS; code: src/issuer/github/config.js, preflight.js, src/executor/github-hook/hosted-check.js, observer.js, "
      "service.js, src/executor/receipt.js, src/provision/steps.js, src/selftest/selftest.js."),
+    ("U-195", "decision (wording, test)", "MIP-GIT-15, MIP-GIT-8 (agent-auth-3, Peter's decision D6 b): the sandbox runs on a second "
+     "machine without any GitHub credential of its own; it pushes the tree and opens the PR with an installation token of the "
+     "executor's PR App that the executor issues to the enrolled workload for one hour over mTLS (the issuer endpoint with the agent's "
+     "client certificate, POST /v1/executor/pr-token), narrowed to the work repository (the repository_ids parameter of the token "
+     "request; documented: the token cannot be granted repositories the installation was not granted); the App's private key stays on "
+     "the deployment's machine; on one machine the path is the same, there is no second mode. The executor also publishes the Permit "
+     "with its publishing App and signs the activation evidence (Permit-Proof) for the sandbox's commit (POST /v1/executor/prepare), "
+     "since the sandbox holds no executor key, and only for the parent and the tree of the Permit's own binding (the binding carries "
+     "their action_digest; the tree is read through the check App). The sandbox revokes its tokens at the end of its run, on "
+     "every failure and on SIGINT / SIGTERM (DELETE /installation/token; exit 130 / 143), and the preflight fails without a PR App. "
+     "The executor hands out a token only when GitHub's answer names exactly the work repository with repository_selection "
+     "selected (else it revokes it), and refuses the activation evidence when the Permit chain cannot be read or its walk reaches "
+     "its limit (nothing is published then). A workload outside the mandate's scope.workloads, and a token request without a PR App, "
+     "are refused by name (E_EXECUTOR_REFUSED); each token issued is a log line (workload, installation, repository, expiry) and an "
+     "audit record, the token itself in no log. The agent's own command is riftseal-agent request (the tree of a directory, the "
+     "approvals through the approver service, the Permit, the PR; no enqueue, no merge); the self-test runs it as a child process with "
+     "the agent directory only, and the account token of U-194 (RIFTSEAL_SELFTEST_GITHUB_TOKEN) is removed. New negative test "
+     "MIP-CONF-866 (T23); new code E_EXECUTOR_REFUSED; code: src/issuer/github/executor-api.js, runtime.js, app.js, "
+     "src/issuer/server.js, src/agent/request.js, src/provision/agent-cli.js, steps.js, src/selftest/selftest.js."),
 ]
 
 

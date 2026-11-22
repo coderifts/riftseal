@@ -101,9 +101,15 @@ async function permitRoute(iss, req, onPermit) {
   }
 }
 
-async function route(iss, req, { routes, onPermit }) {
+async function route(iss, req, { routes, onPermit, executor }) {
   const url = new URL(req.url, 'https://issuer');
   const p = url.pathname;
+  // agent-auth-3: the executor's surface for the enrolled agent (src/issuer/github/executor-api.js), when the deployment opens it;
+  // the workload identity is read before any await (MIP-PROTO-7)
+  if (req.method === 'POST' && executor?.[p]) {
+    const workloadId = workloadIdOf(req.socket);
+    return executor[p]({ workloadId, body: await cborBody(req) });
+  }
   if (req.method === 'GET' && p.startsWith('/v1/snapshots/') && routes.includes('snapshots')) {
     const kind = p.slice('/v1/snapshots/'.length);
     if (!SNAPSHOTS.includes(kind)) throw new NotFound('unknown snapshot');
@@ -130,13 +136,16 @@ function send(res, status, body) {
 
 /**
  * @param tls { key, cert, ca } PEM; the client certificate is mandatory (TLS-level rejection without it, MIP-PROTO-7)
- * @param o { routes (the open routes, ISSUER_ROUTES by default), onPermit ({ ok, code? }) the outcome of each Permit request }
+ * @param o { routes (the open routes, ISSUER_ROUTES by default), onPermit ({ ok, code? }) the outcome of each Permit request,
+ *   executor (agent-auth-3: { [path]: async ({ workloadId, body }) => bytes }, the executor surface of the hosted runtime, or null) }
  */
-export function createIssuerServer(iss, tls, { routes = ISSUER_ROUTES, onPermit = () => {} } = {}) {
+export function createIssuerServer(iss, tls, { routes = ISSUER_ROUTES, onPermit = () => {}, executor = null } = {}) {
   for (const r of routes) if (!ISSUER_ROUTES.includes(r)) throw new Error(`unknown issuer route: ${r}`);
   return createServer({ key: tls.key, cert: tls.cert, ca: tls.ca, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3' }, (req, res) => {
-    route(iss, req, { routes, onPermit }).then((body) => send(res, 200, body)).catch((e) => {
+    route(iss, req, { routes, onPermit, executor }).then((body) => send(res, 200, body)).catch((e) => {
       if (e instanceof Rejection) return send(res, REJECTION_STATUS, encode(e.toMap()));
+      // agent-auth-3: a refusal of the executor surface carries its own CBOR body (E_EXECUTOR_REFUSED)
+      if (e?.name === 'ExecutorRefusal' && e.body instanceof Uint8Array) return send(res, e.status, e.body);
       return send(res, e.status ?? 500, null);
     });
   });

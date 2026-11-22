@@ -28,6 +28,8 @@ class HttpError extends Error {
 /** Endpoint → required installation permission (permissions-required-for-github-apps, measured in the MIP GIT-19/28 references). */
 const ROUTES = [
   ['POST', /^\/app\/installations\/(\d+)\/access_tokens$/, 'jwt', null, 'accessToken'],
+  // agent-auth-3: the token revokes itself (docs: DELETE /installation/token, 204)
+  ['DELETE', /^\/installation\/token$/, 'token', null, 'revokeToken'],
   ['GET', /^\/app\/installations\/(\d+)$/, 'jwt', null, 'getInstallation'],
   // live-7: the App's webhook configuration (docs: GET /app/hook/config, JWT; url, content_type, secret, insecure_ssl)
   ['GET', /^\/app\/hook\/config$/, 'jwt', null, 'hookConfig'],
@@ -204,9 +206,11 @@ export class GithubMock {
       entry.status = status;
       this.log.push(entry);
       // 304 Not Modified (a conditional GET whose ETag matched, U-190): no body, as on GitHub
-      const out = status === 304 ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body ?? null));
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': out.length, ...(extraHeaders ?? {}) });
-      res.end(out);
+      const out = status === 304 || status === 204 ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body ?? null));
+      const send = () => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': out.length, ...(extraHeaders ?? {}) }); res.end(out); };
+      // agent-auth-3: a test may hold an answer back (`faults.delay(entry)` → milliseconds; the request is already served and logged)
+      const delay = this.faults?.delay?.(entry) ?? 0;
+      if (delay > 0) setTimeout(send, delay); else send();
     });
   }
 
@@ -228,7 +232,7 @@ export class GithubMock {
     entry.auth = 'token'; entry.installationId = t.installationId;
     const inst = this.installations.get(t.installationId);
     if (inst.down) throw new HttpError(503, 'Service unavailable');
-    return { inst };
+    return { inst: t.repos ? { ...inst, repos: t.repos } : inst };
   }
 
   #require(who, [perm, level]) {
@@ -245,14 +249,34 @@ export class GithubMock {
 
   // ---- App and installation ----
 
-  accessToken({ m, who }) {
+  accessToken({ m, who, body }) {
     const inst = this.installations.get(Number(m[0]));
     if (!inst || inst.appId !== who.app.appId) throw new HttpError(404, 'Not Found');
     if (inst.down) throw new HttpError(503, 'Service unavailable');
+    // agent-auth-3: `repository_ids` narrows the token (documented: not beyond the repositories the installation was granted)
+    let repos = null;
+    if (Array.isArray(body?.repository_ids)) {
+      repos = body.repository_ids.map((id) => [...this.repos.values()].find((r) => r.id === id)?.full_name);
+      if (repos.some((n) => !n || (inst.repos && !inst.repos.includes(n)))) throw new HttpError(422, 'There is at least one repository that does not exist or is not accessible to the parent installation.');
+    }
     const token = `ghs_${randomBytes(18).toString('hex')}`;
     const expiresAt = this.now() + 3600;
-    this.tokens.set(token, { installationId: inst.id, expiresAt });
-    return [201, { token, expires_at: iso(expiresAt), permissions: inst.permissions, repository_selection: 'selected' }];
+    this.tokens.set(token, { installationId: inst.id, expiresAt, repos });
+    this.tokensIssued = [...(this.tokensIssued ?? []), token];
+    // kept after a revocation too (the tests read what a revoked token was)
+    this.tokenInstallation = new Map([...(this.tokenInstallation ?? []), [token, inst.id]]);
+    this.tokenRepos = new Map([...(this.tokenRepos ?? []), [token, repos]]);
+    const answer = { token, expires_at: iso(expiresAt), permissions: inst.permissions, repository_selection: 'selected', ...(repos ? { repositories: repos.map((n) => ({ full_name: n, id: this.repos.get(n).id })) } : {}) };
+    // agent-auth-3: a test may change the answer's shape (`faults.tokenResponse(answer, inst)` → the answer to send)
+    return [201, this.faults?.tokenResponse ? this.faults.tokenResponse(answer, inst) : answer];
+  }
+
+  /** DELETE /installation/token: the token of this request is invalidated (a later call with it is 401 Bad credentials). */
+  revokeToken({ headers }) {
+    const tok = /^token (.+)$/.exec(headers.authorization ?? '')?.[1];
+    this.tokens.delete(tok);
+    this.tokensRevoked = [...(this.tokensRevoked ?? []), tok];
+    return [204, null];
   }
 
   getInstallation({ m, who }) {
@@ -355,12 +379,12 @@ export class GithubMock {
     return [201, { sha }];
   }
 
-  /** Flat tree from already uploaded blobs (the mock accepts only root-level paths). */
+  /** Tree from already uploaded blobs, kept flat (agent-auth-3: a path with slashes is one entry, as the recursive list gives it). */
   createTree({ m, body }) {
     const r = this.#repoOf(m);
     if (body.base_tree !== undefined && !r.trees.has(body.base_tree)) throw new HttpError(422, 'base_tree');
     const given = body.tree.map((e) => {
-      if (e.path.includes('/') || !r.blobs.has(e.sha)) throw new HttpError(422, 'tree entry');
+      if (!e.path || e.path.startsWith('/') || e.path.split('/').some((x) => x === '' || x === '.' || x === '..') || !r.blobs.has(e.sha)) throw new HttpError(422, 'tree entry');
       return { path: e.path, mode: e.mode, type: 'blob', sha: e.sha, content: r.blobs.get(e.sha) };
     });
     // P5c: `base_tree` keeps the entries of that tree that the request does not name
@@ -745,7 +769,7 @@ export class GithubMock {
     const base = r.refs.get(`refs/heads/${body?.base}`);
     if (!head || !base) throw new HttpError(422, 'Validation Failed');
     const number = Math.max(0, ...r.pulls.keys()) + 1;
-    const pr = { number, node_id: `PR_mock_${number}`, html_url: `https://github.example/${r.full_name}/pull/${number}`, head: { sha: head, ref: body.head }, base: { ref: body.base, sha: base }, user: { login: who.user ?? 'agent' }, state: 'open', merged: false, title: body.title ?? '' };
+    const pr = { number, node_id: `PR_mock_${number}`, html_url: `https://github.example/${r.full_name}/pull/${number}`, head: { sha: head, ref: body.head }, base: { ref: body.base, sha: base }, user: { login: who.user ?? (who.inst?.slug ? `${who.inst.slug}[bot]` : 'agent') }, state: 'open', merged: false, title: body.title ?? '' };
     r.pulls.set(number, pr);
     if (this.automation) this.#foreignChecks(head);
     this.#automate('pull_request', { action: 'opened', number, pull_request: { number, head: pr.head, base: pr.base }, repository: { id: r.id, full_name: r.full_name }, sender: { login: pr.user.login } });

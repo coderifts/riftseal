@@ -18,7 +18,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { SoftTpm } from '../src/store/soft/soft-tpm.js';
 import { APP_NAMES } from '../src/issuer/github/config.js';
 import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/github/runtime.js';
-import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
+import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
 import { issuerClient } from '../src/executor/client.js';
 import { runApproveCli } from '../src/approver/cli.js';
 import { approverRequest } from '../src/approver/approval.js';
@@ -388,6 +388,7 @@ test('live-6 serve: an activation the issuer rejects on the merge group: the mer
 
 test('P4b runtime: a missing or misplaced runtime file is a configuration error (fail closed); TPM is refused by name; the preflight stays green', async () => {
   const gw = await githubWorld({ policy: PINNED_POLICY });
+  addPrApp(gw); // agent-auth-3: the preflight's pr-app line fails without it
   let d = null;
   try {
     d = await deployment(gw);
@@ -428,6 +429,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
 
 test('MIP-CONF-768: the owner signing key (MIP-DEF-21) on the machine of the executor is a rejected deployment (MIP-DIV-21): the owner private key in the owner pin file, or as one of the private keys of the runtime process, stops the start with a configuration error; the preflight stays green', async () => {
   const gw = await githubWorld({ policy: PINNED_POLICY });
+  addPrApp(gw); // agent-auth-3: the preflight's pr-app line fails without it
   let d = null;
   try {
     d = await deployment(gw);
@@ -535,6 +537,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
 
 test('P4c issuer endpoint: a missing issuer TLS file, a 0644 issuer TLS key and a missing RIFTSEAL_ISSUER_LISTEN are configuration errors (exit 2); the preflight stays green', async () => {
   const gw = await githubWorld({ policy: PINNED_POLICY });
+  addPrApp(gw); // agent-auth-3: the preflight's pr-app line fails without it
   let d = null;
   try {
     d = await deployment(gw);

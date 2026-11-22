@@ -2,20 +2,39 @@
 //   enroll --dir <dir> --spiffe <spiffe://…>   the agent key (<dir>/agent.key.pem, 0600) and the enrollment request
 //                                              (<dir>/enroll-request.json); prints the six-digit pairing code the operator types into
 //                                              `riftseal-provision agent approve`; the code is shown once and written nowhere
-// Exit: 0 done, 1 a check failed, 2 usage.
+//   request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]
+//                                              agent-auth-3: a PR of the directory's tree on the work repo (src/agent/request.js):
+//                                              approved through the approver service, its Permit over mTLS, pushed with a one-hour
+//                                              PR App token the executor issues to this workload; prints the PR URL, the jti and the
+//                                              end of the activation window. No enqueue, no merge.
+// Exit: 0 done, 1 a check or a request failed (named), 2 usage or an unreadable agent directory; request: 130 SIGINT, 143 SIGTERM
+// (the tokens revoked first, one line on stderr).
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { enrollRequest } from './agent.js';
 import { ProvisionError, writeAtomic } from './journal.js';
+import { AgentError, agentRequest } from '../agent/request.js';
 
-export const AGENT_USAGE = 'usage: riftseal-agent.js enroll --dir <dir> --spiffe <spiffe://trust-domain/path>\n';
+export const AGENT_USAGE = 'usage: riftseal-agent.js enroll --dir <dir> --spiffe <spiffe://trust-domain/path> | request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]\n';
+const OPTIONS = { enroll: ['--dir', '--spiffe'], request: ['--agent-dir', '--tree', '--message', '--branch'] };
 
-export async function runAgentCli(args, { baseDir, out, err }) {
+export async function runAgentCli(args, { baseDir, out, err, signals = null, exit = null }) {
   const [cmd, ...rest] = args;
   const o = {};
   for (let i = 0; i < rest.length; i += 2) {
-    if (!['--dir', '--spiffe'].includes(rest[i]) || rest[i + 1] === undefined || rest[i] in o) { err(AGENT_USAGE); return 2; }
+    if (!(OPTIONS[cmd] ?? []).includes(rest[i]) || rest[i + 1] === undefined || rest[i] in o) { err(AGENT_USAGE); return 2; }
     o[rest[i]] = rest[i + 1];
+  }
+  if (cmd === 'request') {
+    if (!o['--agent-dir'] || !o['--tree']) { err(AGENT_USAGE); return 2; }
+    try {
+      await agentRequest({ agentDir: resolve(baseDir, o['--agent-dir']), treeDir: resolve(baseDir, o['--tree']), message: o['--message'], branch: o['--branch'], out, err, signals, exit });
+      return 0;
+    } catch (e) {
+      if (e instanceof AgentError) { err(`request: ${e.message}\n`); return e.exit; }
+      err(`request: ${e?.name ?? 'Error'}: ${e?.message ?? e}\n`);
+      return 1;
+    }
   }
   if (cmd !== 'enroll' || !o['--dir'] || !o['--spiffe']) { err(AGENT_USAGE); return 2; }
   const dir = resolve(baseDir, o['--dir']);

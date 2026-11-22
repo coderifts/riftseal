@@ -26,7 +26,6 @@ import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const freeTcpPort = () => new Promise((resolve) => { const s = tcpServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-const TOKEN = 'github_pat_selftest_agent_token_value';
 /**
  * The two other required checks of the ruleset; `gate` is the contract-gate conclusion, `issuer` the other App's (neutral, as
  * measured live 2026-11-20 on PR #39: "no contract artifacts", and GitHub counted it as satisfied). They finish after
@@ -35,28 +34,26 @@ const TOKEN = 'github_pat_selftest_agent_token_value';
  */
 const FOREIGN = (gate, issuer = 'neutral') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
 
-/**
- * agent-auth-1: a second credential for the agent, an App installation token of the mock (renewed by the GithubApp client), to show
- * that the swap of the credential is local to the provider. The App is the test's own, added to the mock.
- */
-function agentAppCredential(gw, { appId = 990001, installationId = 990011, slug = 'riftseal-agent-test', permissions = { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' }, repos = ['o/r'] } = {}) {
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  gw.mock.addApp('agent', { appId, installationId, publicKey, slug, permissions, events: [], repos });
-  const app = new GithubApp({ name: 'agent', slug, appId, installationId, privateKey, rest: restClient({ baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }), now: gw.now });
-  let calls = 0;
-  return {
-    credential: { kind: 'app', authorization: async () => { calls += 1; const t = await app.token(); return `token ${t?.token ?? 'none'}`; }, identity: async () => ({ installationId, slug }) },
-    calls: () => calls, app, installationId,
-  };
+/** agent-auth-3: riftseal-approver serve next to the runtime for `fn` (the agent asks for its approvals only through it). */
+async function withApprover(gw, m, fn) {
+  let release; const stop = new Promise((r) => { release = r; });
+  let listening; const up = new Promise((r) => { listening = r; });
+  const log = { err: '' };
+  const service = runApproverCli(['serve', '--env', join('runtime', ENV_FILE)], { env: {}, baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { log.err += t; }, stop, onListening: listening });
+  await Promise.race([up, service.then((code) => { throw new Error(`the approver service exited ${code}: ${log.err}`); })]);
+  try { return await fn(log); } finally { release(); assert.equal(await service, 0); }
 }
 
-async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now, credential = null } = {}) {
+/** agent-auth-3: every installation token the mock issued (the PR App's included): none may appear in an output or a log. */
+const tokensIn = (gw, text) => (gw.mock.tokensIssued ?? []).filter((t) => text.includes(t));
+
+async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now } = {}) {
   let out = ''; let err = '';
   const code = await runSelftestCli(['--env', env, '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
-    baseDir: m.baseDir, processEnv: { RIFTSEAL_SELFTEST_GITHUB_TOKEN: TOKEN }, now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
+    baseDir: m.baseDir, now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
     // live-7: the CA of the local public webhook URL, for the probe of a (c) FAIL
     transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: existsSync(join(m.baseDir, WEBHOOK_TLS.cert)) ? readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) : undefined },
-    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), credential,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
   });
   return { code, out, err };
 }
@@ -74,7 +71,9 @@ test('selftest: provisioned with the software authenticator and a generated webh
     mock.putRuleset(s, { id: 1, type: 'User' });
   } });
   gw.mock.foreignChecks = FOREIGN('success');
-  const m = await machine(gw, { webhook: false });
+  addPrApp(gw); // agent-auth-3: the agent's only GitHub credential is the token the executor issues from the PR App
+  const port = await freeTcpPort();
+  const m = await machine(gw, { webhook: false, approval: { origin: `https://approve.riftseal.invalid:${port}`, rpId: 'approve.riftseal.invalid' } });
   const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
   const statePath = join(stateDir, 'software-authenticator.json');
   try {
@@ -95,10 +94,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.equal(cr.code, 0, cr.err);
     const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(run.code, 0, run.err);
-    // approver-3: run wrote the approver variables (the approver step issued its files); this test measures the direct path, so
-    // its environment file goes without them (the path through the approver service is the approver-2 test below)
-    const envPath = join(m.runtimeDir, ENV_FILE);
-    writeFileSync(envPath, readFileSync(envPath, 'utf8').split('\n').filter((l) => !l.startsWith('RIFTSEAL_RUNTIME_APPROVER_')).join('\n'));
+    // agent-auth-3: the approvals go through the approver service (riftseal-approver serve below); there is no direct path
     assert.match(run.out, /not writer saas-elsewhere: selected, not reaching the repo per the writer baseline, updated_at unchanged/);
     assert.match(run.out, /key_class: "B"[\s\S]*key_class: "B"[\s\S]*key_class: "B"/, 'the three software credentials are key_class B in the mandate');
     // U-186: a software key carries no attestation; the three entries are none / none, no packed in the mandate text
@@ -109,19 +105,21 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.equal(journal.steps.sign.result.credentials, SOFTWARE_MARKER);
     assert.match((await provision(gw, m, ['status'])).out, new RegExp(`approver credentials: ${SOFTWARE_MARKER}`));
     assert.match(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8'), new RegExp(`^# approver credentials: ${SOFTWARE_MARKER}`, 'm'));
-    // the agent's own GitHub access (a user token on the work repo) and the GitHub behaviour of the mock: webhooks are sent
-    gw.mock.addUserToken(TOKEN, { login: 'agent', permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' } });
+    // the GitHub behaviour of the mock: webhooks are sent
     gw.mock.automation = { installationId: gw.apps.check.installationId };
     const env = envFile(m);
     const results = {};
-    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async () => {
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async () => withApprover(gw, m, async (approverLog) => {
+      results.approverLog = approverLog;
       // not confirmed: nothing runs
       results.no = await selftest(gw, m, statePath, [], { ask: async () => 'no' });
       results.ok = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
-      // an issuer refusal: the self-test's environment names a branch outside the mandate scope (E_MANDATE_SCOPE, target_scope)
-      gw.mock.setRef('refs/heads/side', gw.mock.ref('refs/heads/main'));
-      writeFileSync(join(m.baseDir, 'side.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace('RIFTSEAL_GITHUB_REF=refs/heads/main', 'RIFTSEAL_GITHUB_REF=refs/heads/side'));
-      results.refused = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { env: 'side.env' });
+      // agent-auth-3: an agent directory that names another ref than the deployment serves: the agent refuses before any request
+      const side = mkdtempSync(join(tmpdir(), 'rs-agent-side-'));
+      for (const f of ['agent.key.pem', 'agent.cert.pem', 'issuer-ca.pem']) writeFileSync(join(side, f), readFileSync(join(m.agentHome, f)), { mode: 0o600 });
+      writeFileSync(join(side, 'agent.json'), readFileSync(join(m.agentHome, 'agent.json'), 'utf8').replace('"refs/heads/main"', '"refs/heads/side"'));
+      results.refused = await selftest(gw, { ...m, agentHome: side }, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      rmSync(side, { recursive: true, force: true });
       // an other required check fails: the self-test names it and does not enqueue
       gw.mock.foreignChecks = FOREIGN('failure');
       results.gateFails = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
@@ -142,25 +140,19 @@ test('selftest: provisioned with the software authenticator and a generated webh
       gw.mock.faults = {};
       gw.mock.automation = null;
       results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05']);
-      // live-7: the Permit's activation window passes while the PR head waits: the self-test clock jumps 400 s once its PR is open
-      // (after that it only uses the agent's own token; an App JWT from the future would be refused)
-      const pulls = gw.mock.repo.pulls.size;
-      results.window = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { now: () => gw.now() + (gw.mock.repo.pulls.size > pulls ? 400 : 0) });
+      // live-7: the Permit's activation window passes while the PR head waits: the self-test clock jumps 400 s once it waits on the
+      // PR head (after that it only uses the PR App token it already holds; an App JWT from the future would be refused)
+      // agent-auth-3: from the first check-run read of (c) on (the Permit is read back from the chain with the check App in (b))
+      const mark = gw.mock.log.length;
+      const jumped = () => gw.mock.log.slice(mark).some((e) => /\/check-runs$/.test(e.path));
+      results.window = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { now: () => gw.now() + (jumped() ? 400 : 0) });
       // live-7: the public URL answers 530 (the tunnel's edge without a connection, measured 2026-11-21)
       const edge = httpsServer({ key: readFileSync(join(m.baseDir, WEBHOOK_TLS.key)), cert: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) }, (req, res) => { req.resume(); res.writeHead(530); res.end('error code: 1033'); });
       await new Promise((r) => edge.listen(0, '127.0.0.1', r));
       results.edgeUrl = `https://127.0.0.1:${edge.address().port}/webhook`;
       writeFileSync(join(m.baseDir, 'edge.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace(/^RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=.*$/m, `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=${results.edgeUrl}`));
       try { results.edge = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05'], { env: 'edge.env' }); } finally { await new Promise((r) => { edge.closeAllConnections?.(); edge.close(r); }); }
-      // agent-auth-1: the same self-test with an App installation token for the agent instead of the token of an account; only the
-      // credential provider differs. Last in the session: the test App is a contents: write installation, so once the inventory has
-      // read it the issuer suspends new Permits (writes_suspended, MIP-GIT-22) until the owner's reattestation
-      gw.mock.automation = { installationId: gw.apps.check.installationId };
-      results.agentApp = agentAppCredential(gw);
-      const from = gw.mock.log.length;
-      results.app = await selftest(gw, m, statePath, ['--yes', '--timeout', '3', '--poll', '0.05'], { credential: results.agentApp.credential });
-      results.appCalls = gw.mock.log.slice(from);
-    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    }), { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
     assert.match(serve.err, /runtime: writer baseline: signed by the owner, 1 installation\(s\), digest [0-9a-f]{64}/);
     assert.doesNotMatch(serve.err, /inventory: App writers/, 'with the baseline the SaaS App is not a writer');
@@ -168,27 +160,18 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(results.no.out, /performs a real merge into o\/r refs\/heads\/main[\s\S]*not run: the answer was not "yes"/);
     // every step PASS
     const ok = results.ok;
-    // agent-auth-1: the (a) line names the agent's account and its place in the writer count (the mock's agent token is not a collaborator)
-    assert.match(ok.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: agent, not a collaborator with write access \(not counted as a writer\)$/m);
-    // agent-auth-1: with an App installation token every agent-side call carried that token, none the account's; the token came
-    // from the provider on every call. agent-auth-2a (D5, MIP-GIT-23): that test App is not one of the deployment's Apps, so it is a
-    // contents: write writer outside the executor; in observe the consumption is refused by name, the merge does not happen
-    assert.equal(results.app.code, 1, results.app.out);
-    assert.match(results.app.out, /^FAIL \(c\) merge queue and merge: timeout waiting for the merge/m);
-    assert.match(serve.err, /^runtime: consumption refused: E_INVENTORY_WRITERS: 1 writer\(s\) outside the executor at consumption \(app:990001\); observe consumes only with none \(MIP-GIT-23\)$/m);
-    assert.match(results.app.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: the App installation 990011 \(riftseal-agent-test\), an installation token, not an account's$/m);
-    const agentSide = results.appCalls.filter((e) => /\/git\/(blobs|trees|commits)$|\/git\/refs$|\/pulls$|^\/graphql$/.test(e.path) && e.method === 'POST' && e.path.startsWith('/repos/o/r/') || e.path === '/graphql');
-    assert.ok(agentSide.length >= 6, 'blob, tree, two commits, two refs, two PRs and the enqueue');
-    assert.deepEqual([...new Set(agentSide.map((e) => e.installationId))], [results.agentApp.installationId]);
-    assert.equal(results.appCalls.filter((e) => e.auth === 'user').length, 0, 'no call with the account token');
-    assert.ok(results.agentApp.calls() >= agentSide.length);
+    // agent-auth-3: the (a) line: the child process with the agent directory only, the PR's author the PR App's bot, its token issued
+    // to the workload by the executor; the serve log names each token issued (workload, installation, repository, expiry)
+    assert.match(ok.out, /^PASS \(a\) the agent's PR \(riftseal-agent request\): tree [0-9a-f]{40} on [0-9a-f]{40}, PR #\d+ by riftseal-agent request \(a child process with the agent directory only: no App key, no executor or issuer key, no GitHub token of its own\); agent identity: the PR's author riftseal-pr-test\[bot\], with a token of the App installation 990111 \(riftseal-pr-test\) issued to the workload by the executor, expiring \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+    assert.match(serve.err, /^runtime: executor: PR App token issued to spiffe:\/\/\S+: installation 990111, repository o\/r, expires \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+    assert.match(serve.err, /^runtime: executor: Permit [0-9a-f]{32} of spiffe:\/\/\S+ published on the chain/m);
     assert.equal(ok.code, 0, ok.out + ok.err);
-    for (const step of ['(a) canary tree', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(d) receipt verified', '(e) replay of the same Permit refused']) {
+    for (const step of ['(a) the agent\'s PR', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(d) receipt verified', '(e) replay of the same Permit refused']) {
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
     }
     assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
     // live-5: the three instants of the jti (ISO UTC) with the differences in seconds, the observation source, proves and enforcement
-    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0, proves \w+, enforcement observe, countersign \w+; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: direct, the software authenticator signing \(no approver service configured\)$/m);
+    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0, proves \w+, enforcement observe, countersign \w+; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: the approver service https:\/\/approve\.riftseal\.invalid:\d+$/m);
     assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /^PASS \(d\) receipt verified: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], 'the same jti on both lines');
     // U-190: the queue merged after the hosted check's response (the other checks closed after it); the receipt came from the push event
     assert.match(serve.err, /^runtime: transition observed \(push\): [0-9a-f]{40} on refs\/heads\/main, COMMITTED$/m);
@@ -211,17 +194,16 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(ok.out, /PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti [0-9a-f]{32}, state COMMITTED\): a Permit is used once \(MIP-PROTO-9\)/);
     assert.match(ok.out, /PR: https:\/\/github\.example\/o\/r\/pull\/\d+/);
     assert.match(ok.out, /selftest: PASS$/m);
-    assert.equal(`${ok.out}${ok.err}`.includes(TOKEN), false, 'the agent token is never printed');
+    // agent-auth-3: no installation token the mock issued (the PR App's to the agent included) is in an output or a log (grep)
+    assert.deepEqual(tokensIn(gw, `${ok.out}${ok.err}${serve.out}${serve.err}${results.approverLog.err}`), []);
     // the receipt names the solo profile, but with key_class B approvers it does not claim a second hardware key (MIP-SOLO-8, MIP-OBJ-19)
     const [first] = readdirSync(join(m.runtimeDir, 'receipts')).sort();
     const receipt = decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', first, 'receipt.cose'))))[2]);
     assert.deepEqual(receipt.get('solo').get('substitutes'), ['sampling']);
     assert.ok(receipt.get('solo').get('credential_id') instanceof Uint8Array, 'the second credential is still named');
-    // the issuer's refusal as the response gives it (status, code, field_path, hint), and the reason in the runtime's own log
+    // agent-auth-3: the agent refuses an agent directory that names another ref (FAIL on the (a) line, nothing requested)
     assert.equal(results.refused.code, 1);
-    assert.match(results.refused.out, /^FAIL \(b\) approvals and the Permit over mTLS: Permit request refused: HTTP 422 E_MANDATE_SCOPE field_path target_scope: the ref is outside the mandate scope\.branch \(MIP-PROTO-46\)$/m);
-    assert.match(serve.err, /^runtime: permit rejected: E_MANDATE_SCOPE field_path target_scope: the ref is outside the mandate scope\.branch \(MIP-PROTO-46\)$/m);
-    assert.match(serve.out, /"step":"permit\.rejected\.E_MANDATE_SCOPE"/, 'the harness log keeps its step form');
+    assert.match(results.refused.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): riftseal-agent request exited 1: request: the deployment serves o\/r refs\/heads\/main \(repository \d+\), the agent directory names o\/r refs\/heads\/side \(repository \d+\)$/m);
     // the replay accepted by a misconfigured mock: FAIL on that line, exit 1
     assert.equal(results.replay.code, 1);
     assert.match(results.replay.out, /^FAIL \(e\) replay of the same Permit refused: the second use of the Permit was accepted/m);
@@ -253,22 +235,24 @@ test('selftest: provisioned with the software authenticator and a generated webh
   }
 });
 
-test('selftest: usage and an unreadable deployment exit 2; a missing agent token is named, its value is never needed for the message', async () => {
+test('selftest: usage and an unreadable deployment exit 2; the help names the agent\'s child process and no account token', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
     for (const args of [[], ['--env', 'x'], ['--env', 'x', '--agent-dir', 'y', '--authenticator', 'z', '--timeout', '0'], ['--bogus']]) {
       let err = '';
-      const code = await runSelftestCli(args, { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
+      const code = await runSelftestCli(args, { baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
       assert.equal(code, 2, args.join(' '));
       assert.match(err, /usage|positive number/);
     }
     // --help: the options with the defaults (1800 s)
     let help = '';
-    assert.equal(await runSelftestCli(['--help'], { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: (t) => { help += t; }, err: () => {}, ask: async () => 'yes' }), 0);
+    assert.equal(await runSelftestCli(['--help'], { baseDir: m.baseDir, now: gw.now, out: (t) => { help += t; }, err: () => {}, ask: async () => 'yes' }), 0);
     assert.match(help, /--timeout <seconds> {6}the time limit of the whole run \(default 1800; the merge queue may build the merge group/);
+    assert.match(help, /The agent's PR is opened by riftseal-agent request, run as a child process with the agent directory only/);
+    assert.doesNotMatch(help, /RIFTSEAL_SELFTEST_GITHUB_TOKEN/);
     let err = '';
-    const code = await runSelftestCli(['--env', 'missing.env', '--agent-dir', m.agentHome, '--authenticator', 'none.json', '--yes'], { baseDir: m.baseDir, processEnv: {}, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
+    const code = await runSelftestCli(['--env', 'missing.env', '--agent-dir', m.agentHome, '--authenticator', 'none.json', '--yes'], { baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { err += t; }, ask: async () => 'yes' });
     assert.equal(code, 2);
     assert.match(err, /the environment file .*missing\.env cannot be read/);
   } finally {
@@ -280,6 +264,7 @@ test('selftest: usage and an unreadable deployment exit 2; a missing agent token
 /** approver-2: the approver files of the machine: the page certificate (self-signed leaf for the RP ID) and the service's client certificate from the deployment CA. */
 test('approver-2 selftest through the approver service: the provision approver step issues the page and client certificates, the env step writes the approver variables, riftseal-approver serve runs next to the runtime, the selftest puts the binding down over the agent API and approves on the page API with the software authenticator; every step PASS and the (d) line names the path', async () => {
   const gw = await githubWorld();
+  addPrApp(gw);
   const port = await freeTcpPort();
   const RP = 'approve.riftseal.invalid';
   const origin = `https://${RP}:${port}`;
@@ -296,7 +281,6 @@ test('approver-2 selftest through the approver service: the provision approver s
     assert.equal(run.code, 0, run.err);
     const envText = readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8');
     for (const k of ['PORT', 'AGENT_PORT', 'TLS_CERT', 'TLS_KEY', 'ISSUER', 'CLIENT_CERT', 'CLIENT_KEY', 'MANDATE']) assert.match(envText, new RegExp(`^RIFTSEAL_RUNTIME_APPROVER_${k}=`, 'm'), k);
-    gw.mock.addUserToken(TOKEN, { login: 'agent', permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' } });
     gw.mock.automation = { installationId: gw.apps.check.installationId };
     let result = null; let approverErr = '';
     const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async () => {
@@ -321,110 +305,14 @@ test('approver-2 selftest through the approver service: the provision approver s
   }
 });
 
-test('agent-auth-2a selftest with the executor PR App as the agent: the App installation token replaces the account token (none is registered), the (a) line names the installation, the inventory stays clean with no writer, and a second run is not suspended (no writes_suspended)', async () => {
-  const gw = await githubWorld();
-  addPrApp(gw);
-  // a private work repo (the mock's default): the PR App reads its PR's check runs and commit statuses with checks: read and
-  // statuses: read, not by a public-repository exemption
-  assert.notEqual(gw.mock.repo.public, true);
-  const m = await machine(gw, { webhook: false });
-  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
-  const statePath = join(stateDir, 'software-authenticator.json');
-  try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
-    const e = await enroll(m);
-    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
-    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
-    assert.equal((await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
-    const envPath = join(m.runtimeDir, ENV_FILE);
-    writeFileSync(envPath, readFileSync(envPath, 'utf8').split('\n').filter((l) => !l.startsWith('RIFTSEAL_RUNTIME_APPROVER_')).join('\n'));
-    gw.mock.automation = { installationId: gw.apps.check.installationId };
-    const env = envFile(m);
-    const results = {};
-    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async (svc) => {
-      const from = gw.mock.log.length;
-      results.first = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
-      results.second = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
-      results.calls = gw.mock.log.slice(from);
-      results.inventory = { state: svc.integ.inventory.current(), writers: svc.integ.inventory.writers, list: svc.integ.inventory.writerList };
-    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
-    assert.equal(serve.code, 0, serve.err);
-    for (const r of [results.first, results.second]) {
-      assert.equal(r.code, 0, r.out);
-      assert.match(r.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: the App installation 990111 \(riftseal-pr-test\), an installation token, not an account's$/m);
-      assert.doesNotMatch(r.out, /writes_suspended/);
-    }
-    // the PRs and their commits came from the PR App's installation; no call carried an account token
-    const prs = results.calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls');
-    assert.equal(prs.length, 4, 'two PRs and two replay PRs');
-    assert.deepEqual([...new Set(prs.map((c) => c.installationId))], [990111]);
-    assert.equal(results.calls.filter((c) => c.auth === 'user').length, 0);
-    // the two reads, on the private repo, by the PR App's installation, answered 200
-    for (const re of [/^\/repos\/o\/r\/commits\/[0-9a-f]{40}\/check-runs$/, /^\/repos\/o\/r\/commits\/[0-9a-f]{40}\/status$/]) {
-      const reads = results.calls.filter((c) => c.method === 'GET' && re.test(c.path) && c.installationId === 990111);
-      assert.ok(reads.length > 0, String(re));
-      assert.deepEqual([...new Set(reads.map((c) => c.status))], [200], String(re));
-    }
-    // the PR App is the deployment's own App: no writer, the inventory clean; the receipt carries INVENTORY_CLEAN
-    assert.deepEqual(results.inventory, { state: 'clean', writers: 0, list: [] });
-    const sha = /receipt sha256 ([0-9a-f]{64})/.exec(results.first.out)[1];
-    const dir = readdirSync(join(m.runtimeDir, 'receipts')).find((n) => n.endsWith(sha));
-    const claims = decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', dir, 'receipt.cose'))))[2]).get('claims');
-    assert.ok(claims.includes('INVENTORY_CLEAN'), claims.join(', '));
-  } finally {
-    m.cleanup();
-    rmSync(stateDir, { recursive: true, force: true });
-    await gw.close();
-  }
-});
-
-test('agent-auth-2a selftest: a credential that is refused a read (the PR App without checks: read, HTTP 403) is a FAIL with the status and the endpoint at once, not a wait until the timeout (fail-closed)', async () => {
-  const gw = await githubWorld();
-  addPrApp(gw);
-  const m = await machine(gw, { webhook: false });
-  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
-  const statePath = join(stateDir, 'software-authenticator.json');
-  try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
-    const e = await enroll(m);
-    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
-    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
-    assert.equal((await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
-    const envPath = join(m.runtimeDir, ENV_FILE);
-    writeFileSync(envPath, readFileSync(envPath, 'utf8').split('\n').filter((l) => !l.startsWith('RIFTSEAL_RUNTIME_APPROVER_')).join('\n'));
-    gw.mock.automation = { installationId: gw.apps.check.installationId };
-    // after the provisioning (whose preflight measured the five permissions) the owner takes checks: read away from the installation
-    const inst = gw.mock.installations.get(990111);
-    inst.permissions = Object.fromEntries(Object.entries(inst.permissions).filter(([k]) => k !== 'checks'));
-    const env = envFile(m);
-    const results = {};
-    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async () => {
-      const t0 = Date.now();
-      results.first = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
-      results.ms = Date.now() - t0;
-    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
-    assert.equal(serve.code, 0, serve.err);
-    const r = results.first;
-    assert.notEqual(r.code, 0, r.out);
-    assert.match(r.out, /^FAIL .*GET \/repos\/o\/r\/commits\/[0-9a-f]{40}\/check-runs answered HTTP 403.*: the agent's credential cannot read it, so waiting would only time out/m);
-    assert.doesNotMatch(r.out, /timed? ?out after|timeout reached/i);
-    assert.ok(results.ms < 25000, `${results.ms} ms: not the 30 s deadline`);
-  } finally {
-    m.cleanup();
-    rmSync(stateDir, { recursive: true, force: true });
-    await gw.close();
-  }
-});
-
 /**
- * live-pr-app-1: the live shape of 2026-11-22: the executor PR App as the agent and the approver service for the approvals (the PR
- * App test above strips the approver variables, so it took the direct path). `refuse` is the mock's faults.refuse.
+ * live-pr-app-1 / agent-auth-3: the live shape: the executor PR App, the approver service, serve; the agent's PR by riftseal-agent
+ * request as a child process. `prApp: false` provisions without the PR App; `after(gw, m)` runs once the provisioning is done;
+ * `runs` self-tests in one session; `refuse` is the mock's faults.refuse.
  */
-async function prAppThroughApprover({ refuse = null } = {}) {
+async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1 } = {}) {
   const gw = await githubWorld();
-  addPrApp(gw);
+  if (prApp) addPrApp(gw);
   const port = await freeTcpPort();
   const RP = 'approve.riftseal.invalid';
   const origin = `https://${RP}:${port}`;
@@ -441,16 +329,24 @@ async function prAppThroughApprover({ refuse = null } = {}) {
     assert.equal(run.code, 0, run.err);
     gw.mock.automation = { installationId: gw.apps.check.installationId };
     if (refuse) gw.mock.faults = { refuse: (entry) => refuse(gw, entry) };
-    let result = null; let approverErr = '';
-    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async () => {
-      let release; const stop = new Promise((r) => { release = r; });
-      let listening; const up = new Promise((r) => { listening = r; });
-      const service = runApproverCli(['serve', '--env', join('runtime', ENV_FILE)], { env: {}, baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { approverErr += t; }, stop, onListening: listening });
-      await Promise.race([up, service.then((code) => { throw new Error(`the approver service exited ${code}: ${approverErr}`); })]);
-      try { result = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']); } finally { release(); assert.equal(await service, 0); }
-    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    await after?.(gw, m);
+    const results = []; let approverErr = ''; let calls = []; let inventory = null;
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async (svc) => withApprover(gw, m, async (log) => {
+      const from = gw.mock.log.length;
+      for (let i = 0; i < runs; i += 1) {
+        const t0 = Date.now();
+        results.push({ ...(await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'])), ms: Date.now() - t0 });
+      }
+      calls = gw.mock.log.slice(from);
+      inventory = { state: svc.integ.inventory.current(), writers: svc.integ.inventory.writers, list: svc.integ.inventory.writerList };
+      approverErr = log.err;
+    }), { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
-    return { result, serve, approverErr, origin };
+    // the claims of the first run's receipt, read before the machine is cleaned up
+    const sha = /receipt sha256 ([0-9a-f]{64})/.exec(results[0].out)?.[1];
+    const dir = sha && readdirSync(join(m.runtimeDir, 'receipts')).find((n) => n.endsWith(sha));
+    const claims = dir ? decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', dir, 'receipt.cose'))))[2]).get('claims') : null;
+    return { result: results[0], results, serve, approverErr, origin, calls, inventory, gw, claims };
   } finally {
     m.cleanup();
     rmSync(stateDir, { recursive: true, force: true });
@@ -458,10 +354,49 @@ async function prAppThroughApprover({ refuse = null } = {}) {
   }
 }
 
+test('agent-auth-2a / agent-auth-3 selftest with the executor PR App: two runs; every agent-side and self-test call carries a PR App installation token (no account token is registered or read); the inventory stays clean with no writer, the second run is not suspended, the receipt carries INVENTORY_CLEAN', async () => {
+  const { results, calls, inventory, gw, claims } = await prAppThroughApprover({ runs: 2 });
+  for (const r of results) {
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.doesNotMatch(r.out, /writes_suspended/);
+  }
+  const prs = calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls');
+  assert.equal(prs.length, 4, 'two PRs (the agent\'s) and two replay PRs (the self-test\'s)');
+  assert.deepEqual([...new Set(prs.map((c) => c.installationId))], [990111]);
+  assert.equal(calls.filter((c) => c.auth === 'user').length, 0, 'no call with an account token');
+  // the two reads on the private repo by the PR App's installation, answered 200
+  assert.notEqual(gw.mock.repo.public, true);
+  for (const re of [/^\/repos\/o\/r\/commits\/[0-9a-f]{40}\/check-runs$/, /^\/repos\/o\/r\/commits\/[0-9a-f]{40}\/status$/]) {
+    const reads = calls.filter((c) => c.method === 'GET' && re.test(c.path) && c.installationId === 990111);
+    assert.ok(reads.length > 0, String(re));
+    assert.deepEqual([...new Set(reads.map((c) => c.status))], [200], String(re));
+  }
+  assert.deepEqual(inventory, { state: 'clean', writers: 0, list: [] });
+  assert.ok(claims.includes('INVENTORY_CLEAN'), claims.join(', '));
+});
+
+test('agent-auth-2a selftest: a credential that is refused a read (the PR App without checks: read, HTTP 403) is a FAIL with the status and the endpoint at once, not a wait until the timeout (fail-closed)', async () => {
+  // after the provisioning (whose preflight measured the five permissions) the owner takes checks: read away from the installation
+  const after = (gw) => { const inst = gw.mock.installations.get(990111); inst.permissions = Object.fromEntries(Object.entries(inst.permissions).filter(([k]) => k !== 'checks')); };
+  const { result } = await prAppThroughApprover({ after });
+  assert.notEqual(result.code, 0, result.out);
+  assert.match(result.out, /^FAIL .*GET \/repos\/o\/r\/commits\/[0-9a-f]{40}\/check-runs answered HTTP 403.*: the agent's credential cannot read it, so waiting would only time out/m);
+  assert.doesNotMatch(result.out, /timed? ?out after|timeout reached/i);
+  assert.ok(result.ms < 25000, `${result.ms} ms: not the 30 s deadline`);
+});
+
+test('agent-auth-3 selftest without the executor PR App: the (a) line FAILs by name, there is no account-token fallback, nothing is pushed', async () => {
+  const { result, calls } = await prAppThroughApprover({ prApp: false });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): no executor PR App is configured \(RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID\): the agent gets its GitHub token only from the executor PR App, and there is no account-token fallback$/m);
+  assert.match(result.out, /^cleanup: nothing to clean up$/m);
+  assert.equal(calls.filter((c) => c.method === 'POST' && c.path.startsWith('/repos/o/r/')).length, 0);
+});
+
 test('live-pr-app-1 selftest in the live shape (the executor PR App as the agent, the approvals through the approver service): every step PASS; the package is the one the direct path seals', async () => {
   const { result, origin } = await prAppThroughApprover();
   assert.equal(result.code, 0, result.out + result.err);
-  assert.match(result.out, /^PASS \(a\) .*agent identity: the App installation 990111 \(riftseal-pr-test\), an installation token, not an account's$/m);
+  assert.match(result.out, /^PASS \(a\) .*agent identity: the PR's author riftseal-pr-test\[bot\], with a token of the App installation 990111 \(riftseal-pr-test\) issued to the workload by the executor, expiring \S+$/m);
   assert.match(result.out, new RegExp(`^PASS \\(d\\) receipt verified: .*; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`, 'm'));
 });
 
@@ -470,8 +405,8 @@ test('live-pr-app-1 E_NO_TRANSLATOR is named: when the issuer\'s own read of the
   const refuse = (gw, e) => (e.method === 'GET' && /\/git\/trees\/[0-9a-f]{40}$/.test(e.path) && e.installationId === gw.apps.check.installationId ? 404 : null);
   const { result, serve } = await prAppThroughApprover({ refuse });
   assert.notEqual(result.code, 0);
-  assert.match(result.out, /^PASS \(a\) /m);
-  assert.match(result.out, /^FAIL \(b\) .*Permit request refused: HTTP 422 E_NO_TRANSLATOR field_path package: the binding has no renderable canonical material \(MIP-XLT-10\): the issuer's read of the tree [0-9a-f]{40} through the check App failed: the tree cannot be read completely \(HTTP 404\)/m);
+  // agent-auth-3: the Permit request is the agent's (the child process): its refusal ends the (a) line, with the same hint
+  assert.match(result.out, /^FAIL \(a\) .*riftseal-agent request exited 1: request: the Permit request refused: HTTP 422 E_NO_TRANSLATOR field_path package: the binding has no renderable canonical material \(MIP-XLT-10\): the issuer's read of the tree [0-9a-f]{40} through the check App failed: the tree cannot be read completely \(HTTP 404\)/m);
   assert.match(serve.out + serve.err, /Permit request: no canonical material for the binding: the issuer's read of the tree [0-9a-f]{40} through the check App failed: the tree cannot be read completely \(HTTP 404\) \(MIP-XLT-10\)/);
 });
 

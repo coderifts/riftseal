@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// The agent machine's enrollment (src/provision/agent-cli.js): `enroll --dir <dir> --spiffe <id>` writes the agent key and the
-// enrollment request and prints the pairing code for `riftseal-provision agent approve`. No network call.
+// The agent machine's commands (src/provision/agent-cli.js): `enroll --dir <dir> --spiffe <id>` writes the agent key and the
+// enrollment request and prints the pairing code for `riftseal-provision agent approve` (no network call); agent-auth-3:
+// `request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]` opens a PR of the directory's tree with a PR App token
+// the executor issues to the enrolled agent over mTLS (src/agent/request.js). The agent holds no GitHub credential of its own.
 import { runAgentCli } from '../src/provision/agent-cli.js';
 
-const code = await runAgentCli(process.argv.slice(2), { baseDir: process.cwd(), out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t) });
+// agent-auth-3: SIGINT / SIGTERM during a request revoke its PR tokens before the exit (130 / 143)
+const code = await runAgentCli(process.argv.slice(2), { baseDir: process.cwd(), out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t), signals: process, exit: (c) => process.exit(c) });
 process.exit(code);

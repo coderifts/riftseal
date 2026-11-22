@@ -29,6 +29,19 @@ export class GithubApp {
     return this.lease;
   }
 
+  /**
+   * agent-auth-3 (D6): a new installation token narrowed to the given repositories (the `repository_ids` body parameter of
+   * POST /app/installations/{id}/access_tokens; documented: "The installation access token cannot be granted access to repositories
+   * that the installation was not granted access to"). Not leased and not cached: each call is a fresh one-hour token, handed to the
+   * caller. agent-auth-3: the response's `repositories` and `repository_selection` are returned as GitHub gave them (the caller
+   * checks them; nothing is dropped here). @returns { token, expiresAt, repositories (as given, or undefined), repositorySelection } | { error }
+   */
+  async repositoryToken({ repositoryIds }) {
+    const r = await this.appCall('POST', `/app/installations/${this.installationId}/access_tokens`, { body: { repository_ids: repositoryIds } });
+    if (r.status !== 201 || typeof r.body?.token !== 'string') return { error: `POST /app/installations/${this.installationId}/access_tokens answered HTTP ${r.status}${r.body?.message ? ` (${r.body.message})` : ''}` };
+    return { token: r.body.token, expiresAt: Math.floor(Date.parse(r.body.expires_at) / 1000), repositories: r.body.repositories, repositorySelection: r.body.repository_selection };
+  }
+
   /** Installation call; without a token { status: 0 } (the caller returns `unknown`, MIP-GIT-20). */
   async call(method, path, o = {}) {
     const t = await this.token();
