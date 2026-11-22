@@ -11,7 +11,9 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { decode } from '../src/cbor.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, generateKeyPairSync } from 'node:crypto';
+import { GithubApp } from '../src/issuer/github/app.js';
+import { restClient } from '../src/issuer/github/rest.js';
 import { createServer as tcpServer } from 'node:net';
 import { runSelftestCli } from '../src/selftest/cli.js';
 import { JOURNAL_FILE } from '../src/provision/journal.js';
@@ -33,13 +35,28 @@ const TOKEN = 'github_pat_selftest_agent_token_value';
  */
 const FOREIGN = (gate, issuer = 'neutral') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
 
-async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now } = {}) {
+/**
+ * agent-auth-1: a second credential for the agent, an App installation token of the mock (renewed by the GithubApp client), to show
+ * that the swap of the credential is local to the provider. The App is the test's own, added to the mock.
+ */
+function agentAppCredential(gw, { appId = 990001, installationId = 990011, slug = 'riftseal-agent-test', permissions = { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' }, repos = ['o/r'] } = {}) {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  gw.mock.addApp('agent', { appId, installationId, publicKey, slug, permissions, events: [], repos });
+  const app = new GithubApp({ name: 'agent', slug, appId, installationId, privateKey, rest: restClient({ baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }), now: gw.now });
+  let calls = 0;
+  return {
+    credential: { kind: 'app', authorization: async () => { calls += 1; const t = await app.token(); return `token ${t?.token ?? 'none'}`; }, identity: async () => ({ installationId, slug }) },
+    calls: () => calls, app, installationId,
+  };
+}
+
+async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now, credential = null } = {}) {
   let out = ''; let err = '';
   const code = await runSelftestCli(['--env', env, '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
     baseDir: m.baseDir, processEnv: { RIFTSEAL_SELFTEST_GITHUB_TOKEN: TOKEN }, now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
     // live-7: the CA of the local public webhook URL, for the probe of a (c) FAIL
     transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: existsSync(join(m.baseDir, WEBHOOK_TLS.cert)) ? readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) : undefined },
-    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), credential,
   });
   return { code, out, err };
 }
@@ -135,6 +152,14 @@ test('selftest: provisioned with the software authenticator and a generated webh
       results.edgeUrl = `https://127.0.0.1:${edge.address().port}/webhook`;
       writeFileSync(join(m.baseDir, 'edge.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace(/^RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=.*$/m, `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=${results.edgeUrl}`));
       try { results.edge = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05'], { env: 'edge.env' }); } finally { await new Promise((r) => { edge.closeAllConnections?.(); edge.close(r); }); }
+      // agent-auth-1: the same self-test with an App installation token for the agent instead of the token of an account; only the
+      // credential provider differs. Last in the session: the test App is a contents: write installation, so once the inventory has
+      // read it the issuer suspends new Permits (writes_suspended, MIP-GIT-22) until the owner's reattestation
+      gw.mock.automation = { installationId: gw.apps.check.installationId };
+      results.agentApp = agentAppCredential(gw);
+      const from = gw.mock.log.length;
+      results.app = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { credential: results.agentApp.credential });
+      results.appCalls = gw.mock.log.slice(from);
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
     assert.match(serve.err, /runtime: writer baseline: signed by the owner, 1 installation\(s\), digest [0-9a-f]{64}/);
@@ -143,6 +168,17 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(results.no.out, /performs a real merge into o\/r refs\/heads\/main[\s\S]*not run: the answer was not "yes"/);
     // every step PASS
     const ok = results.ok;
+    // agent-auth-1: the (a) line names the agent's account and its place in the writer count (the mock's agent token is not a collaborator)
+    assert.match(ok.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: agent, not a collaborator with write access \(not counted as a writer\)$/m);
+    // agent-auth-1: with the App installation token every step passes as well; every agent-side call carried that token, none the
+    // account's; the token came from the provider on every call (renewed by the App client)
+    assert.equal(results.app.code, 0, results.app.out);
+    assert.match(results.app.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: the App installation 990011 \(riftseal-agent-test\), an installation token, not an account's$/m);
+    const agentSide = results.appCalls.filter((e) => /\/git\/(blobs|trees|commits)$|\/git\/refs$|\/pulls$|^\/graphql$/.test(e.path) && e.method === 'POST' && e.path.startsWith('/repos/o/r/') || e.path === '/graphql');
+    assert.ok(agentSide.length >= 6, 'blob, tree, two commits, two refs, two PRs and the enqueue');
+    assert.deepEqual([...new Set(agentSide.map((e) => e.installationId))], [results.agentApp.installationId]);
+    assert.equal(results.appCalls.filter((e) => e.auth === 'user').length, 0, 'no call with the account token');
+    assert.ok(results.agentApp.calls() >= agentSide.length);
     assert.equal(ok.code, 0, ok.out + ok.err);
     for (const step of ['(a) canary tree', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(d) receipt verified', '(e) replay of the same Permit refused']) {
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);

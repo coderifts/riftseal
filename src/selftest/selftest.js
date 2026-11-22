@@ -31,6 +31,7 @@ import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
 import { CHECK_NAME } from '../executor/github-hook/hosted-check.js';
 import { approverRequest } from '../approver/approval.js';
 import { rulesetsFor, requiredChecksOf } from '../issuer/github/preflight.js';
+import { loginWriterStatus, readWriteCollaborators } from '../issuer/github/inventory.js';
 import { pinnedRegistry } from '../xlt/pinned.js';
 import { BUILTINS, descriptorOf } from '../xlt/registry.js';
 import { TestAuthenticator } from '../ui/test-authenticator.js';
@@ -53,6 +54,44 @@ const M = (e) => new Map(e);
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
+/**
+ * agent-auth-1: the agent's GitHub credential, behind one interface, so that the kind of credential changes without touching the
+ * calls. `authorization()` gives the Authorization header of one call (a token that renews, such as an App installation token,
+ * fits); `kind` is `user` (a personal or OAuth token of an account: GET /user names it) or `app` (an installation token:
+ * `identity()` gives { installationId, slug }).
+ */
+export function envTokenCredential(processEnv) {
+  const token = processEnv[TOKEN_ENV];
+  if (!token) throw new SelftestError(`${TOKEN_ENV} is not set: the agent pushes the canary tree and opens the PR with its own GitHub access`);
+  return { kind: 'user', source: TOKEN_ENV, authorization: async () => `token ${token}` };
+}
+
+/** The agent's GitHub client: every agent-side call of the self-test goes through it, with the credential's header. */
+export function agentClient(rest, credential) {
+  return { call: async (method, path, o = {}) => rest.call(method, path, { ...o, auth: await credential.authorization() }) };
+}
+
+/**
+ * agent-auth-1: who the agent is on GitHub, and where it stands in the inventory's writer count (the inventory's own rule,
+ * loginWriterStatus, over the collaborators the inventory App reads). The line informs; it never fails the step.
+ * @param d { credential, agentGh, clients: { inventory }, config: { scope } }
+ */
+export async function agentIdentity(d) {
+  if (d.credential.kind === 'app') {
+    const who = await d.credential.identity();
+    return `agent identity: the App installation ${who.installationId} (${who.slug}), an installation token, not an account's`;
+  }
+  const u = await d.agentGh.call('GET', '/user');
+  const login = u.status === 200 && typeof u.body?.login === 'string' ? u.body.login : null;
+  if (!login) return `agent identity: not measured (GET /user answered ${u.status || 'nothing'})`;
+  const collab = await readWriteCollaborators(d.clients.inventory, d.config.scope);
+  if (!collab.ok) return `agent identity: ${login}; its place in the writer count is not measured (${collab.reason})`;
+  const status = loginWriterStatus(login, { collaborators: collab.collaborators, ownerLogin: d.config.scope.ownerLogin });
+  if (status === 'owner') return `agent identity: ${login}, the installation's owner login (exempt from the writer count)`;
+  if (status === 'counted') return `agent identity: ${login}, a collaborator with write access (counted as a writer outside the executor)`;
+  return `agent identity: ${login}, not a collaborator with write access (not counted as a writer)`;
+}
+
 export class SelftestError extends Error {
   constructor(message) { super(message); this.name = 'SelftestError'; }
 }
@@ -65,15 +104,14 @@ export function readEnvFile(path) {
 }
 
 /** The deployment as the agent and the executor on this machine see it. */
-function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv, transport, now }) {
+function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv, transport, now, credential: given = null }) {
   const env = readEnvFile(resolve(baseDir, envFile));
   let config; let rc;
   try { config = githubConfig(env); rc = runtimeConfig(env, baseDir); } catch (e) {
     if (e instanceof GithubConfigError) throw new SelftestError(`environment file: ${e.message}`);
     throw e;
   }
-  const token = processEnv[TOKEN_ENV];
-  if (!token) throw new SelftestError(`${TOKEN_ENV} is not set: the agent pushes the canary tree and opens the PR with its own GitHub access`);
+  const credential = given ?? envTokenCredential(processEnv);
   const read = (p) => { try { return readFileSync(p); } catch { throw new SelftestError(`${p} cannot be read`); } };
   const ownerKey = createPublicKey(read(join(rc.dir, RUNTIME_FILES.ownerKey)));
   const open = (f, typ) => { const bytes = new Uint8Array(read(join(rc.dir, f))); const o = coseVerify(bytes, ownerKey, { expectedTyp: typ }); return { bytes, raw: o.payload, payload: decode(o.payload) }; };
@@ -86,9 +124,9 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
   if (!workloadId) throw new SelftestError('the agent certificate has no SPIFFE URI SAN');
   const listen = /^(.*):(\d+)$/.exec(env.RIFTSEAL_ISSUER_LISTEN);
   const rest = restClient({ baseUrl: transport?.baseUrl ?? config.baseUrl, ca: transport?.ca ?? config.ca });
-  const agentGh = { call: (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` }) };
+  const agentGh = agentClient(rest, credential);
   return {
-    env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh, baseDir,
+    env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh, credential, baseDir,
     agentTls: { key: read(join(agentDir, 'agent.key.pem')), cert },
     clients: appClients(config, { baseDir, now, transport }),
     issuer: issuerClient({ host: listen[1], port: Number(listen[2]), tls: { key: read(join(agentDir, 'agent.key.pem')), cert, ca: read(join(agentDir, 'issuer-ca.pem')) } }),
@@ -324,7 +362,8 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
 
 /**
  * @param o { envFile, baseDir, agentDir, authenticatorPath, yes, ask, out, processEnv, now () => s, transport (tests only),
- *   timeoutS, pollS, sleep (ms) => Promise } @returns { rows, exitCode }
+ *   timeoutS, pollS, sleep (ms) => Promise, credential (the agent's GitHub credential; default: envTokenCredential(processEnv)) }
+ * @returns { rows, exitCode }
  */
 export async function runSelftest(o) {
   const rows = [];
@@ -345,7 +384,8 @@ export async function runSelftest(o) {
       const blob = ok(await d.agentGh.call('POST', `${base}/git/blobs`, { body: { content: Buffer.from(`riftseal selftest ${stamp}\n`).toString('base64'), encoding: 'base64' } }), 'blob');
       ctx.treeOid = ok(await d.agentGh.call('POST', `${base}/git/trees`, { body: { base_tree: parentCommit.tree.sha, tree: [{ path: CANARY_FILE, mode: '100644', type: 'blob', sha: blob.sha }] } }), 'tree').sha;
       ctx.treeSha256 = treeSha256(await fetchTree(d.agentGh, { owner, repo }, ctx.treeOid));
-      return `tree ${ctx.treeOid} on ${ctx.parent}`;
+      // agent-auth-1: who pushed it, measured (the line informs, it does not fail the step)
+      return `tree ${ctx.treeOid} on ${ctx.parent}; ${await agentIdentity(d).catch((e) => `agent identity: not measured (${e.message})`)}`;
     }],
     ['(b) approvals and the Permit over mTLS', async () => {
       const targetScope = M([['repository_id', repositoryId], ['installation_id', d.config.apps.check.installationId], ['ref', ref], ['repository_full_name', `${owner}/${repo}`]]);

@@ -186,8 +186,11 @@ Install list for the self-test and the hosted service:
   (`merge_queue_entry` is not `merge_group`: with only that one GitHub delivered no merge group event, measured 2026-11-20); the
   inventory App `branch_protection_rule` and `repository_ruleset`. The preflight and `riftseal-provision apps` read them from the
   installation and name a missing one with the App's slug and the settings path.
-- `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's fine-grained personal access token, on the work repository only, with Contents
-  read and write, Pull requests read and write, Metadata read-only and Commit statuses read-only. A fine-grained token has no
+- `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's GitHub access, today the token of an account, which needs Contents write and Pull
+  requests write on the work repository (with Metadata read-only and Commit statuses read-only; a fine-grained token on the work
+  repository only is enough). If it is the owner's account, the agent acts in the owner's name: the PR and its commits are the
+  owner's. The self-test's (a) line names the account (GET /user) and where it stands in the inventory's writer count. This setup
+  is meant to be replaced by an App of the deployment in a later round. A fine-grained token has no
   Checks permission; the check runs of a public repository are readable without one. The self-test counts another App's required
   check as GitHub does (success, skipped or neutral), and the hosted `riftseal` check only on success (MIP-GIT-16).
 - `RIFTSEAL_GITHUB_OBSERVE_POLL_S` (default `15`) and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` (default `1800`), in seconds, in the

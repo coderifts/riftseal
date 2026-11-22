@@ -73,6 +73,8 @@ const ROUTES = [
   ['POST', /^\/graphql$/, 'token', ['pull_requests', 'write'], 'graphql'],
   // U-188: the repositories of an installation, readable only with a user token (an App installation token gets 403)
   ['GET', /^\/user\/installations\/(\d+)\/repositories$/, 'token', null, 'userInstallationRepos'],
+  // agent-auth-1: the authenticated account (a user token); an installation token gets 403, as on GitHub
+  ['GET', /^\/user$/, 'token', null, 'authenticatedUser'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/check-runs\/(\d+)$/, 'token', ['checks', 'write'], 'updateCheckRun'],
 ];
 
@@ -110,12 +112,7 @@ export class GithubMock {
     this.tokens = new Map();
     this.installations = new Map();
     this.apps = new Map();
-    for (const [name, a] of Object.entries(apps)) {
-      this.apps.set(String(a.appId), { name, ...a });
-      // `repos`: the repo selection of the installation (null: every repo of the organization); 404 for another repo, as on GitHub
-      // `events`: the webhook events the App is subscribed to (GitHub's App settings, Subscribe to events; live-6)
-      this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, name, permissions: { ...a.permissions }, events: [...(a.events ?? [])], repos: a.repos ?? null, down: false });
-    }
+    for (const [name, a] of Object.entries(apps)) this.addApp(name, a);
     this.owner = owner;
     this.repo = this.#newRepo(`${org}/${repo}`, repoId);
     this.repos = new Map([[this.repo.full_name, this.repo]]);
@@ -127,6 +124,16 @@ export class GithubMock {
     this.delivered = [];
     this.lostDeliveries = 0;
     this.timeCounter = 1767225600;
+  }
+
+  /**
+   * One App and its installation. `repos`: the repo selection of the installation (null: every repo of the organization); 404 for
+   * another repo, as on GitHub. `events`: the webhook events the App is subscribed to (GitHub's App settings, Subscribe to events;
+   * live-6). agent-auth-1: the tests add an App of their own this way (an agent App with an installation token).
+   */
+  addApp(name, a) {
+    this.apps.set(String(a.appId), { name, ...a });
+    this.installations.set(a.installationId, { id: a.installationId, appId: a.appId, slug: a.slug, name, permissions: { ...a.permissions }, events: [...(a.events ?? [])], repos: a.repos ?? null, down: false });
   }
 
   #newRepo(fullName, id) {
@@ -567,6 +574,12 @@ export class GithubMock {
     const list = names.map((n) => this.repos.get(n)).filter(Boolean).map((r) => ({ id: r.id, full_name: r.full_name }));
     const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
     return [200, { total_count: list.length, repositories: list.slice((page - 1) * per, page * per) }];
+  }
+
+  /** GET /user: the account of a user token; an installation token is not a user (403 "Resource not accessible by integration"). */
+  authenticatedUser({ who }) {
+    if (!who.user) throw new HttpError(403, 'Resource not accessible by integration');
+    return [200, { login: who.user, type: 'User' }];
   }
 
   /** GET /orgs/{org}/audit-log: only on a GitHub Enterprise Cloud organization (MIP-GIT-29). */

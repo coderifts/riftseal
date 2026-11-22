@@ -58,6 +58,8 @@ reference, and it is partial:
 
 The operator's run #43 of the self-test passed with the repository's full set of required checks.
 
+Agent identity in these runs: the owner account's gh CLI token (measured 2026-11-22).
+
 | Item | Value |
 |---|---|
 | PR | coderifts/demo#44 |
@@ -103,6 +105,8 @@ the cause from a probe of the public webhook URL, and `serve` polls the PR heads
 ## 2026-11-21: the tunnel down, a missed run (coderifts/demo #47)
 
 Recorded as the operator reported it (local time, CET).
+
+Agent identity in these runs: the owner account's gh CLI token (measured 2026-11-22).
 
 | Time | Event |
 |---|---|
@@ -182,6 +186,8 @@ The seven denied check runs are the required check on open pull requests that ha
 ## 2026-11-21: six PASS with a live tunnel (coderifts/demo #48)
 
 The self-test restarted at 17:36 with the tunnel running: six PASS within two minutes.
+
+Agent identity in these runs: the owner account's gh CLI token (measured 2026-11-22).
 
 | Item | Value |
 |---|---|

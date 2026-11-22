@@ -18,6 +18,13 @@ export const INVENTORY_EVENTS = Object.freeze(['repository_ruleset', 'branch_pro
 
 const fail = (reason) => ({ ok: false, reason });
 
+/** The collaborators with write access (push, maintain or admin), as the inventory reads them (MIP-GIT-18). */
+export async function readWriteCollaborators(app, { owner, repo }) {
+  const collab = await app.call('GET', `/repos/${owner}/${repo}/collaborators`, { query: { affiliation: 'all' } });
+  if (collab.status !== 200) return fail(`collaborators: HTTP ${collab.status}`);
+  return { ok: true, collaborators: collab.body.filter((c) => c.permissions?.push || c.permissions?.admin || c.permissions?.maintain).map((c) => ({ login: c.login, role_name: c.role_name, permissions: c.permissions })) };
+}
+
 /**
  * One App read (MIP-GIT-18 list). Any failed call (missing permission, outage) → { ok: false } (MIP-GIT-20: not zero).
  * @returns { ok, reason?, snapshot?: { rulesets, history, collaborators, teams, keys, installations, head } }
@@ -43,8 +50,8 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
     history[s.id] = versions;
     rulesets.push({ id: d.body.id, source_type: d.body.source_type, enforcement: d.body.enforcement, conditions: d.body.conditions, rules: d.body.rules, bypass_actors: d.body.bypass_actors });
   }
-  const collab = await app.call('GET', `${base}/collaborators`, { query: { affiliation: 'all' } });
-  if (collab.status !== 200) return fail(`collaborators: HTTP ${collab.status}`);
+  const collab = await readWriteCollaborators(app, { owner, repo });
+  if (!collab.ok) return collab;
   const keys = await app.call('GET', `${base}/keys`);
   if (keys.status !== 200) return fail(`deploy keys: HTTP ${keys.status}`);
   const teams = await app.call('GET', `${base}/teams`);
@@ -62,7 +69,7 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
     snapshot: {
       chain: chain.value,
       rulesets: rulesets.sort((a, b) => a.id - b.id), history,
-      collaborators: collab.body.filter((c) => c.permissions?.push || c.permissions?.admin || c.permissions?.maintain).map((c) => ({ login: c.login, role_name: c.role_name, permissions: c.permissions })),
+      collaborators: collab.collaborators,
       teams: teams.body.filter((t) => WRITE_TEAM.includes(t.permission)).map((t) => ({ slug: t.slug, permission: t.permission })),
       keys: keys.body.map((k) => ({ id: k.id, title: k.title, read_only: k.read_only })),
       // U-188: the repository selection and its updated_at, for the owner-signed writer baseline (writer-baseline.js); updated_at is
@@ -128,6 +135,19 @@ export function protections(s, { ref, checkAppId }) {
   return { ...out, ...chain, mode: out.non_fast_forward && out.deletion && out.merge_queue && out.required_check && bypass === 0 && chainOk ? 'enforce' : 'observe' };
 }
 
+/** A collaborator with write access counts as a writer unless it is the owner identity (MIP-GIT-23, MIP 1.2ap U-72). */
+export const collaboratorCounts = (c, ownerLogin) => c.login !== ownerLogin;
+
+/**
+ * agent-auth-1: where one login stands in the writer count, by the rule of writerKeys: `owner` (the owner identity, exempt),
+ * `counted` (a collaborator with write access, a writer outside the executor) or `none` (no collaborator with write access).
+ * @param o { collaborators (readWriteCollaborators), ownerLogin }
+ */
+export function loginWriterStatus(login, { collaborators, ownerLogin }) {
+  if (login === ownerLogin) return 'owner';
+  return collaborators.some((c) => c.login === login && collaboratorCounts(c, ownerLogin)) ? 'counted' : 'none';
+}
+
 /**
  * The writers of `writers_outside_executor` (MIP-GIT-18), with IDs: bypass actors, collaborators with write access, teams, non
  * read-only deploy keys, other `contents: write` Apps. MIP 1.2ap U-72 (MIP-GIT-23): the mandate owner identity (`ownerLogin`,
@@ -136,7 +156,7 @@ export function protections(s, { ref, checkAppId }) {
 export function writerKeys(s, { ownAppIds, ownerLogin = null, baseline = null }) {
   return [
     ...s.rulesets.flatMap((r) => r.bypass_actors.map((b, i) => `bypass:${r.id}:${b.actor_type ?? ''}:${b.actor_id ?? i}:${b.bypass_mode ?? ''}`)),
-    ...s.collaborators.filter((c) => c.login !== ownerLogin).map((c) => `collaborator:${c.login}`),
+    ...s.collaborators.filter((c) => collaboratorCounts(c, ownerLogin)).map((c) => `collaborator:${c.login}`),
     ...s.teams.map((t) => `team:${t.slug ?? t.name}`),
     ...s.keys.filter((k) => !k.read_only).map((k) => `key:${k.id}`),
     ...appWriters(s, { ownAppIds, baseline }).map((i) => `app:${i.app_id}`),
