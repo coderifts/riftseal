@@ -3,7 +3,8 @@
 // bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
-import { MIP_AS_FILE } from './mip-pin.js';
+import { MIP_AR_FILE } from './mip-pin.js';
+import { CURRENT_SPEC_VERSION, LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../spec-version.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
 const ROOT = new URL('../../', import.meta.url);
@@ -11,9 +12,12 @@ export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate
 export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config', 'adapter-passport'];
 // MIP 1.2ar: every schema comes from the 2.1 field table of the English edition 1.2ar (closed enums as enums, optional fields outside
 // `required`, U-163)
-// MIP 1.2as reads the same 2.1 table (byte-identical to 1.2ar, test/schema-mirror.test.js measures it), so the provenance label of
-// the generated schemas stays the edition of the table, 1.2ar, and schemas/ is byte-unchanged.
-const SOURCE = 'MIP 1.2ar 2.1';
+// schema-1 (MIP 1.2as U-196): one closed 2.1 table per spec version, each generated from the MIP release of that version (its own
+// file, so the provenance label is the actual source); the schemas/ files are the current version's. The 1.2as 2.1 table rows are
+// the 1.2ar rows (test/schema-mirror.test.js measures it), so 1.2as objects use table version 1.2ar, and schemas/ is unchanged.
+export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE });
+const sourceOf = (v) => `MIP ${v} 2.1`;
+const SOURCE = sourceOf(CURRENT_SPEC_VERSION);
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
 
@@ -114,26 +118,33 @@ function withoutEnum(t) {
   return Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'enum').map(([k, v]) => [k, k === 'of' && v ? withoutEnum(v) : v]));
 }
 
-function schemaModule(t21) {
+function schemaModule(tables) {
   const lines = [
-    '// GENERATED FILE (src/fixtures/schemas.js): the MIP 1.2ar 2.1 field table for the verifier payload check.',
-    '// 2.1 is normative (MIP-SEAL-24); test/schema-mirror.test.js measures it against the MIP file.',
-    'export const SCHEMA21 = Object.freeze({',
+    '// GENERATED FILE (src/fixtures/schemas.js): the 2.1 field tables for the verifier payload check, one closed table per spec',
+    `// version (MIP 1.2as U-196): ${SPEC_VERSIONS.map((v) => `${v} from the ${sourceOf(v)} field table (${TABLE_SOURCES[v]})`).join('; ')}.`,
+    '// 2.1 is normative (MIP-SEAL-24); test/schema-mirror.test.js measures each table against its MIP file.',
+    'export const SCHEMA21_BY_VERSION = Object.freeze({',
   ];
-  for (const slug of VERIFIER_OBJECTS) {
-    const { typ, fields } = t21[slug];
-    lines.push(`  '${slug}': { typ: '${typ}', fields: [`);
-    // the verifier checks closed enums in its own rules (MIP-OBJ-34, MIP-OBJ-41): the payload schema does not carry the enum
-    for (const f of fields) lines.push(`    ${JSON.stringify({ path: f.path, key: f.key, type: withoutEnum(f.type) })},`);
-    lines.push('  ] },');
+  for (const v of SPEC_VERSIONS) {
+    lines.push(`  '${v}': Object.freeze({`);
+    for (const slug of VERIFIER_OBJECTS) {
+      const { typ, fields } = tables[v][slug];
+      lines.push(`    '${slug}': { typ: '${typ}', fields: [`);
+      // the verifier checks closed enums in its own rules (MIP-OBJ-34, MIP-OBJ-41): the payload schema does not carry the enum
+      for (const f of fields) lines.push(`      ${JSON.stringify({ path: f.path, key: f.key, type: withoutEnum(f.type) })},`);
+      lines.push('    ] },');
+    }
+    lines.push('  }),');
   }
-  lines.push('});', '');
+  lines.push('});', `/** The table of an object without a spec version (${LEGACY_SPEC_VERSION}); the typ of every object is the same in every version. */`,
+    `export const SCHEMA21 = SCHEMA21_BY_VERSION['${LEGACY_SPEC_VERSION}'];`, '');
   return lines.join('\n');
 }
 
 export function generateSchemas() {
-  const t21 = readTable21(MIP_AS_FILE);
-  const files = { 'src/verifier/schema21.js': schemaModule(t21) };
+  const tables = Object.fromEntries(SPEC_VERSIONS.map((v) => [v, readTable21(TABLE_SOURCES[v])]));
+  const t21 = tables[CURRENT_SPEC_VERSION];
+  const files = { 'src/verifier/schema21.js': schemaModule(tables) };
   for (const slug of [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS]) {
     const { fields } = t21[slug];
     files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, SOURCE);

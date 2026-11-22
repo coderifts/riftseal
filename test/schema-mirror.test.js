@@ -1,11 +1,13 @@
-// Covers: MIP-CONF-192, MIP-CONF-795.
+// Covers: MIP-CONF-192, MIP-CONF-795, MIP-CONF-867 (the versioned tables).
 // MIP-SEAL-24: the 2.1 field table is normative. The test extracts the field path + key + type list per object from the MIP file
 // with its own read, independent of the generator, and measures the schemas/*.v1.cddl rows against it; the JSON Schema
 // keys with the projection rule (integer key → decimal text); the file contents against the generator output.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS } from '../src/fixtures/schemas.js';
+import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS, TABLE_SOURCES } from '../src/fixtures/schemas.js';
+import { SCHEMA21, SCHEMA21_BY_VERSION } from '../src/verifier/schema21.js';
+import { LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../src/spec-version.js';
 import { MIP_AR_FILE, MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
 import { readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -139,11 +141,22 @@ test('MIP-CONF-192: the JSON Schema does not match the JSON projection of the CD
   assert.ok(!isDeepStrictEqual(normalize(projectCddl(permit.cddl)), structural(j)), 'the integer map key is a decimal text key');
 });
 
-test('MIP 1.2as: the 2.1 field table and the 5.1 verifier output table are byte-identical to 1.2ar, so the schemas keep the 1.2ar provenance label and schemas/ is unchanged', () => {
+test('MIP 1.2as U-196 (MIP-CONF-867): the 2.1 field tables are versioned: the 1.2as 2.1 object headings and field rows are byte-identical to 1.2ar (so a 1.2as object uses table version 1.2ar, the 2.1 prose may differ), the 5.1 output table is byte-identical; every table version is generated from its own MIP file, and the provenance label names that source', () => {
   const block = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to, text.indexOf(from)));
-  for (const [from, to] of [['\n### 2.1 ', '\n### 2.2 '], ['\n### 5.1 ', '\n## 6. ']]) {
-    const ar = block(read(MIP_AR_FILE), from, to);
-    assert.ok(ar.length > 1000, `${from.trim()} found`);
-    assert.equal(block(read(MIP_AS_FILE), from, to), ar, from.trim());
-  }
+  const out51 = block(read(MIP_AR_FILE), '\n### 5.1 ', '\n## 6. ');
+  assert.ok(out51.length > 1000);
+  assert.equal(block(read(MIP_AS_FILE), '\n### 5.1 ', '\n## 6. '), out51, '5.1 unchanged (the verifier output version stays)');
+  const rows = (text) => block(text, '\n### 2.1 ', '\n### 2.2 ').split('\n').filter((l) => l.startsWith('|') || l.startsWith('**')).join('\n');
+  const ar = rows(read(MIP_AR_FILE));
+  assert.ok(ar.split('\n').length > 168, 'the 2.1 rows found');
+  assert.equal(rows(read(MIP_AS_FILE)), ar, 'the 1.2as 2.1 table is the 1.2ar table');
+  // the versions of the tables and their sources
+  assert.deepEqual(SPEC_VERSIONS, ['1.2ar']);
+  assert.deepEqual(Object.keys(TABLE_SOURCES), SPEC_VERSIONS);
+  assert.equal(TABLE_SOURCES['1.2ar'], MIP_AR_FILE);
+  assert.deepEqual(Object.keys(SCHEMA21_BY_VERSION), SPEC_VERSIONS);
+  assert.equal(SCHEMA21, SCHEMA21_BY_VERSION[LEGACY_SPEC_VERSION]);
+  const files = generateSchemas();
+  assert.match(files['src/verifier/schema21.js'], /^\/\/ version \(MIP 1\.2as U-196\): 1\.2ar from the MIP 1\.2ar 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2ar\.md\)\.$/m);
+  assert.match(files["schemas/receipt.v1.cddl"], /^; receipt\.v1\.cddl: generated from the MIP 1\.2ar 2\.1 field table/m);
 });

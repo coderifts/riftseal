@@ -1,0 +1,15 @@
+{
+  "bundle": "spec-version-without-crit",
+  "conf": [
+    "MIP-CONF-867"
+  ],
+  "note": "MIP 1.2as U-196: a spec version that crit does not name is not accepted (RFC 9052 §3.1): the receipt is MALFORMED",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PROTECTED"
+    ]
+  }
+}

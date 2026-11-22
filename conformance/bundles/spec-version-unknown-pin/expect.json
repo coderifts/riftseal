@@ -1,0 +1,15 @@
+{
+  "bundle": "spec-version-unknown-pin",
+  "conf": [
+    "MIP-CONF-867"
+  ],
+  "note": "MIP 1.2as U-196: a bundle format version the verifier does not know (pin.json spec_version): UNKNOWN_PROFILE_VERSION",
+  "expect": {
+    "exit": 2,
+    "executor": "UNKNOWN_PROFILE_VERSION",
+    "issuer": "UNKNOWN_PROFILE_VERSION",
+    "reasons": [
+      "E_SPEC_VERSION_UNSUPPORTED"
+    ]
+  }
+}

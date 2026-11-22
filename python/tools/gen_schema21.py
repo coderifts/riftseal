@@ -1,4 +1,5 @@
-"""Generates the verifier 2.1 payload schema (riftseal_verifier/verifier/schema21.py) from the MIP 1.2ar 2.1 field table.
+"""Generates the verifier 2.1 payload schema (riftseal_verifier/verifier/schema21.py): one closed 2.1 table per spec version
+(schema-1, MIP 1.2as U-196), each from the MIP release of that version (its own file, so the provenance is the actual source).
 
 Run: python3 python/tools/gen_schema21.py (from the repo root or anywhere). tests/test_schema21.py checks
 that the generated file matches the current content of the MIP.
@@ -8,8 +9,10 @@ import pprint
 import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-# MIP 1.2as: the 2.1 table is byte-identical to 1.2ar; the header of the generated file keeps naming the edition of the table (1.2ar)
-MIP = os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2as.md")
+# schema-1: the table version → its MIP file; the 1.2as 2.1 rows are the 1.2ar rows, so 1.2as objects use table version 1.2ar
+TABLE_SOURCES = {"1.2ar": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md")}
+LEGACY_SPEC_VERSION = "1.2ar"
+MIP = TABLE_SOURCES[LEGACY_SPEC_VERSION]
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")
 OBJECTS = ("permit", "receipt", "countersignature", "mandate", "policy", "revocation-snapshot", "key-register",
            "key-status-snapshot", "server-statement", "mandate-history")
@@ -84,13 +87,22 @@ def read_table21(path=MIP):
     return out
 
 
-def render(t21):
-    data = {slug: t21[slug] for slug in OBJECTS}
-    return ("# GENERATED FILE (python/tools/gen_schema21.py): the MIP 1.2ar 2.1 field table for the verifier payload check.\n"
-            "# Table 2.1 is authoritative (MIP-SEAL-24); tests/test_schema21.py checks it against the MIP file.\n"
-            f"SCHEMA21 = {pprint.pformat(data, width=118, sort_dicts=False)}\n")
+def read_tables():
+    """{table version: the 2.1 table of that version's MIP file}."""
+    return {v: read_table21(p) for v, p in TABLE_SOURCES.items()}
+
+
+def render(tables):
+    data = {v: {slug: t[slug] for slug in OBJECTS} for v, t in tables.items()}
+    sources = "; ".join(f"{v} from the MIP {v} 2.1 field table (spec/mip/{os.path.basename(p)})" for v, p in TABLE_SOURCES.items())
+    return ("# GENERATED FILE (python/tools/gen_schema21.py): the 2.1 field tables for the verifier payload check, one closed table per spec\n"
+            f"# version (MIP 1.2as U-196): {sources}.\n"
+            "# Table 2.1 is authoritative (MIP-SEAL-24); tests/test_schema21.py checks each table against its MIP file.\n"
+            f"SCHEMA21_BY_VERSION = {pprint.pformat(data, width=118, sort_dicts=False)}\n"
+            f"# The table of an object without a spec version ({LEGACY_SPEC_VERSION}); the typ of every object is the same in every version.\n"
+            f"SCHEMA21 = SCHEMA21_BY_VERSION[{LEGACY_SPEC_VERSION!r}]\n")
 
 
 if __name__ == "__main__":
-    open(OUT, "w", encoding="utf-8").write(render(read_table21()))
+    open(OUT, "w", encoding="utf-8").write(render(read_tables()))
     print(f"{OUT} written")

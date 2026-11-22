@@ -18,6 +18,7 @@ import { verifyAnchor, AnchorError } from './anchor.js';
 import { verifyTsaToken } from '../anchor-tsa.js';
 import { logCompleteness } from './log.js';
 import { failureReportField } from './failure-report.js';
+import { E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupportedMessage } from '../spec-version.js';
 
 const RFC3161_CTT = 270; // RFC 9921 §3.1: the 3161-ctt unprotected header
 
@@ -29,7 +30,22 @@ function normalizeAsOf(a) {
   return { value: a.value, source: a.source };
 }
 
+/**
+ * schema-1 (U-196): the bundle format version, pin.json's `spec_version`: absent is the 1.2ar bundle format, a known version is
+ * read as that version, an unknown one is E_SPEC_VERSION_UNSUPPORTED (the bundle is UNKNOWN_PROFILE_VERSION), the same rule as
+ * the objects' protected header.
+ */
+function pinVersionIssue(st, pin) {
+  if (pin === null || typeof pin !== 'object' || !Object.hasOwn(pin, SPEC_VERSION_LABEL)) return false;
+  const v = pin[SPEC_VERSION_LABEL];
+  if (typeof v === 'string' && SPEC_VERSIONS.includes(v)) return false;
+  reason(st, 'pin', E_SPEC_VERSION_UNSUPPORTED, unsupportedMessage('pin.json', v));
+  st.unsupportedSpec = true;
+  return true;
+}
+
 function loadPin(st, pin) {
+  if (pinVersionIssue(st, pin)) return null;
   try {
     return {
       owners: pinnedKeys(pin?.owner_keys, 'owner_keys'),
@@ -212,6 +228,8 @@ function evaluate(st, b, pin) {
   const o = openAll(st, b, pin);
   // P3b: the optional failure report, independent of the verdict (a non-verdict output field)
   if (b.failureReport) st.failureReport = failureReportField(st, b.failureReport, o.regKeys, o.receipt.structural ? null : o.receipt.payload);
+  // schema-1 (U-196, MIP-VER-21): an input with a spec version this verifier does not know: not assessable as a version, not MALFORMED
+  if (st.unsupportedSpec) return unjudgeable(V.UNKNOWN_PROFILE_VERSION, o.receipt.structural ? null : o.receipt.payload);
   if (o.receipt.structural) return unjudgeable(V.MALFORMED, null);
   const receipt = o.receipt.payload;
   const vReceipt = versionIssue(receipt, 'receipt', st.mipVersions);
@@ -225,6 +243,9 @@ function evaluate(st, b, pin) {
   if (log.issue) st.reasons.push(log.issue);
   const { mode, T } = evaluationMode(st, st.asOf, anchor);
   const trusted = trustedTransition(st, b, o, receipt);
+  // schema-1 (U-196): the server statements are opened here, after openAll; a 2.1 object with an unknown spec version among them is
+  // UNKNOWN_PROFILE_VERSION as well (any 2.1 object of the bundle, the server statement included, MIP-CONF-867)
+  if (st.unsupportedSpec) return unjudgeable(V.UNKNOWN_PROFILE_VERSION, receipt);
   // the claims basis needs the policy content (DELAY_BOUNDED); the trust fields (anchor_sources, trusted_servers)
   // come only from a policy valid under the pinned owner signature
   const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
@@ -315,7 +336,9 @@ export function verifyBundle(bundle, { mipVersions = MIP_VERSIONS } = {}) {
   st.mipVersions = mipVersions; // MIP-VER-22: the list of registered versions (MIP_VERSIONS by default)
   const pin = loadPin(st, bundle.pin);
   let r;
-  if (!pin || !bundle.receipt) {
+  if (st.unsupportedSpec) {
+    r = { verdict: V.UNKNOWN_PROFILE_VERSION, receiptPayload: null };
+  } else if (!pin || !bundle.receipt) {
     if (!bundle.receipt) reason(st, 'receipt', 'E_RECEIPT_MISSING', 'no receipt');
     r = { verdict: V.MALFORMED, receiptPayload: null };
   } else {

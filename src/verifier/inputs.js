@@ -7,7 +7,14 @@ import { SCHEMA_OF } from './schema.js';
 import { findByKid } from './keys.js';
 
 export function createState(asOf) {
-  return { asOf, reasons: [], inputs: [] };
+  // `unsupportedSpec`: an input carries a spec version this verifier does not know (U-196): the bundle is UNKNOWN_PROFILE_VERSION
+  return { asOf, reasons: [], inputs: [], unsupportedSpec: false };
+}
+
+/** An envelope error as a reason; an unknown spec version also marks the state (U-196). */
+function envelopeReason(st, object, e) {
+  reason(st, object, e.code, e.message);
+  if (e.unsupported) st.unsupportedSpec = true;
 }
 
 export function reason(st, object, code, message = '') {
@@ -33,7 +40,7 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
   let head;
   try { head = peek(bytes); } catch (e) {
     if (!(e instanceof EnvelopeError)) throw e;
-    reason(st, object, e.code, e.message);
+    envelopeReason(st, object, e);
     return { ok: false, structural: true, sigValid: false, unknownSigner: false };
   }
   const entry = findByKid(candidates, head.kid);
@@ -45,7 +52,7 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
       return { ...base, ok: false, structural: false, sigValid: false, unknownSigner: true, payload: s.payload, payloadBytes: s.payloadBytes, unprotected: head.unprotected };
     } catch (e) {
       if (!(e instanceof EnvelopeError)) throw e;
-      reason(st, object, e.code, e.message);
+      envelopeReason(st, object, e);
       return { ...base, ok: false, structural: true, sigValid: false, unknownSigner: true };
     }
   }
@@ -54,13 +61,13 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
     return { ...base, ok: true, structural: false, sigValid: true, unknownSigner: false, ...o };
   } catch (e) {
     if (!(e instanceof EnvelopeError)) throw e;
-    reason(st, object, e.code, e.message);
+    envelopeReason(st, object, e);
     if (!e.signature) return { ...base, ok: false, structural: true, sigValid: false, unknownSigner: false };
     // an object with a bad signature may also have a schema-invalid payload: then it is a structural error (P1b: caught by Python parity)
     let s;
     try { s = openStructure(bytes, slug); } catch (e2) {
       if (!(e2 instanceof EnvelopeError)) throw e2;
-      reason(st, object, e2.code, e2.message);
+      envelopeReason(st, object, e2);
       return { ...base, ok: false, structural: true, sigValid: false, unknownSigner: false };
     }
     return { ...base, ok: false, structural: false, sigValid: false, unknownSigner: false, payload: s.payload, payloadBytes: s.payloadBytes, unprotected: head.unprotected };

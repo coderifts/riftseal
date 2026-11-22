@@ -359,6 +359,25 @@ export function scenarios() {
     receipt: set([['solo', M([['profile', 'solo'], ['substitutes', ['second_hardware_key', 'timelock']], ['credential_id', fixed('solo-second-key', 16)]])]]),
   }, ok('request', { solo: { profile: 'solo', substitutes: ['second_hardware_key', 'timelock'], credential_id: Buffer.from(fixed('solo-second-key', 16)).toString('base64url') } }),
   'MIP 1.2aq U-164: solo profile with the second hardware key and timelock; verdict and proves equal those of valid-request.v1');
+  // schema-1 (MIP 1.2as U-196, MIP-CONF-867): the spec version in the protected header of the 2.1 objects (must-understand by crit,
+  // RFC 9052 §3.1) and the bundle format version in pin.json; the earlier bundles carry neither and read as 1.2ar
+  const unknownVersion = (...reasons) => ({ exit: 2, executor: 'UNKNOWN_PROFILE_VERSION', issuer: 'UNKNOWN_PROFILE_VERSION', reasons });
+  add('spec-version-1.2ar', ['MIP-CONF-867'], { spec: '1.2ar', pinSpec: '1.2ar' }, ok('request', { ceiling: 'request_row' }),
+    'MIP 1.2as U-196: every 2.1 object carries spec_version "1.2ar" under crit, pin.json the same bundle version; verdict and proves equal those of valid-request.v1');
+  add('spec-version-unknown-receipt', ['MIP-CONF-867'], { spec: { receipt: '9.9zz' } }, unknownVersion('E_SPEC_VERSION_UNSUPPORTED'),
+    'MIP 1.2as U-196: a receipt spec version the verifier does not know: UNKNOWN_PROFILE_VERSION (MIP-VER-21), not a schema error');
+  add('spec-version-unknown-pin', ['MIP-CONF-867'], { pinSpec: '9.9zz' }, unknownVersion('E_SPEC_VERSION_UNSUPPORTED'),
+    'MIP 1.2as U-196: a bundle format version the verifier does not know (pin.json spec_version): UNKNOWN_PROFILE_VERSION');
+  add('spec-version-unknown-server-statement', ['MIP-CONF-867'], { ...transitionTrusted, spec: { 'server-statement': '9.9zz' } }, unknownVersion('E_SPEC_VERSION_UNSUPPORTED'),
+    'MIP 1.2as U-196: a resource_transition receipt whose DEF-18 server statement alone carries a spec version the verifier does not know: UNKNOWN_PROFILE_VERSION, not SIGNATURE_VALID');
+  add('spec-version-without-crit', ['MIP-CONF-867'], {
+    post: (files, { keys, receipt }) => {
+      // the spec version without crit: the protected header {1, 4, 16, "spec_version"} signed as such (not must-understand)
+      const pb = encode(M([[1, -9], [4, keys.executor.kid], [16, 'application/vnd.riftseal.receipt.v1+cwt'], ['spec_version', '1.2ar']]));
+      const payload = encode(receipt);
+      files['receipt.cbor'] = encode([pb, new Map(), payload, keys.executor.signRaw(sigStructure(pb, payload))]);
+    },
+  }, malformed('E_PROTECTED'), 'MIP 1.2as U-196: a spec version that crit does not name is not accepted (RFC 9052 §3.1): the receipt is MALFORMED');
   return S;
 }
 

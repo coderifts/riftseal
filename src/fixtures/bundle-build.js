@@ -19,8 +19,12 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const RFC3161_CTT = 270;
 const algOf = (key) => (key.doc.jwk.kty === 'EC' ? -9 : -19);
 
-export function signObject(key, slug, payload, unprotected = new Map()) {
-  return signWith({ alg: algOf(key), kid: key.kid, typ: SCHEMA_OF[slug].typ, payload: encode(payload), unprotected }, key.signRaw);
+/**
+ * A signed 2.1 object of the golden corpus. `spec`: the protected header's spec version (schema-1, U-196); the golden corpus is in
+ * the form before U-196 (null: no field), a scenario may name one.
+ */
+export function signObject(key, slug, payload, unprotected = new Map(), spec = null) {
+  return signWith({ alg: algOf(key), kid: key.kid, typ: SCHEMA_OF[slug].typ, payload: encode(payload), unprotected, spec }, key.signRaw);
 }
 
 export const kstate = (key, status = 'active', retiredAt = null, compromisedAt = null) => M([
@@ -62,16 +66,19 @@ function approvalsFor(keys, o, d) {
   return (o.approvals ?? id)(list, { keys, content, d });
 }
 
-function historyElements(keys, list, d) {
+function historyElements(keys, list, d, spec = null) {
   return list.map((h) => signObject(keys[h.signer ?? 'owner'], 'mandate-history', M([
     [6, h.iat ?? h.validFrom], ['mandate_version', h.version], ['mandate_digest', h.digest === 'self' ? d.mandate : h.digest],
     ['valid_from', h.validFrom], ['previous_mandate_digest', h.previous === 'self' ? d.mandate : (h.previous ?? null)],
-  ])));
+  ]), new Map(), spec));
 }
 
 /** The full bundle: { files: { name: bytes | JSON }, asOf, digests }. */
 export function buildBundle(keys, o = {}) {
   const d = {};
+  // schema-1 (U-196): the protected header's spec version of the bundle's 2.1 objects (`o.spec`: one version for all, or by slug;
+  // none by default: the golden corpus is in the form before U-196), and the bundle format version in pin.json (`o.pinSpec`)
+  const specOf = (slug) => (typeof o.spec === 'string' ? o.spec : o.spec?.[slug] ?? null);
   const policy = (o.policy ?? id)(policyPayload(keys));
   const policyBytes = encode(policy);
   d.policy = digest('policy-digest', policyBytes);
@@ -82,7 +89,7 @@ export function buildBundle(keys, o = {}) {
   d.display = digest('display-digest', encode(RENDER));
   const permit = (o.permit ?? id)(permitPayload(keys, d, approvalsFor(keys, o, d)), { keys, d });
   const receipt = (o.receipt ?? id)(receiptPayload(keys, d), { keys, d, permit });
-  let receiptBytes = signObject(keys[o.receiptSigner ?? 'executor'], 'receipt', receipt);
+  let receiptBytes = signObject(keys[o.receiptSigner ?? 'executor'], 'receipt', receipt, new Map(), specOf('receipt'));
   // RFC 3161 anchor in the receipt's unprotected header 270 (3161-ctt); the signature is unchanged by it (MIP-OBJ-28)
   const tsa = o.tsa ? { genTime: T0 + 200, ...o.tsa } : null;
   const tsaToken = tsa ? buildTsaToken(keys, decode(receiptBytes)[3], tsa) : null;
@@ -92,9 +99,9 @@ export function buildBundle(keys, o = {}) {
   }
   d.receipt_core = digest('receipt-core', encode(receipt));
   const files = {
-    'policy.cbor': signObject(keys[o.policySigner ?? 'owner'], 'policy', policy),
-    'mandate.cbor': signObject(keys[o.mandateSigner ?? 'owner'], 'mandate', mandate),
-    'permit.cbor': signObject(keys[o.permitSigner ?? 'issuer'], 'permit', permit),
+    'policy.cbor': signObject(keys[o.policySigner ?? 'owner'], 'policy', policy, new Map(), specOf('policy')),
+    'mandate.cbor': signObject(keys[o.mandateSigner ?? 'owner'], 'mandate', mandate, new Map(), specOf('mandate')),
+    'permit.cbor': signObject(keys[o.permitSigner ?? 'issuer'], 'permit', permit, new Map(), specOf('permit')),
     'receipt.cbor': receiptBytes,
   };
   const cl = o.consumeLeaf ? consumeLeafParts(receipt, o.consumeLeaf) : null;
@@ -107,26 +114,27 @@ export function buildBundle(keys, o = {}) {
     const cs = M([[1, 'issuer.riftseal.test'], [6, csOpt.iat], ['countersign_time', csOpt.mode], ['receipt_core_digest', csOpt.digest ?? d.receipt_core], ['key_status_snapshot_id', csOpt.snapshotId ?? 'kss-2'], ['issuer_verified', csOpt.issuerVerified ?? []]]);
     const withVdp = csOpt.unprotected ?? (csOpt.mode === 'anchored' ? (anchor ? 'vdp' : 'tsa') : 'none');
     const u = withVdp === 'vdp' && anchor ? M([[VDP, anchor.vdp]]) : withVdp === 'tsa' && tsaToken ? M([[RFC3161_CTT, tsaToken]]) : new Map();
-    files['countersignature.cbor'] = signObject(keys[csOpt.signer ?? 'issuer'], 'countersignature', cs, u);
+    files['countersignature.cbor'] = signObject(keys[csOpt.signer ?? 'issuer'], 'countersignature', cs, u, specOf('countersignature'));
   }
   const kss = o.kss ?? {};
-  (kss.presented ?? DEFAULT_KSS).forEach((s, i) => { files[`key-status-snapshot.${i + 1}.cbor`] = signObject(keys[s.signer ?? 'issuer'], 'key-status-snapshot', kssPayload(keys, s)); });
-  files['key-register.cbor'] = signObject(keys.issuer, 'key-register', (o.register ?? id)(keyRegisterPayload(keys)));
-  files['revocation-snapshot.cbor'] = signObject(keys.issuer, 'revocation-snapshot', (o.revocation ?? id)(revocationPayload(), { keys, d }));
+  (kss.presented ?? DEFAULT_KSS).forEach((s, i) => { files[`key-status-snapshot.${i + 1}.cbor`] = signObject(keys[s.signer ?? 'issuer'], 'key-status-snapshot', kssPayload(keys, s), new Map(), specOf('key-status-snapshot')); });
+  files['key-register.cbor'] = signObject(keys.issuer, 'key-register', (o.register ?? id)(keyRegisterPayload(keys)), new Map(), specOf('key-register'));
+  files['revocation-snapshot.cbor'] = signObject(keys.issuer, 'revocation-snapshot', (o.revocation ?? id)(revocationPayload(), { keys, d }), new Map(), specOf('revocation-snapshot'));
   const hist = o.history ?? {};
-  historyElements(keys, hist.presented ?? [], d).forEach((b, i) => { files[`mandate-history.${i + 1}.cbor`] = b; });
+  historyElements(keys, hist.presented ?? [], d, specOf('mandate-history')).forEach((b, i) => { files[`mandate-history.${i + 1}.cbor`] = b; });
   (o.serverStatements ?? []).forEach((s, i) => {
     const p = M([[1, s.name ?? 'def18-test'], [6, T0 + 90], ['package_digest', s.packageDigest ?? d.package], ['binding_index', 0], ['transition_observed', s.observed ?? true]]);
-    files[`server-statement.${i + 1}.cbor`] = signObject(keys[s.signer ?? 'def18'], 'server-statement', p);
+    files[`server-statement.${i + 1}.cbor`] = signObject(keys[s.signer ?? 'def18'], 'server-statement', p, new Map(), specOf('server-statement'));
   });
-  const ownHistory = historyElements(keys, hist.own ?? [{ version: 1, validFrom: mandate.get(5), digest: 'self' }], d);
-  const ownKss = (kss.own ?? []).map((s) => signObject(keys[s.signer ?? 'issuer'], 'key-status-snapshot', kssPayload(keys, s)));
+  const ownHistory = historyElements(keys, hist.own ?? [{ version: 1, validFrom: mandate.get(5), digest: 'self' }], d, specOf('mandate-history'));
+  const ownKss = (kss.own ?? []).map((s) => signObject(keys[s.signer ?? 'issuer'], 'key-status-snapshot', kssPayload(keys, s), new Map(), specOf('key-status-snapshot')));
   const pinKey = (k) => ({ kid: hex(k.kid), cose_key: hex(encode(k.coseKey)) });
   files['pin.json'] = {
     owner_keys: (o.pinOwners ?? ['owner']).map((n) => pinKey(keys[n])),
     issuer_keys: ['issuer', 'issuer2'].map((n) => pinKey(keys[n])),
     mandate_history: ownHistory.map(hex),
     key_status_snapshots: ownKss.map(hex),
+    ...(o.pinSpec !== undefined ? { spec_version: o.pinSpec } : {}),
   };
   if (o.logConsistency && anchor) {
     // MIP-VER-20: the verifier's previously anchored root (2 leaves) and the consistency proof up to the current root (4 leaves)

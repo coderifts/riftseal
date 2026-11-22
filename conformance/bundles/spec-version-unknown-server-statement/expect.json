@@ -1,0 +1,15 @@
+{
+  "bundle": "spec-version-unknown-server-statement",
+  "conf": [
+    "MIP-CONF-867"
+  ],
+  "note": "MIP 1.2as U-196: a resource_transition receipt whose DEF-18 server statement alone carries a spec version the verifier does not know: UNKNOWN_PROFILE_VERSION, not SIGNATURE_VALID",
+  "expect": {
+    "exit": 2,
+    "executor": "UNKNOWN_PROFILE_VERSION",
+    "issuer": "UNKNOWN_PROFILE_VERSION",
+    "reasons": [
+      "E_SPEC_VERSION_UNSUPPORTED"
+    ]
+  }
+}

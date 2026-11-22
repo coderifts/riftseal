@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194 and U-195, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195 and U-196, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194) and MIP-CONF-866 (U-195), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195) and MIP-CONF-867 (U-196), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -80,6 +80,12 @@ CONF_866 = ("| MIP-CONF-866 | negative | A workload that is not in the mandate's
             "`repository_selection` `selected` (an empty or missing list, a second repository, an entry without `full_name`, `all`) is "
             "revoked by the executor and not handed out (E_EXECUTOR_REFUSED); and a Permit chain that cannot be read, or whose walk "
             "reaches its limit, refuses the activation evidence (E_EXECUTOR_REFUSED) and nothing is published. | T23 | TL; 1.2as U-195 |")
+CONF_867 = ("| MIP-CONF-867 | negative | The spec version of the protected header (2.1, MIP-WIRE-16): any 2.1 object of the bundle, the "
+            "server statement included, or the bundle itself (pin.json `spec_version`) with a spec version the verifier does not know yields E_SPEC_VERSION_UNSUPPORTED and "
+            "UNKNOWN_PROFILE_VERSION (MIP-VER-21), not a schema error, with the same output in both verifiers; a spec version that `crit` "
+            "does not name, a `crit` without it, a `crit` naming another label, or a spec version on an object outside the 2.1 table is "
+            "not accepted; an object without the spec version is checked with the 1.2ar table, so the earlier golden bundles keep their "
+            "verdict and their JCS output byte for byte while the verifier output version does not change. | T49 | TL; 1.2as U-196 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -88,9 +94,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-five items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865 and MIP-CONF-866, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-six items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866 and MIP-CONF-867, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -119,7 +125,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -256,6 +262,40 @@ EDITS = [
     ("MIP-CONF-476, MIP-CONF-477 | app | atomic_on_write | T27, T45 | consumption point |",
      "MIP-CONF-476, MIP-CONF-477, MIP-CONF-866 | app | atomic_on_write | T27, T45 | consumption point |"),
     ("| T23 | violation of writer-exclusivity (external writer) | ", "append:MIP-CONF-866"),
+    # U-196 (schema-1, Peter's decision D8): the spec version in the protected header (must-understand by crit) and one closed 2.1
+    # table per spec version (MIP-WIRE-16, MIP-SEAL-24, MIP-VER-21), the bundle format version in pin.json
+    ("The protected header: `alg` (1), `kid` (4; the RFC 9679 COSE Key Thumbprint, MIP-WIRE-16), `typ` (16, RFC 9596, the media type "
+     "given in the table); the unprotected header contains only the anchor fields of MIP-OBJ-28;",
+     "The protected header: `alg` (1), `kid` (4; the RFC 9679 COSE Key Thumbprint, MIP-WIRE-16), `typ` (16, RFC 9596, the media type "
+     "given in the table), and since 1.2as U-196 the spec version: the text label `spec_version` with the MIP release whose 2.1 field "
+     "table the payload follows (a tstr, today `1.2ar`), and `crit` (2) = [`spec_version`], so that a recipient that does not know the "
+     "label rejects the object (RFC 9052 §3.1, must-understand); both or neither, and only on an object of this table. The table is "
+     "versioned: a verifier holds one closed table per spec version, reads the spec version first and checks the payload with that "
+     "version's table; an object without the spec version (every object before U-196) is checked with the 1.2ar table; a version the "
+     "verifier does not know is E_SPEC_VERSION_UNSUPPORTED and UNKNOWN_PROFILE_VERSION (MIP-VER-21), not a schema error. The rows below "
+     "are the table of version 1.2ar (unchanged since 1.2ar). The same `spec_version` field in a bundle's pin.json versions the bundle "
+     "format, with the same rule. The unprotected header contains only the anchor fields of MIP-OBJ-28;"),
+    ("the unprotected header contains only the anchor fields of MIP-OBJ-28, and every other unprotected element is a schema error. | "
+     "TL; RFC 9596 §2; RFC 9052 §3; MIP-OBJ-1; MIP-OBJ-28 |",
+     "besides `alg`, `kid` and `typ` the protected header carries only the spec version of 2.1 (`crit` (2) = [`spec_version`] and "
+     "`spec_version`, both or neither, only on a 2.1 table object; 1.2as U-196), and every other protected element is a schema error; "
+     "the unprotected header contains only the anchor fields of MIP-OBJ-28, and every other unprotected element is a schema error. | "
+     "TL; RFC 9596 §2; RFC 9052 §3, §3.1; MIP-OBJ-1; MIP-OBJ-28; 1.2as U-196 |"),
+    ("stands in the CDDL with the `?` marker and in the JSON Schema outside the `required` list. | internal rationale; 1.2aq U-163 |",
+     "stands in the CDDL with the `?` marker and in the JSON Schema outside the `required` list. The 2.1 table is versioned (1.2as "
+     "U-196): every verifier holds one closed table per spec version and checks an object with the table of the spec version in its "
+     "protected header (none: 1.2ar), the generators write each version's table from the MIP release of that version, and the schema "
+     "files of 4.1 are the current version's; a change of the table is a new spec version with its own table, the earlier tables are "
+     "kept, and an unknown version is E_SPEC_VERSION_UNSUPPORTED, not a schema error. | internal rationale; 1.2aq U-163; 1.2as U-196 |"),
+    ("| MIP-VER-21 | MUST | For an unknown MIP or projection version the verifier returns UNKNOWN_PROFILE_VERSION, not MALFORMED. | "
+     "internal rationale (T49) |",
+     "| MIP-VER-21 | MUST | For an unknown MIP or projection version, and for an unknown spec version of a 2.1 object or of the bundle "
+     "(2.1, 1.2as U-196: E_SPEC_VERSION_UNSUPPORTED), the verifier returns UNKNOWN_PROFILE_VERSION, not MALFORMED. | internal "
+     "rationale (T49); 1.2as U-196 |"),
+    ("| MIP-WIRE-16 | MUST | MIP-CONF-100, MIP-CONF-794 | — | — | T49 | verifier |", "| MIP-WIRE-16 | MUST | MIP-CONF-100, MIP-CONF-794, MIP-CONF-867 | — | — | T49 | verifier |"),
+    ("| MIP-SEAL-24 | MUST | MIP-CONF-192, MIP-CONF-795, MIP-CONF-185 | — | — | — | integration |", "| MIP-SEAL-24 | MUST | MIP-CONF-192, MIP-CONF-795, MIP-CONF-185, MIP-CONF-867 | — | — | — | integration |"),
+    ("| MIP-VER-21 | MUST | MIP-CONF-209 |", "| MIP-VER-21 | MUST | MIP-CONF-209, MIP-CONF-867 |"),
+    ("| T49 | projection or MIP version mismatch, false `issuer_verified` | ", "append:MIP-CONF-867"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -440,6 +480,22 @@ ITEMS_12AS = [
      "the agent directory only, and the account token of U-194 (RIFTSEAL_SELFTEST_GITHUB_TOKEN) is removed. New negative test "
      "MIP-CONF-866 (T23); new code E_EXECUTOR_REFUSED; code: src/issuer/github/executor-api.js, runtime.js, app.js, "
      "src/issuer/server.js, src/agent/request.js, src/provision/agent-cli.js, steps.js, src/selftest/selftest.js."),
+    ("U-196", "decision (wording, test)", "2.1, MIP-WIRE-16, MIP-SEAL-24, MIP-VER-21 (schema-1, Peter's decision D8): the closed 2.1 table "
+     "stays closed (an unknown key is a schema error), and the way to extend it is a versioned table. The protected header of a 2.1 object "
+     "carries the spec version (the text label `spec_version`, the MIP release of the table its payload follows, today 1.2ar), listed in "
+     "`crit` (RFC 9052 §3.1) so that a verifier that does not know the label rejects the object; a verifier holds one closed table per "
+     "spec version and checks the payload with the table of the object's version; an object without the field is checked with the 1.2ar "
+     "table, unchanged; a version it does not know is E_SPEC_VERSION_UNSUPPORTED and UNKNOWN_PROFILE_VERSION (MIP-VER-21), not a schema "
+     "error; the same field in pin.json versions the bundle format with the same rule. Both verifiers (src/verifier, "
+     "python/riftseal_verifier) hold the 1.2ar table under that name, generated per version from the MIP release of the version "
+     "(src/fixtures/schemas.js, python/tools/gen_schema21.py read spec/mip/riftseal-mip-v1.2ar.md), so the provenance label of the "
+     "generated schemas is the actual source and schemas/ is unchanged; the 1.2as 2.1 rows are the 1.2ar rows. The producers (the "
+     "issuer, the executor, the provisioning) write spec version 1.2ar on the ten 2.1 objects; the golden corpus keeps the earlier form "
+     "(no field): its 158 bundles keep their verdict and their JCS output byte for byte, and the verifier output version "
+     "(riftseal-verify/0.1.0) and the 5.1 table do not change. No new field. New negative test MIP-CONF-867 (T49), five new bundles "
+     "(spec-version-*); new code E_SPEC_VERSION_UNSUPPORTED; code: src/spec-version.js, src/cose.js, src/verifier/envelope.js, "
+     "inputs.js, index.js, schema21.js, src/fixtures/schemas.js, bundle-build.js, build.js, consume-vector.js, scenarios.js, "
+     "python/riftseal_verifier/spec_version.py, cose.py, verifier/objects.py, core.py, schema21.py, python/tools/gen_schema21.py."),
 ]
 
 

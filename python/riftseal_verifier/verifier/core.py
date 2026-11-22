@@ -11,6 +11,7 @@ from .constants import (
     MALFORMED, UNKNOWN_PROFILE_VERSION, SIGNATURE_OR_PERMIT_INVALID, EXIT_VALID, EXIT_INVALID, EXIT_UNJUDGEABLE,
     EXIT_NO_AS_OF, AS_OF_SOURCES, VERIFIER_VERSION, MIP_VERSIONS, ANCHOR_TYP, RFC3161_CTT, SAFE,
 )
+from ..spec_version import E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupported_message
 from .objects import State, open_signed
 from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
@@ -28,7 +29,22 @@ def _as_of(a):
     return {"value": v, "source": a["source"]}
 
 
+def _pin_version_issue(st, pin):
+    """schema-1 (U-196): pin.json's `spec_version`, the bundle format version (the JS pinVersionIssue): absent is 1.2ar, a known
+    version is read as that version, an unknown one is E_SPEC_VERSION_UNSUPPORTED (UNKNOWN_PROFILE_VERSION)."""
+    if not isinstance(pin, dict) or SPEC_VERSION_LABEL not in pin:
+        return False
+    v = pin[SPEC_VERSION_LABEL]
+    if isinstance(v, str) and v in SPEC_VERSIONS:
+        return False
+    st.reason("pin", E_SPEC_VERSION_UNSUPPORTED, unsupported_message("pin.json", v))
+    st.unsupported_spec = True
+    return True
+
+
 def _pin(st, pin):
+    if _pin_version_issue(st, pin):
+        return None
     try:
         pin = pin or {}
         return {
@@ -213,6 +229,9 @@ def _evaluate(st, b, pin):
     # P3b: the optional failure report, independent of the verdict (a non-verdict output field)
     if b.get("failure_report") is not None:
         st.failure_report = failure_report_field(st, b["failure_report"], o["reg_keys"], None if o["receipt"].structural else o["receipt"].payload)
+    # schema-1 (U-196, MIP-VER-21): an input with a spec version this verifier does not know: not assessable, not MALFORMED
+    if st.unsupported_spec:
+        return {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": None if o["receipt"].structural else o["receipt"].payload}
     if o["receipt"].structural:
         return {"verdict": MALFORMED, "receipt": None}
     receipt = o["receipt"].payload
@@ -238,6 +257,10 @@ def _evaluate(st, b, pin):
         st.reason("as_of", "E_ASOF_ANCHOR")
         mode, T = "none", as_of["value"]
     trusted = _trusted_transition(st, b, o, receipt)
+    # schema-1 (U-196): the server statements are opened here, after _open_all; a 2.1 object with an unknown spec version among them
+    # is UNKNOWN_PROFILE_VERSION as well (any 2.1 object of the bundle, the server statement included, MIP-CONF-867)
+    if st.unsupported_spec:
+        return {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": receipt}
     policy_content = o["policy"].payload if _usable(o["policy"]) else None
     rctx = {"anchored": anchor is not None, "countersignature_present": o["countersignature"] is not None,
             "policy": policy_content, "trusted_transition": trusted}
@@ -326,7 +349,9 @@ def verify_bundle(bundle, mip_versions=MIP_VERSIONS):
         return {"exit_code": EXIT_NO_AS_OF, "output": None, "json": None, "reasons": [{"object": "as_of", "code": "E_NO_AS_OF"}]}
     st = State(as_of, tuple(mip_versions))
     pin = _pin(st, bundle.get("pin"))
-    if pin is None or bundle.get("receipt") is None:
+    if st.unsupported_spec:
+        r = {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": None}
+    elif pin is None or bundle.get("receipt") is None:
         if bundle.get("receipt") is None:
             st.reason("receipt", "E_RECEIPT_MISSING")
         r = {"verdict": MALFORMED, "receipt": None}

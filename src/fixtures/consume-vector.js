@@ -34,7 +34,7 @@ const label = (s, n) => new Uint8Array(createHash('sha256').update(`riftseal-fix
 const SPIFFE = 'spiffe://riftseal.test/workload/wl-test-1';
 const SCOPE = M([['provider', 'github'], ['host', 'api.github.com'], ['route_template', '/repos/{owner}/{repo}/git/refs/{ref}']]);
 
-const signAs = (k, slug, payload) => signWith({ alg: k.doc.jwk.kty === 'EC' ? -9 : -19, kid: k.kid, typ: TYP[slug], payload: encode(payload) }, k.signRaw);
+const signAs = (k, slug, payload) => signWith({ alg: k.doc.jwk.kty === 'EC' ? -9 : -19, kid: k.kid, typ: TYP[slug], payload: encode(payload), spec: null }, k.signRaw);
 
 function world() {
   const K = loadKeys();

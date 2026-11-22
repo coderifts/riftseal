@@ -29,7 +29,7 @@ export const M = (entries) => new Map(entries);
 export const MIP_VERSION = 'riftseal-mip/1.0'; // the section 0 identifier string, not the document revision
 
 function cose(key, alg, slug, payload, unprotected) {
-  return signWith({ alg, kid: key.kid, typ: TYP[slug], payload, unprotected }, key.signRaw);
+  return signWith({ alg, kid: key.kid, typ: TYP[slug], payload, unprotected, spec: null }, key.signRaw); // the golden vectors: no spec version (U-196)
 }
 
 // ---- unsigned objects ----

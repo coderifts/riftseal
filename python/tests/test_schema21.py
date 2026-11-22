@@ -1,4 +1,5 @@
-"""The Python 2.1 payload schema (riftseal_verifier/verifier/schema21.py) is the current content of the MIP 1.2aq 2.1 table."""
+"""The Python 2.1 payload schema (riftseal_verifier/verifier/schema21.py): one table per spec version (schema-1, U-196), each the
+current content of its MIP file's 2.1 table; the 1.2ar table is the table of an object without a spec version."""
 import importlib.util
 
 from conftest import path
@@ -14,11 +15,12 @@ def _tool():
 def test_schema21_is_generated_from_mip():
     tool = _tool()
     with open(path("python", "riftseal_verifier", "verifier", "schema21.py"), encoding="utf-8") as f:
-        assert f.read() == tool.render(tool.read_table21())
+        assert f.read() == tool.render(tool.read_tables())
 
 
 def test_schema21_field_counts():
-    from riftseal_verifier.verifier.schema21 import SCHEMA21
+    from riftseal_verifier.verifier.schema21 import SCHEMA21, SCHEMA21_BY_VERSION
+    assert list(SCHEMA21_BY_VERSION) == ["1.2ar"] and SCHEMA21 is SCHEMA21_BY_VERSION["1.2ar"]
     counts = {k: len(v["fields"]) for k, v in SCHEMA21.items()}
     assert counts == {"permit": 26, "receipt": 42, "countersignature": 6, "mandate": 30, "policy": 35, "revocation-snapshot": 6,
                       "key-register": 8, "key-status-snapshot": 5, "server-statement": 5, "mandate-history": 5}

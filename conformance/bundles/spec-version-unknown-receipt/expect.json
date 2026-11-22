@@ -1,0 +1,15 @@
+{
+  "bundle": "spec-version-unknown-receipt",
+  "conf": [
+    "MIP-CONF-867"
+  ],
+  "note": "MIP 1.2as U-196: a receipt spec version the verifier does not know: UNKNOWN_PROFILE_VERSION (MIP-VER-21), not a schema error",
+  "expect": {
+    "exit": 2,
+    "executor": "UNKNOWN_PROFILE_VERSION",
+    "issuer": "UNKNOWN_PROFILE_VERSION",
+    "reasons": [
+      "E_SPEC_VERSION_UNSUPPORTED"
+    ]
+  }
+}

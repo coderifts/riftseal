@@ -1,0 +1,17 @@
+{
+  "bundle": "spec-version-1.2ar",
+  "conf": [
+    "MIP-CONF-867"
+  ],
+  "note": "MIP 1.2as U-196: every 2.1 object carries spec_version \"1.2ar\" under crit, pin.json the same bundle version; verdict and proves equal those of valid-request.v1",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row"
+  }
+}
