@@ -1,0 +1,11 @@
+; activation-evidence.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+
+activation-evidence = {
+  7: bstr .size 16,  ; jti (2.1: bstr, 16)
+  3: tstr,  ; aud (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "package_digest": bstr .size 32,  ; package_digest (2.1: bstr, 32)
+  "consumption_point_id": tstr,  ; consumption_point_id (2.1: tstr)
+  "target_scope_hash": bstr .size 32,  ; target_scope_hash (2.1: bstr, 32)
+  "nonce": bstr .size (16..18446744073709551615),  ; nonce (2.1: bstr, ≥ 16)
+}

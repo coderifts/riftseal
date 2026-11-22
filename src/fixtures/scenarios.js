@@ -351,6 +351,15 @@ export function scenarios() {
     'MIP 1.2ap U-116: COMMITTED consume leaf; verdict and proves equal those of valid-request.v1');
   add('consume-leaf-unanchored-root', ['MIP-CONF-849'], { ...leaf('REJECTED', 'cas_conflict', { logged: false }) }, malformed('E_CONSUME_LEAF_ANCHOR'),
     'MIP 1.2ap fix: the store_root of the consume leaf is not the anchored root of the bundle (the log does not contain it); the leaf is not evidence');
+  // schema-2 (MIP 1.2as U-197, MIP-CONF-868): the leaf record is the 2.1 consume record (the store writer's rule, src/consume-record.js);
+  // the proofs hold over the changed bytes (Grok verifier-parity, the three proof-consistent rows), so only the record check rejects
+  const edited = (state, reason, edit) => leaf(state, reason, { recordEdit: (r) => edit(new Map(r)) });
+  add('consume-leaf-record-extra-key', ['MIP-CONF-868'], edited('COMMITTED', null, (r) => r.set('extra_inner', 1)), malformed('E_CONSUME_LEAF_SCHEMA'),
+    'MIP 1.2as U-197: a consume leaf record with a key outside the 2.1 row (extra_inner); the store and log proofs hold');
+  add('consume-leaf-record-missing-outcome', ['MIP-CONF-868'], edited('COMMITTED', null, (r) => { r.delete('outcome'); return r; }), malformed('E_CONSUME_LEAF_SCHEMA'),
+    'MIP 1.2as U-197: a consume leaf record without the outcome field of the 2.1 row; the store and log proofs hold');
+  add('consume-leaf-record-reason-not-in-enum', ['MIP-CONF-868'], edited('REJECTED', 'other', (r) => r.set('reason', 'not_in_enum')), malformed('E_CONSUME_LEAF_SCHEMA'),
+    'MIP 1.2as U-197: a REJECTED consume leaf record whose reason is outside the closed MIP-OBJ-26 enum; the store and log proofs hold');
   // MIP 1.2aq U-160 (MIP-PROTO-22): the revocation window = Permit TTL; the snapshot predates the revocation, so it passes
   add('revocation-after-snapshot-within-ttl', ['MIP-CONF-112'], { kss: { presented: [...DEFAULT_KSS, { id: 'kss-3', previous: 'kss-2', iat: T0 + 50 }] } }, ok('request'),
     'MIP 1.2aq U-160: the executor key was revoked at T0 + 100, the newest presented snapshot (kss-3, T0 + 50) still shows it active; within the TTL window the activation passes (MIP-PROTO-22)');

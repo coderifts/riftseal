@@ -16,7 +16,13 @@ import { verifyBundle } from '../src/verifier/index.js';
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
-const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json', 'seal-request.v1.json', 'hook-config.v1.json'].includes(f)); // the two new 1.2ap vectors: test/mip12ap-*.test.js
+// schema-2 (1.2as U-197): the same file list as python/tests/test_vectors.py (every *.v1.json but the digest-prefix and verifier-output
+// vectors, which have their own tests); the seal-request and hook-config files are opened here too, with the Python rule: an unsigned
+// file runs its valid re-encoding (its invalid cases are the sealer's), a `hook`-layer case is the hook's (test/mip12ap-sealer-hook.test.js)
+const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json'].includes(f)).sort();
+/** The vector cases this file runs (the Python test runs the same count, python/tests/test_vectors.py VECTOR_CASES). */
+const VECTOR_CASES = 196;
+let planned = 0;
 const pub = (file) => {
   const { jwk } = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
   const { d, ...publicJwk } = jwk;
@@ -45,13 +51,14 @@ function codeOf(fn) {
   return null;
 }
 
-test('the vector set: 12 golden files for the objects of section 2', () => {
-  assert.equal(VECTORS.length, 12);
+test('the vector set: 20 golden files for the objects of section 2 (schema-2: with seal-request, hook-config and the six 4.1 objects), the Python file list', () => {
+  assert.equal(VECTORS.length, 20);
 });
 
 for (const file of VECTORS) {
   const doc = JSON.parse(read(`conformance/vectors/${file}`));
   if (doc.signed === false) {
+    planned += 1;
     test(`${doc.vector}: the valid case decodes and re-encodes byte-identically`, () => {
       const b = bytes(doc.valid.hex);
       assert.deepEqual(encode(decode(b)), b);
@@ -60,6 +67,7 @@ for (const file of VECTORS) {
   }
   const signerKey = pub(doc.signer.key_file);
 
+  planned += 1;
   test(`${doc.vector}: the signature of the valid case is valid with the test key, the payload decodes`, () => {
     const { payload, typ, alg } = verify(bytes(doc.valid.hex), signerKey, { expectedTyp: doc.typ });
     assert.equal(typ, doc.typ);
@@ -69,6 +77,7 @@ for (const file of VECTORS) {
   });
 
   for (const c of doc.chain || []) {
+    planned += 1;
     test(`${c.name}: the chain element is valid`, () => {
       assert.ok(decode(verify(bytes(c.hex), signerKey, { expectedTyp: doc.typ }).payload) instanceof Map);
     });
@@ -76,6 +85,8 @@ for (const file of VECTORS) {
 
   for (const c of doc.invalid) {
     const title = `${c.name} (${c.conf}): ${c.mutation}`;
+    if (c.expect.layer === 'hook') continue; // MIP 1.2ap U-105: the hook-config mode-switch rules (test/mip12ap-sealer-hook.test.js)
+    planned += 1;
     if (c.expect.layer === 'verifier') {
       test(title, () => {
         const r = verifyBundle(bundleWith(doc.vector, bytes(c.hex)));
@@ -96,6 +107,10 @@ for (const file of VECTORS) {
     });
   }
 }
+
+test('the vector cases run here: the same count as the Python vector test (schema-2)', () => {
+  assert.equal(planned, VECTOR_CASES);
+});
 
 test('assertion-record: UV bit, base64url challenge = SHA-256(nonce ‖ content CBOR), P-256 signature', () => {
   const doc = JSON.parse(read('conformance/vectors/assertion-record.v1.json'));

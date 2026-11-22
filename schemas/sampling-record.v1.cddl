@@ -1,0 +1,9 @@
+; sampling-record.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+
+sampling-record = {
+  6: uint,  ; iat (2.1: uint)
+  "period_start": uint,  ; period_start (2.1: uint)
+  "period_end": uint,  ; period_end (2.1: uint)
+  "sampling_rate": tstr,  ; sampling_rate (2.1: tstr)
+  "samples": [* { * (tstr / int) => any }],  ; samples (2.1: array (map))
+}

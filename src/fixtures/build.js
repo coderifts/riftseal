@@ -6,6 +6,7 @@ import { signWith, sigStructure, ALG } from '../cose.js';
 import { digest } from '../digest.js';
 import { p1363ToDer } from './ecdsa-p256.js';
 import { diag, encodeMapUnsorted } from './diag.js';
+import { TABLE41_TYP, table41Signed } from './table41-objects.js';
 
 export const T0 = 1794355200; // 2026-11-11T00:00:00Z
 export { MIP_FILE, MIP_SHA256 } from './mip-pin.js';
@@ -20,6 +21,7 @@ export const TYP = Object.freeze({
   'revocation-snapshot': 'application/vnd.riftseal.revocation-snapshot.v1+cwt',
   'key-register': 'application/vnd.riftseal.key-register.v1+cwt',
   'key-status-snapshot': 'application/vnd.riftseal.key-status-snapshot.v1+cwt',
+  ...TABLE41_TYP, // schema-2 (1.2as U-197): the six 4.1 objects without a golden file
 });
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
@@ -239,6 +241,7 @@ export function buildValid(keys) {
     permit: { signer: 'issuer', alg: ALG.Ed25519, payload: permit },
     receipt: { signer: 'executor', alg: ALG.ESP256, payload: receipt },
     countersignature: { signer: 'issuer', alg: ALG.Ed25519, payload: countersignature },
+    ...table41Signed({ T0, fixed, M, jti: JTI, aud: AUD, package: d.package, receiptCore: d.receipt_core, targetScope: permit.get('target_scope') }),
   };
   for (const [slug, s] of Object.entries(signed)) {
     s.payloadBytes = encode(s.payload);
@@ -315,7 +318,8 @@ export function buildInvalid(keys, v) {
     const keyType = firstInt !== undefined
       ? new Map([...s.payload.entries()].map(([k, x]) => [k === firstInt ? ({ 1: 'iss', 3: 'aud', 4: 'exp', 5: 'nbf', 6: 'iat', 7: 'cti', 8: 'cnf' })[k] : k, x]))
       : null;
-    if (keyType) add(slug, { conf: 'MIP-CONF-793', mutation: `claim ${firstInt} with a text key`, bytes: resignProtected(key, base, encode(keyType)), expect: verifierExpect(slug, 'E_SCHEMA', SCHEMA_EXIT[slug]) });
+    // the six 4.1 objects (schema-2) are not inputs of the valid-request.v1 bundle, so the verifier-layer case does not apply to them
+    if (keyType && Object.hasOwn(SCHEMA_EXIT, slug)) add(slug, { conf: 'MIP-CONF-793', mutation: `claim ${firstInt} with a text key`, bytes: resignProtected(key, base, encode(keyType)), expect: verifierExpect(slug, 'E_SCHEMA', SCHEMA_EXIT[slug]) });
   }
 
   // Permit and mandate: verifier logic cases (P1-3)

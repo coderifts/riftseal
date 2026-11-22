@@ -1,0 +1,15 @@
+{
+  "bundle": "consume-leaf-record-missing-outcome",
+  "conf": [
+    "MIP-CONF-868"
+  ],
+  "note": "MIP 1.2as U-197: a consume leaf record without the outcome field of the 2.1 row; the store and log proofs hold",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CONSUME_LEAF_SCHEMA"
+    ]
+  }
+}

@@ -10,6 +10,9 @@ import { specialSchemaFiles } from './schemas-special.js';
 const ROOT = new URL('../../', import.meta.url);
 export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'effect-package', 'action-binding', 'broker-transform'];
 export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config', 'adapter-passport'];
+// schema-2 (MIP 1.2as U-197): the six 2.1 objects of the 4.1 table that had no schema file (named since 1.2ai, never generated); not
+// in the verifier's ten-object CWT table (VERIFIER_OBJECTS), so the verifier payload schema does not change
+export const TABLE41_SCHEMA_OBJECTS = ['activation-evidence', 'failure-report', 'canary-blocklist', 'owner-reattestation', 'owner-config-change', 'sampling-record'];
 // MIP 1.2ar: every schema comes from the 2.1 field table of the English edition 1.2ar (closed enums as enums, optional fields outside
 // `required`, U-163)
 // schema-1 (MIP 1.2as U-196): one closed 2.1 table per spec version, each generated from the MIP release of that version (its own
@@ -145,7 +148,7 @@ export function generateSchemas() {
   const tables = Object.fromEntries(SPEC_VERSIONS.map((v) => [v, readTable21(TABLE_SOURCES[v])]));
   const t21 = tables[CURRENT_SPEC_VERSION];
   const files = { 'src/verifier/schema21.js': schemaModule(tables) };
-  for (const slug of [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS]) {
+  for (const slug of [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS, ...TABLE41_SCHEMA_OBJECTS]) {
     const { fields } = t21[slug];
     files[`schemas/${slug}.v1.cddl`] = cddlFor(slug, fields, SOURCE);
     files[`schemas/${slug}.v1.schema.json`] = JSON.stringify(jsonSchemaFor(slug, fields, SOURCE), null, 2) + '\n';

@@ -1,0 +1,7 @@
+; canary-blocklist.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+
+canary-blocklist = {
+  1: tstr,  ; iss (2.1: tstr)
+  6: uint,  ; iat (2.1: uint)
+  "entries": [* bstr],  ; entries (2.1: array (bstr))
+}

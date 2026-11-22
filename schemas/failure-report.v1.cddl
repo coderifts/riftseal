@@ -1,0 +1,14 @@
+; failure-report.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+
+failure-report = {
+  7: bstr .size 16,  ; jti (2.1: bstr, 16)
+  6: uint,  ; iat (2.1: uint)
+  "parent_oid": bstr,  ; parent_oid (2.1: bstr)
+  "measured_head_oid": bstr,  ; measured_head_oid (2.1: bstr)
+  "reason": tstr,  ; reason (2.1: tstr)
+  "package_digest": bstr .size 32,  ; package_digest (2.1: bstr, 32)
+  "parents": [* bstr],  ; parents (2.1: array (bstr))
+  "expected_tree_sha256": (bstr .size 32 / null),  ; expected_tree_sha256 (2.1: bstr, 32 / null)
+  "observed_tree_sha256": (bstr .size 32 / null),  ; observed_tree_sha256 (2.1: bstr, 32 / null)
+  "check_run_id": uint,  ; check_run_id (2.1: uint)
+}

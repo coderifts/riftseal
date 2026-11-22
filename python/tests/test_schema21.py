@@ -24,3 +24,10 @@ def test_schema21_field_counts():
     counts = {k: len(v["fields"]) for k, v in SCHEMA21.items()}
     assert counts == {"permit": 26, "receipt": 42, "countersignature": 6, "mandate": 30, "policy": 35, "revocation-snapshot": 6,
                       "key-register": 8, "key-status-snapshot": 5, "server-statement": 5, "mandate-history": 5}
+
+
+def test_consume_record21_is_generated_from_mip():
+    # schema-2 (1.2as U-197): the consume record table of the consume leaf check, from the same MIP file
+    tool = _tool()
+    with open(path("python", "riftseal_verifier", "verifier", "consume_record21.py"), encoding="utf-8") as f:
+        assert f.read() == tool.render_consume(tool.read_consume_record())

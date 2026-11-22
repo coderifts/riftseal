@@ -1,15 +1,15 @@
-// Covers: MIP-CONF-192, MIP-CONF-795, MIP-CONF-867 (the versioned tables).
+// Covers: MIP-CONF-192, MIP-CONF-795 (also: every file a 4.1 row names exists, 1.2as U-197), MIP-CONF-867 (the versioned tables).
 // MIP-SEAL-24: the 2.1 field table is normative. The test extracts the field path + key + type list per object from the MIP file
 // with its own read, independent of the generator, and measures the schemas/*.v1.cddl rows against it; the JSON Schema
 // keys with the projection rule (integer key → decimal text); the file contents against the generator output.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS, TABLE_SOURCES } from '../src/fixtures/schemas.js';
+import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS, TABLE41_SCHEMA_OBJECTS, TABLE_SOURCES } from '../src/fixtures/schemas.js';
 import { SCHEMA21, SCHEMA21_BY_VERSION } from '../src/verifier/schema21.js';
 import { LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../src/spec-version.js';
 import { MIP_AR_FILE, MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
-import { readdirSync } from 'node:fs';
+import { readdirSync, existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 
@@ -17,7 +17,7 @@ const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter passport (the adapter declaration, not signed)': 'adapter-passport' };
 // MIP 1.2as: the source of the schemas is the 2.1 field table of the current English edition (U-163: closed enums, optional fields)
-const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS];
+const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS, ...TABLE41_SCHEMA_OBJECTS];
 
 function table21() {
   const text = read(MIP_AS_FILE);
@@ -108,6 +108,38 @@ test('MIP-CONF-795: the schemas/ files equal the current generator output', () =
   for (const [p, content] of Object.entries(generateSchemas())) assert.equal(read(p), content, p);
 });
 
+/** The 4.1 table rows of the current MIP: the object name and the file paths of its schema and golden cells (backticked paths). */
+function table41Rows() {
+  const text = read(MIP_AS_FILE);
+  const sec = text.slice(text.indexOf('### 4.1'), text.indexOf('## 5.'));
+  return sec.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Object') && !l.startsWith('|---')).map((l) => {
+    const cells = l.split('|').slice(1, -1).map((c) => c.trim());
+    const paths = (c) => [...c.matchAll(/`((?:schemas|conformance\/vectors)\/[^`]+)`/g)].map((m) => m[1]);
+    return { object: cells[0], schemas: paths(cells[1]), golden: paths(cells[2]), schemaCell: cells[1], goldenCell: cells[2], valid: cells[3] };
+  });
+}
+
+test('MIP-CONF-795 (1.2as U-197): every schema file a 4.1 row names exists under that name, and every golden file but the three of the measured remainder (server statement, mandate history, anchor); the head assertion row names no CDDL file and points to the 2.2 prefix and the TPMS_ATTEST structure; the configuration change row is marked as not emitted', () => {
+  const rows = table41Rows();
+  assert.equal(rows.length, 23);
+  // the measured remainder (schema-2): three golden files the 4.1 table names and the generator does not write yet; the next step of
+  // the schema round (1.2as U-197). The list is exact: a new absence and a file that appears both fail here.
+  const missing = rows.flatMap((r) => [...r.schemas, ...r.golden].filter((p) => !existsSync(new URL(p, ROOT))));
+  assert.deepEqual(missing, ['conformance/vectors/server-statement.v1.json', 'conformance/vectors/mandate-history.v1.json', 'conformance/vectors/anchor.v1.json']);
+  for (const slug of TABLE41_SCHEMA_OBJECTS) {
+    const r = rows.find((x) => x.schemas.includes(`schemas/${slug}.v1.cddl`));
+    assert.ok(r, slug);
+    assert.deepEqual([r.schemas, r.golden], [[`schemas/${slug}.v1.cddl`, `schemas/${slug}.v1.schema.json`], [`conformance/vectors/${slug}.v1.json`]], slug);
+  }
+  const head = rows.find((r) => r.object.startsWith('Head assertion'));
+  assert.deepEqual(head.schemas, []);
+  assert.match(head.schemaCell, /no CDDL file/);
+  assert.match(head.schemaCell, /2\.2 `head-assertion`/);
+  assert.match(head.schemaCell, /TPMS_ATTEST/);
+  assert.equal(existsSync(new URL('schemas/head-assertion.v1.cddl', ROOT)), false);
+  assert.match(rows.find((r) => r.object === 'Configuration change').valid, /defined by the profile; not emitted by this implementation/);
+});
+
 /** P11: the generated pairs of schemas/ (from 2.1, src/fixtures/schemas.js); the anchor and the verifier output have their own form (schemas-special.js). */
 function generatedPairs() {
   const dir = new URL('schemas/', ROOT);
@@ -121,7 +153,7 @@ test('MIP-CONF-192: the JSON Schema does not match the JSON projection of the CD
   const pairs = generatedPairs();
   assert.deepEqual(pairs.filter((p) => !p.generated).map((p) => p.f), ['anchor.v1.cddl', 'verifier-output.v1.cddl']);
   const generated = pairs.filter((p) => p.generated);
-  assert.equal(generated.length, 17, 'the pairs generated from 2.1 (1.2aq: the adapter passport too)');
+  assert.equal(generated.length, 23, 'the pairs generated from 2.1 (1.2aq: the adapter passport too; 1.2as U-197: the six 4.1 objects without a schema file)');
   // the projection independent of the generator (integer key → decimal text, bstr → base64url, .size n → ⌈4n/3⌉) matches for every pair
   const diffs = generated.filter((p) => !isDeepStrictEqual(normalize(projectCddl(p.cddl)), structural(p.json))).map((p) => p.f);
   assert.deepEqual(diffs, []);

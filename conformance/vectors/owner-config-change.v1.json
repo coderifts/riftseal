@@ -1,0 +1,138 @@
+{
+  "vector": "owner-config-change",
+  "version": 1,
+  "source": {
+    "mip": "spec/mip/riftseal-mip-v1.2ao.md",
+    "sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5"
+  },
+  "typ": "application/vnd.riftseal.owner-config-change.v1+cwt",
+  "signer": {
+    "key_file": "conformance/keys/owner-signing.ed25519.json",
+    "alg": -19
+  },
+  "valid": {
+    "name": "owner-config-change-valid",
+    "hex": "84585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e5840034042b1391ad1fdd13cfa1a80b1b1cc573e163270a91ec90aba9f7bfa6e7f78d68551b3acf3a0115c23d132a52f511892503add5506f7c66250d5286d0ff205",
+    "payload_hex": "a3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e",
+    "payload_diag": "{6: 1794355200, \"mode\": \"enforce\", \"target\": \"refs/heads/main\"}",
+    "digests": {
+      "input": "cb23597f36d0c6a8167c7aba5644a1941a5b65bfdf4d776afb3bd877dcf3452d"
+    }
+  },
+  "invalid": [
+    {
+      "name": "owner-config-change-invalid-01",
+      "conf": "MIP-CONF-328",
+      "mutation": "alg −7 (ES256) in the protected header",
+      "hex": "84585ca30126045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e58406bc001611e63be81ec6ea6a372a990c1c4e167acdbed1e6587b1aec3a42b611727c16a2506cb59d68e8c4438b3dc8dcf3b13baef74d452018b7d09cc9c123401",
+      "expect": {
+        "layer": "cose",
+        "code": "E_ALG"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-02",
+      "conf": "MIP-CONF-328",
+      "mutation": "alg −8 (EdDSA) in the protected header",
+      "hex": "84585ca30127045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e5840cbf7d41f2909fad8b1f38d30e3b32b056f688e43067baded7e5907339d92644752e0179bf4a1e39b1f64aafa9b8b3638200fe03c89ffb154fff171a5fcc4f807",
+      "expect": {
+        "layer": "cose",
+        "code": "E_ALG"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-03",
+      "conf": "MIP-CONF-794",
+      "mutation": "without typ",
+      "hex": "845826a20132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e30a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e5840ed5665ccf833d12c24f4fbe4c979a71462594695c9d3889ed1d3fc1580db91411013c2f20cf7281938b250a0d974369de1013f1682e1bfa2424c4a1bf4618d0e",
+      "expect": {
+        "layer": "cose",
+        "code": "E_TYP"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-04",
+      "conf": "MIP-CONF-794",
+      "mutation": "typ of another object type (application/vnd.riftseal.receipt.v1+cwt)",
+      "hex": "845850a30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078276170706c69636174696f6e2f766e642e726966747365616c2e726563656970742e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e584056d432ba227efbaf40141aa556e10fe8978d2d494eb9cb94720fc46f5539105a323cd09e3681d30f184f8e844952aa194ebfc408a38240a8e46af08e735ac106",
+      "expect": {
+        "layer": "cose",
+        "code": "E_TYP",
+        "expectedTyp": "application/vnd.riftseal.owner-config-change.v1+cwt"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-05",
+      "conf": "MIP-CONF-794",
+      "mutation": "foreign unprotected key (4)",
+      "hex": "84585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a1045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e30582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e5840034042b1391ad1fdd13cfa1a80b1b1cc573e163270a91ec90aba9f7bfa6e7f78d68551b3acf3a0115c23d132a52f511892503add5506f7c66250d5286d0ff205",
+      "expect": {
+        "layer": "cose",
+        "code": "E_UNPROTECTED"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-06",
+      "conf": "MIP-CONF-794",
+      "mutation": "the kid is the thumbprint of another key (def18)",
+      "hex": "84585ca3013204582074200d020a03adec07033d84412a061a4e068574a18c0bd28a89322838cd52871078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e58404435a28373ba42c393c2f4303d68d74f563fc8a7c7f8a8f993b77b5f24da7e3c661b27b5904f8dc2321f1b197125f10b98f94e3fc387fb0ce49c7d3fb1981401",
+      "expect": {
+        "layer": "cose",
+        "code": "E_KID"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-07",
+      "conf": "MIP-CONF-798",
+      "mutation": "COSE_Sign1 tag 18 before the envelope",
+      "hex": "d284585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e5840034042b1391ad1fdd13cfa1a80b1b1cc573e163270a91ec90aba9f7bfa6e7f78d68551b3acf3a0115c23d132a52f511892503add5506f7c66250d5286d0ff205",
+      "expect": {
+        "layer": "cose",
+        "code": "E_CBOR"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-08",
+      "conf": "MIP-CONF-798",
+      "mutation": "CWT tag 61 before the envelope",
+      "hex": "d83d84585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696e5840034042b1391ad1fdd13cfa1a80b1b1cc573e163270a91ec90aba9f7bfa6e7f78d68551b3acf3a0115c23d132a52f511892503add5506f7c66250d5286d0ff205",
+      "expect": {
+        "layer": "cose",
+        "code": "E_CBOR"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-09",
+      "conf": "MIP-CONF-798",
+      "mutation": "detached payload (null)",
+      "hex": "84585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0f65840034042b1391ad1fdd13cfa1a80b1b1cc573e163270a91ec90aba9f7bfa6e7f78d68551b3acf3a0115c23d132a52f511892503add5506f7c66250d5286d0ff205",
+      "expect": {
+        "layer": "cose",
+        "code": "E_DETACHED"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-10",
+      "conf": "MIP-CONF-798",
+      "mutation": "last payload byte modified, signature unchanged",
+      "hex": "84585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3061a6af3b000646d6f646567656e666f726365667461726765746f726566732f68656164732f6d61696f5840034042b1391ad1fdd13cfa1a80b1b1cc573e163270a91ec90aba9f7bfa6e7f78d68551b3acf3a0115c23d132a52f511892503add5506f7c66250d5286d0ff205",
+      "expect": {
+        "layer": "cose",
+        "code": "E_SIGNATURE"
+      }
+    },
+    {
+      "name": "owner-config-change-invalid-11",
+      "conf": "MIP-CONF-792",
+      "mutation": "payload map keys in reversed order (with a valid signature)",
+      "hex": "84585ca30132045820447f1207fb7a997acdfd60231247f9ba31887670c701bd0dccb416a7db3e6e301078336170706c69636174696f6e2f766e642e726966747365616c2e6f776e65722d636f6e6669672d6368616e67652e76312b637774a0582ba3667461726765746f726566732f68656164732f6d61696e646d6f646567656e666f726365061a6af3b000584072daadfe35d8411c931ec6132d7c5f1d2cf911f6c55f4adfacb24d6d8752f4b5f320750088a5b865f3ec9739ef2eab1444f54cee64ff2c6748561932f8f59c09",
+      "expect": {
+        "layer": "cbor",
+        "code": "E_KEY_ORDER"
+      }
+    }
+  ],
+  "not_generated": [
+    "MIP-CONF-370"
+  ]
+}

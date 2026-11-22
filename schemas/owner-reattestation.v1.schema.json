@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/owner-reattestation.v1.schema.json",
+  "title": "owner-reattestation (JSON projection)",
+  "description": "Generated from the MIP 1.2ar 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
+  "type": "object",
+  "properties": {
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "counter_id": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "chain_id": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "predecessor_chain_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "6",
+    "counter_id",
+    "chain_id",
+    "predecessor_chain_id"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,7 @@
+; owner-config-change.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+
+owner-config-change = {
+  6: uint,  ; iat (2.1: uint)
+  "mode": ("observe" / "enforce"),  ; mode (2.1: tstr ∈ {`observe`, `enforce`})
+  "target": tstr,  ; target (2.1: tstr)
+}

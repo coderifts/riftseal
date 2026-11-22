@@ -80,8 +80,12 @@ def test_digest_prefix_vectors():
         assert digest(c["kind"], bytes.fromhex(c["preimage_hex"])).hex() == c["digest_hex"]
 
 
+# schema-2 (1.2as U-197): the same file list as the JS test/fixtures.test.js (every *.v1.json but the digest-prefix and verifier-output
+# vectors) and the same cases: an unsigned file runs its valid re-encoding (its invalid cases are the sealer's), a signed file its valid
+# case, its chain elements and every invalid case but the `hook` layer (the hook-config mode-switch rules, test/mip12ap-sealer-hook.test.js)
 VECTORS = sorted(f for f in os.listdir(path("conformance", "vectors"))
                  if f.endswith(".v1.json") and f not in ("digest-prefix.v1.json", "verifier-output.v1.json"))
+VECTOR_CASES = 196  # the JS test/fixtures.test.js VECTOR_CASES
 
 
 def _public(key_file):
@@ -98,46 +102,66 @@ SLOT = {"policy": "policy", "mandate": "mandate", "key-register": "key_register"
         "permit": "permit", "receipt": "receipt", "countersignature": "countersignature"}
 
 
-def _cases():
+def _plan():
+    """(file, kind, case) per vector case, in file order; kind: reencode, valid, chain, invalid."""
+    out = []
     for f in VECTORS:
         doc = load_json("conformance", "vectors", f)
-        yield doc
+        if doc.get("signed") is False:
+            out.append((doc, "reencode", doc["valid"]))
+            continue
+        out.append((doc, "valid", doc["valid"]))
+        out.extend((doc, "chain", c) for c in doc.get("chain", []))
+        out.extend((doc, "invalid", c) for c in doc["invalid"] if c["expect"]["layer"] != "hook")
+    return out
 
 
-@pytest.mark.parametrize("doc", list(_cases()), ids=lambda d: d["vector"])
-def test_conformance_vector(doc):
-    if doc.get("signed") is False:
-        b = bytes.fromhex(doc["valid"]["hex"])
+PLAN = _plan()
+
+
+def test_vector_file_list_and_case_count():
+    assert len(VECTORS) == 20
+    assert len(PLAN) == VECTOR_CASES
+
+
+@pytest.mark.parametrize("doc,kind,case", PLAN, ids=[f"{d['vector']}:{k}:{c['name']}" for d, k, c in PLAN])
+def test_conformance_vector(doc, kind, case):
+    if kind == "reencode":
+        b = bytes.fromhex(case["hex"])
         assert encode(decode(b)) == b
         return
     key = _public(doc["signer"]["key_file"])
-    v = verify(bytes.fromhex(doc["valid"]["hex"]), key, expected_typ=doc["typ"])
-    assert v["payload"].hex() == doc["valid"]["payload_hex"]
-    assert hashlib.sha256(prefix("input") + bytes.fromhex(doc["valid"]["hex"])).hexdigest() == doc["valid"]["digests"]["input"]
-    for c in doc["invalid"]:
-        e = c["expect"]
-        data = bytes.fromhex(c["hex"])
-        k = _public(_key_file(e["verifyKey"])) if e.get("verifyKey") else key
-        if e["layer"] == "hook":
-            continue  # MIP 1.2ap U-105: the hook-config mode-switch rules belong to the hook layer (measured by test/mip12ap-sealer-hook.test.js)
-        if e["layer"] == "cose":
-            with pytest.raises(CoseError) as ex:
-                verify(data, k, expected_typ=e.get("expectedTyp"))
-            assert ex.value.code == e["code"], c["name"]
-        elif e["layer"] == "cbor":
-            payload = verify(data, k, expected_typ=doc["typ"])["payload"]
-            with pytest.raises(CborError) as ex:
-                decode(payload)
-            assert ex.value.code == e["code"], c["name"]
+    if kind == "valid":
+        v = verify(bytes.fromhex(case["hex"]), key, expected_typ=doc["typ"])
+        assert v["payload"].hex() == case["payload_hex"]
+        assert isinstance(decode(v["payload"]), dict)
+        assert hashlib.sha256(prefix("input") + bytes.fromhex(case["hex"])).hexdigest() == case["digests"]["input"]
+        return
+    if kind == "chain":
+        assert isinstance(decode(verify(bytes.fromhex(case["hex"]), key, expected_typ=doc["typ"])["payload"]), dict)
+        return
+    e = case["expect"]
+    data = bytes.fromhex(case["hex"])
+    k = _public(_key_file(e["verifyKey"])) if e.get("verifyKey") else key
+    if e["layer"] == "cose":
+        with pytest.raises(CoseError) as ex:
+            verify(data, k, expected_typ=e.get("expectedTyp"))
+        assert ex.value.code == e["code"], case["name"]
+    elif e["layer"] == "cbor":
+        payload = verify(data, k, expected_typ=doc["typ"])["payload"]
+        with pytest.raises(CborError) as ex:
+            decode(payload)
+        assert ex.value.code == e["code"], case["name"]
+    else:
+        assert e["layer"] == "verifier"
+        bundle = load_bundle_dir(path("conformance", "bundles", "valid-request.v1"))
+        if doc["vector"] == "key-status-snapshot":
+            bundle["key_status_snapshots"] = [data] + bundle["key_status_snapshots"][1:]
         else:
-            bundle = load_bundle_dir(path("conformance", "bundles", "valid-request.v1"))
-            if doc["vector"] == "key-status-snapshot":
-                bundle["key_status_snapshots"] = [data] + bundle["key_status_snapshots"][1:]
-            else:
-                bundle[SLOT[doc["vector"]]] = data
-            r = verify_bundle(bundle)
-            assert any(x["code"] == e["code"] for x in r["reasons"]), (c["name"], r["reasons"])
-            assert r["exit_code"] == e["exit"], c["name"]
+            bundle[SLOT[doc["vector"]]] = data
+        r = verify_bundle(bundle)
+        assert any(x["code"] == e["code"] for x in r["reasons"]), (case["name"], r["reasons"])
+        assert r["exit_code"] == e["exit"], case["name"]
 
 
 def _key_file(name):

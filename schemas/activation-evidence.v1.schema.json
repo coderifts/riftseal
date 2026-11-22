@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/activation-evidence.v1.schema.json",
+  "title": "activation-evidence (JSON projection)",
+  "description": "Generated from the MIP 1.2ar 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
+  "type": "object",
+  "properties": {
+    "3": {
+      "type": "string"
+    },
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "7": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 22,
+      "maxLength": 22
+    },
+    "package_digest": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "consumption_point_id": {
+      "type": "string"
+    },
+    "target_scope_hash": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "nonce": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 22
+    }
+  },
+  "required": [
+    "7",
+    "3",
+    "6",
+    "package_digest",
+    "consumption_point_id",
+    "target_scope_hash",
+    "nonce"
+  ],
+  "additionalProperties": false
+}

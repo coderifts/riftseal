@@ -1,0 +1,15 @@
+{
+  "bundle": "consume-leaf-record-extra-key",
+  "conf": [
+    "MIP-CONF-868"
+  ],
+  "note": "MIP 1.2as U-197: a consume leaf record with a key outside the 2.1 row (extra_inner); the store and log proofs hold",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CONSUME_LEAF_SCHEMA"
+    ]
+  }
+}

@@ -1,8 +1,11 @@
 """Generates the verifier 2.1 payload schema (riftseal_verifier/verifier/schema21.py): one closed 2.1 table per spec version
 (schema-1, MIP 1.2as U-196), each from the MIP release of that version (its own file, so the provenance is the actual source).
 
+schema-2 (1.2as U-197): also the 2.1 consume record (riftseal_verifier/verifier/consume_record21.py): its field rows, the field sets of a
+jti record and of the CANARY_IMPORT leaf, and the closed enums its rule uses (MIP-OBJ-26, MIP-OBJ-34), read from the same MIP file.
+
 Run: python3 python/tools/gen_schema21.py (from the repo root or anywhere). tests/test_schema21.py checks
-that the generated file matches the current content of the MIP.
+that the generated files match the current content of the MIP.
 """
 import os
 import pprint
@@ -14,6 +17,7 @@ TABLE_SOURCES = {"1.2ar": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar
 LEGACY_SPEC_VERSION = "1.2ar"
 MIP = TABLE_SOURCES[LEGACY_SPEC_VERSION]
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")
+OUT_CONSUME = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "consume_record21.py")
 OBJECTS = ("permit", "receipt", "countersignature", "mandate", "policy", "revocation-snapshot", "key-register",
            "key-status-snapshot", "server-statement", "mandate-history")
 
@@ -103,6 +107,57 @@ def render(tables):
             f"SCHEMA21 = SCHEMA21_BY_VERSION[{LEGACY_SPEC_VERSION!r}]\n")
 
 
+CONSUME_HEAD = "**Consume record and store leaf (CBOR)**"
+
+
+def _ticks(s):
+    return [m.group(1) for m in re.finditer(r"`([^`]+)`", s)]
+
+
+def _rule(text, rid):
+    return next(line for line in text.split("\n") if line.startswith(f"| {rid} | MUST | "))
+
+
+def read_consume_record(path=MIP):
+    """The 2.1 consume record (MIP-OBJ-26, MIP-OBJ-34, MIP-PROTO-19): the field rows and the sets and enums of its rule."""
+    text = open(path, encoding="utf-8").read()
+    sec = text[text.index(CONSUME_HEAD):]
+    sec = sec[:sec.index("\n**", len(CONSUME_HEAD))]
+    rows, desc = [], {}
+    for line in sec.split("\n"):
+        r = ROW.match(line)
+        if r and r.group(1) != "Field":
+            key = parse_key(r.group(2))["text"]
+            rows.append({"path": r.group(1), "key": {"text": key}, "type": parse_type(r.group(3))})
+            desc[key] = r.group(4)
+    canary = next(line for line in sec.split("\n") if line.startswith("The fields of the `CANARY_IMPORT` leaf:"))
+    obj34, obj26 = _rule(text, "MIP-OBJ-34"), _rule(text, "MIP-OBJ-26")
+    enum = lambda rx, s: _ticks(re.search(rx, s).group(1))  # noqa: E731
+    return {
+        "fields": rows,
+        "jti_keys": [f["key"]["text"] for f in rows if f["key"]["text"] != "list_hash"],
+        "canary_keys": _ticks(canary.split(":", 1)[1].split(";", 1)[0].split(", on the leaf")[0]),
+        "mutation_types": enum(r"`mutation_type` ∈ \{([^}]*)\}", desc["id"]),
+        "states": enum(r"the store state `state` ∈ \{([^}]*)\}", obj34),
+        "outcomes": enum(r"the receipt `outcome` ∈ \{([^}]*)\}", obj34),
+        "reasons": enum(r"the `reason` is from the closed \{([^}]*)\} enum", obj26),
+        "evidence_reasons": enum(r"on the releasing leaf of (`[^`]+` and of `[^`]+`)", desc["wire_evidence_hash"]),
+    }
+
+
+def render_consume(c):
+    src = f"spec/mip/{os.path.basename(MIP)}"
+    names = (("MUTATION_TYPES", "mutation_types"), ("STATES", "states"), ("REASONS", "reasons"), ("OUTCOMES", "outcomes"),
+             ("EVIDENCE_REASONS", "evidence_reasons"), ("JTI_KEYS", "jti_keys"), ("CANARY_KEYS", "canary_keys"))
+    return ("# GENERATED FILE (python/tools/gen_schema21.py): the 2.1 consume record (MIP-OBJ-26, MIP-OBJ-34, MIP-PROTO-19) for the consume\n"
+            f"# leaf check (schema-2, 1.2as U-197), from the MIP {LEGACY_SPEC_VERSION} file ({src}): the field rows, the field sets of a jti record and\n"
+            "# of the CANARY_IMPORT leaf, and the closed enums of the rule; tests/test_schema21.py checks it against the MIP file.\n"
+            f"CONSUME_RECORD_FIELDS = {pprint.pformat(c['fields'], width=118, sort_dicts=False)}\n"
+            + "".join(f"{n} = {tuple(c[k])!r}\n" for n, k in names))
+
+
 if __name__ == "__main__":
     open(OUT, "w", encoding="utf-8").write(render(read_tables()))
     print(f"{OUT} written")
+    open(OUT_CONSUME, "w", encoding="utf-8").write(render_consume(read_consume_record()))
+    print(f"{OUT_CONSUME} written")

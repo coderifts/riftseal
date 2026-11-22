@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195 and U-196, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196 and U-197, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195) and MIP-CONF-867 (U-196), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195), MIP-CONF-867 (U-196) and MIP-CONF-868 (U-197), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -86,6 +86,10 @@ CONF_867 = ("| MIP-CONF-867 | negative | The spec version of the protected heade
             "does not name, a `crit` without it, a `crit` naming another label, or a spec version on an object outside the 2.1 table is "
             "not accepted; an object without the spec version is checked with the 1.2ar table, so the earlier golden bundles keep their "
             "verdict and their JCS output byte for byte while the verifier output version does not change. | T49 | TL; 1.2as U-196 |")
+CONF_868 = ("| MIP-CONF-868 | negative | The `record` of the bundle consume leaf (MIP-VER-30) is not the 2.1 consume record: a key outside "
+            "the row, a field of the row missing, or a `reason` outside the closed MIP-OBJ-26 enum with REJECTED (or not null otherwise), "
+            "while the store and log inclusion proofs hold over the changed bytes; both verifiers apply the store writer's rule and give "
+            "E_CONSUME_LEAF_SCHEMA and MALFORMED, with the same output. | — | TL; 1.2as U-197 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -94,9 +98,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-six items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866 and MIP-CONF-867, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-seven items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866, MIP-CONF-867 and MIP-CONF-868, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -125,7 +129,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867 + "\n" + CONF_868),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -296,6 +300,36 @@ EDITS = [
     ("| MIP-SEAL-24 | MUST | MIP-CONF-192, MIP-CONF-795, MIP-CONF-185 | — | — | — | integration |", "| MIP-SEAL-24 | MUST | MIP-CONF-192, MIP-CONF-795, MIP-CONF-185, MIP-CONF-867 | — | — | — | integration |"),
     ("| MIP-VER-21 | MUST | MIP-CONF-209 |", "| MIP-VER-21 | MUST | MIP-CONF-209, MIP-CONF-867 |"),
     ("| T49 | projection or MIP version mismatch, false `issuer_verified` | ", "append:MIP-CONF-867"),
+    # U-197 (schema-2, Peter's decision D9): the consume leaf record by the 2.1 consume record row (MIP-VER-30), the six 4.1 objects
+    # without a schema file, the head assertion row without a CDDL file, MIP-CONF-795 naming an absent file
+    ("and a mismatch or a leaf without an anchor is a schema error (E_CONSUME_LEAF_ANCHOR), the leaf is not evidence; with a REJECTED leaf",
+     "and a mismatch or a leaf without an anchor is a schema error (E_CONSUME_LEAF_ANCHOR), the leaf is not evidence; the `record` of the "
+     "leaf is the 2.1 consume record, checked by the store writer's rule before the proofs: exactly the fields of the row (a jti record "
+     "without `list_hash`; the CANARY_IMPORT leaf `id`, `state`, `list_hash`), their types, `reason` from the closed MIP-OBJ-26 enum with "
+     "REJECTED and null otherwise, `wire_evidence_hash` only with `wire_mismatch` and `cas_conflict`, `outcome` from the MIP-OBJ-34 enum "
+     "or null, otherwise a schema error (E_CONSUME_LEAF_SCHEMA; 1.2as U-197); with a REJECTED leaf"),
+    ("| TL; 1.2ap U-116; MIP-PROTO-14, MIP-VER-16; MIP-PROTO-44, MIP-OBJ-28 (1.2ap fix) |",
+     "| TL; 1.2ap U-116; MIP-PROTO-14, MIP-VER-16; MIP-PROTO-44, MIP-OBJ-28 (1.2ap fix); MIP-OBJ-26, 1.2as U-197 |"),
+    ("| MIP-VER-30 | MUST | MIP-CONF-763, MIP-CONF-838, MIP-CONF-839, MIP-CONF-840, MIP-CONF-849 | ",
+     "| MIP-VER-30 | MUST | MIP-CONF-763, MIP-CONF-838, MIP-CONF-839, MIP-CONF-840, MIP-CONF-849, MIP-CONF-868 | "),
+    ("and an unknown version is E_SPEC_VERSION_UNSUPPORTED, not a schema error. | internal rationale; 1.2aq U-163; 1.2as U-196 |",
+     "and an unknown version is E_SPEC_VERSION_UNSUPPORTED, not a schema error. Every 2.1 object of the 4.1 table has its generated "
+     "schema pair, also an object that only the profile defines (1.2as U-197); the head assertion is not a 2.1 CBOR object and has no "
+     "CDDL file: it is the two TCG TPMS_ATTEST structures with the AK signature (MIP-PROTO-19), and its qualifying data the fixed byte "
+     "string under the 2.2 `head-assertion` prefix. | internal rationale; 1.2aq U-163; 1.2as U-196; 1.2as U-197 |"),
+    ("| Head assertion (MIP-PROTO-19) | `schemas/head-assertion.v1.cddl`, `schemas/head-assertion.v1.schema.json` | "
+     "`conformance/vectors/head-assertion.v1.json` |",
+     "| Head assertion (MIP-PROTO-19) | — (no CDDL file: not a 2.1 CBOR object; the two TCG TPMS_ATTEST structures with the AK "
+     "signature, MIP-PROTO-19, over the 2.2 `head-assertion` prefix and its fixed byte string; 1.2as U-197) | — (the prefix case "
+     "`digest-prefix-head-assertion` of `conformance/vectors/digest-prefix.v1.json`) |"),
+    ("| Configuration change | `schemas/owner-config-change.v1.cddl`, `schemas/owner-config-change.v1.schema.json` | "
+     "`conformance/vectors/owner-config-change.v1.json` | the valid case of the fixture generator |",
+     "| Configuration change | `schemas/owner-config-change.v1.cddl`, `schemas/owner-config-change.v1.schema.json` | "
+     "`conformance/vectors/owner-config-change.v1.json` | the valid case of the fixture generator, built from the 2.1 row (defined by "
+     "the profile; not emitted by this implementation, 1.2as U-197) |"),
+    ("or the schema file or the golden file is not under the name and at the location per table 4.1; the CI rejects it. | — | TL |",
+     "or the schema file or the golden file is not under the name and at the location per table 4.1, or is absent; the CI rejects it. "
+     "| — | TL; 1.2as U-197 |"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -496,6 +530,31 @@ ITEMS_12AS = [
      "(spec-version-*); new code E_SPEC_VERSION_UNSUPPORTED; code: src/spec-version.js, src/cose.js, src/verifier/envelope.js, "
      "inputs.js, index.js, schema21.js, src/fixtures/schemas.js, bundle-build.js, build.js, consume-vector.js, scenarios.js, "
      "python/riftseal_verifier/spec_version.py, cose.py, verifier/objects.py, core.py, schema21.py, python/tools/gen_schema21.py."),
+    ("U-197", "decision (wording, test)", "2.1, 4.1, MIP-SEAL-24, MIP-VER-30, MIP-CONF-795 (schema-2, Peter's decision D9): the `record` of "
+     "the bundle consume leaf is checked in both verifiers by the 2.1 consume record row with the store writer's rule, before the "
+     "proofs: exactly the eleven fields of a jti record (the CANARY_IMPORT leaf: `id`, `state`, `list_hash`), their types, `reason` from "
+     "the closed MIP-OBJ-26 enum with REJECTED and null otherwise, `wire_evidence_hash` only with `wire_mismatch` and `cas_conflict`, "
+     "`outcome` from the MIP-OBJ-34 enum or null; a record outside the row is E_CONSUME_LEAF_SCHEMA (the code family of the consume leaf; "
+     "the schema error code of the 2.1 payload table of the ten COSE objects is not used for it), MALFORMED. One JS source serves the store writer and "
+     "the verifier (src/consume-record.js); the Python verifier generates the sets and enums from the 2.1 row and the MIP-OBJ-26 / "
+     "MIP-OBJ-34 texts (python/riftseal_verifier/verifier/consume_record21.py). New negative test MIP-CONF-868 with three "
+     "proof-consistent bundles (consume-leaf-record-extra-key, consume-leaf-record-missing-outcome, consume-leaf-record-reason-not-in-enum). "
+     "The six 2.1 objects of 4.1 without a schema file since 1.2ai (activation-evidence, failure-report, canary-blocklist, "
+     "owner-reattestation, owner-config-change, sampling-record) get the generated schema pair and a golden file: the valid signed case "
+     "built from the 2.1 row, signed with the key of the code path, and the usual COSE and CBOR invalid cases (MIP-CONF-328, MIP-CONF-792, "
+     "MIP-CONF-794, MIP-CONF-798); the configuration change is defined by the profile and not emitted by this implementation. The head "
+     "assertion row names no CDDL file (not a 2.1 CBOR object: the two TPMS_ATTEST with the AK signature, MIP-PROTO-19, and the 2.2 "
+     "`head-assertion` prefix). MIP-CONF-795 also covers an absent file; measured remainder: the golden files of the server statement, "
+     "of the mandate history chain element and of the anchor named by 4.1 are still absent (the next step of the schema round). The "
+     "offline verifier checks of the six objects do not change: the verifier checks the failure report (MIP-GIT-17); the activation "
+     "evidence is checked by the issuer and the DB adapter, the re-attestation and the sampling records by the issuer, the canary block "
+     "list and the configuration change by no verifier (the next step of the schema round). The verifier 2.1 payload tables (1.2ar), the "
+     "5.1 output and the verifier output version do not change; the earlier bundles keep their verdict and their JCS output byte for "
+     "byte. The JS and Python vector tests run the same file list (twenty files) and the same 196 cases, and the Python runs the five "
+     "records of conformance/vectors/consume-record.v1.leaves.json. No new 2.1 field. New code E_CONSUME_LEAF_SCHEMA; code: "
+     "src/consume-record.js, src/store/soft/record.js, src/verifier/consume-leaf.js, src/fixtures/schemas.js, table41-objects.js, "
+     "build.js, consume-leaf-build.js, scenarios.js, python/riftseal_verifier/verifier/consume_record.py, consume_record21.py, "
+     "consume_leaf.py, python/tools/gen_schema21.py."),
 ]
 
 

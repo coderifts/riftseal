@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/sampling-record.v1.schema.json",
+  "title": "sampling-record (JSON projection)",
+  "description": "Generated from the MIP 1.2ar 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
+  "type": "object",
+  "properties": {
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "period_start": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "period_end": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sampling_rate": {
+      "type": "string"
+    },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "6",
+    "period_start",
+    "period_end",
+    "sampling_rate",
+    "samples"
+  ],
+  "additionalProperties": false
+}

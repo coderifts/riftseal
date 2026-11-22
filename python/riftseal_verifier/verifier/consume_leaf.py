@@ -1,12 +1,14 @@
 """The optional consume leaf of the bundle (MIP-VER-30, MIP 1.2ap U-116), counterpart of the JS src/verifier/consume-leaf.js: the
 anchored consume leaf of the receipt jti with an RFC 6962 inclusion proof; with a REJECTED leaf, TRANSITION_OBSERVED or
 resource_transition (complete_effect) is a schema error; the leaf `store_root` must be in the verified log root of the bundle
-per `anchor_inclusion` (MIP-PROTO-44), otherwise a schema error (MIP-CONF-849)."""
+per `anchor_inclusion` (MIP-PROTO-44), otherwise a schema error (MIP-CONF-849). The `record` is the 2.1 consume record (the generated
+consume_record21.py table, the checks of consume_record.py), otherwise E_CONSUME_LEAF_SCHEMA, before the proofs (schema-2, 1.2as U-197,
+MIP-CONF-868)."""
 from ..cbor import decode, encode, CborError
 from ..merkle import leaf_hash, root_from_inclusion
+from .consume_record import consume_record_issue
 
 CONSUME_LEAF_TYP = "application/vnd.riftseal.consume-leaf.v1+cbor"
-STATES = ("ATTEMPTED", "COMMITTED", "REJECTED", "RECONCILING")
 
 
 def _uint(v):
@@ -37,10 +39,12 @@ def consume_leaf_issues(st, data, receipt, log_anchor):
     keys_ok = (isinstance(e, dict) and len(e) == 7 and isinstance(e.get("store_id"), str) and _uint(e.get("leaf_index")) and _uint(e.get("tree_size"))
                and _bstr(e.get("store_root"), 32) and isinstance(e.get("inclusion_path"), list) and all(_bstr(p, 32) for p in e["inclusion_path"])
                and _proof_ok(e.get("anchor_inclusion")))
-    if not keys_ok or not isinstance(rec, dict) or not _bstr(rec.get("jti"), 16) or rec.get("state") not in STATES:
+    if not keys_ok or not isinstance(rec, dict):
         return ["E_CONSUME_LEAF_FORMAT"]
+    if consume_record_issue(rec):
+        return ["E_CONSUME_LEAF_SCHEMA"]
     ref = receipt.get("permit_ref")
-    if not isinstance(ref, dict) or rec["jti"] != ref.get("jti"):
+    if not isinstance(ref, dict) or not _bstr(rec.get("jti")) or rec["jti"] != ref.get("jti"):
         return ["E_CONSUME_LEAF_JTI"]
     if e["store_id"] != receipt.get("store_id"):
         return ["E_CONSUME_LEAF_STORE"]

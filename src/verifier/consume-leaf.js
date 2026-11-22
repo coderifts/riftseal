@@ -3,14 +3,16 @@
 // `TRANSITION_OBSERVED` or `proves: resource_transition` (or `complete_effect`) is a schema error. The leaf `store_root` must be the
 // anchored root of the bundle: `anchor_inclusion` is the inclusion proof of the log leaf [store_id, tree_size, store_root] up to the
 // verified log root of the bundle anchor element (MIP-OBJ-28) (MIP-PROTO-44); a mismatch or a leaf without an anchor is a schema error,
-// and the leaf is not evidence (MIP 1.2ap fix, MIP-CONF-849). The receipt 2.1 field table carries no `store_root`.
+// and the leaf is not evidence (MIP 1.2ap fix, MIP-CONF-849). The receipt 2.1 field table carries no `store_root`. The `record` is the
+// 2.1 consume record: the same field sets, closed enums and types as the store writer (src/consume-record.js), otherwise
+// E_CONSUME_LEAF_SCHEMA with the store writer's text, before the proofs (schema-2, 1.2as U-197, MIP-CONF-868).
 import { decode, encode, CborError } from '../cbor.js';
 import { leafHash, rootFromInclusion } from './merkle.js';
 import { sameBytes } from './keys.js';
 import { recordInputTyp } from './inputs.js';
+import { consumeRecordIssue } from '../consume-record.js';
 
 export const CONSUME_LEAF_TYP = 'application/vnd.riftseal.consume-leaf.v1+cbor';
-const STATES = ['ATTEMPTED', 'COMMITTED', 'REJECTED', 'RECONCILING'];
 const uint = (v) => Number.isSafeInteger(v) && v >= 0;
 const bstr = (v, n) => v instanceof Uint8Array && (n === undefined || v.length === n);
 const issue = (code, message) => ({ object: 'consume-leaf', code, message });
@@ -34,9 +36,11 @@ export function consumeLeafIssues(st, bytes, receipt, logAnchor) {
   const keysOk = e instanceof Map && e.size === 7 && typeof e.get('store_id') === 'string' && uint(e.get('leaf_index')) && uint(e.get('tree_size'))
     && bstr(e.get('store_root'), 32) && Array.isArray(e.get('inclusion_path')) && e.get('inclusion_path').every((p) => bstr(p, 32))
     && proofOk(e.get('anchor_inclusion'));
-  if (!keysOk || !(rec instanceof Map) || !bstr(rec.get('jti'), 16) || !STATES.includes(rec.get('state'))) {
+  if (!keysOk || !(rec instanceof Map)) {
     return [issue('E_CONSUME_LEAF_FORMAT', 'the consume leaf must follow the 2.1 element row: {record, store_id, leaf_index, tree_size, store_root, inclusion_path, anchor_inclusion} (MIP-VER-30)')];
   }
+  const recordIssue = consumeRecordIssue(rec);
+  if (recordIssue) return [issue('E_CONSUME_LEAF_SCHEMA', `the consume leaf record is not the 2.1 consume record: ${recordIssue} (MIP-VER-30, MIP-OBJ-26)`)];
   if (!sameBytes(rec.get('jti'), receipt.get('permit_ref')?.get('jti'))) return [issue('E_CONSUME_LEAF_JTI', 'the consume leaf does not belong to the receipt jti (MIP-VER-30)')];
   if (e.get('store_id') !== receipt.get('store_id')) return [issue('E_CONSUME_LEAF_STORE', 'the consume leaf store is not the receipt `store_id` (MIP-VER-30)')];
   if (e.get('leaf_index') >= e.get('tree_size')) return [issue('E_CONSUME_LEAF_PROOF', 'the leaf index is outside the tree size (MIP-VER-30)')];
