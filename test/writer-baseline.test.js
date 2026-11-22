@@ -98,7 +98,8 @@ test('U-188 provision writers: measured with the owner token and signed; the pre
     const appToken = (await gw.gh.inventory.token()).token;
     const bad = await provision(gw, { ...m, env: { ...m.env, GH_TOKEN: appToken } }, ['writers']);
     assert.equal(bad.code, 1);
-    assert.match(bad.err, /^E_WRITER_BASELINE: GET \/user\/installations\/7001\/repositories \(saas-linter\): HTTP 403; the owner token needs the read:user scope: gh auth refresh -h github\.com -s read:user/);
+    assert.match(bad.err, /^E_WRITER_BASELINE: GET \/user\/installations\/7001\/repositories \(saas-linter, repository_selection: selected\): HTTP 403 \(Resource not accessible by integration\); the repository list of another App's installation is readable only with a GitHub App user access token \(Metadata: read\) or a personal access token \(classic\) of the owner, not with an OAuth app token/);
+    assert.doesNotMatch(bad.err, /read:user/);
     assert.equal(`${bad.out}${bad.err}`.includes(appToken), false, 'the token is never printed');
     // the owner's token: two contents: write installations measured, the reader is not one
     const ok = await provision(gw, m, ['writers']);
@@ -134,4 +135,27 @@ test('U-188 provision writers: measured with the owner token and signed; the pre
     m.cleanup();
     await gw.close();
   }
+});
+
+test('live-pr-app-1 provision writers (l10): the owner\'s gh OAuth app token reads the organization\'s installations but not a selected installation\'s repositories: the step fails closed by name (the endpoint, the slug, GitHub\'s message, the token it needs), with no read:user diagnosis and no baseline written; a GitHub App user access token or a classic PAT of the owner measures it', async () => {
+  const gw = await githubWorld({ setup: (mock) => { mock.otherInstallations.push({ ...SAAS }); } });
+  const m = await machine(gw);
+  const owner = { login: 'owner-admin', permissions: { metadata: 'read', organization_administration: 'read' } };
+  gw.mock.addUserToken('gho_owner-oauth-test', { ...owner, kind: 'oauth' });
+  gw.mock.addUserToken('ghu_owner-app-user-test', { ...owner, kind: 'app-user' });
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const bad = await provision(gw, { ...m, env: { ...m.env, GH_TOKEN: 'gho_owner-oauth-test' } }, ['writers']);
+    assert.equal(bad.code, 1);
+    assert.match(bad.err, /^E_WRITER_BASELINE: GET \/user\/installations\/7001\/repositories \(saas-linter, repository_selection: selected\): HTTP 403 \(You must authenticate with an access token authorized to a GitHub App, a personal access token, or basic auth in order to list repositories for an installation\.\); the repository list of another App's installation is readable only with a GitHub App user access token \(Metadata: read\) or a personal access token \(classic\) of the owner, not with an OAuth app token \(the one `gh auth token` gives\) or an App installation token: export GH_TOKEN as such a token for this step \(read once, never stored\) and run riftseal-provision writers again$/m);
+    assert.doesNotMatch(bad.err, /read:user|gh auth refresh/);
+    assert.equal(`${bad.out}${bad.err}`.includes('gho_owner-oauth-test'), false, 'the token is never printed');
+    assert.throws(() => readFileSync(join(m.runtimeDir, WRITER_BASELINE_FILE)), /ENOENT/, 'fail closed: no baseline');
+    for (const token of ['ghu_owner-app-user-test', m.env.GH_TOKEN]) {
+      const ok = await provision(gw, { ...m, env: { ...m.env, GH_TOKEN: token } }, ['writers']);
+      assert.equal(ok.code, 0, ok.err);
+      assert.match(ok.out, /not writer saas-linter: selected, not reaching the repo per the writer baseline, updated_at unchanged/);
+    }
+  } finally { m.cleanup(); await gw.close(); }
 });

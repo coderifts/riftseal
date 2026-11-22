@@ -170,8 +170,10 @@ export class GithubMock {
   }
 
   /** P5c: a user token (the agent's own GitHub access, e.g. a fine-grained token) with these repository permissions. */
-  addUserToken(token, { login, permissions, repos = null }) {
-    this.userTokens = new Map([...(this.userTokens ?? []), [token, { login, permissions, repos }]]);
+  addUserToken(token, { login, permissions, repos = null, kind = 'pat' }) {
+    // live-pr-app-1: `kind` is 'pat' (a personal access token, classic), 'app-user' (a GitHub App user access token) or 'oauth' (an
+    // OAuth app token, as `gh auth token` gives: gho_)
+    this.userTokens = new Map([...(this.userTokens ?? []), [token, { login, permissions, repos, kind }]]);
   }
 
   #handle(req, res) {
@@ -186,6 +188,9 @@ export class GithubMock {
         if (!route) throw new HttpError(404, 'Not Found');
         const [, re, authKind, perm, fn, publicRead] = route;
         const who = this.#auth(req.headers.authorization, authKind, entry);
+        // live-pr-app-1: a request refused by status for a test (`faults.refuse(entry)` → an HTTP status, or null), after the auth
+        const refused = this.faults?.refuse?.(entry) ?? null;
+        if (refused) throw new HttpError(refused, 'mock: refused (faults.refuse)');
         const m0 = url.pathname.match(re).slice(1);
         const isPublic = publicRead === 'public-read' && this.repos.get(`${m0[0]}/${m0[1]}`)?.public === true;
         if (perm && !isPublic) this.#require(who, perm);
@@ -217,7 +222,7 @@ export class GithubMock {
     }
     const tok = /^token (.+)$/.exec(header ?? '')?.[1];
     const u = tok && this.userTokens?.get(tok);
-    if (u) { entry.auth = 'user'; return { inst: { permissions: u.permissions, repos: u.repos ?? null }, user: u.login }; }
+    if (u) { entry.auth = 'user'; return { inst: { permissions: u.permissions, repos: u.repos ?? null }, user: u.login, userKind: u.kind }; }
     const t = tok && this.tokens.get(tok);
     if (!t || this.now() >= t.expiresAt) throw new HttpError(401, 'Bad credentials');
     entry.auth = 'token'; entry.installationId = t.installationId;
@@ -567,9 +572,13 @@ export class GithubMock {
     Object.assign(i, { repository_selection: repos === 'all' ? 'all' : 'selected', repos: repos === 'all' ? undefined : repos, updated_at: updatedAt });
   }
 
-  /** GET /user/installations/{id}/repositories: the installation's repositories, paginated; user token only (App token: 403). */
+  /**
+   * GET /user/installations/{id}/repositories: the installation's repositories, paginated; user token only (App token: 403). An OAuth
+   * app token gets 403 with GitHub's message, measured live 2026-11-22 (live-pr-app-1, l10) with the `gh auth token` token.
+   */
   userInstallationRepos({ m, query, who }) {
     if (!who.user) throw new HttpError(403, 'Resource not accessible by integration');
+    if (who.userKind === 'oauth') throw new HttpError(403, 'You must authenticate with an access token authorized to a GitHub App, a personal access token, or basic auth in order to list repositories for an installation.');
     const id = Number(m[0]);
     const other = this.otherInstallations.find((x) => x.id === id);
     const ownInst = this.installations.get(id);

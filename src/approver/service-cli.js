@@ -2,7 +2,8 @@
 //   riftseal-approver.js serve  [--env <file>]   the approver page and the agent API until `stop` resolves
 //   riftseal-approver.js enroll [--env <file>]   the enrollment page: each enrolled key is appended to the credentials file
 // The configuration comes from the environment (src/approver/config.js), the environment file given with --env over the process
-// environment. Exit: 0 stopped, 2 usage, configuration or a port in use (never another port).
+// environment. Exit: 0 stopped, 1 a server error after the listen, 2 usage, configuration or a port in use (never another port);
+// the bin adds 70 (an uncaught exception or an unhandled rejection) and 129 (SIGHUP), each with its stderr line (live-pr-app-1).
 import { readFileSync } from 'node:fs';
 import { createPublicKey } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -48,7 +49,9 @@ export async function runApproverCli(args, { env: processEnv = {}, baseDir, now,
     throw e;
   }
   onListening(svc);
-  await stop;
+  // live-pr-app-1 (l14): a server error after the listen stops the service with its line and exit 1; a stop exits 0
+  const ended = await Promise.race([stop.then(() => null), svc.fatal]);
   await svc.close();
+  if (ended) { err(`approver ${cmd}: stopped by a server error (${ended.code ?? ended.message}); exit 1\n`); return 1; }
   return 0;
 }

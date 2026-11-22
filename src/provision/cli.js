@@ -2,9 +2,12 @@
 // profile, journaled in the runtime directory; every step is a subcommand, `run` runs keys, apps, sign, store, approver and env in order and
 // adopts the done ones. Values come from an option, the environment, an earlier answer in the journal, or a question.
 //   keys    [--owner-key <absolute path>]          owner + recovery key, runtime keys, deployment CA, issuer endpoint certificate
-//   apps                                          adopt the four existing GitHub Apps (P4a environment names or questions)
+//   apps                                          adopt the four existing GitHub Apps and the executor PR App when its IDs are given
+//                                                 (P4a environment names or questions); changed inputs measure them again
 //   writers                                       measure the other Apps' installations with the owner's token (GH_TOKEN or gh auth
-//                                                 token) and sign the writer baseline (U-188); run again after narrowing one
+//                                                 token) and sign the writer baseline (U-188); run again after narrowing one; a
+//                                                 `selected` installation's repositories need a GitHub App user access token or a
+//                                                 personal access token (classic) of the owner in GH_TOKEN (not the gh OAuth token)
 //   agent approve --request <file> --out <dir> [--code <6 digits>]   check the pairing code, issue the agent client certificate
 //   credentials --software-authenticator [--state <path>]   two approvers and the owner credential from the software authenticator
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials

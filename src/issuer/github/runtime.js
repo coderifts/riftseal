@@ -169,10 +169,14 @@ function receiptChain(receiptDir) {
  * a pointer to another tree gives another tree_sha256, and the render's material check against the sealed action_digest fails
  * (E_DIGEST_MISMATCH). Without a pointer, or when a fetch fails, there is no material and the issuance stops (E_NO_TRANSLATOR).
  */
-export function hostedMaterialSource({ iss, config, clients }) {
+export function hostedMaterialSource({ iss, config, clients, log = () => {} }) {
   const registry = pinnedRegistry({ policy: iss.policy.payload, mandate: iss.mandate.payload });
   const fetched = new Map();
+  // live-pr-app-1: why a request has no material (the read that failed, with its HTTP status), one-shot like the material; the
+  // refusal's hint and the issuer log carry it, so a missing material is named instead of only "no renderable canonical material"
+  const failed = new Map();
   const { owner, repo, ref, repositoryId } = config.scope;
+  const fail = (k, reason) => { if (k) failed.set(k, reason); log(`Permit request: no canonical material for the binding: ${reason} (MIP-XLT-10)`); };
   return {
     registry, schemas: {},
     /** One-shot: the material prefetched for this request (package digest, binding index). */
@@ -182,17 +186,29 @@ export function hostedMaterialSource({ iss, config, clients }) {
       fetched.delete(k);
       return m;
     },
+    /** One-shot: why the material of this request is missing, or null. */
+    missing: (packageDigest, bindingIndex) => {
+      const k = `${hex(packageDigest)}:${bindingIndex}`;
+      const r = failed.get(k) ?? null;
+      failed.delete(k);
+      return r;
+    },
     prefetch: async (body) => {
       if (!(body instanceof Map) || !(body.get('package') instanceof Map) || !Number.isSafeInteger(body.get('binding_index'))) return;
-      const tree = body.get('git_tree_oid');
-      if (!(tree instanceof Uint8Array) || tree.length !== 20) return;
       let packageDigest;
       try { packageDigest = digest('package-hash', encode(body.get('package'))); } catch { return; }
-      const head = await clients.check.call('GET', `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`);
-      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') return;
+      const k = `${hex(packageDigest)}:${body.get('binding_index')}`;
+      const tree = body.get('git_tree_oid');
+      if (!(tree instanceof Uint8Array) || tree.length !== 20) { fail(k, 'the request carries no git_tree_oid of 20 bytes'); return; }
+      const refPath = `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`;
+      const head = await clients.check.call('GET', refPath);
+      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') { fail(k, `the issuer's read of GET ${refPath} through the check App answered HTTP ${head.status}`); return; }
       let entries;
-      try { entries = await fetchTree(clients.check, { owner, repo }, hex(tree)); } catch { return; }
-      fetched.set(`${hex(packageDigest)}:${body.get('binding_index')}`, {
+      try { entries = await fetchTree(clients.check, { owner, repo }, hex(tree)); } catch (e) {
+        fail(k, `the issuer's read of the tree ${hex(tree)} through the check App failed: ${e.message}`);
+        return;
+      }
+      fetched.set(k, {
         kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: head.body.object.sha, tree_sha256: hex(treeSha256(entries)) },
       });
     },
@@ -248,7 +264,7 @@ export default async function runtime({ config, clients, env = process.env, base
   const historyBytes = read(RUNTIME_FILES.mandateHistory);
   iss.loadPolicy(policyBytes);
   iss.installMandate(mandateBytes);
-  iss.config.xlt = hostedMaterialSource({ iss, config, clients });
+  iss.config.xlt = hostedMaterialSource({ iss, config, clients, log });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation

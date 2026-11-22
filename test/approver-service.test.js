@@ -181,3 +181,61 @@ test('approver-2 enroll: the creation options (rp.id, the server challenge, excl
     assert.equal(JSON.parse(readFileSync(credentialsPath, 'utf8')).length, 1);
   } finally { await t.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+// live-pr-app-1 (l14): hand-built client connections to the agent API; each one ends only its own connection, the refused TLS
+// clients are logged, and the service answers the next valid request
+import { connect as tlsConnect } from 'node:tls';
+import { connect as netConnect } from 'node:net';
+import { createServer as httpsServer } from 'node:https';
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('live-pr-app-1 approver agent API: a TCP connection closed at once, a half ClientHello, a wrong client certificate, no client certificate, a valid certificate closed right after the handshake and a request cut off in its body each end only that connection; the refusals are logged; the service answers the next request', async () => {
+  const t = await world();
+  try {
+    const wrong = p256();
+    const wrongCert = approverPageCertificate(wrong.material, RP, t.w.now()); // self-signed: not issued by the agent CA
+    const tls = (o, then) => { const s = tlsConnect({ port: t.agentPort, host: '127.0.0.1', servername: RP, ca: t.cert, ...o }); s.on('error', () => {}); s.on('secureConnect', () => then(s)); return s; };
+    const valid = { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') };
+    const attacks = [
+      () => { const s = netConnect(t.agentPort, '127.0.0.1', () => s.destroy()); s.on('error', () => {}); },
+      () => { const s = netConnect(t.agentPort, '127.0.0.1', () => { s.write(Buffer.from('16030100c8010000c40303', 'hex')); setTimeout(() => s.destroy(), 30); }); s.on('error', () => {}); },
+      () => tls({ key: privatePem(wrong.privateKey), cert: wrongCert }, (s) => s.write('GET /v1/requests/AAAAAAAAAAAAAAAA HTTP/1.1\r\nhost: a\r\n\r\n')),
+      () => tls({}, (s) => s.write('GET /v1/requests/AAAAAAAAAAAAAAAA HTTP/1.1\r\nhost: a\r\n\r\n')),
+      () => tls(valid, (s) => s.destroy()),
+      () => tls(valid, (s) => { s.write('POST /v1/requests HTTP/1.1\r\nhost: a\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{"package_hex":"a'); setTimeout(() => s.destroy(), 30); }),
+    ];
+    for (const a of attacks) { a(); await pause(150); }
+    assert.ok(t.svc.servers.every((s) => s.listening), 'every server still listens');
+    const refused = t.logs.filter((l) => /^TLS client refused \(/.test(l));
+    assert.ok(refused.length >= 2, t.logs.join(' | '));
+    const s = sealMaterials(t.w, [MATERIALS.git]);
+    const put = await t.agent('POST', '/v1/requests', { package_hex: Buffer.from(encode(s.pkg)).toString('hex'), binding_index: 0, material: MATERIALS.git, count: 2 });
+    assert.equal(put.status, 201, put.text);
+  } finally { await t.close(); }
+});
+
+test('live-pr-app-1 approver: a server error after the listen resolves the service\'s fatal with its line (the CLI then exits 1), never silently', async () => {
+  const t = await world();
+  try {
+    t.svc.servers[1].emit('error', Object.assign(new Error('injected'), { code: 'EINJECTED' }));
+    const e = await Promise.race([t.svc.fatal, pause(1000).then(() => null)]);
+    assert.equal(e?.code, 'EINJECTED');
+    assert.ok(t.logs.includes('server error: EINJECTED; the service stops'), t.logs.join(' | '));
+  } finally { await t.close(); }
+});
+
+test('live-pr-app-1 issuer client (the approver\'s and the agent\'s): a body that is not CBOR rejects the call (it threw out of the event handler and ended the approver process), and a response cut off before its end rejects instead of hanging', async () => {
+  for (const mode of ['badcbor', 'cut']) {
+    const srv = httpsServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem') }, (req, res) => {
+      res.writeHead(200, { 'content-type': 'application/cbor', 'content-length': mode === 'badcbor' ? 3 : 100 });
+      if (mode === 'badcbor') res.end(Buffer.from([0xff, 0xff, 0xff]));
+      else { res.write(Buffer.from([0xa1])); setTimeout(() => req.socket.destroy(), 30); }
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const c = issuerClient({ port: srv.address().port, tls: { ca: pem('ca.cert.pem') }, timeoutMs: 3000 });
+      const r = await Promise.race([c.call('POST', '/v1/approval', new Map([['kind', 'nonce']])).then(() => 'resolved', (e) => e.message), pause(2000).then(() => 'hung')]);
+      assert.match(r, mode === 'badcbor' ? /^POST \/v1\/approval: the response body is not CBOR \(E_/ : /^POST \/v1\/approval: the response (was cut off before its end|failed \()/, mode);
+    } finally { await new Promise((r) => srv.close(r)); }
+  }
+});

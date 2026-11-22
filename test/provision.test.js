@@ -415,3 +415,40 @@ test('agent-auth-2a provision: without the executor PR App the apps step says wh
     assert.match((await provision(gw2, m2, ['status'])).out, /^executor PR App: app id 990101, installation 990111 \(the agent's own GitHub identity; its private key \.coderifts\/keys\/github-app-pr\.pem stays on this machine\)$/m);
   } finally { m2.cleanup(); await gw2.close(); }
 });
+
+test('live-pr-app-1 provision (l10): a done apps step is adopted only with the same inputs; the executor PR App\'s two IDs given later measure the App installations again (the five adopted, the PR App\'s permissions measured), not "adopting the existing result"; an unchanged run adopts again; a later PR App without checks: read fails the apps step by name', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const runArgs = ['run', '--credentials', 'credentials.json'];
+  const yes = { answers: { 'Type "yes"': 'yes' } };
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    let r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^apps: the four existing App installations adopted /m);
+    // the same inputs: adopted
+    r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^apps: done \(\d+\), adopting the existing result$/m);
+    // the PR App created afterwards: its key in place and its two IDs given
+    const pr = addPrApp(gw);
+    writeFileSync(join(m.baseDir, '.coderifts', 'keys', 'github-app-pr.pem'), pr.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+    Object.assign(m.env, { RIFTSEAL_GITHUB_PR_APP_ID: String(pr.appId), RIFTSEAL_GITHUB_PR_INSTALLATION_ID: String(pr.installationId) });
+    r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.out, /^apps: done \(\d+\), adopting the existing result$/m);
+    assert.match(r.out, /^apps: inputs changed \(RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID\); the App installations are measured again$/m);
+    assert.match(r.out, /^apps: the five existing App installations adopted \(check, issuer, inventory, executor, pr\); key files, webhook files and installation permissions measured$/m);
+    assert.match(r.out, /^env: inputs changed \(RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID\)/m);
+    r = await provision(gw, m, runArgs, yes);
+    assert.match(r.out, /^apps: done \(\d+\), adopting the existing result$/m);
+    // the PR App's installation loses checks: read and its IDs change (another installation): measured, and refused by name
+    gw.mock.installations.get(pr.installationId).permissions = { metadata: 'read', contents: 'write', pull_requests: 'write', statuses: 'read' };
+    gw.mock.installations.set(990112, { ...gw.mock.installations.get(pr.installationId), id: 990112 });
+    m.env.RIFTSEAL_GITHUB_PR_INSTALLATION_ID = '990112';
+    r = await provision(gw, m, ['apps']);
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /^apps: inputs changed \(RIFTSEAL_GITHUB_PR_INSTALLATION_ID\); the App installations are measured again$/m);
+    assert.match(r.err, /E_APPS: App installation permissions: .*pr missing checks: read \(has none\)/);
+  } finally { m.cleanup(); await gw.close(); }
+});

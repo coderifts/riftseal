@@ -417,3 +417,117 @@ test('agent-auth-2a selftest: a credential that is refused a read (the PR App wi
     await gw.close();
   }
 });
+
+/**
+ * live-pr-app-1: the live shape of 2026-11-22: the executor PR App as the agent and the approver service for the approvals (the PR
+ * App test above strips the approver variables, so it took the direct path). `refuse` is the mock's faults.refuse.
+ */
+async function prAppThroughApprover({ refuse = null } = {}) {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const port = await freeTcpPort();
+  const RP = 'approve.riftseal.invalid';
+  const origin = `https://${RP}:${port}`;
+  const m = await machine(gw, { webhook: false, approval: { origin, rpId: RP } });
+  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
+  const statePath = join(stateDir, 'software-authenticator.json');
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
+    const run = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(run.code, 0, run.err);
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    if (refuse) gw.mock.faults = { refuse: (entry) => refuse(gw, entry) };
+    let result = null; let approverErr = '';
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async () => {
+      let release; const stop = new Promise((r) => { release = r; });
+      let listening; const up = new Promise((r) => { listening = r; });
+      const service = runApproverCli(['serve', '--env', join('runtime', ENV_FILE)], { env: {}, baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { approverErr += t; }, stop, onListening: listening });
+      await Promise.race([up, service.then((code) => { throw new Error(`the approver service exited ${code}: ${approverErr}`); })]);
+      try { result = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']); } finally { release(); assert.equal(await service, 0); }
+    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    assert.equal(serve.code, 0, serve.err);
+    return { result, serve, approverErr, origin };
+  } finally {
+    m.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
+    await gw.close();
+  }
+}
+
+test('live-pr-app-1 selftest in the live shape (the executor PR App as the agent, the approvals through the approver service): every step PASS; the package is the one the direct path seals', async () => {
+  const { result, origin } = await prAppThroughApprover();
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.match(result.out, /^PASS \(a\) .*agent identity: the App installation 990111 \(riftseal-pr-test\), an installation token, not an account's$/m);
+  assert.match(result.out, new RegExp(`^PASS \\(d\\) receipt verified: .*; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`, 'm'));
+});
+
+test('live-pr-app-1 E_NO_TRANSLATOR is named: when the issuer\'s own read of the canary tree through the check App fails, the Permit refusal says which read and its HTTP status (it said only "no renderable canonical material"), and the issuer log has the same line', async () => {
+  // the check App's tree read is refused; the agent's own read in (a) (the PR App installation) is not
+  const refuse = (gw, e) => (e.method === 'GET' && /\/git\/trees\/[0-9a-f]{40}$/.test(e.path) && e.installationId === gw.apps.check.installationId ? 404 : null);
+  const { result, serve } = await prAppThroughApprover({ refuse });
+  assert.notEqual(result.code, 0);
+  assert.match(result.out, /^PASS \(a\) /m);
+  assert.match(result.out, /^FAIL \(b\) .*Permit request refused: HTTP 422 E_NO_TRANSLATOR field_path package: the binding has no renderable canonical material \(MIP-XLT-10\): the issuer's read of the tree [0-9a-f]{40} through the check App failed: the tree cannot be read completely \(HTTP 404\)/m);
+  assert.match(serve.out + serve.err, /Permit request: no canonical material for the binding: the issuer's read of the tree [0-9a-f]{40} through the check App failed: the tree cannot be read completely \(HTTP 404\) \(MIP-XLT-10\)/);
+});
+
+test('live-pr-app-1 riftseal-approver serve as a process (l14): hand-built agent connections (TCP closed at once, a half ClientHello, no client certificate, a valid one closed at once) leave it listening; every exit has a stderr line and its code: SIGTERM 0, an uncaught exception 70, SIGHUP 129', async () => {
+  const { spawn } = await import('node:child_process');
+  const { connect: tlsConnect } = await import('node:tls');
+  const { connect: netConnect } = await import('node:net');
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const gw = await githubWorld();
+  const port = await freeTcpPort();
+  const RP = 'approve.riftseal.invalid';
+  const m = await machine(gw, { webhook: false, approval: { origin: `https://${RP}:${port}`, rpId: RP } });
+  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', join(stateDir, 's.json')])).code, 0);
+    assert.equal((await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    const agentPort = Number(/^RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT=(\d+)$/m.exec(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8'))[1]);
+    const bin = new URL('../bin/riftseal-approver.js', import.meta.url).pathname;
+    const start = async (nodeArgs = []) => {
+      const child = spawn(process.execPath, [...nodeArgs, bin, 'serve', '--env', join('runtime', ENV_FILE)], { cwd: m.baseDir, env: { PATH: process.env.PATH } });
+      const p = { child, text: '', exit: null };
+      child.stdout.on('data', (d) => { p.text += d; }); child.stderr.on('data', (d) => { p.text += d; });
+      p.done = new Promise((r) => child.on('exit', (code, signal) => { p.exit = { code, signal }; r(p.exit); }));
+      for (let i = 0; i < 200 && !/agent API port/.test(p.text) && !p.exit; i++) await pause(25);
+      assert.match(p.text, /agent API port/, p.text);
+      return p;
+    };
+    const key = readFileSync(join(m.agentHome, 'agent.key.pem')); const cert = readFileSync(join(m.agentHome, 'agent.cert.pem'));
+    let p = await start();
+    const tls = (o, then) => { const s = tlsConnect({ port: agentPort, host: '127.0.0.1', rejectUnauthorized: false, ...o }); s.on('error', () => {}); s.on('secureConnect', () => then(s)); };
+    for (const a of [
+      () => { const s = netConnect(agentPort, '127.0.0.1', () => s.destroy()); s.on('error', () => {}); },
+      () => { const s = netConnect(agentPort, '127.0.0.1', () => { s.write(Buffer.from('16030100c8010000c40303', 'hex')); setTimeout(() => s.destroy(), 30); }); s.on('error', () => {}); },
+      () => tls({}, (s) => s.write('GET /v1/requests/AAAAAAAAAAAAAAAA HTTP/1.1\r\nhost: a\r\n\r\n')),
+      () => tls({ key, cert }, (s) => s.destroy()),
+    ]) { a(); await pause(200); assert.equal(p.exit, null, p.text); }
+    p.child.kill('SIGTERM');
+    assert.deepEqual(await p.done, { code: 0, signal: null });
+    assert.match(p.text, /^approver: stopping \(SIGTERM\)$/m);
+    assert.match(p.text, /^approver: TLS client refused \(/m, 'the refused client is logged');
+    // an exception nothing catches (injected after the start): its line and exit 70
+    p = await start(['--import', `data:text/javascript,setTimeout(() => { throw new Error('injected after the listen'); }, 300);`]);
+    assert.deepEqual(await p.done, { code: 70, signal: null });
+    assert.match(p.text, /^approver: exiting: uncaught Error: injected after the listen; exit 70$/m);
+    // the terminal closes
+    p = await start();
+    p.child.kill('SIGHUP');
+    assert.deepEqual(await p.done, { code: 129, signal: null });
+    assert.match(p.text, /^approver: exiting: SIGHUP \(the terminal closed\); exit 129$/m);
+  } finally {
+    m.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
+    await gw.close();
+  }
+});

@@ -412,6 +412,9 @@ test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: nine PASS
   let r = await runPreflight({ prApp: {} });
   assert.deepEqual(r.lines.filter((l) => !l.ok).map(formatLine), []);
   assert.equal(r.lines.length, 9);
+  // live-pr-app-1 (l12): the config line counts the configured Apps (it said "4 Apps" with five)
+  assert.match(formatLine(r.byCheck.config), /^PASS config: 5 Apps, o\/r refs\/heads\/main, chain o\/r-permits, /);
+  assert.match(formatLine((await runPreflight()).byCheck.config), /^PASS config: 4 Apps, /);
   assert.equal(formatLine(r.byCheck['pr-app']), 'PASS pr-app: the executor PR App (app id 990101, installation 990111) is no bypass actor of a ruleset of the work repo or the Permit repo; its permissions and its repositories are on the lines above (MIP-GIT-8, MIP-GIT-15)');
   assert.match(formatLine(r.byCheck.inventory), /^PASS inventory: clean, no writer outside the executor/);
   // it reaches the Permit repo too (MIP-GIT-8)

@@ -231,8 +231,17 @@ export function approverService(o) {
     const waits = [...make({ key: o.tls.key, cert: o.tls.cert, minVersion: 'TLSv1.2' }, respond(pageRoute, pageHeaders), config.port)];
     if (o.mode !== 'enroll') waits.push(...make({ key: o.tls.key, cert: o.tls.cert, ca: o.agentCa, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3' }, respond(agentRoute, {}), config.agentPort));
     try { await Promise.all(waits); } catch (e) { await close(); throw e; }
+    // live-pr-app-1 (l14): after the listen a server error ends the service with a log line and a non-zero exit (the caller races
+    // `fatal` with its stop), never silently; a TLS client the agent API refuses (no or a wrong certificate, a broken handshake) is
+    // logged and only that connection is dropped
+    for (const s of servers) {
+      s.on('error', (e) => { log(`server error: ${e.code ?? e.message}; the service stops`); fatalNow(e); });
+      s.on('tlsClientError', (e, socket) => { log(`TLS client refused (${e.code ?? e.message}) from ${socket?.remoteAddress ?? 'unknown'}`); socket?.destroy(); });
+    }
   }
+  let fatalNow;
+  const fatal = new Promise((r) => { fatalNow = r; });
   const close = () => Promise.all(servers.map((s) => new Promise((r) => (s.listening ? s.close(() => r()) : r()))));
 
-  return { listen, close, book, servers };
+  return { listen, close, book, servers, fatal };
 }

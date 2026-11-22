@@ -19,7 +19,7 @@ import { ApproverConfigError, approverConfig, approverConfigured } from '../../a
 import { measureTrust, pageCertIssue, trustCommand } from '../../provision/approver-step.js';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, requiredRepos, githubConfig } from './config.js';
+import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, appNamesOf, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
 import { Inventory } from './inventory.js';
 import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-baseline.js';
@@ -51,7 +51,7 @@ function configCheck(env, { baseDir, uid }) {
     try { readWebhookSecret(config, baseDir); } catch (e) { issues.push(e.message); }
   }
   if (issues.length) return { line: fail('config', issues.join('; ')), config: null };
-  return { line: pass('config', `4 Apps, ${config.scope.owner}/${config.scope.repo} ${config.scope.ref}, chain ${config.scope.chain.owner}/${config.scope.chain.repo}, ${configFiles(config).length} files in place`), config };
+  return { line: pass('config', `${appNamesOf(config).length} Apps, ${config.scope.owner}/${config.scope.repo} ${config.scope.ref}, chain ${config.scope.chain.owner}/${config.scope.chain.repo}, ${configFiles(config).length} files in place`), config };
 }
 
 /** The names of the permissions on the App settings page (Repository permissions; `organization_*`: Organization permissions). */

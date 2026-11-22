@@ -13,7 +13,11 @@ export function checkDisplay(iss, req, packageDigest) {
   if (!x) return null;
   const idx = req.get('binding_index');
   const material = x.material(packageDigest, idx);
-  if (!material) throw new Rejection('E_NO_TRANSLATOR', { fieldPath: 'package', hint: 'the binding has no renderable canonical material (MIP-XLT-10)', nextAction: 'reseal' });
+  if (!material) {
+    // live-pr-app-1: a material source that knows why (the hosted runtime's own read that failed) names it in the hint
+    const why = x.missing?.(packageDigest, idx) ?? null;
+    throw new Rejection('E_NO_TRANSLATOR', { fieldPath: 'package', hint: `the binding has no renderable canonical material (MIP-XLT-10)${why ? `: ${why}` : ''}`, nextAction: 'reseal' });
+  }
   let r;
   try {
     r = renderBinding({ pkg: req.get('package'), bindingIndex: idx, material, registry: x.registry, schemas: x.schemas });

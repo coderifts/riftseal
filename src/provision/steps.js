@@ -207,9 +207,28 @@ export async function keysStep(ctx) {
 
 // ---- apps ----
 
+/**
+ * live-pr-app-1 (l10): the inputs of the apps step, each as its sha256 (as the env step keeps them): the App IDs, the scope and the
+ * files, and the executor PR App's two IDs (absent: the empty string). A done apps step is adopted only with the same inputs; a new
+ * or changed PR App ID measures the installations again instead of adopting a result that never measured it.
+ */
+function appsInputs(ctx) {
+  const pr = prAppAnswers(ctx);
+  return Object.fromEntries([
+    ...GITHUB_KEYS.map(([k]) => [k, sha256Hex(String(given(ctx, k) ?? ''))]),
+    ...PR_APP_KEYS.map((k) => [k, sha256Hex(String(pr[k] ?? ''))]),
+  ]);
+}
+
 export async function appsStep(ctx) {
   const { journal } = ctx;
-  if (journal.done('apps')) return adopt(ctx, 'apps');
+  if (journal.done('apps')) {
+    const before = journal.result('apps');
+    const now = appsInputs(ctx);
+    if (before?.inputs_sha256 === inputsDigest(now)) return adopt(ctx, 'apps');
+    const why = before?.inputs ? changedInputs(before.inputs, now).join(', ') : 'not recorded by the earlier run';
+    ctx.out(`apps: inputs changed (${why}); the App installations are measured again\n`);
+  }
   journal.requireBefore('apps');
   const answers = {};
   for (const [key, question] of GITHUB_KEYS) answers[key] = await value(ctx, key, question);
@@ -233,7 +252,8 @@ export async function appsStep(ctx) {
   const permissions = await permissionIssues(clients, config.scope.org);
   if (permissions.length) throw new ProvisionError('E_APPS', `App installation permissions: ${permissions.join('; ')}`);
   const names = appNamesOf(config);
-  const result = { apps: Object.fromEntries(names.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}` };
+  const inputs = appsInputs(ctx);
+  const result = { apps: Object.fromEntries(names.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}`, inputs_sha256: inputsDigest(inputs), inputs };
   ctx.out(`apps: the ${names.length === 5 ? 'five' : 'four'} existing App installations adopted (${names.join(', ')}); key files, webhook files and installation permissions measured\n`);
   // agent-auth-2a: the executor's PR App, adopted when given, else what to create (the agent keeps the account token meanwhile)
   ctx.out(config.apps.pr
@@ -266,7 +286,13 @@ export async function agentApprove(ctx, { requestPath, code, outDir }) {
 
 // ---- writers (the owner-signed writer baseline, MIP 1.2as U-188) ----
 
-export const TOKEN_SCOPE_FIX = 'gh auth refresh -h github.com -s read:user';
+/**
+ * live-pr-app-1 (l10): the repository list of another App's `selected` installation. GET /orgs/{org}/installations (the owner token,
+ * admin:org) gives `repository_selection`, not the repositories; the only documented list is GET /user/installations/{id}/repositories,
+ * whose docs name "GitHub App user access tokens" as its fine-grained token type, and which refuses an OAuth app token (the one
+ * `gh auth token` gives, gho_) with HTTP 403, measured live 2026-11-22: no scope of that token helps (read:user did not).
+ */
+export const OWNER_LIST_TOKEN = 'a GitHub App user access token (Metadata: read) or a personal access token (classic)';
 
 /** The owner's own GitHub token: GH_TOKEN, else the output of `gh auth token`; never printed, never stored. */
 function ownerToken(ctx) {
@@ -283,7 +309,7 @@ async function allPages(call, path, key) {
   const out = [];
   for (let page = 1; ; page += 1) {
     const r = await call('GET', path, { query: { per_page: 100, page } });
-    if (r.status !== 200) return { status: r.status };
+    if (r.status !== 200) return { status: r.status, message: typeof r.body?.message === 'string' ? r.body.message : null };
     const items = r.body?.[key] ?? [];
     out.push(...items);
     if (items.length < 100) return { status: 200, items: out };
@@ -313,7 +339,11 @@ export async function writersStep(ctx) {
     let work = true; let chain = true;
     if (i.repository_selection === 'selected') {
       const r = await allPages(call, `/user/installations/${i.id}/repositories`, 'repositories');
-      if (r.status === 403) throw new ProvisionError('E_WRITER_BASELINE', `GET /user/installations/${i.id}/repositories (${i.app_slug}): HTTP 403; the owner token needs the read:user scope: ${TOKEN_SCOPE_FIX}`);
+      if (r.status === 403) {
+        throw new ProvisionError('E_WRITER_BASELINE', `GET /user/installations/${i.id}/repositories (${i.app_slug}, repository_selection: selected): HTTP 403${r.message ? ` (${r.message})` : ''}; `
+          + `the repository list of another App's installation is readable only with ${OWNER_LIST_TOKEN} of the owner, not with an OAuth app token `
+          + '(the one `gh auth token` gives) or an App installation token: export GH_TOKEN as such a token for this step (read once, never stored) and run riftseal-provision writers again');
+      }
       if (r.status !== 200) throw new ProvisionError('E_WRITER_BASELINE', `GET /user/installations/${i.id}/repositories (${i.app_slug}): HTTP ${r.status}`);
       const ids = r.items.map((x) => x.id);
       work = ids.includes(scope.repositoryId); chain = ids.includes(scope.chain.repositoryId);

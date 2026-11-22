@@ -13,21 +13,30 @@ export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000 }
   function call(method, path, body, { raw = null, contentType = CONTENT_TYPE, timeoutMs: limit = timeoutMs } = {}) {
     const payload = raw ?? (body !== undefined ? encode(body) : null);
     return new Promise((resolve, reject) => {
+      // live-pr-app-1 (l14): every outcome settles the call once and nothing throws out of an event handler: a body that is not
+      // CBOR, a response error and a response cut off before its end reject (an uncaught CborError ended the approver process)
+      let settled = false;
+      const done = (f) => (v) => { if (!settled) { settled = true; f(v); } };
+      const ok = done(resolve); const fail = done(reject);
       const req = request({
         host, port, path, method, ca: tls.ca, key: tls.key, cert: tls.cert, servername: 'localhost', timeout: limit,
         headers: payload ? { 'content-type': contentType, 'content-length': payload.length } : {},
       }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
+        res.on('error', (e) => fail(new Error(`${method} ${path}: the response failed (${e.code ?? e.message})`)));
+        res.on('close', () => { if (!res.complete) fail(new Error(`${method} ${path}: the response was cut off before its end`)); });
         res.on('end', () => {
           const bytes = new Uint8Array(Buffer.concat(chunks));
           let decoded = null;
-          if (bytes.length && res.headers['content-type'] === CONTENT_TYPE) decoded = decode(bytes);
-          resolve({ status: res.statusCode, body: decoded, bytes });
+          if (bytes.length && res.headers['content-type'] === CONTENT_TYPE) {
+            try { decoded = decode(bytes); } catch (e) { fail(new Error(`${method} ${path}: the response body is not CBOR (${e.message})`)); return; }
+          }
+          ok({ status: res.statusCode, body: decoded, bytes });
         });
       });
       req.on('timeout', () => req.destroy(new Error(`timeout: ${method} ${path} got no response within ${limit} ms`)));
-      req.on('error', reject);
+      req.on('error', fail);
       if (payload) req.write(Buffer.from(payload));
       req.end();
     });
