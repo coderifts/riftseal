@@ -227,11 +227,16 @@ Install list for the self-test and the hosted service:
   token is refused (401, 403, 404) is a FAIL with the status and the endpoint, not a wait. Measured live on 2026-11-22
   (`coderifts/demo`, `docs/reports/live-measurements.md`): GitHub names the App as the PR's author (`app/<slug>`), as the author
   of the PR head commit and of the merge commit (`<slug>[bot]`; the merge commit's committer is `GitHub`) and as the merger; the
-  owner's login is on none of them; `enqueuePullRequest` passes with its installation token; the preflight's nine lines pass.
+  owner's login is on none of them; `enqueuePullRequest` passes with its installation token; the preflight's nine lines passed (the tenth, owner-key, came later: hygiene-1).
   `riftseal-provision writers` needs the owner's own token for the repositories of another App's `selected` installation: the gh
   CLI token (an OAuth app token) is refused there, and a personal access token (classic) with only the `read:org` scope passed
   (measured; the GitHub documentation names no scope for it). With the inventory unchanged a later run adopts the signed baseline
   and asks for no token.
+- The owner signing key off the machine (MIP-DIV-21, hygiene-1): the preflight's tenth line (`owner-key`) fails while the file the
+  keys step wrote is on this machine, and until `riftseal-provision owner-key removed` has measured that it is gone and recorded it
+  in the journal (the path, the fingerprint and the time, never the key). `riftseal-provision status` names the same. serve and the
+  self-test do not depend on it; a later step that signs needs the key back at its path, and the line fails meanwhile. The writers
+  step is in the step order before sign (`keys, apps, writers, sign, store, approver, env`): sign needs the signed writer baseline.
 - The writer count at consumption (MIP-GIT-23, U-194): a writer outside the executor that appears after the Permit was issued is
   counted again when the merge group is consumed. In `observe` the consuming check refuses the consumption by name
   (`E_INVENTORY_WRITERS`); with an attesting store the consumption goes on and the receipt keeps `ENFORCE_ACTIVE`; either way the

@@ -1,4 +1,4 @@
-// Covers: no CONF row; the hosted path runner (P4a): the live configuration of the four Apps, the preflight (nine checks, each with a
+// Covers: no CONF row; the hosted path runner (P4a): the live configuration of the four Apps, the preflight (ten checks, each with a
 // negative control) and the webhook service (src/executor/github-hook/service.js), all against the P3 mock GitHub world; the bin
 // (bin/riftseal-github.js) only on its fail-closed paths, because it always points at api.github.com and nothing here calls it.
 import { test } from 'node:test';
@@ -17,6 +17,7 @@ import { preflight, formatLine, PREFLIGHT_CHECKS, permissionDiff } from '../src/
 import { appClients, readWebhookSecret, readWebhookTls, secretFileIssues } from '../src/issuer/github/live.js';
 import { startHostedService, logLine, CHECK_EVENTS } from '../src/executor/github-hook/service.js';
 import { HARNESS_FIELDS } from '../src/executor/harness-log.js';
+import { ownerKeyRemovedJournal } from './p5/provisioned.js';
 import { githubWorld, EVENTS, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt, settled, addPrApp } from './p3/github-world.js';
 import { CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
 import { protectedRuleset, pem } from './p3/github-mock.js';
@@ -43,7 +44,9 @@ function deployment(gw, { keyMode = 0o600 } = {}) {
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${HOOK_PORT}`,
     RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: PUBLIC_URL, RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
+    RIFTSEAL_RUNTIME_DIR: 'runtime', // hygiene-1: the provisioning journal the owner-key line reads
   };
+  ownerKeyRemovedJournal(join(baseDir, 'runtime'));
   // the check App delivers to the deployment's public URL (GET /app/hook/config of the mock)
   gw.mock.hookUrls = new Map([[gw.apps.check.appId, PUBLIC_URL]]);
   for (const n of APP_NAMES.filter((x) => gw.apps[x])) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
@@ -115,7 +118,7 @@ test('P4a config: the required permissions and repo selections are the ones the 
   assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)', 'merge_queues: read (has none)'], extra: ['issues: write'] });
 });
 
-test('P4a preflight: on the mock world every one of the nine checks passes', async () => {
+test('P4a preflight: on the mock world every one of the ten checks passes', async () => {
   const r = await runPreflight();
   assert.deepEqual(r.lines.map((l) => l.check), [...PREFLIGHT_CHECKS]);
   assert.deepEqual(r.lines.filter((l) => !l.ok).map(formatLine), []);
@@ -291,7 +294,7 @@ test('P4a secret files: missing, mode, owner and placement are measured, the cer
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('P4a bin: usage errors exit 2; preflight without a live configuration prints nine FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
+test('P4a bin: usage errors exit 2; preflight without a live configuration prints ten FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'rs-bin-'));
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
   try {
@@ -303,7 +306,7 @@ test('P4a bin: usage errors exit 2; preflight without a live configuration print
     const p = run(['preflight']);
     assert.equal(p.status, 1);
     const out = p.stdout.trim().split('\n');
-    assert.equal(out.length, 9); // approver-2: the approver check is the seventh; live-7: the webhook check the eighth; agent-auth-2a: pr-app the ninth
+    assert.equal(out.length, 10); // approver-2: the approver check is the seventh; live-7: the webhook check the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth
     assert.equal(out[0], 'FAIL config: without RIFTSEAL_GITHUB_LIVE only the local mock can be used (no base URL)');
     assert.ok(out.slice(1).every((l) => /^FAIL [a-z-]+: not run: the configuration is not valid$/.test(l)));
     const s = run(['serve', '--runtime', 'runtime.js']);
@@ -412,10 +415,10 @@ test('live-7d preflight webhook line: a forecast that cannot read the open PRs s
   assert.equal(formatLine(r.byCheck.webhook), `${ownListenerPass}; the open pull requests on main could not be counted (GET /repos/o/r/pulls answered 500); the first poll retries`);
 });
 
-test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: nine PASS (the PR App is the deployment\'s own App, no writer); it reaching the Permit repo, an extra permission, a bypass actor entry and one of its two IDs each fail by name', async () => {
+test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: ten PASS (the PR App is the deployment\'s own App, no writer); it reaching the Permit repo, an extra permission, a bypass actor entry and one of its two IDs each fail by name', async () => {
   let r = await runPreflight({ prApp: {} });
   assert.deepEqual(r.lines.filter((l) => !l.ok).map(formatLine), []);
-  assert.equal(r.lines.length, 9);
+  assert.equal(r.lines.length, 10);
   // live-pr-app-1 (l12): the config line counts the configured Apps (it said "4 Apps" with five)
   assert.match(formatLine(r.byCheck.config), /^PASS config: 5 Apps, o\/r refs\/heads\/main, chain o\/r-permits, /);
   assert.match(formatLine((await runPreflight({ prApp: null })).byCheck.config), /^PASS config: 4 Apps, /);

@@ -1,4 +1,4 @@
-// The preflight of the hosted path (bin/riftseal-github.js preflight): nine checks that must all pass before the hosted check is run
+// The preflight of the hosted path (bin/riftseal-github.js preflight): ten checks that must all pass before the hosted check is run
 // against a real GitHub installation. 1 config: the live configuration parses and every file it names is in place (secret files
 // mode 0600, owned by this process's user, outside the agent and executor working directories); 2 permissions: per App an
 // installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail;
@@ -10,14 +10,15 @@
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
 // 7 approver: the approver service's configuration, page certificate and trust (approver-2, approver-3); 8 webhook: the check App
 // delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189); 9 pr-app:
-// the executor's PR App, when configured, is no bypass actor (agent-auth-2a, MIP-GIT-8). A pass
+// the executor's PR App is configured (agent-auth-3) and is no bypass actor (agent-auth-2a, MIP-GIT-8); 10 owner-key: the owner
+// signing key is not on this machine and its removal is recorded in the provisioning journal (hygiene-1, MIP-DIV-21). A pass
 // also counts the open pull requests on the protected branch with no riftseal check run yet (live-7d); a count that cannot be
 // read stays a pass.
 // A check that cannot run because an earlier one failed fails too.
 import { createPublicKey, X509Certificate } from 'node:crypto';
 import { ApproverConfigError, approverConfig, approverConfigured } from '../../approver/config.js';
 import { measureTrust, pageCertIssue, trustCommand } from '../../provision/approver-step.js';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, appNamesOf, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
@@ -27,8 +28,12 @@ import { RUNTIME_FILES } from './runtime.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 import { webhookCheck } from './webhook-check.js';
+import { JOURNAL_FILE } from '../../provision/journal.js';
 
-export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app']);
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app', 'owner-key']);
+
+/** hygiene-1 (MIP-DIV-21): the line while the owner signing key file is on this machine (the provision command says the same). */
+export const OWNER_KEY_PRESENT = (path) => `the owner signing key is still on this machine at ${path}: move it to an external medium (MIP-DIV-21) and record it with riftseal-provision owner-key removed`;
 
 const pass = (check, detail) => ({ check, ok: true, detail });
 const fail = (check, detail) => ({ check, ok: false, detail });
@@ -283,7 +288,26 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
   lines.push(approverCheck(env, { baseDir, now, platform, exec }));
   lines.push(await webhookCheck(clients, config, { baseDir, ca: transport?.webhookCa }));
   lines.push(await prAppCheck(clients, config, inventory.inv));
+  lines.push(ownerKeyCheck(env, baseDir));
   return { ok: lines.every((l) => l.ok), lines };
+}
+
+/**
+ * 10 owner-key (hygiene-1, MIP-DIV-21): the owner signing key is not on this machine: the file the provisioning wrote (the journal's
+ * keys step) is gone, and the journal records its removal (riftseal-provision owner-key removed). Read from the provisioning journal
+ * in the runtime directory; no journal, no recorded key file, the file still there, or a removal not recorded: FAIL.
+ */
+export function ownerKeyCheck(env, baseDir) {
+  if (!env.RIFTSEAL_RUNTIME_DIR) return fail('owner-key', 'the environment names no runtime directory (RIFTSEAL_RUNTIME_DIR): the provisioning journal cannot be read');
+  const path = join(resolve(baseDir, env.RIFTSEAL_RUNTIME_DIR), JOURNAL_FILE);
+  let journal;
+  try { journal = JSON.parse(readFileSync(path, 'utf8')); } catch { return fail('owner-key', `no provisioning journal at ${path}: the removal of the owner signing key is not recorded (riftseal-provision owner-key removed, MIP-DIV-21)`); }
+  const keyPath = journal?.steps?.keys?.result?.owner_key_path;
+  if (typeof keyPath !== 'string') return fail('owner-key', 'the provisioning journal names no owner signing key file (riftseal-provision keys)');
+  if (existsSync(keyPath)) return fail('owner-key', OWNER_KEY_PRESENT(keyPath));
+  const r = journal.owner_key_removed;
+  if (!r || r.path !== keyPath) return fail('owner-key', `the owner signing key is not at ${keyPath}, but its removal is not recorded: riftseal-provision owner-key removed (MIP-DIV-21)`);
+  return pass('owner-key', `the owner signing key is not on this machine (removed ${new Date(r.removed_at * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')}, fingerprint ${r.fingerprint}; MIP-DIV-21)`);
 }
 
 /**

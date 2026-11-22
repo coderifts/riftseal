@@ -18,6 +18,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { SoftTpm } from '../src/store/soft/soft-tpm.js';
 import { APP_NAMES } from '../src/issuer/github/config.js';
 import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/github/runtime.js';
+import { ownerKeyRemovedJournal } from './p5/provisioned.js';
 import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
 import { issuerClient } from '../src/executor/client.js';
 import { runApproveCli } from '../src/approver/cli.js';
@@ -46,6 +47,7 @@ async function deployment(gw) {
   const keys = join(baseDir, '.coderifts', 'keys');
   const dir = join(baseDir, 'runtime');
   mkdirSync(keys, { recursive: true }); mkdirSync(join(baseDir, 'secrets')); mkdirSync(dir);
+  ownerKeyRemovedJournal(dir); // hygiene-1: the preflight's owner-key line
   const put = (path, data, mode) => { writeFileSync(path, data); chmodSync(path, mode); };
   const pkcs8 = (k) => k.export({ type: 'pkcs8', format: 'pem' });
   for (const n of APP_NAMES.filter((x) => gw.apps[x])) put(join(keys, `github-app-${n}.pem`), pkcs8(gw.apps[n].privateKey), 0o600);
@@ -394,7 +396,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     d = await deployment(gw);
     const pf = await cli(gw, d, ['preflight']);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 9); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 10); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth
     unlinkSync(join(d.dir, RUNTIME_FILES.mandateHistory));
     let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);

@@ -440,3 +440,32 @@ test('agent-auth-3 SIGTERM during a token renewal: the held token and the renewa
   assert.match(r.err, /^request: interrupted \(SIGTERM\); tokens revoked$/m);
   assert.doesNotMatch(r.out, /^pr: /m, 'no PR');
 });
+
+test('hygiene-1 the executor\'s prepare uses the tree_sha256 the issuer computed at the Permit\'s issuance: the check App reads the PR tree once (the prefetch), not twice; the serve log names the source', async () => {
+  const r = await deployment({}, async ({ gw, m, statePath }) => {
+    const tree = treeDir(gw);
+    const from = gw.mock.log.length;
+    try { return { res: await agentRequest(gw, m, { tree, statePath }), calls: gw.mock.log.slice(from), check: gw.apps.check.installationId }; } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+  assert.equal(r.res.code, 0, r.res.err);
+  const treeOid = /^tree: ([0-9a-f]{40}) on /m.exec(r.res.out)[1];
+  const reads = r.calls.filter((c) => c.method === 'GET' && c.path === `/repos/o/r/git/trees/${treeOid}` && c.installationId === r.check);
+  assert.equal(reads.length, 1, 'one read of the PR tree through the check App: the issuance prefetch');
+  assert.match(r.serve.err, new RegExp(`^runtime: executor: Permit [0-9a-f]{32} of \\S+ published on the chain \\([0-9a-f]{40}\\); activation evidence for parent [0-9a-f]{40} and tree ${treeOid} \\(tree_sha256 from the issuance read\\)$`, 'm'));
+});
+
+test('hygiene-1 treeShaCache: a hit for the same package digest, binding index and tree OID within the ttl; another tree OID, another binding or an expired entry is a miss (the tree is read again)', async () => {
+  const { treeShaCache } = await import('../src/issuer/github/runtime.js');
+  let t = 1000;
+  const c = treeShaCache({ now: () => t, ttl: 330 });
+  const pd = new Uint8Array(32).fill(7); const sha = new Uint8Array(32).fill(9);
+  c.put(pd, 0, 'a'.repeat(40), sha);
+  assert.equal(c.get(pd, 0, 'a'.repeat(40)), sha);
+  assert.equal(c.get(pd, 0, 'b'.repeat(40)), null, 'another tree OID');
+  assert.equal(c.get(pd, 1, 'a'.repeat(40)), null, 'another binding');
+  t += 329;
+  assert.equal(c.get(pd, 0, 'a'.repeat(40)), sha, 'still within the ttl');
+  t += 1;
+  assert.equal(c.get(pd, 0, 'a'.repeat(40)), null, 'expired: read again');
+  assert.equal(c.size(), 0, 'the expired entry is gone');
+});

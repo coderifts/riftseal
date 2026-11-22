@@ -64,7 +64,7 @@ async function provisionAll(gw, m) {
   return run;
 }
 
-test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, nine preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
+test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, ten preflight PASS (the owner key moved off the machine and recorded), and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
   const gw = await githubWorld();
   addPrApp(gw); // agent-auth-3: the preflight's pr-app line fails without it
   const m = await machine(gw);
@@ -92,6 +92,11 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, nine 
     } finally { rmSync(other, { recursive: true, force: true }); }
     const ok = await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome]);
     assert.equal(ok.code, 0, ok.err);
+    // hygiene-1: sign needs the signed writer baseline first
+    const early = await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(early.code, 1);
+    assert.match(early.err, /^E_STEP_ORDER: sign needs writers done first \(riftseal-provision status\)$/m);
+    assert.equal((await provision(gw, m, ['writers'])).code, 0);
     // sign shows the objects in full and signs only after "yes"; a "no" signs nothing
     const no = await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'no' } });
     assert.equal(no.code, 1);
@@ -117,10 +122,29 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, nine 
     assert.equal(run.out.includes(seed), false);
     const env = { ...envFile(m) };
     assert.equal(env.RIFTSEAL_RUNTIME_DIR, 'runtime');
-    // the preflight: nine PASS (the approver line with the trust measured through the seam; live-7: the webhook line)
-    const pf = await runner(gw, m, ['preflight'], env);
+    // hygiene-1 (MIP-DIV-21): while the owner signing key is on this machine the tenth line fails, and owner-key removed refuses
+    let pf = await runner(gw, m, ['preflight'], env);
+    assert.equal(pf.code, 1, pf.out);
+    assert.deepEqual(pf.out.trim().split('\n').filter((l) => l.startsWith('FAIL ')), [`FAIL owner-key: the owner signing key is still on this machine at ${m.ownerKey}: move it to an external medium (MIP-DIV-21) and record it with riftseal-provision owner-key removed`]);
+    let removed = await provision(gw, m, ['owner-key', 'removed']);
+    assert.equal(removed.code, 1);
+    assert.match(removed.err, /^E_OWNER_KEY_PRESENT: the owner signing key is still on this machine at /m);
+    assert.match((await provision(gw, m, ['status'])).out, /^owner signing key: the owner signing key is still on this machine at /m);
+    // the key moved to an external medium: measured and recorded (path, fingerprint, time; no key material in the journal)
+    const external = join(mkdtempSync(join(tmpdir(), 'rs-external-')), 'owner-signing.pem');
+    copyFileSync(m.ownerKey, external); rmSync(m.ownerKey);
+    removed = await provision(gw, m, ['owner-key', 'removed']);
+    assert.equal(removed.code, 0, removed.err);
+    assert.match(removed.out, /^owner signing key: not on this machine \(.* is gone\), fingerprint \S+; recorded \(MIP-DIV-21\)$/m);
+    const recorded = JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8')).owner_key_removed;
+    assert.deepEqual(Object.keys(recorded).sort(), ['fingerprint', 'path', 'removed_at']);
+    assert.equal(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8').includes('PRIVATE KEY'), false);
+    assert.match((await provision(gw, m, ['status'])).out, /^owner signing key: removed from this machine \(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, fingerprint \S+\)$/m);
+    // the preflight: ten PASS (the approver line with the trust measured through the seam; live-7: the webhook line)
+    pf = await runner(gw, m, ['preflight'], env);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 9);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 10);
+    assert.match(pf.out, /^PASS owner-key: the owner signing key is not on this machine \(removed \S+, fingerprint \S+; MIP-DIV-21\)$/m);
     // the first serve runs: the store is provisioned and re-attested already
     const issuerPub = createPublicKey(issuerPriv);
     const executorKid = thumbprint(coseKeyFromKeyObject(createPublicKey(executorPriv)));
@@ -176,13 +200,14 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     // env before the earlier steps: refused, nothing written
     const early = await provision(gw, m, ['env']);
     assert.equal(early.code, 1);
-    assert.match(early.err, /E_STEP_ORDER: env needs keys, apps, sign, store, approver done first/);
+    assert.match(early.err, /E_STEP_ORDER: env needs keys, apps, writers, sign, store, approver done first/);
     assert.equal(existsSync(join(m.runtimeDir, ENV_FILE)), false);
     assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
     const ownerBytes = readFileSync(m.ownerKey);
     assert.equal((await provision(gw, m, ['apps'])).code, 0);
     const e = await enroll(m);
     assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['writers'])).code, 0); // hygiene-1: before sign
     // sign interrupted after the policy: the rerun (run) adopts keys and apps unchanged and finishes sign
     const s1 = await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' }, faults: { crashAt: 'sign:after-policy' } });
     assert.equal(s1.code, 'interrupted');
@@ -205,9 +230,8 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     assert.equal(envFile(m).RIFTSEAL_RUNTIME_PROFILE, 'solo');
     const st = JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8'));
     assert.deepEqual(Object.fromEntries(Object.entries(st.steps).map(([k, x]) => [k, x.state])), { keys: 'done', apps: 'done', writers: 'done', sign: 'done', store: 'done', approver: 'done', env: 'done' });
-    // U-188: writers is not adopted, it measures again on every run (after the owner narrows an installation)
-    assert.doesNotMatch(run.out, /writers: done .*adopting/);
-    assert.match(run.out, /writer baseline \(the owner signs it\): 0 other App installation\(s\)/);
+    // live-pr-app-2: with the installations unchanged the done writers step adopts its signed baseline (no new signature)
+    assert.match(run.out, /^writers: done \(\d+\), the 0 other App installation\(s\) unchanged \(updated_at unchanged\), adopting the signed writer baseline/m);
     // a new agent after the mandate is signed needs a new mandate version: refused
     const late = await enroll({ ...m, agentHome: mkdtempSync(join(tmpdir(), 'rs-late-')) }, 'spiffe://riftseal.test/workload/wl-late');
     const r = await provision(gw, m, ['agent', 'approve', '--request', late.request, '--code', late.pairing, '--out', m.agentHome]);
@@ -266,6 +290,7 @@ test('approver-3b one namespace: the operator gives RIFTSEAL_<NAME>; the runtime
   try {
     assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
     assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    assert.equal((await provision(gw, m, ['writers'])).code, 0); // hygiene-1: sign needs it
     const refused = async (step, runtimeName, operatorName, args = []) => {
       const r = await provision(gw, { ...m, env: { ...m.env, [runtimeName]: m.env[operatorName] } }, [step, ...args], { answers: { 'Type "yes"': 'yes' } });
       assert.equal(r.code, 1, `${step} ${runtimeName}`);
@@ -451,5 +476,32 @@ test('live-pr-app-1 provision (l10): a done apps step is adopted only with the s
     assert.notEqual(r.code, 0);
     assert.match(r.out, /^apps: inputs changed \(RIFTSEAL_GITHUB_PR_INSTALLATION_ID\); the App installations are measured again$/m);
     assert.match(r.err, /E_APPS: App installation permissions: .*pr missing checks: read \(has none\)/);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('hygiene-1 provision: the writers step is in the step order (keys, apps, writers, sign, store, approver, env): a journal of an earlier version with every other step done shows writers pending and not "all steps done"; run measures and signs it, the rest adopted (fail closed)', async () => {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const m = await machine(gw);
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    const run = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(run.code, 0, run.err);
+    assert.match((await provision(gw, m, ['status'])).out, /^keys: done\napps: done\nwriters: done\nsign: done\nstore: done\napprover: done\nenv: done$/m);
+    // an earlier journal: no writers step at all (the baseline file absent too)
+    const path = join(m.runtimeDir, JOURNAL_FILE);
+    const j = JSON.parse(readFileSync(path, 'utf8'));
+    delete j.steps.writers;
+    writeFileSync(path, JSON.stringify(j));
+    rmSync(join(m.runtimeDir, 'writer-baseline.cose'));
+    const st = (await provision(gw, m, ['status'])).out;
+    assert.match(st, /^writers: pending$/m);
+    assert.match(st, /^next step: writers/m);
+    assert.doesNotMatch(st, /all steps done/);
+    const again = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(again.code, 0, again.err);
+    assert.match(again.out, /^writer baseline \(the owner signs it\): /m);
+    assert.match(again.out, /all steps done/);
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).steps.writers.state, 'done');
   } finally { m.cleanup(); await gw.close(); }
 });

@@ -37,6 +37,7 @@ import { verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
+import { LEEWAY } from '../constants.js';
 import { activateInProcess } from '../activation.js';
 import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
@@ -171,9 +172,32 @@ function receiptChain(receiptDir) {
  * a pointer to another tree gives another tree_sha256, and the render's material check against the sealed action_digest fails
  * (E_DIGEST_MISMATCH). Without a pointer, or when a fetch fails, there is no material and the issuance stops (E_NO_TRANSLATOR).
  */
-export function hostedMaterialSource({ iss, config, clients, log = () => {} }) {
+/**
+ * hygiene-1: the tree_sha256 the issuer computed at the Permit's issuance (the prefetch's read through the check App), kept for the
+ * executor's activation evidence (POST /v1/executor/prepare) of the same Permit, so that the tree is not read twice. The key is the
+ * Permit request's package digest and binding index (the jti does not exist yet at the prefetch; the Permit carries the same two),
+ * and the entry names its tree OID; it lives `ttl` seconds (the Permit's lifetime and the issuer's leeway), then the tree is read again.
+ */
+export function treeShaCache({ now, ttl }) {
+  const entries = new Map();
+  const key = (packageDigest, bindingIndex) => `${hex(packageDigest)}:${bindingIndex}`;
+  const sweep = () => { for (const [k, e] of entries) if (now() >= e.expiresAt) entries.delete(k); };
+  return {
+    put(packageDigest, bindingIndex, treeOidHex, sha) { sweep(); entries.set(key(packageDigest, bindingIndex), { tree: treeOidHex, sha, expiresAt: now() + ttl }); },
+    /** The cached tree_sha256 of this Permit's tree, or null (none, another tree OID, or expired). */
+    get(packageDigest, bindingIndex, treeOidHex) {
+      sweep();
+      const e = entries.get(key(packageDigest, bindingIndex));
+      return e && e.tree === treeOidHex ? e.sha : null;
+    },
+    size: () => { sweep(); return entries.size; },
+  };
+}
+
+export function hostedMaterialSource({ iss, config, clients, log = () => {}, now = () => Math.floor(Date.now() / 1000) }) {
   const registry = pinnedRegistry({ policy: iss.policy.payload, mandate: iss.mandate.payload });
   const fetched = new Map();
+  const trees = treeShaCache({ now, ttl: (iss.config.permitTtl ?? 300) + LEEWAY });
   // live-pr-app-1: why a request has no material (the read that failed, with its HTTP status), one-shot like the material; the
   // refusal's hint and the issuer log carry it, so a missing material is named instead of only "no renderable canonical material"
   const failed = new Map();
@@ -188,6 +212,8 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {} }) {
       fetched.delete(k);
       return m;
     },
+    /** hygiene-1: the tree_sha256 computed at the issuance for this package, binding and tree OID, or null. */
+    cachedTree: (packageDigest, bindingIndex, treeOidHex) => trees.get(packageDigest, bindingIndex, treeOidHex),
     /** One-shot: why the material of this request is missing, or null. */
     missing: (packageDigest, bindingIndex) => {
       const k = `${hex(packageDigest)}:${bindingIndex}`;
@@ -210,8 +236,10 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {} }) {
         fail(k, `the issuer's read of the tree ${hex(tree)} through the check App failed: ${e.message}`);
         return;
       }
+      const sha = treeSha256(entries);
+      trees.put(packageDigest, body.get('binding_index'), hex(tree), sha);
       fetched.set(k, {
-        kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: head.body.object.sha, tree_sha256: hex(treeSha256(entries)) },
+        kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: head.body.object.sha, tree_sha256: hex(sha) },
       });
     },
   };
@@ -266,7 +294,7 @@ export default async function runtime({ config, clients, env = process.env, base
   const historyBytes = read(RUNTIME_FILES.mandateHistory);
   iss.loadPolicy(policyBytes);
   iss.installMandate(mandateBytes);
-  iss.config.xlt = hostedMaterialSource({ iss, config, clients, log });
+  iss.config.xlt = hostedMaterialSource({ iss, config, clients, log, now });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
@@ -332,7 +360,7 @@ export default async function runtime({ config, clients, env = process.env, base
   }
   const executor = executorRoutes({
     iss, config, clients, executorKey, executorCoseKey: executorSigner.coseKey, targetScope, consumptionPointId: CONSUMPTION_POINT_ID,
-    policyBytes, mandateBytes, approver, now, log, step,
+    policyBytes, mandateBytes, approver, now, log, step, cachedTree: iss.config.xlt.cachedTree,
   });
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
     routes: OPEN_ROUTES, executor,

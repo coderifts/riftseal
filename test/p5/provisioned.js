@@ -161,3 +161,17 @@ export async function runner(gw, m, args, env, session = async () => {}, { webho
   if (sessionError) throw sessionError;
   return { code, out, err };
 }
+
+/**
+ * hygiene-1 (MIP-DIV-21): a provisioning journal for a hand-built deployment whose owner signing key is recorded as removed (the
+ * preflight's owner-key line reads it); the key path does not exist.
+ */
+export function ownerKeyRemovedJournal(runtimeDir, keyPath = '/nonexistent/riftseal-test/owner-signing.pem') {
+  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  const journal = {
+    format: 'riftseal-provision-journal/1', agents: [], answers: {},
+    steps: { keys: { state: 'done', at: 0, result: { owner_key_path: keyPath, owner_fingerprint: 'test-owner-fingerprint' } } },
+    owner_key_removed: { path: keyPath, fingerprint: 'test-owner-fingerprint', removed_at: 0 },
+  };
+  writeFileSync(join(runtimeDir, 'provision-journal.json'), `${JSON.stringify(journal, null, 2)}\n`, { mode: 0o600 });
+}

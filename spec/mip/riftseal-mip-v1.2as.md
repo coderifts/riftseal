@@ -2351,7 +2351,7 @@ The items of this release; the class is wording, decision or test.
 
 ## 18. Annex: error codes by area (not normative)
 
-The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 439 codes, 22 areas (MIP-CONF-9).
+The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 440 codes, 22 areas (MIP-CONF-9).
 
 **src/adapter** (9)
 
@@ -2700,7 +2700,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_PREREG_THRESHOLD` | `src/meas/prereg.js` | 1 | — |
 | `E_PREREG_UNIT` | `src/meas/prereg.js` | 1 | — |
 
-**src/provision** (23)
+**src/provision** (24)
 
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
@@ -2722,6 +2722,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_OPERATOR_INPUT` | `src/provision/steps.js` | 3 | — |
 | `E_OWNER_KEY` | `src/provision/steps.js` | 1 | — |
 | `E_OWNER_KEY_EXISTS` | `src/provision/steps.js` | 1 | — |
+| `E_OWNER_KEY_PRESENT` | `src/provision/steps.js` | 1 | — |
 | `E_PAIRING_CODE` | `src/provision/agent.js` | 2 | — |
 | `E_STEP_ORDER` | `src/provision/journal.js` | 4 | — |
 | `E_STORE_EXISTS` | `src/provision/steps.js` | 1 | — |

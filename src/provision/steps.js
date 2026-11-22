@@ -18,7 +18,7 @@ import { installationMandate } from '../issuer/github/integration.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
 import { openFileStore } from '../store/soft/file-store.js';
 import { restClient } from '../issuer/github/rest.js';
-import { permissionIssues } from '../issuer/github/preflight.js';
+import { OWNER_KEY_PRESENT, permissionIssues } from '../issuer/github/preflight.js';
 import { APPROVER_DEFAULT_AGENT_PORT, APPROVER_DEFAULT_PORT, APPROVER_FILES, ApproverConfigError, approverConfig, approverConfigured } from '../approver/config.js';
 import { APPROVER_ORIGIN, APPROVER_RP_ID, OPEN_NOTE, approverParts, openCommands, portUse, trustLabel } from './approver-step.js';
 import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '../issuer/github/writer-baseline.js';
@@ -361,7 +361,7 @@ async function allPages(call, path, key) {
  */
 export async function writersStep(ctx) {
   const { journal } = ctx;
-  if (!journal.done('keys') || !journal.done('apps')) throw new ProvisionError('E_STEP_ORDER', 'writers needs keys and apps done first');
+  journal.requireBefore('writers');
   const file = join(ctx.runtimeDir, WRITER_BASELINE_FILE);
   if (existsSync(file) && journal.state('writers') === 'pending') throw new ProvisionError('E_WRITER_BASELINE_EXISTS', `${file} exists and this journal did not write it; it is not replaced`);
   const config = provisionConfig(journal);
@@ -792,7 +792,7 @@ export const MANUAL_STEPS = Object.freeze([
   'Apps: this provisioning adopts four existing Apps and, when its IDs are given, the executor PR App (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID); creating them from a manifest is not part of it (P5b)',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (nine PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
+  'Selftest: node bin/riftseal-github.js preflight (ten PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
 
 /** The kind of the approver credentials, as status and the environment file name it. */
@@ -826,6 +826,34 @@ function approverStatus(ctx) {
   return lines;
 }
 
+/**
+ * hygiene-1 (MIP-DIV-21): the owner signing key is kept off the deployment's machine. `riftseal-provision owner-key removed`
+ * measures that the file the keys step wrote is gone and records it (the path, the fingerprint, the time; never the key); while
+ * the file is there it refuses (E_OWNER_KEY_PRESENT). The preflight's owner-key line and the status read the record; the selftest
+ * and serve do not depend on it. A later step that signs needs the key back at the path (it says so), and the preflight fails
+ * while it is there.
+ */
+export function ownerKeyRemoved(ctx) {
+  const { journal } = ctx;
+  const keys = journal.result('keys');
+  if (!journal.done('keys') || !keys?.owner_key_path) throw new ProvisionError('E_STEP_ORDER', 'owner-key removed needs keys done first (the journal names the owner signing key file)');
+  if (existsSync(keys.owner_key_path)) throw new ProvisionError('E_OWNER_KEY_PRESENT', OWNER_KEY_PRESENT(keys.owner_key_path));
+  const entry = { path: keys.owner_key_path, fingerprint: keys.owner_fingerprint, removed_at: ctx.now() };
+  journal.recordOwnerKeyRemoved(entry);
+  ctx.out(`owner signing key: not on this machine (${entry.path} is gone), fingerprint ${entry.fingerprint}; recorded (MIP-DIV-21)\n`);
+  return entry;
+}
+
+/** The status line of the owner signing key. */
+function ownerKeyStatus(ctx) {
+  const keys = ctx.journal.result('keys');
+  if (!keys?.owner_key_path) return 'owner signing key: not generated yet (keys)';
+  if (existsSync(keys.owner_key_path)) return `owner signing key: ${OWNER_KEY_PRESENT(keys.owner_key_path)}`;
+  const r = ctx.journal.ownerKeyRemoved();
+  return r ? `owner signing key: removed from this machine (${new Date(r.removed_at * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')}, fingerprint ${r.fingerprint})`
+    : `owner signing key: ${keys.owner_key_path} is gone, but its removal is not recorded: riftseal-provision owner-key removed`;
+}
+
 export function status(ctx) {
   const { journal } = ctx;
   const lines = STEPS.map((s) => `${s}: ${journal.state(s)}`);
@@ -833,6 +861,7 @@ export function status(ctx) {
   lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
   lines.push(`approver credentials: ${credentialsMarker(journal)}`);
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
+  lines.push(ownerKeyStatus(ctx));
   lines.push(...approverStatus(ctx));
   // live-7 (U-189): the webhook path; the status itself does not probe (no network), serve and the preflight do
   // agent-auth-2a: the executor's PR App (the agent's own GitHub identity; agent-auth-3: the only one)

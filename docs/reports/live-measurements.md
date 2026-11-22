@@ -345,6 +345,9 @@ What it shows, live:
 - The preflight's nine lines pass with the PR App, and the PR App's reads of its PR's check runs and commit statuses work on the
   work repository with its five permissions (the self-test waited on them).
 - The `merge_group.destroyed` path of the transition observer (+3 s; the earlier runs saw the `push` event at +33 s and +34 s).
+- The Permit's window, measured on #51: from the issuance (11:46:18Z: the activation window's end, 11:51:18Z, less the 300 s lifetime) to the consuming
+  check's completion (11:47:30Z) 72 s, with two other Apps' required checks (`CodeRifts / issuer`, `CodeRifts / contract-gate`)
+  closed inside it, well within the 300 s lifetime.
 
 What it does not show:
 
@@ -352,6 +355,8 @@ What it does not show:
   the same self-test passed at its first try. The cause is not measured, and the hint line that names it did not run live.
 - **The cause of the approver's exit** in live-pr-app-1 (l14). It did not recur; the new exit lines did not run live except the
   Ctrl+C stop (`EXIT:0`).
+- **The probe of the public webhook URL at the Permit's issuance** (live-7c). This run issued a Permit with the tunnel up, so the
+  code probed at the issuance, but a passing probe logs nothing: on its passing branch it is not measured live.
 - **The form of a bypass actor live.** Whether an App listed as a ruleset bypass actor appears as `actor_type: Integration` with
   its App ID (the preflight's `pr-app` line assumes so) was not measured: the PR App is no bypass actor, so the line passed on the
   absence.

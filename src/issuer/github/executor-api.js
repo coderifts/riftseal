@@ -39,7 +39,8 @@ const bytes20 = (v) => v instanceof Uint8Array && v.length === 20;
 
 /**
  * @param o { iss, config, clients { pr?, executor }, executorKey (the executor's private KeyObject), executorCoseKey, targetScope,
- *   consumptionPointId, policyBytes, mandateBytes, approver (null or { agent_port, rp_id, origin, ca }), now, log, step }
+ *   consumptionPointId, policyBytes, mandateBytes, approver (null or { agent_port, rp_id, origin, ca }), now, log, step,
+ *   cachedTree? (packageDigest, bindingIndex, treeOidHex) => tree_sha256 | null (the issuance read, hygiene-1) }
  * @returns { [path]: async ({ workloadId, body }) => response bytes }
  */
 export function executorRoutes(o) {
@@ -111,9 +112,14 @@ export function executorRoutes(o) {
       // checked together: the tree is read through the check App (the issuer's own fetch, as at issuance) and the digest recomputed
       const binding = (pkg.get('bindings') ?? [])[permit.get('binding_index')];
       if (!(binding instanceof Map) || !(binding.get('action_digest') instanceof Uint8Array)) refuse(path, workloadId, 'the Permit\'s package has no binding at its binding_index');
-      let sha;
-      try { sha = treeSha256(await fetchTree(clients.check, { owner: config.scope.owner, repo: config.scope.repo }, hex(tree))); } catch (e) {
-        refuse(path, workloadId, `tree_oid ${hex(tree)}: the tree cannot be read through the check App (${e.message})`);
+      // hygiene-1: the issuer's read at this Permit's issuance, when this process still holds it (same package, binding and tree
+      // OID, within the Permit's window); else the tree is read through the check App
+      let sha = o.cachedTree?.(packageDigest, permit.get('binding_index'), hex(tree)) ?? null;
+      const treeSource = sha ? 'the issuance read' : 'a read through the check App';
+      if (!sha) {
+        try { sha = treeSha256(await fetchTree(clients.check, { owner: config.scope.owner, repo: config.scope.repo }, hex(tree))); } catch (e) {
+          refuse(path, workloadId, `tree_oid ${hex(tree)}: the tree cannot be read through the check App (${e.message})`);
+        }
       }
       const want = gitActionDigest({ repositoryId: config.scope.repositoryId, ref: config.scope.ref, parentOid: parent, treeSha256: sha });
       if (Buffer.compare(Buffer.from(want), Buffer.from(binding.get('action_digest'))) !== 0) {
@@ -135,7 +141,7 @@ export function executorRoutes(o) {
         jti: permit.get(7), aud: permit.get(3), iat: o.now(), packageDigest, consumptionPointId: o.consumptionPointId,
         targetScopeHash: targetScopeHash(o.targetScope), nonce: new Uint8Array(Buffer.concat([Buffer.from(parent), Buffer.from(tree)])),
       }, o.executorKey);
-      o.log(`executor: Permit ${hex(permit.get(7))} of ${workloadId} ${found ? 'already' : 'published'} on the chain (${chainOid}); activation evidence for parent ${hex(parent)} and tree ${hex(tree)}`);
+      o.log(`executor: Permit ${hex(permit.get(7))} of ${workloadId} ${found ? 'already' : 'published'} on the chain (${chainOid}); activation evidence for parent ${hex(parent)} and tree ${hex(tree)} (tree_sha256 from ${treeSource})`);
       o.step('executor.prepared');
       return encode(new Map([['proof', proof], ['permit_digest', permitDigest(permitBytes)], ['chain_oid', String(chainOid)], ['mip_version', MIP_VERSION]]));
     },
