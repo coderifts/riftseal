@@ -8,9 +8,17 @@
 export const LIVE_BASE_URL = 'https://api.github.com';
 export const LIVE_KEY_DIR = '.coderifts/keys';
 
-/** The four Apps in a fixed order, with the prefix of their environment variables. */
-export const APP_NAMES = Object.freeze(['check', 'issuer', 'inventory', 'executor']);
-const PREFIX = Object.freeze({ check: 'CHECK', issuer: 'ISSUER', inventory: 'INVENTORY', executor: 'EXECUTOR' });
+/**
+ * The Apps in a fixed order, with the prefix of their environment variables. agent-auth-2a (D4): `pr`, the executor's PR App, opens
+ * the PR in the work repo with its own identity (MIP-GIT-15, MIP-GIT-8): optional, since the self-test agent can still use the token
+ * of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN); with neither of its two variables it is not configured.
+ */
+export const APP_NAMES = Object.freeze(['check', 'issuer', 'inventory', 'executor', 'pr']);
+export const OPTIONAL_APPS = Object.freeze(['pr']);
+const PREFIX = Object.freeze({ check: 'CHECK', issuer: 'ISSUER', inventory: 'INVENTORY', executor: 'EXECUTOR', pr: 'PR' });
+
+/** The names of the Apps a live configuration has (the optional PR App only when configured), in APP_NAMES order. */
+export const appNamesOf = (config) => APP_NAMES.filter((n) => config?.apps?.[n]);
 
 /**
  * The installation permissions of the Apps, exactly (MIP-GIT-8, MIP-GIT-19, MIP-GIT-28; the endpoint → permission map of the mock,
@@ -22,6 +30,9 @@ export const REQUIRED_PERMISSIONS = Object.freeze({
   issuer: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' }),
   inventory: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' }),
   executor: Object.freeze({ metadata: 'read', contents: 'write' }),
+  // agent-auth-2a: the executor's PR App writes the work repo (the PR branch, the PR) and nothing else; it reads the check runs and
+  // the commit statuses of its PR (the self-test's waits), which on a private repo need these two reads
+  pr: Object.freeze({ metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' }),
 });
 
 /**
@@ -33,13 +44,17 @@ export const REQUIRED_EVENTS = Object.freeze({
   issuer: Object.freeze([]),
   inventory: Object.freeze(['branch_protection_rule', 'repository_ruleset']),
   executor: Object.freeze([]),
+  pr: Object.freeze([]),
 });
 
-/** The repositories each installation reaches, exactly: the executor only the chain repo (MIP-GIT-8), the others both repos. */
+/**
+ * The repositories each installation reaches, exactly: the executor only the chain repo (MIP-GIT-8), the executor's PR App only the
+ * work repo (it never reaches the Permit repo, MIP-GIT-8), the others both repos.
+ */
 export function requiredRepos(scope) {
   const work = `${scope.owner}/${scope.repo}`;
   const chain = `${scope.chain.owner}/${scope.chain.repo}`;
-  return { check: [work, chain].sort(), issuer: [work, chain].sort(), inventory: [work, chain].sort(), executor: [chain] };
+  return { check: [work, chain].sort(), issuer: [work, chain].sort(), inventory: [work, chain].sort(), executor: [chain], pr: [work] };
 }
 
 export class GithubConfigError extends Error {
@@ -150,9 +165,11 @@ export function githubConfig(env, mock = null, { provisioning = false } = {}) {
   const apps = {};
   for (const name of APP_NAMES) {
     const prefix = PREFIX[name];
-    const appId = posInt(env[`RIFTSEAL_GITHUB_${prefix}_APP_ID`]);
-    const installationId = posInt(env[`RIFTSEAL_GITHUB_${prefix}_INSTALLATION_ID`]);
-    if (!appId || !installationId) throw new GithubConfigError(`RIFTSEAL_GITHUB_${prefix}_APP_ID and _INSTALLATION_ID must be positive integers (decimal)`);
+    const [idKey, instKey] = [`RIFTSEAL_GITHUB_${prefix}_APP_ID`, `RIFTSEAL_GITHUB_${prefix}_INSTALLATION_ID`];
+    if (OPTIONAL_APPS.includes(name) && (env[idKey] ?? '') === '' && (env[instKey] ?? '') === '') continue; // not configured
+    const appId = posInt(env[idKey]);
+    const installationId = posInt(env[instKey]);
+    if (!appId || !installationId) throw new GithubConfigError(`${idKey} and _INSTALLATION_ID must be positive integers (decimal)${OPTIONAL_APPS.includes(name) ? ', both or neither' : ''}`);
     apps[name] = { appId, installationId, keyPath: `${LIVE_KEY_DIR}/github-app-${name}.pem` };
   }
   return { live: true, baseUrl: LIVE_BASE_URL, ca: undefined, apps, scope: scopeOf(env), webhook: webhookOf(env, { provisioning }), observe: observeOf(env), fallback: fallbackOf(env) };

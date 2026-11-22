@@ -70,6 +70,14 @@ export class GithubIntegration {
   }
 
   /** MIP-GIT-23: observe mode can only be enabled with `writers_outside_executor` = 0 (the owner identity is excluded). */
+  /**
+   * agent-auth-2a (MIP-GIT-23): the writers outside the executor as the last inventory read measured them, for the consumption
+   * point: { count, keys }; a read that failed gives { count: null, keys: [] } (not the count of an earlier read).
+   */
+  writersAtConsumption() {
+    return this.inventory.writersMeasured ? { count: this.inventory.writers, keys: this.inventory.writerList ?? [] } : { count: null, keys: [] };
+  }
+
   observeAllowed() { return this.inventory.current() === 'clean' && this.inventory.writers === 0; }
 
   /** Enforce on the hosted path (MIP-GIT-17, MIP-GIT-28): with a clean inventory, an enforce-capable branch and a verified interval. */

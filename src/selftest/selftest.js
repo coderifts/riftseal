@@ -66,6 +66,26 @@ export function envTokenCredential(processEnv) {
   return { kind: 'user', source: TOKEN_ENV, authorization: async () => `token ${token}` };
 }
 
+/**
+ * agent-auth-2a (D4): the executor's PR App as the agent's credential: an installation token of one hour from the GithubApp client
+ * (renewed before it expires); the App's private key stays on the deployment's side. The identity is the installation and the
+ * App's slug as GitHub names it.
+ */
+export function appCredential(app) {
+  return {
+    kind: 'app', source: 'the executor PR App',
+    authorization: async () => {
+      const t = await app.token();
+      if (!t) throw new SelftestError(`the executor PR App (installation ${app.installationId}) gave no installation token`);
+      return `token ${t.token}`;
+    },
+    identity: async () => {
+      const inst = await app.appCall('GET', `/app/installations/${app.installationId}`);
+      return { installationId: app.installationId, slug: inst.status === 200 && typeof inst.body?.app_slug === 'string' ? inst.body.app_slug : app.slug };
+    },
+  };
+}
+
 /** The agent's GitHub client: every agent-side call of the self-test goes through it, with the credential's header. */
 export function agentClient(rest, credential) {
   return { call: async (method, path, o = {}) => rest.call(method, path, { ...o, auth: await credential.authorization() }) };
@@ -111,7 +131,6 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
     if (e instanceof GithubConfigError) throw new SelftestError(`environment file: ${e.message}`);
     throw e;
   }
-  const credential = given ?? envTokenCredential(processEnv);
   const read = (p) => { try { return readFileSync(p); } catch { throw new SelftestError(`${p} cannot be read`); } };
   const ownerKey = createPublicKey(read(join(rc.dir, RUNTIME_FILES.ownerKey)));
   const open = (f, typ) => { const bytes = new Uint8Array(read(join(rc.dir, f))); const o = coseVerify(bytes, ownerKey, { expectedTyp: typ }); return { bytes, raw: o.payload, payload: decode(o.payload) }; };
@@ -124,11 +143,14 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, processEnv,
   if (!workloadId) throw new SelftestError('the agent certificate has no SPIFFE URI SAN');
   const listen = /^(.*):(\d+)$/.exec(env.RIFTSEAL_ISSUER_LISTEN);
   const rest = restClient({ baseUrl: transport?.baseUrl ?? config.baseUrl, ca: transport?.ca ?? config.ca });
+  const clients = appClients(config, { baseDir, now, transport });
+  // agent-auth-2a: a configured PR App is the agent's credential; without it the token of an account (the default, unchanged)
+  const credential = given ?? (clients.pr ? appCredential(clients.pr) : envTokenCredential(processEnv));
   const agentGh = agentClient(rest, credential);
   return {
     env, config, rc, policy, mandate, executorKey, issuerPublic, workloadId, agentGh, credential, baseDir,
     agentTls: { key: read(join(agentDir, 'agent.key.pem')), cert },
-    clients: appClients(config, { baseDir, now, transport }),
+    clients,
     issuer: issuerClient({ host: listen[1], port: Number(listen[2]), tls: { key: read(join(agentDir, 'agent.key.pem')), cert, ca: read(join(agentDir, 'issuer-ca.pem')) } }),
     creds: loadSoftwareAuthenticator(authenticatorPath),
     ownerPin: { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) },
@@ -181,10 +203,24 @@ function refusal(what, r) {
 
 const ok = (s, what) => { if (s.status < 200 || s.status > 299) throw new SelftestError(`${what}: HTTP ${s.status}${s.body?.message ? ` (${s.body.message})` : ''}`); return s.body; };
 
+/**
+ * agent-auth-2a: an answer that says the agent cannot read (401, 403) or the commit is not there (404) does not change by waiting:
+ * it is a FAIL with the status and the endpoint at once (fail closed). A 200 without a check run yet waits; another status (a 5xx,
+ * no answer) also waits, until the deadline.
+ */
+const FINAL_READ = Object.freeze([401, 403, 404]);
+function finalRead(r, path) {
+  if (FINAL_READ.includes(r.status)) {
+    throw new SelftestError(`GET ${path} answered HTTP ${r.status}${r.body?.message ? ` (${r.body.message})` : ''}: the agent's credential cannot read it, so waiting would only time out`);
+  }
+}
+
 async function checkRun(d, until, sha, what, window = {}) {
   const { owner, repo } = d.config.scope;
+  const path = `/repos/${owner}/${repo}/commits/${sha}/check-runs`;
   return until(what, async () => {
-    const r = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs`, { query: { check_name: CHECK_NAME } });
+    const r = await d.agentGh.call('GET', path, { query: { check_name: CHECK_NAME } });
+    finalRead(r, path);
     const run = r.status === 200 ? (r.body.check_runs ?? []).find((x) => x.status === 'completed') : null;
     return run ?? undefined;
   }, window);
@@ -193,7 +229,9 @@ async function checkRun(d, until, sha, what, window = {}) {
 /** Whether `sha` carries any check run of the hosted check (queued, in progress or completed). */
 async function anyHostedRun(d, sha) {
   const { owner, repo } = d.config.scope;
-  const r = await d.agentGh.call('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs`, { query: { check_name: CHECK_NAME } });
+  const path = `/repos/${owner}/${repo}/commits/${sha}/check-runs`;
+  const r = await d.agentGh.call('GET', path, { query: { check_name: CHECK_NAME } });
+  finalRead(r, path);
   return r.status === 200 && (r.body.check_runs ?? []).length > 0;
 }
 

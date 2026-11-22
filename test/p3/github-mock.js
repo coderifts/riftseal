@@ -67,8 +67,10 @@ const ROUTES = [
   // branch, and the merge queue (GraphQL enqueuePullRequest)
   ['POST', /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, 'token', ['pull_requests', 'write'], 'createPull'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/, 'token', ['pull_requests', 'write'], 'patchPull'],
-  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/check-runs$/, 'token', ['checks', 'read'], 'listCheckRuns'],
-  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/status$/, 'token', ['statuses', 'read'], 'combinedStatus'],
+  // agent-auth-2a: both are documented as usable "without authentication or the aforementioned permissions if only public resources
+  // are requested" (docs.github.com, read 2026-11-22): on a repo the test marks `public`, no permission is required (the sixth field)
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/check-runs$/, 'token', ['checks', 'read'], 'listCheckRuns', 'public-read'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/status$/, 'token', ['statuses', 'read'], 'combinedStatus', 'public-read'],
   ['DELETE', /^\/repos\/([^/]+)\/([^/]+)\/git\/refs\/(.+)$/, 'token', ['contents', 'write'], 'deleteRef'],
   ['POST', /^\/graphql$/, 'token', ['pull_requests', 'write'], 'graphql'],
   // U-188: the repositories of an installation, readable only with a user token (an App installation token gets 403)
@@ -182,9 +184,11 @@ export class GithubMock {
       try {
         const route = ROUTES.find(([m, re]) => m === req.method && re.test(url.pathname));
         if (!route) throw new HttpError(404, 'Not Found');
-        const [, re, authKind, perm, fn] = route;
+        const [, re, authKind, perm, fn, publicRead] = route;
         const who = this.#auth(req.headers.authorization, authKind, entry);
-        if (perm) this.#require(who, perm);
+        const m0 = url.pathname.match(re).slice(1);
+        const isPublic = publicRead === 'public-read' && this.repos.get(`${m0[0]}/${m0[1]}`)?.public === true;
+        if (perm && !isPublic) this.#require(who, perm);
         this.current = who;
         const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
         [status, body, extraHeaders] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who, headers: req.headers });

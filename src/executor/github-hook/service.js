@@ -58,7 +58,8 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   const write = (step) => log(logLine({ at: now(), kind: 'step', step }));
   const integ = new GithubIntegration({
     iss: runtime.iss, issuerApp: clients.issuer, inventoryApp: clients.inventory, checkApp: apps.check, scope,
-    ownerLogin: scope.ownerLogin, executorAppIds: [apps.executor.appId], writerBaseline: runtime.writerBaseline ?? null,
+    // agent-auth-2a: the executor's own Apps: the Permit chain publisher and the PR App (when configured) are not writers outside it
+    ownerLogin: scope.ownerLogin, executorAppIds: [apps.executor.appId, ...(apps.pr ? [apps.pr.appId] : [])], writerBaseline: runtime.writerBaseline ?? null,
   });
   await integ.baseline();
   await integ.inventory.refresh();
@@ -72,6 +73,8 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   const hook = new HostedCheck({
     app: clients.check, scope, chain: scope.chain, cp: runtime.cp, executorKey: runtime.executorKey,
     reportFailure: (b) => integ.recordFailureReport(b), refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(),
+    // agent-auth-2a (MIP-GIT-23): the writers outside the executor and the observe rule, read at the moment of consumption
+    writersAtConsumption: () => integ.writersAtConsumption(), observeAllowed: () => integ.observeAllowed(),
     attesting: runtime.attesting === true, writeReceipt: runtime.writeReceipt, onPush: (p) => integ.onEvent('push', p),
     log: (m) => runtime.note?.(m), // live-6: the activation rejection with its code and hint, next to the *.denied step
     // MIP 1.2as U-190: the transition observer; the pending activations of the previous run go on with the rest of their window

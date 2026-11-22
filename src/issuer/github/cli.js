@@ -1,7 +1,7 @@
 // The commands of bin/riftseal-github.js as a function, so that the tests run the same code path against the P3 mock world. The bin
 // passes only process values: the environment, the working directory, the wall clock and SIGINT / SIGTERM; it never passes
 // `transport`, so from the command line the runner always talks to the configured https://api.github.com.
-//   preflight                    the eight checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
+//   preflight                    the nine checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
 //   serve --runtime <module>     the webhook service until `stop` resolves; the module's default export builds the runtime
 //                                (src/issuer/github/runtime.js is the one in this repository)
 // A usage or configuration error exits with 2.

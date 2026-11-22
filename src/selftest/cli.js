@@ -19,7 +19,9 @@ export const SELFTEST_HELP = `${SELFTEST_USAGE}
 On a FAIL, a timeout included, the self-test closes its unmerged PRs and deletes its branches.
 The agent's GitHub access is ${TOKEN_ENV}: the token of an account with Contents write and Pull requests write on the work
 repository. If it is the owner's account, the agent acts in the owner's name; the (a) line says which account it is and where it
-stands in the inventory's writer count. This setup is meant to be replaced by an App of the deployment in a later round.
+stands in the inventory's writer count. With the executor PR App configured (RIFTSEAL_GITHUB_PR_APP_ID and
+RIFTSEAL_GITHUB_PR_INSTALLATION_ID in the environment file; Contents read and write, Pull requests read and write, Checks
+read-only, Commit statuses read-only, Metadata read-only) the agent uses its installation token instead.
 `;
 const VALUES = { '--env': 'envFile', '--agent-dir': 'agentDir', '--authenticator': 'authenticatorPath', '--timeout': 'timeoutS', '--poll': 'pollS' };
 

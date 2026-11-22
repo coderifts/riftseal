@@ -207,6 +207,7 @@ export class Inventory {
     if (rep.ok && this.faults.omit) rep.snapshot = this.faults.omit(structuredClone(rep.snapshot));
     if (!rep.ok || !own.ok) {
       this.#set('unknown', [!rep.ok && `inventory App: ${rep.reason}`, !own.ok && `issuer App: ${own.reason}`].filter(Boolean).join('; '));
+      this.writersMeasured = false; // agent-auth-2a: the writer count of an earlier read is not this read's
       return this.current();
     }
     // the mutation actor is the issuer App or inventory App installation: from the OTHER App's history
@@ -232,6 +233,7 @@ export class Inventory {
     this.writerList = writerKeys(own.snapshot, { ownAppIds, ownerLogin: this.ownerLogin, baseline: this.writerBaseline });
     this.appWriters = appWriters(own.snapshot, { ownAppIds, baseline: this.writerBaseline });
     this.writers = this.writerList.length;
+    this.writersMeasured = true;
     this.#set('clean', null);
     return this.current();
   }

@@ -48,7 +48,7 @@ async function deployment(gw) {
   mkdirSync(keys, { recursive: true }); mkdirSync(join(baseDir, 'secrets')); mkdirSync(dir);
   const put = (path, data, mode) => { writeFileSync(path, data); chmodSync(path, mode); };
   const pkcs8 = (k) => k.export({ type: 'pkcs8', format: 'pem' });
-  for (const n of APP_NAMES) put(join(keys, `github-app-${n}.pem`), pkcs8(gw.apps[n].privateKey), 0o600);
+  for (const n of APP_NAMES.filter((x) => gw.apps[x])) put(join(keys, `github-app-${n}.pem`), pkcs8(gw.apps[n].privateKey), 0o600);
   put(join(keys, 'github-webhook.key.pem'), pem('server.key.pem'), 0o600);
   put(join(keys, 'github-webhook.cert.pem'), pem('server.cert.pem'), 0o644);
   put(join(baseDir, 'secrets/webhook-secret'), `${WEBHOOK_SECRET}\n`, 0o600);
@@ -76,7 +76,7 @@ async function deployment(gw) {
     RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_RUNTIME_STORE_BACKEND: 'soft', RIFTSEAL_RUNTIME_PROFILE: 'solo', RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: ORIGIN,
     RIFTSEAL_RUNTIME_RP_ID: RP_ID, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
   };
-  for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
+  for (const n of APP_NAMES.filter((x) => gw.apps[x])) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
   return { baseDir, dir, env, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts'), cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
 }
 
@@ -393,7 +393,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     d = await deployment(gw);
     const pf = await cli(gw, d, ['preflight']);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 8); // live-7: the webhook line is the eighth
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 9); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth
     unlinkSync(join(d.dir, RUNTIME_FILES.mandateHistory));
     let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);

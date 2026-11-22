@@ -189,10 +189,26 @@ Install list for the self-test and the hosted service:
 - `RIFTSEAL_SELFTEST_GITHUB_TOKEN`: the agent's GitHub access, today the token of an account, which needs Contents write and Pull
   requests write on the work repository (with Metadata read-only and Commit statuses read-only; a fine-grained token on the work
   repository only is enough). If it is the owner's account, the agent acts in the owner's name: the PR and its commits are the
-  owner's. The self-test's (a) line names the account (GET /user) and where it stands in the inventory's writer count. This setup
-  is meant to be replaced by an App of the deployment in a later round. A fine-grained token has no
+  owner's. The self-test's (a) line names the account (GET /user) and where it stands in the inventory's writer count. With the
+  executor PR App configured (below) the agent uses that App's installation token instead and the account token is not needed.
+  A fine-grained token has no
   Checks permission; the check runs of a public repository are readable without one. The self-test counts another App's required
   check as GitHub does (success, skipped or neutral), and the hosted `riftseal` check only on success (MIP-GIT-16).
+- The executor PR App (optional; MIP 1.2as U-194, MIP-GIT-8, MIP-GIT-15): the App the executor opens the PR with, so the agent
+  acts under the deployment's own identity rather than an account's. Exactly Contents read and write, Pull requests read and
+  write, Checks read-only, Commit statuses read-only and Metadata read-only, no webhook events; installed on the work repository only (not on the Permit repository); never a
+  bypass actor of a ruleset; its private key at `.coderifts/keys/github-app-pr.pem` (0600) on the deployment's machine; its IDs in
+  `RIFTSEAL_GITHUB_PR_APP_ID` and `RIFTSEAL_GITHUB_PR_INSTALLATION_ID` (both or neither). `riftseal-provision apps` adopts it when
+  the IDs are given and otherwise prints what to create; the preflight measures its permissions, its repositories and, on its
+  ninth line (`pr-app`), that it is no bypass actor. It is one of the deployment's own Apps, so it is not a writer outside the
+  executor. The self-test then takes a one-hour installation token from it for every agent-side call, the reads of its PR's check
+  runs and commit statuses included, on a private work repository too (measured on the mock's private repository); a read the
+  token is refused (401, 403, 404) is a FAIL with the status and the endpoint, not a wait.
+- The writer count at consumption (MIP-GIT-23, U-194): a writer outside the executor that appears after the Permit was issued is
+  counted again when the merge group is consumed. In `observe` the consuming check refuses the consumption by name
+  (`E_INVENTORY_WRITERS`); with an attesting store the consumption goes on and the receipt keeps `ENFORCE_ACTIVE`; either way the
+  receipt carries `INVENTORY_CLEAN` only when the count is 0 (an unread count is not 0). The count is in the runtime log and the
+  check run summary, not in a receipt field.
 - `RIFTSEAL_GITHUB_OBSERVE_POLL_S` (default `15`) and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` (default `1800`), in seconds, in the
   service environment. The merge queue merges after every required check, after the hosted check's response, so one readback of
   the protected ref is not a verdict (MIP 1.2as U-190). The service records COMMITTED only for an observed transition: the `push`
@@ -220,7 +236,7 @@ Install list for the self-test and the hosted service:
   PR head poll at most 60 s, to the group head at most another 60 s, plus the time of the checks and of the merge queue's group
   build, inside the 300 s lifetime of a default Permit (and its 30 s of leeway) even without any delivery. Neither has a setting
   that turns it off. `riftseal-provision env` reads the public
-  URL from the check App's webhook configuration (GET /app/hook/config); the preflight's eighth line compares the two and probes the
+  URL from the check App's webhook configuration (GET /app/hook/config); the preflight's eighth line (`webhook`) compares the two and probes the
   URL once (it answers with its own listener when serve is not running), and on a pass names how many open pull requests on the
   protected branch have no riftseal check run yet.
 

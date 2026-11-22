@@ -22,7 +22,7 @@ import { approverRequest } from '../src/approver/approval.js';
 import { assertionRecord } from '../src/fixtures/build.js';
 import { thumbprint, coseKeyFromKeyObject } from '../src/thumbprint.js';
 import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
-import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
+import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
 import { machine, provision, enroll, envFile, runner, freePort } from './p5/provisioned.js';
 import { pem } from './p3/github-mock.js';
 
@@ -64,7 +64,7 @@ async function provisionAll(gw, m) {
   return run;
 }
 
-test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, eight preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
+test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, nine preflight PASS, and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
@@ -116,10 +116,10 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, eight
     assert.equal(run.out.includes(seed), false);
     const env = { ...envFile(m) };
     assert.equal(env.RIFTSEAL_RUNTIME_DIR, 'runtime');
-    // the preflight: eight PASS (the approver line with the trust measured through the seam; live-7: the webhook line)
+    // the preflight: nine PASS (the approver line with the trust measured through the seam; live-7: the webhook line)
     const pf = await runner(gw, m, ['preflight'], env);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 8);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 9);
     // the first serve runs: the store is provisioned and re-attested already
     const issuerPub = createPublicKey(issuerPriv);
     const executorKid = thumbprint(coseKeyFromKeyObject(createPublicKey(executorPriv)));
@@ -382,4 +382,36 @@ test('live-7 env: the public webhook URL comes from the check App (GET /app/hook
     assert.equal(asked.code, 0, asked.err);
     assert.ok(readFileSync(join(fresh.runtimeDir, ENV_FILE), 'utf8').includes('\nRIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=https://hooks.example/asked\n'));
   } finally { m.cleanup(); fresh.cleanup(); await gw.close(); }
+});
+
+test('agent-auth-2a provision: without the executor PR App the apps step says what to create and where to install it, and status says the agent uses an account token; with its two IDs it is adopted and measured, the env file carries them, and status names it', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  /** keys, apps (its output), and run */
+  const steps = async (g, mm) => {
+    assert.equal((await provision(g, mm, ['keys', '--owner-key', mm.ownerKey])).code, 0);
+    const apps = await provision(g, mm, ['apps']);
+    assert.equal(apps.code, 0, apps.err);
+    const run = await provision(g, mm, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(run.code, 0, run.err);
+    return apps;
+  };
+  try {
+    const run = await steps(gw, m);
+    assert.match(run.out, /^apps: the four existing App installations adopted \(check, issuer, inventory, executor\); /m);
+    assert.ok(run.out.includes('apps: no executor PR App (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID not given); the self-test agent uses the token of an account meanwhile. To give it its own identity: create a GitHub App for the executor\'s PR (no webhook, no events) with exactly Contents: read and write, Pull requests: read and write, Checks: read-only, Commit statuses: read-only, Metadata: read-only; install it on o/r only ("Only select repositories"), not on the Permit repository o/r-permits; never add it to a ruleset\'s bypass list; put its private key at .coderifts/keys/github-app-pr.pem (mode 0600); then export RIFTSEAL_GITHUB_PR_APP_ID and RIFTSEAL_GITHUB_PR_INSTALLATION_ID and run riftseal-provision run (the env step writes them; the preflight\'s pr-app line measures the App)\n'));
+    assert.match((await provision(gw, m, ['status'])).out, /^executor PR App: not configured \(the self-test agent uses the token of an account, RIFTSEAL_SELFTEST_GITHUB_TOKEN\)$/m);
+    assert.equal(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').includes('RIFTSEAL_GITHUB_PR_'), false);
+  } finally { m.cleanup(); await gw.close(); }
+  const gw2 = await githubWorld();
+  addPrApp(gw2);
+  const m2 = await machine(gw2);
+  try {
+    const run = await steps(gw2, m2);
+    assert.match(run.out, /^apps: the five existing App installations adopted \(check, issuer, inventory, executor, pr\); key files, webhook files and installation permissions measured$/m);
+    assert.match(run.out, /^apps: the executor PR App \(app id 990101, installation 990111\) opens the PR with its own identity; the preflight's pr-app line measures that it is no bypass actor$/m);
+    const env = readFileSync(join(m2.runtimeDir, ENV_FILE), 'utf8');
+    assert.ok(env.includes('\nRIFTSEAL_GITHUB_PR_APP_ID=990101\n') && env.includes('\nRIFTSEAL_GITHUB_PR_INSTALLATION_ID=990111\n'));
+    assert.match((await provision(gw2, m2, ['status'])).out, /^executor PR App: app id 990101, installation 990111 \(the agent's own GitHub identity; its private key \.coderifts\/keys\/github-app-pr\.pem stays on this machine\)$/m);
+  } finally { m2.cleanup(); await gw2.close(); }
 });

@@ -38,7 +38,7 @@ import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
 import { activateInProcess } from '../activation.js';
-import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, parseListen } from './config.js';
+import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
@@ -214,7 +214,7 @@ export default async function runtime({ config, clients, env = process.env, base
   let ownerKey;
   try { ownerKey = createPublicKey(readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey))); } catch { throw new GithubConfigError(`${RUNTIME_FILES.ownerKey} is not a public key`); }
   // MIP-DIV-21 before any key of the process is used: the owner signing key is neither in the pin file nor one of these keys
-  const keyFiles = [...Object.values(RUNTIME_KEYS), ...APP_NAMES.map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath];
+  const keyFiles = [...Object.values(RUNTIME_KEYS), ...appNamesOf(config).map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath];
   const ownerIssues = ownerKeyIssues({ ownerPem: readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey)), ownerKey, keyFiles, baseDir, scanDirs: [rc.dir] });
   if (ownerIssues.length) throw new GithubConfigError(`owner signing key (MIP-DIV-21): ${ownerIssues.join('; ')}`);
   const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
@@ -321,7 +321,7 @@ export default async function runtime({ config, clients, env = process.env, base
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
-  const writeReceipt = async ({ permit, outcome, newTipOid, enforcement: mode, prCount, inventory, observation = null }) => {
+  const writeReceipt = async ({ permit, outcome, newTipOid, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
     // display_digest: the rendering the approvers signed ([decision, package_digest, display_digest], matched by the issuer against
     // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then
     const approval = (permit.payload.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')));
@@ -333,7 +333,8 @@ export default async function runtime({ config, clients, env = process.env, base
     const payload = hostedReceiptPayload({
       permit: permit.payload, outcome, iat: now(), displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
       storeId: STORE_ID, writerEpoch: startWriter().epoch, timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
-      inventoryAtConsumption: inventory, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
+      // agent-auth-2a: the writer count at consumption decides INVENTORY_CLEAN (an unknown count, null, is not zero); no new field
+      inventoryAtConsumption: inventory, writersOutsideExecutor: writers, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
       enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)),
     });
     const bytes = signReceipt(payload, executorKey);

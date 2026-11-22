@@ -80,8 +80,10 @@ export class TransitionObserver {
   }
 
   /** A deferred activation: the group head and what the receipt needs. */
-  add({ jti, head, base, permitBytes, prCount, inventory, checkRunId, startedAt }) {
-    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, check_run_id: checkRunId, started_at: startedAt, phase: OBSERVING });
+  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], checkRunId, startedAt }) {
+    // agent-auth-2a: `writers`, the writer count outside the executor at consumption (the receipt's INVENTORY_CLEAN needs 0), and
+    // their keys for the check run summary
+    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, check_run_id: checkRunId, started_at: startedAt, phase: OBSERVING });
   }
 
   /** The hosted check's readback saw the group head and the consumption point wrote COMMITTED: only the receipt follows. */
@@ -140,6 +142,8 @@ export class TransitionObserver {
     const state = r?.state ?? 'unknown';
     const lines = [`Record: ${state}${r?.outcome ? ` (${r.outcome})` : ''}${r?.observedBy ? `, transition observed by ${r.observedBy}` : ''}${r?.reason ? `, reason ${r.reason}` : ''}.`];
     if (r?.detail) lines.push(String(r.detail));
+    // agent-auth-2a (MIP-GIT-23): the writers outside the executor at consumption stay in the summary after the patch
+    if (e.writers > 0) lines.push(`${e.writers} writer(s) outside the executor at consumption (${(e.writer_keys ?? []).join(', ')}): the receipt carries no INVENTORY_CLEAN (MIP-GIT-23).`);
     if (state === 'COMMITTED') {
       lines.push(r.receiptDigest
         ? `Receipt sha256 ${r.receiptDigest}. Verify it offline: riftseal-verify --bundle <the bundle of this receipt and the issuer snapshots> (riftseal-selftest assembles it from the runtime's receipt directory).`
@@ -169,7 +173,7 @@ export class TransitionObserver {
     const enforce = this.enforceFor(e);
     try {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
-      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
+      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
       this.step('transition.receipt_written');
       this.log(`transition: the receipt of ${e.jti} (${e.head}) written (attempt ${attempt}), sha256 ${receiptDigest}`);

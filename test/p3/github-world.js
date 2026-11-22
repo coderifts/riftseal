@@ -3,7 +3,7 @@
 // MIP-OBJ-40), the installation mandate (the owner is the repo admin, scope.workloads is the hook SPIFFE ID), the GitHub integration
 // (inventory, reconciliation), the hosted check with the soft or the TPM store, the webhook receiver, and the executor (agent) steps:
 // Permit (on the executor SPIFFE ID, the lease domain is the PR, MIP 1.2ao), the PR head commit with the trailers, the merge group.
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { encode } from '../../src/cbor.js';
 import { decode } from '../../src/cbor.js';
 import { verify as coseVerify } from '../../src/cose.js';
@@ -109,6 +109,7 @@ export async function githubWorld(o = {}) {
   gw.hook = new HostedCheck({
     app: gh.check, scope: SCOPE, chain: CHAIN, cp, executorKey: w.K.executor.privateKey, reportFailure: (b) => integ.recordFailureReport(b),
     refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
+    writersAtConsumption: () => integ.writersAtConsumption(), observeAllowed: () => integ.observeAllowed(),
     writeReceipt: (x) => writeHostedReceipt(gw, x), onPush: (p) => integ.onEvent('push', p), faults: o.hookFaults ?? null,
     observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l), step: (x) => gw.observeSteps.push(x) },
   });
@@ -129,8 +130,22 @@ export async function githubWorld(o = {}) {
   return gw;
 }
 
+/**
+ * agent-auth-2a: the executor's PR App in the world: an App with a fresh key and its installation in the mock (by default exactly
+ * the required permissions on the work repo only), and `gw.apps.pr`, so the deployment helpers write its key and its IDs. A test
+ * may give other permissions or repos (the negative controls).
+ */
+export function addPrApp(gw, { appId = 990101, installationId = 990111, slug = 'riftseal-pr-test', permissions = { metadata: 'read', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' }, repos = ['o/r'] } = {}) {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  gw.mock.addApp('pr', { appId, installationId, publicKey, slug, permissions, events: [], repos });
+  gw.apps.pr = { appId, installationId, privateKey, publicKey, slug };
+  // the world's own integration counts it as the deployment's App too, as the service does (executorAppIds)
+  gw.integ.inventory.executorAppIds = [...gw.integ.inventory.executorAppIds, appId];
+  return gw.apps.pr;
+}
+
 /** The receipt (soft: observe; TPM: required_check_post, with an RFC 3161 anchor), the countersignature with its own fetch, and the verifier. */
-export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory }) {
+export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory, writers = null }) {
   const { iss, K } = gw;
   const kss = iss.latestKeyStatus();
   const kssId = decode(coseVerify(kss, K.issuer.publicKey).payload).get('snapshot_id');
@@ -144,7 +159,7 @@ export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enfor
   const payload = hostedReceiptPayload({
     permit: permit.payload, outcome, iat: gw.now(), displayDigest: DISPLAY, workloadId: HOOK_SPIFFE, keyStatusSnapshotId: kssId,
     storeId: gw.store.storeId, writerEpoch: gw.lease().epoch, timeErrorBound: 120, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
-    inventoryAtConsumption: inventory, receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest, enforcement, newTipOid, prCount,
+    inventoryAtConsumption: inventory, writersOutsideExecutor: writers, receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest, enforcement, newTipOid, prCount,
   });
   let bytes = signReceipt(payload, K.executor.privateKey);
   if (tpm) { gw.clock.t += 60; bytes = anchorReceipt(gw.tw.tsa, bytes, gw.now()).bytes; gw.clock.t += 10; }

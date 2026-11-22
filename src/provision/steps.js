@@ -12,7 +12,7 @@ import { verify as coseVerify } from '../cose.js';
 import { checkPayload } from '../verifier/schema.js';
 import { openMandate } from '../issuer/mandate.js';
 import { TYP } from '../issuer/constants.js';
-import { APP_NAMES, LIVE_KEY_DIR, GithubConfigError, githubConfig, parseListen, publicUrlIssue } from '../issuer/github/config.js';
+import { APP_NAMES, LIVE_KEY_DIR, OPTIONAL_APPS, GithubConfigError, appNamesOf, githubConfig, parseListen, publicUrlIssue } from '../issuer/github/config.js';
 import { agentWorkdirs, appClients, configFiles, secretFileIssues } from '../issuer/github/live.js';
 import { installationMandate } from '../issuer/github/integration.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
@@ -50,7 +50,7 @@ export const GITHUB_KEYS = Object.freeze([
   ['RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE', 'webhook secret file (relative to the base directory)'],
   ['RIFTSEAL_GITHUB_WEBHOOK_LISTEN', 'webhook listen address (host:port)'],
   ['RIFTSEAL_GITHUB_AGENT_WORKDIRS', 'working directories of the agent and the executor (absolute, colon-separated)'],
-  ...APP_NAMES.flatMap((n) => [[`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`, `${n} App ID`], [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`, `${n} App installation ID`]]),
+  ...APP_NAMES.filter((n) => !OPTIONAL_APPS.includes(n)).flatMap((n) => [[`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`, `${n} App ID`], [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`, `${n} App installation ID`]]),
 ]);
 
 /**
@@ -66,8 +66,24 @@ export const OPERATOR_INPUTS = Object.freeze({
   RIFTSEAL_APPROVER_AGENT_PORT: 'RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT',
 });
 
+/**
+ * agent-auth-2a (D4): the executor's PR App, optional: its two IDs come from the operator's environment (or the journal), never
+ * from a question, so a deployment without it keeps the agent on the token of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN).
+ */
+export const PR_APP_KEYS = Object.freeze(['RIFTSEAL_GITHUB_PR_APP_ID', 'RIFTSEAL_GITHUB_PR_INSTALLATION_ID']);
+
+/** What the operator creates by hand for the PR App, as the apps step and the status print it. */
+export function prAppInstructions(scope) {
+  return `create a GitHub App for the executor's PR (no webhook, no events) with exactly Contents: read and write, Pull requests: read and write, Checks: read-only, Commit statuses: read-only, Metadata: read-only; install it on ${scope.owner}/${scope.repo} only ("Only select repositories"), not on the Permit repository ${scope.chain.owner}/${scope.chain.repo}; never add it to a ruleset's bypass list; put its private key at ${LIVE_KEY_DIR}/github-app-pr.pem (mode 0600); then export ${PR_APP_KEYS.join(' and ')} and run riftseal-provision run (the env step writes them; the preflight's pr-app line measures the App)`;
+}
+
+/** The PR App's IDs the operator gave: { RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID } with the given ones only. */
+function prAppAnswers(ctx) {
+  return Object.fromEntries(PR_APP_KEYS.map((k) => [k, ctx.options[k] ?? ctx.env[k] ?? ctx.journal.answer(k)]).filter(([, v]) => v !== undefined && v !== ''));
+}
+
 /** Every name the operator gives a value under (the environment or the question), as the usage lists them. */
-export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', ...Object.keys(OPERATOR_INPUTS)]);
+export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), ...PR_APP_KEYS, 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', ...Object.keys(OPERATOR_INPUTS)]);
 
 /** The journal's answer for an operator input (under its name, or under the runtime name of an earlier version). */
 const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] ? ctx.journal.answer(OPERATOR_INPUTS[key]) : undefined);
@@ -197,14 +213,16 @@ export async function appsStep(ctx) {
   journal.requireBefore('apps');
   const answers = {};
   for (const [key, question] of GITHUB_KEYS) answers[key] = await value(ctx, key, question);
+  const pr = prAppAnswers(ctx);
   let config;
-  try { config = githubConfig({ ...answers, RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true }); agentWorkdirs(answers); } catch (e) {
+  try { config = githubConfig({ ...answers, ...pr, RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true }); agentWorkdirs(answers); } catch (e) {
     if (e instanceof GithubConfigError) throw new ProvisionError('E_APPS', e.message);
     throw e;
   }
+  ctx.journal.remember(pr);
   journal.begin('apps', ctx.now());
   const files = configFiles(config);
-  const issues = measure(ctx, { secrets: files.filter((f) => f.secret).map((f) => f.path), publics: files.filter((f) => !f.secret).map((f) => f.path), keyFiles: [...APP_NAMES.map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath] });
+  const issues = measure(ctx, { secrets: files.filter((f) => f.secret).map((f) => f.path), publics: files.filter((f) => !f.secret).map((f) => f.path), keyFiles: [...appNamesOf(config).map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath] });
   if (issues.length) throw new ProvisionError('E_APPS', `the existing App and webhook files: ${issues.join('; ')}`);
   // the installation permissions, measured as the preflight does (live-5: the check App needs merge_queues: read for merge_group)
   let clients;
@@ -214,8 +232,13 @@ export async function appsStep(ctx) {
   }
   const permissions = await permissionIssues(clients, config.scope.org);
   if (permissions.length) throw new ProvisionError('E_APPS', `App installation permissions: ${permissions.join('; ')}`);
-  const result = { apps: Object.fromEntries(APP_NAMES.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}` };
-  ctx.out(`apps: the four existing App installations adopted (${APP_NAMES.join(', ')}); key files, webhook files and installation permissions measured\n`);
+  const names = appNamesOf(config);
+  const result = { apps: Object.fromEntries(names.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}` };
+  ctx.out(`apps: the ${names.length === 5 ? 'five' : 'four'} existing App installations adopted (${names.join(', ')}); key files, webhook files and installation permissions measured\n`);
+  // agent-auth-2a: the executor's PR App, adopted when given, else what to create (the agent keeps the account token meanwhile)
+  ctx.out(config.apps.pr
+    ? `apps: the executor PR App (app id ${config.apps.pr.appId}, installation ${config.apps.pr.installationId}) opens the PR with its own identity; the preflight's pr-app line measures that it is no bypass actor\n`
+    : `apps: no executor PR App (${PR_APP_KEYS.join(', ')} not given); the self-test agent uses the token of an account meanwhile. To give it its own identity: ${prAppInstructions(config.scope)}\n`);
   journal.finish('apps', ctx.now(), result);
   return result;
 }
@@ -284,7 +307,7 @@ export async function writersStep(ctx) {
   const call = (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` });
   const org = await allPages(call, `/orgs/${scope.org}/installations`, 'installations');
   if (org.status !== 200) throw new ProvisionError('E_WRITER_BASELINE', `GET /orgs/${scope.org}/installations with the owner token: HTTP ${org.status} (the owner must be an owner of the organization)`);
-  const own = APP_NAMES.map((n) => config.apps[n].appId);
+  const own = appNamesOf(config).map((n) => config.apps[n].appId);
   const entries = [];
   for (const i of org.items.filter((x) => x.permissions?.contents === 'write' && !own.includes(x.app_id))) {
     let work = true; let chain = true;
@@ -327,7 +350,8 @@ export function writerBaselineMarker(ctx) {
 
 /** The live configuration from the journal's answers (before the env step, without the public webhook URL). */
 function provisionConfig(journal) {
-  return githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true });
+  const pr = Object.fromEntries(PR_APP_KEYS.map((k) => [k, journal.answer(k)]).filter(([, v]) => v !== undefined));
+  return githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), ...pr, RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true });
 }
 
 // ---- credentials (software authenticator) ----
@@ -604,10 +628,14 @@ export async function envStep(ctx) {
   journal.requireBefore('env');
   const { origin, rpId } = await approvalInputs(ctx);
   const publicUrl = await webhookPublicUrl(ctx);
+  const prApp = prAppAnswers(ctx);
+  ctx.journal.remember(prApp);
   const approver = approverVars(ctx, origin);
   const vars = [
     ['RIFTSEAL_GITHUB_LIVE', '1'],
     ...GITHUB_KEYS.map(([k]) => [k, journal.answer(k)]),
+    // agent-auth-2a: the executor's PR App, written only when the operator gave both IDs (the config refuses one of the two)
+    ...Object.entries(prApp),
     [PUBLIC_URL, publicUrl],
     ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
@@ -651,10 +679,10 @@ export async function envStep(ctx) {
 
 export const MANUAL_STEPS = Object.freeze([
   'Tunnel: expose RIFTSEAL_GITHUB_WEBHOOK_LISTEN and set that URL as the webhook URL of the check App (and of the inventory App for the ruleset events); the env step reads it from the check App as RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL, and serve and the preflight probe it',
-  'Apps: this provisioning adopts four existing Apps; creating them from a manifest is not part of it (P5b)',
+  'Apps: this provisioning adopts four existing Apps and, when its IDs are given, the executor PR App (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID); creating them from a manifest is not part of it (P5b)',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (eight PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
+  'Selftest: node bin/riftseal-github.js preflight (nine PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
 
 /** The kind of the approver credentials, as status and the environment file name it. */
@@ -697,6 +725,11 @@ export function status(ctx) {
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(...approverStatus(ctx));
   // live-7 (U-189): the webhook path; the status itself does not probe (no network), serve and the preflight do
+  // agent-auth-2a: the executor's PR App (the agent's own GitHub identity), or the account token the agent uses without it
+  const pr = PR_APP_KEYS.map((k) => journal.answer(k));
+  lines.push(pr.every(Boolean)
+    ? `executor PR App: app id ${pr[0]}, installation ${pr[1]} (the agent's own GitHub identity; its private key ${LIVE_KEY_DIR}/github-app-pr.pem stays on this machine)`
+    : 'executor PR App: not configured (the self-test agent uses the token of an account, RIFTSEAL_SELFTEST_GITHUB_TOKEN)');
   const url = journal.answer(PUBLIC_URL);
   lines.push(url
     ? `webhook public URL: ${url} (from the check App; serve probes it every RIFTSEAL_GITHUB_PROBE_S seconds, default 300, and polls the PR and group heads every RIFTSEAL_GITHUB_POLL_S seconds, default 300; the preflight's webhook line probes it once)`

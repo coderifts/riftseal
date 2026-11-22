@@ -20,7 +20,7 @@ import { JOURNAL_FILE } from '../src/provision/journal.js';
 import { ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
 import { runApproverCli } from '../src/approver/service-cli.js';
 import { SOFTWARE_MARKER } from '../src/provision/software-authenticator.js';
-import { githubWorld } from './p3/github-world.js';
+import { githubWorld, addPrApp } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
 import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
 
@@ -158,7 +158,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
       gw.mock.automation = { installationId: gw.apps.check.installationId };
       results.agentApp = agentAppCredential(gw);
       const from = gw.mock.log.length;
-      results.app = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { credential: results.agentApp.credential });
+      results.app = await selftest(gw, m, statePath, ['--yes', '--timeout', '3', '--poll', '0.05'], { credential: results.agentApp.credential });
       results.appCalls = gw.mock.log.slice(from);
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
@@ -170,9 +170,12 @@ test('selftest: provisioned with the software authenticator and a generated webh
     const ok = results.ok;
     // agent-auth-1: the (a) line names the agent's account and its place in the writer count (the mock's agent token is not a collaborator)
     assert.match(ok.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: agent, not a collaborator with write access \(not counted as a writer\)$/m);
-    // agent-auth-1: with the App installation token every step passes as well; every agent-side call carried that token, none the
-    // account's; the token came from the provider on every call (renewed by the App client)
-    assert.equal(results.app.code, 0, results.app.out);
+    // agent-auth-1: with an App installation token every agent-side call carried that token, none the account's; the token came
+    // from the provider on every call. agent-auth-2a (D5, MIP-GIT-23): that test App is not one of the deployment's Apps, so it is a
+    // contents: write writer outside the executor; in observe the consumption is refused by name, the merge does not happen
+    assert.equal(results.app.code, 1, results.app.out);
+    assert.match(results.app.out, /^FAIL \(c\) merge queue and merge: timeout waiting for the merge/m);
+    assert.match(serve.err, /^runtime: consumption refused: E_INVENTORY_WRITERS: 1 writer\(s\) outside the executor at consumption \(app:990001\); observe consumes only with none \(MIP-GIT-23\)$/m);
     assert.match(results.app.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: the App installation 990011 \(riftseal-agent-test\), an installation token, not an account's$/m);
     const agentSide = results.appCalls.filter((e) => /\/git\/(blobs|trees|commits)$|\/git\/refs$|\/pulls$|^\/graphql$/.test(e.path) && e.method === 'POST' && e.path.startsWith('/repos/o/r/') || e.path === '/graphql');
     assert.ok(agentSide.length >= 6, 'blob, tree, two commits, two refs, two PRs and the enqueue');
@@ -311,6 +314,103 @@ test('approver-2 selftest through the approver service: the provision approver s
     // the software authenticator's sign counts advanced in its state file (two approvals, one per credential)
     const state = JSON.parse(readFileSync(statePath, 'utf8'));
     assert.deepEqual(state.credentials.filter((c) => c.role === 'approver').map((c) => c.sign_count), [1, 1]);
+  } finally {
+    m.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
+    await gw.close();
+  }
+});
+
+test('agent-auth-2a selftest with the executor PR App as the agent: the App installation token replaces the account token (none is registered), the (a) line names the installation, the inventory stays clean with no writer, and a second run is not suspended (no writes_suspended)', async () => {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  // a private work repo (the mock's default): the PR App reads its PR's check runs and commit statuses with checks: read and
+  // statuses: read, not by a public-repository exemption
+  assert.notEqual(gw.mock.repo.public, true);
+  const m = await machine(gw, { webhook: false });
+  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
+  const statePath = join(stateDir, 'software-authenticator.json');
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
+    assert.equal((await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    const envPath = join(m.runtimeDir, ENV_FILE);
+    writeFileSync(envPath, readFileSync(envPath, 'utf8').split('\n').filter((l) => !l.startsWith('RIFTSEAL_RUNTIME_APPROVER_')).join('\n'));
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    const env = envFile(m);
+    const results = {};
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async (svc) => {
+      const from = gw.mock.log.length;
+      results.first = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      results.second = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      results.calls = gw.mock.log.slice(from);
+      results.inventory = { state: svc.integ.inventory.current(), writers: svc.integ.inventory.writers, list: svc.integ.inventory.writerList };
+    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    assert.equal(serve.code, 0, serve.err);
+    for (const r of [results.first, results.second]) {
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /^PASS \(a\) canary tree in the work repo: tree [0-9a-f]{40} on [0-9a-f]{40}; agent identity: the App installation 990111 \(riftseal-pr-test\), an installation token, not an account's$/m);
+      assert.doesNotMatch(r.out, /writes_suspended/);
+    }
+    // the PRs and their commits came from the PR App's installation; no call carried an account token
+    const prs = results.calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls');
+    assert.equal(prs.length, 4, 'two PRs and two replay PRs');
+    assert.deepEqual([...new Set(prs.map((c) => c.installationId))], [990111]);
+    assert.equal(results.calls.filter((c) => c.auth === 'user').length, 0);
+    // the two reads, on the private repo, by the PR App's installation, answered 200
+    for (const re of [/^\/repos\/o\/r\/commits\/[0-9a-f]{40}\/check-runs$/, /^\/repos\/o\/r\/commits\/[0-9a-f]{40}\/status$/]) {
+      const reads = results.calls.filter((c) => c.method === 'GET' && re.test(c.path) && c.installationId === 990111);
+      assert.ok(reads.length > 0, String(re));
+      assert.deepEqual([...new Set(reads.map((c) => c.status))], [200], String(re));
+    }
+    // the PR App is the deployment's own App: no writer, the inventory clean; the receipt carries INVENTORY_CLEAN
+    assert.deepEqual(results.inventory, { state: 'clean', writers: 0, list: [] });
+    const sha = /receipt sha256 ([0-9a-f]{64})/.exec(results.first.out)[1];
+    const dir = readdirSync(join(m.runtimeDir, 'receipts')).find((n) => n.endsWith(sha));
+    const claims = decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', dir, 'receipt.cose'))))[2]).get('claims');
+    assert.ok(claims.includes('INVENTORY_CLEAN'), claims.join(', '));
+  } finally {
+    m.cleanup();
+    rmSync(stateDir, { recursive: true, force: true });
+    await gw.close();
+  }
+});
+
+test('agent-auth-2a selftest: a credential that is refused a read (the PR App without checks: read, HTTP 403) is a FAIL with the status and the endpoint at once, not a wait until the timeout (fail-closed)', async () => {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const m = await machine(gw, { webhook: false });
+  const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
+  const statePath = join(stateDir, 'software-authenticator.json');
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
+    assert.equal((await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    const envPath = join(m.runtimeDir, ENV_FILE);
+    writeFileSync(envPath, readFileSync(envPath, 'utf8').split('\n').filter((l) => !l.startsWith('RIFTSEAL_RUNTIME_APPROVER_')).join('\n'));
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    // after the provisioning (whose preflight measured the five permissions) the owner takes checks: read away from the installation
+    const inst = gw.mock.installations.get(990111);
+    inst.permissions = Object.fromEntries(Object.entries(inst.permissions).filter(([k]) => k !== 'checks'));
+    const env = envFile(m);
+    const results = {};
+    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async () => {
+      const t0 = Date.now();
+      results.first = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']);
+      results.ms = Date.now() - t0;
+    }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    assert.equal(serve.code, 0, serve.err);
+    const r = results.first;
+    assert.notEqual(r.code, 0, r.out);
+    assert.match(r.out, /^FAIL .*GET \/repos\/o\/r\/commits\/[0-9a-f]{40}\/check-runs answered HTTP 403.*: the agent's credential cannot read it, so waiting would only time out/m);
+    assert.doesNotMatch(r.out, /timed? ?out after|timeout reached/i);
+    assert.ok(results.ms < 25000, `${results.ms} ms: not the 30 s deadline`);
   } finally {
     m.cleanup();
     rmSync(stateDir, { recursive: true, force: true });

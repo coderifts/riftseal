@@ -22,6 +22,8 @@ import { failureReportPayload, signFailureReport } from './failure-report.js';
 import { TransitionObserver } from './observer.js';
 
 export const CHECK_NAME = 'riftseal';
+/** agent-auth-2a (MIP-GIT-23): a consumption in observe with writers outside the executor, refused by name. */
+export const E_INVENTORY_WRITERS = 'E_INVENTORY_WRITERS';
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -39,7 +41,8 @@ export class HostedCheck {
    * @param o { app (the check App client), scope { owner, repo, ref, repositoryId }, chain { owner, repo } (the Permit chain repo),
    *   cp (ConsumptionPoint), executorKey (the consumption point's registered key: signer of the failure report), reportFailure(async bytes),
    *   refreshInventory(), enforceAllowed(), attesting (whether the store has a TPM), writeReceipt(async o), onPush(payload),
-   *   observe { pollS, windowS, file, log, step } (the transition observer, U-190),
+   *   observe { pollS, windowS, file, log, step } (the transition observer, U-190), writersAtConsumption () => { count, keys } and
+   *   observeAllowed () => bool (agent-auth-2a, MIP-GIT-23: the inventory's writer count outside the executor and its observe rule),
    *   faults { permitSource(digestHex), packageSource(digestHex) }: only for fault injection in tests }
    */
   constructor(o) {
@@ -213,6 +216,18 @@ export class HostedCheck {
     if (!prHead) return this.#deny(mg.head_sha, 'the merge_group commit has no PR head (second parent)');
     const x = await this.#proofOf(prHead);
     if (x.error) return this.#deny(mg.head_sha, x.error, { jti: x.t?.jti ?? null });
+    // agent-auth-2a (D5, MIP-GIT-23): the writers outside the executor at the moment of consumption. In observe (no attesting store)
+    // the consumption needs none: observeAllowed() is the inventory's rule; a tainted or unknown inventory alone is recorded in the
+    // receipt as before (MIP-CONF-624), a writer is refused by name. In enforce the consumption goes on, the receipt carries no
+    // INVENTORY_CLEAN, and the count is in the runtime log and in the check run summary (a receipt field is a 2.1 change, not here).
+    const w = this.writersAtConsumption?.() ?? { count: null, keys: [] };
+    if (!this.attesting && w.count > 0 && !(this.observeAllowed?.() ?? false)) {
+      const reason = `${E_INVENTORY_WRITERS}: ${w.count} writer(s) outside the executor at consumption (${w.keys.join(', ')}); observe consumes only with none (MIP-GIT-23)`;
+      this.log?.(`consumption refused: ${reason}`);
+      return this.#deny(mg.head_sha, reason, { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest') });
+    }
+    const writersNote = w.count > 0 ? `; ${w.count} writer(s) outside the executor at consumption (${w.keys.join(', ')}): the receipt carries no INVENTORY_CLEAN (MIP-GIT-23)` : '';
+    if (writersNote) this.log?.(`consumption with writers: ${w.count} writer(s) outside the executor (${w.keys.join(', ')}); no INVENTORY_CLEAN in the receipt`);
     const prCount = await this.#prCount(mg.base_sha, mg.head_sha);
     let reason = null; let merged = null; let failureReport = null; let firstSha = null;
     const effect = async () => {
@@ -222,7 +237,7 @@ export class HostedCheck {
         failureReport = await this.#failureReport(mg, head, x, tc);
         return { rejected: true, reason: 'diff_mismatch' };
       }
-      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: 'activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)' });
+      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: `activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)${writersNote}` });
       // the first poll: one readback is not a CAS verdict (U-190); the queue merges after every required check, asynchronously
       const ref = await this.app.call('GET', `${this.#base()}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
       firstSha = ref.status === 200 ? ref.body.object.sha : null;
@@ -236,13 +251,13 @@ export class HostedCheck {
     if (r.deferred) {
       // ATTEMPTED: the observer decides (push, merge_group destroyed, poll); the readback above is its first poll
       const jti = x.t.jti;
-      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
+      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
       const first = await this.observer.catchUp(e, firstSha);
       return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: merged.id };
     }
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
     // the readback saw the group head: COMMITTED is written; the receipt goes through the observer (a failure stays receipt_pending)
-    return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
+    return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
   }
 
   /** The final result of a merge group activation: immediately, or when the observer decides (a pending result). */

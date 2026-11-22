@@ -72,7 +72,7 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
   const keys = join(baseDir, '.coderifts', 'keys');
   mkdirSync(keys, { recursive: true, mode: 0o700 }); mkdirSync(join(baseDir, 'secrets'));
   const put = (path, data, mode) => { writeFileSync(path, data); chmodSync(path, mode); };
-  for (const n of APP_NAMES) put(join(keys, `github-app-${n}.pem`), gw.apps[n].privateKey.export({ type: 'pkcs8', format: 'pem' }), 0o600);
+  for (const n of APP_NAMES.filter((x) => gw.apps[x])) put(join(keys, `github-app-${n}.pem`), gw.apps[n].privateKey.export({ type: 'pkcs8', format: 'pem' }), 0o600);
   if (webhook) {
     put(join(keys, 'github-webhook.key.pem'), pem('server.key.pem'), 0o600);
     put(join(keys, 'github-webhook.cert.pem'), pem('server.cert.pem'), 0o644);
@@ -96,7 +96,7 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     GH_TOKEN: OWNER_TOKEN,
   };
   gw.mock.addUserToken(OWNER_TOKEN, { login: 'owner-admin', permissions: { metadata: 'read', organization_administration: 'read' } });
-  for (const n of APP_NAMES) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
+  for (const n of APP_NAMES.filter((x) => gw.apps[x])) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
   // approver-3: the simulated hosts file (both lines), the injected lookup and the trust command seam (no real OS call in a test)
   const hostsFile = join(ownerDir, 'hosts');
   writeFileSync(hostsFile, `127.0.0.1 localhost\n127.0.0.1 ${APPROVER_RP}\n::1 ${APPROVER_RP}\n`);

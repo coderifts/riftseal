@@ -1,4 +1,4 @@
-// The preflight of the hosted path (bin/riftseal-github.js preflight): eight checks that must all pass before the hosted check is run
+// The preflight of the hosted path (bin/riftseal-github.js preflight): nine checks that must all pass before the hosted check is run
 // against a real GitHub installation. 1 config: the live configuration parses and every file it names is in place (secret files
 // mode 0600, owned by this process's user, outside the agent and executor working directories); 2 permissions: per App an
 // installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail;
@@ -9,7 +9,8 @@
 // 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
 // with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
 // 7 approver: the approver service's configuration, page certificate and trust (approver-2, approver-3); 8 webhook: the check App
-// delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189). A pass
+// delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189); 9 pr-app:
+// the executor's PR App, when configured, is no bypass actor (agent-auth-2a, MIP-GIT-8). A pass
 // also counts the open pull requests on the protected branch with no riftseal check run yet (live-7d); a count that cannot be
 // read stays a pass.
 // A check that cannot run because an earlier one failed fails too.
@@ -27,7 +28,7 @@ import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 import { webhookCheck } from './webhook-check.js';
 
-export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook']);
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app']);
 
 const pass = (check, detail) => ({ check, ok: true, detail });
 const fail = (check, detail) => ({ check, ok: false, detail });
@@ -84,7 +85,7 @@ export function permissionFix({ org, slug, installationId, missing }) {
  */
 export async function permissionIssues(clients, org) {
   const bad = [];
-  for (const name of APP_NAMES) {
+  for (const name of APP_NAMES.filter((n) => clients[n])) {
     const lease = await clients[name].token();
     if (!lease) { bad.push(`${name}: no installation token`); continue; }
     const { missing, extra } = permissionDiff(lease.permissions, REQUIRED_PERMISSIONS[name]);
@@ -115,11 +116,14 @@ async function permissionsCheck(clients, org) {
 async function reposCheck(clients, scope) {
   const want = requiredRepos(scope);
   const bad = [];
-  for (const name of APP_NAMES) {
+  const chain = `${scope.chain.owner}/${scope.chain.repo}`;
+  for (const name of APP_NAMES.filter((n) => clients[n])) {
     const r = await clients[name].paginate('/installation/repositories', { key: 'repositories' });
     if (!r.ok) { bad.push(`${name}: GET /installation/repositories HTTP ${r.status}`); continue; }
     const have = r.items.map((x) => x.full_name).sort();
-    if (JSON.stringify(have) !== JSON.stringify(want[name])) bad.push(`${name} reaches [${have.join(', ')}], required [${want[name].join(', ')}]`);
+    // agent-auth-2a: the executor's PR App reaching the Permit repo is named by its rule (MIP-GIT-8)
+    const why = name === 'pr' && have.includes(chain) ? ' (the executor PR App must not reach the Permit repository, MIP-GIT-8)' : '';
+    if (JSON.stringify(have) !== JSON.stringify(want[name])) bad.push(`${name} reaches [${have.join(', ')}], required [${want[name].join(', ')}]${why}`);
   }
   return bad.length ? fail('installation-repositories', bad.join('; ')) : pass('installation-repositories', 'every installation reaches exactly its required repositories');
 }
@@ -139,21 +143,54 @@ export function preflightBaseline(env, baseDir, scope) {
   }
 }
 
+/** The executor's own Apps besides the check, issuer and inventory Apps: the Permit chain publisher and, when configured, the PR App. */
+export const executorAppIdsOf = (config) => [config.apps.executor.appId, ...(config.apps.pr ? [config.apps.pr.appId] : [])];
+
+/** @returns { line, inv } (inv: the Inventory after its read, or null when the baseline is rejected) */
 async function inventoryCheck(clients, config, { env, baseDir }) {
   const b = preflightBaseline(env, baseDir, config.scope);
-  if (b.error) return fail('inventory', `the writer baseline is rejected: ${b.error}`);
+  if (b.error) return { line: fail('inventory', `the writer baseline is rejected: ${b.error}`), inv: null };
   const inv = new Inventory({
     inventoryApp: clients.inventory, issuerApp: clients.issuer, scope: config.scope, checkAppId: config.apps.check.appId,
-    ownerLogin: config.scope.ownerLogin, executorAppIds: [config.apps.executor.appId], writerBaseline: b.baseline,
+    ownerLogin: config.scope.ownerLogin, executorAppIds: executorAppIdsOf(config), writerBaseline: b.baseline,
   });
   const state = await inv.refresh();
-  if (state !== 'clean') return fail('inventory', `${state}: ${inv.tainted ?? inv.reason ?? 'no reason given'}`);
+  if (state !== 'clean') return { line: fail('inventory', `${state}: ${inv.tainted ?? inv.reason ?? 'no reason given'}`), inv };
   if (inv.writers !== 0) {
     const others = inv.writerList.filter((k) => !k.startsWith('app:'));
     const advice = writerAdvice({ org: config.scope.org, appWriters: inv.appWriters, baseline: b.baseline });
-    return fail('inventory', `${inv.writers} writer(s) outside the executor${others.length ? `: ${others.join(', ')}` : ''}${advice ? `${others.length ? '; ' : '. '}${advice}` : ''}`);
+    return { line: fail('inventory', `${inv.writers} writer(s) outside the executor${others.length ? `: ${others.join(', ')}` : ''}${advice ? `${others.length ? '; ' : '. '}${advice}` : ''}`), inv };
   }
-  return pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}`);
+  return { line: pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}`), inv };
+}
+
+/**
+ * 9 pr-app (agent-auth-2a, MIP-GIT-8, MIP-GIT-15): the executor's PR App, when configured, is no bypass actor of a ruleset of the
+ * work repo or of the Permit chain repo, read from the bypass_actors lists the inventory has just read (its permissions and its
+ * repositories are on the permissions and installation-repositories lines). Not configured: a pass that says the agent uses the
+ * token of an account.
+ */
+export async function prAppCheck(clients, config, inv) {
+  if (!config.apps.pr) return pass('pr-app', 'no executor PR App configured; the self-test agent uses the token of an account (RIFTSEAL_SELFTEST_GITHUB_TOKEN)');
+  const { appId, installationId } = config.apps.pr;
+  const snap = inv?.prevOwn;
+  if (!Array.isArray(snap?.rulesets)) return fail('pr-app', 'not run: the inventory could not read the rulesets of the work repo');
+  // the work repo's rulesets and the Permit chain repo's (MIP-GIT-8): the PR App is a bypass actor of neither
+  const { scope } = config;
+  const repos = [
+    { name: `${scope.owner}/${scope.repo}`, rulesets: snap.rulesets },
+    { name: `${scope.chain.owner}/${scope.chain.repo}`, rulesets: snap.chain?.rulesets ?? [] },
+  ];
+  for (const repo of repos) {
+    for (const r of repo.rulesets) {
+      const hit = (r.bypass_actors ?? []).find((a) => a.actor_type === 'Integration' && Number(a.actor_id) === appId);
+      if (!hit) continue;
+      const got = await clients.inventory.call('GET', `/repos/${repo.name}/rulesets/${r.id}`);
+      const name = got.status === 200 && typeof got.body?.name === 'string' ? got.body.name : `id ${r.id}`;
+      return fail('pr-app', `the executor PR App (app id ${appId}) is a bypass actor (bypass_mode ${hit.bypass_mode ?? 'unknown'}) of the ruleset "${name}" (id ${r.id}) of ${repo.name}; remove it from that ruleset's bypass list: the PR App is never a bypass actor (MIP-GIT-8)`);
+    }
+  }
+  return pass('pr-app', `the executor PR App (app id ${appId}, installation ${installationId}) is no bypass actor of a ruleset of the work repo or the Permit repo; its permissions and its repositories are on the lines above (MIP-GIT-8, MIP-GIT-15)`);
 }
 
 /**
@@ -238,11 +275,13 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
   }
   lines.push(await permissionsCheck(clients, config.scope.org));
   lines.push(await reposCheck(clients, config.scope));
-  lines.push(await inventoryCheck(clients, config, { env, baseDir }));
+  const inventory = await inventoryCheck(clients, config, { env, baseDir });
+  lines.push(inventory.line);
   lines.push(await workRulesetCheck(clients, config));
   lines.push(await chainRulesetCheck(clients, config));
   lines.push(approverCheck(env, { baseDir, now, platform, exec }));
   lines.push(await webhookCheck(clients, config, { baseDir, ca: transport?.webhookCa }));
+  lines.push(await prAppCheck(clients, config, inventory.inv));
   return { ok: lines.every((l) => l.ok), lines };
 }
 

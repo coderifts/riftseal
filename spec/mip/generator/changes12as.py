@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190 and U-193, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193 and U-194, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193) and MIP-CONF-864 (U-189), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189) and MIP-CONF-865 (U-194), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -65,6 +65,11 @@ CONF_864 = ("| MIP-CONF-864 | negative | No webhook delivery reaches the runtime
             "check on the merge group head, each once per head (a head with a check run of the hosted check, or with a check in flight, is "
             "left alone), so that a Permit of the default lifetime (300 s) is consumed before it expires; a poll request that fails creates "
             "no check run. | T22 | TL; 1.2as U-189 |")
+CONF_865 = ("| MIP-CONF-865 | negative | The executor's PR App installed on the Permit repository too, or listed as a bypass actor of a "
+            "ruleset of the work repository or of the Permit repository: the preflight fails by name; a writer outside the executor that "
+            "appears between the issuance and the consumption: in `observe` the consumption is rejected, naming the writers "
+            "(E_INVENTORY_WRITERS), and nothing is consumed; with an attesting store the consumption goes on and the receipt carries "
+            "`ENFORCE_ACTIVE` without `INVENTORY_CLEAN`. | T23 | TL; 1.2as U-194 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -73,9 +78,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-three items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863 and MIP-CONF-864, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-four items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864 and MIP-CONF-865, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -104,7 +109,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -204,6 +209,27 @@ EDITS = [
      "at the first passing probe both return to their configured intervals (1.2as U-189). | internal rationale; 1.2as U-189 |"),
     ("MIP-CONF-825, MIP-CONF-826 | app | atomic_on_write", "MIP-CONF-825, MIP-CONF-826, MIP-CONF-864 | app | atomic_on_write"),
     ("| T22 | propagating effect (CI, webhook) unmodeled | ", "append:MIP-CONF-864"),
+    # U-194: the executor's PR App (MIP-GIT-8, MIP-GIT-15), the deployment's own Apps not counted (MIP-GIT-18), and the writer count
+    # at the moment of consumption (MIP-GIT-23)
+    ("the publishing App of the executor (Contents write) writes only the Permit repo and does not reach the working repo, ",
+     "the publishing App of the executor (Contents write) writes only the Permit repo and does not reach the working repo, the "
+     "executor's PR App (Contents write, Pull requests write) writes only the work repository, is never a bypass actor, and does not "
+     "reach the Permit repository (1.2as U-194), "),
+    ("On hosted git the executor opens a PR", "On hosted git the executor opens the PR with its own App (the executor's PR App, MIP-GIT-8)"),
+    ("the `writers_outside_executor` counts these too (an App installation with `repository_selection: all` is a writer;",
+     "the `writers_outside_executor` counts these too, except the deployment's own Apps (the App of the hosted check, the issuer App, "
+     "the inventory App, the publishing App of the executor and the executor's PR App, 1.2as U-194) (an App installation with "
+     "`repository_selection: all` is a writer;"),
+    ("this one identity too only without `bypass_actors`. | internal rationale (step (b) of the observation phase) |",
+     "this one identity too only without `bypass_actors`. The count is taken again at the moment of consumption: in `observe` a "
+     "consumption with `writers_outside_executor` > 0 is rejected, naming the writers (E_INVENTORY_WRITERS), and nothing is consumed; "
+     "with an attesting store the consumption goes on and the receipt keeps `ENFORCE_ACTIVE`; either way the receipt carries "
+     "`INVENTORY_CLEAN` only with a clean inventory at "
+     "issuance and at consumption and `writers_outside_executor` = 0 at consumption (1.2as U-194). | internal rationale (step (b) of the "
+     "observation phase); 1.2as U-194 |"),
+    ("| MIP-GIT-23 | MUST | MIP-CONF-227, MIP-CONF-324 | ", "| MIP-GIT-23 | MUST | MIP-CONF-227, MIP-CONF-324, MIP-CONF-865 | "),
+    ("MIP-CONF-822, MIP-CONF-823 | — | — | T23, T41, T45 | consumption point |", "MIP-CONF-822, MIP-CONF-823, MIP-CONF-865 | — | — | T23, T41, T45 | consumption point |"),
+    ("| T23 | violation of writer-exclusivity (external writer) | ", "append:MIP-CONF-865"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -352,6 +378,23 @@ ITEMS_12AS = [
      "decisions D1 (the solo approver is an attested hardware key, key_class A, packed, MIP-SOLO-1; MIP-SOLO-3 stays) and D2 (the "
      "approver origin https://approve.riftseal.invalid:PORT with the RP ID approve.riftseal.invalid) leave MIP-SOLO-9 and the 2.1 "
      "`approval_origin` row unchanged."),
+    ("U-194", "decision (wording, test)", "MIP-GIT-8, MIP-GIT-15, MIP-GIT-18, MIP-GIT-23 (agent-auth-2a): the executor opens the PR with its own "
+     "App, the executor's PR App: Contents write, Pull requests write, Checks read, Commit statuses read and Metadata read on the work "
+     "repository only (the two reads for the check runs and commit statuses of its PR, on a private repository too), no events, never a "
+     "bypass actor, not on the Permit repository; the preflight measures it on its permissions, its repositories and a ninth line (no "
+     "bypass actor of a ruleset of the work repository or of the Permit repository, read from the inventory's bypass_actors lists); it "
+     "is optional, without it the "
+     "self-test agent uses the token of an account. The deployment's own Apps (the hosted check's, the issuer's, the inventory's, the "
+     "executor's publishing App and its PR App) are not writers outside the executor. Measured on the mock 2026-11-22: a contents: write "
+     "App outside the deployment that appeared between the issuance and the consumption was counted as a writer, yet the consumption "
+     "in observe went through and the receipt claimed INVENTORY_CLEAN, the inventory state being the two reads' agreement and the count "
+     "apart; now the count is taken at consumption: in observe a writer rejects the consumption by name (E_INVENTORY_WRITERS), with an "
+     "attesting store the consumption goes on and the receipt keeps ENFORCE_ACTIVE (it follows from the enforcement alone, not from "
+     "INVENTORY_CLEAN: measured on the mock, an enforced receipt with a writer had neither ENFORCE_ACTIVE nor OBSERVE_ONLY and the "
+     "verifier answered E_CLAIM_ENFORCE_PAIR, exit 2), and INVENTORY_CLEAN needs a count of 0. The receipt gets no new field (the 2.1 table and "
+     "schemas/ are unchanged); the count is in the runtime log and in the check run summary. New negative test MIP-CONF-865 (T23); new "
+     "code E_INVENTORY_WRITERS; code: src/issuer/github/config.js, preflight.js, src/executor/github-hook/hosted-check.js, observer.js, "
+     "service.js, src/executor/receipt.js, src/provision/steps.js, src/selftest/selftest.js."),
 ]
 
 

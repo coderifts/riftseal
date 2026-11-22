@@ -19,14 +19,19 @@ export function activationEvidence({ jti, aud, iat, packageDigest, consumptionPo
 /**
  * @param o { permit (payload), outcome, iat, displayDigest, workloadId, keyStatusSnapshotId, storeId, writerEpoch,
  *   timeErrorBound, inventoryAtConsumption, receiptSeq, previousCoreDigest, decision, wireDigest (P5a, MIP-WIRE-10: the executor's
- *   signed claim on the request binding), inferenceEgressSummary (MIP-MCP-12), precondition }
+ *   signed claim on the request binding), inferenceEgressSummary (MIP-MCP-12), precondition, writersOutsideExecutor (agent-auth-2a:
+ *   the hosted consumption point's writer count at consumption; absent on a path that does not count writers) }
  */
 export function observeReceiptPayload(o) {
   const p = o.permit;
   const claims = ['EFFECT_PERMITTED'];
   if (CLAIM_FOR[o.outcome]) claims.push(CLAIM_FOR[o.outcome]);
   if (o.timeErrorBound <= (o.maxTimeErrorBound ?? 0)) claims.push('DELAY_BOUNDED');
-  if (p.get('inventory_state') === 'clean' && o.inventoryAtConsumption === 'clean') claims.push('INVENTORY_CLEAN');
+  // agent-auth-2a (MIP-GIT-23): INVENTORY_CLEAN only with a clean inventory at issuance and at consumption and, where the consumption
+  // point counts the writers (the hosted path), none outside the executor at consumption; an unread count (null) is not zero. The
+  // receipt gets no new field: the count is in the runtime log and the check run summary (a receipt field is a 2.1 change)
+  const writersClear = o.writersOutsideExecutor === undefined || o.writersOutsideExecutor === 0;
+  if (p.get('inventory_state') === 'clean' && o.inventoryAtConsumption === 'clean' && writersClear) claims.push('INVENTORY_CLEAN');
   claims.push('OBSERVE_ONLY');
   const payload = new Map([
     [6, o.iat], ['package_digest', p.get('package_digest')], ['binding_index', p.get('binding_index')], ['decision', o.decision],
@@ -50,12 +55,14 @@ export function observeReceiptPayload(o) {
 /**
  * Enforcing-mode receipt from an attesting (TPM) store (P2b): `enforcement` per the Permit (not observe), `assurance_level: L1`,
  * `attestation_result` is `pass` with the head attestation digest, `proves` is `request` per the row (MIP-VER-16), and
- * `ENFORCE_ACTIVE` only with a clean/clean inventory (MIP-OBJ-41).
+ * `ENFORCE_ACTIVE` in place of `OBSERVE_ONLY` (MIP-OBJ-41: exactly one of the two). agent-auth-2a (MIP-GIT-23): `ENFORCE_ACTIVE`
+ * follows from the enforcement alone (the attesting store and the enforcing consumption point that call this), not from
+ * `INVENTORY_CLEAN`: with writers outside the executor at consumption, or an unread count, the receipt keeps `ENFORCE_ACTIVE`
+ * without `INVENTORY_CLEAN`.
  */
 export function enforcedReceiptPayload(o) {
   const p = observeReceiptPayload(o);
-  const claims = p.get('claims').filter((c) => c !== 'OBSERVE_ONLY');
-  if (claims.includes('INVENTORY_CLEAN')) claims.push('ENFORCE_ACTIVE');
+  const claims = [...p.get('claims').filter((c) => c !== 'OBSERVE_ONLY'), 'ENFORCE_ACTIVE'];
   return new Map([...p,
     ['assurance_level', 'L1'], ['enforcement', o.permit.get('enforcement')], ['proves', 'request'],
     ['attestation_result', new Map([['status', 'pass'], ['evidence_digest', o.attestationDigest]])], ['claims', claims],

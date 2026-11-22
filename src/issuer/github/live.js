@@ -6,7 +6,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
-import { APP_NAMES, GithubConfigError } from './config.js';
+import { GithubConfigError, appNamesOf } from './config.js';
 import { GithubApp } from './app.js';
 import { restClient } from './rest.js';
 
@@ -45,7 +45,7 @@ export function secretFileIssues(path, { baseDir, uid, workdirs, secret = true }
 /** Every file the live configuration names: [{ path, secret }]. */
 export function configFiles(config) {
   return [
-    ...APP_NAMES.map((n) => ({ path: config.apps[n].keyPath, secret: true })),
+    ...appNamesOf(config).map((n) => ({ path: config.apps[n].keyPath, secret: true })),
     { path: config.webhook.tlsKeyPath, secret: true },
     { path: config.webhook.tlsCertPath, secret: false },
     { path: config.webhook.secretPath, secret: true },
@@ -77,7 +77,7 @@ export function readWebhookTls(config, baseDir) {
 export function appClients(config, { baseDir, now, transport = null }) {
   const rest = restClient({ baseUrl: transport?.baseUrl ?? config.baseUrl, ca: transport?.ca ?? config.ca });
   const out = {};
-  for (const name of APP_NAMES) {
+  for (const name of appNamesOf(config)) {
     const a = config.apps[name];
     let privateKey;
     try { privateKey = createPrivateKey(readFileSync(resolve(baseDir, a.keyPath))); } catch { throw new GithubConfigError(`the private key of the ${name} App cannot be read (${a.keyPath})`); }
