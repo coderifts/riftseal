@@ -54,7 +54,11 @@ export async function publishPermit(app, repo, o) {
     try {
       return { ...(await publishOnce(app, repo, o)), attempts: attempt };
     } catch (e) {
-      if (!(e instanceof ChainError && e.status === 422 && attempt < PUBLISH_RETRIES)) throw e;
+      // live-8c: after the last refused CAS the chain ref is where it was, but each attempt left its objects in the repository
+      if (e instanceof ChainError && e.status === 422 && attempt >= PUBLISH_RETRIES) {
+        throw Object.assign(new ChainError(`chain ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts (the fast-forward was refused each time): the chain ref did not move; each attempt created its three blobs, its tree and its commit in the repository, without a ref`), { status: 422 });
+      }
+      if (!(e instanceof ChainError && e.status === 422)) throw e;
     }
   }
 }

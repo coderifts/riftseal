@@ -12,6 +12,8 @@ const ask = async (q) => { process.stderr.write(q); const r = await lines.next()
 const code = await runSelftestCli(process.argv.slice(2), {
   baseDir: process.cwd(), now: () => Math.floor(Date.now() / 1000),
   out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t), ask,
+  // live-8b: Ctrl+C / SIGTERM: the open PR closed and the branch deleted before the exit (130 / 143)
+  signals: process, exit: (c) => { rl.close(); process.exit(c); },
 });
 rl.close();
 process.exit(code);

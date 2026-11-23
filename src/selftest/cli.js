@@ -28,7 +28,7 @@ the software authenticator.
 `;
 const VALUES = { '--env': 'envFile', '--agent-dir': 'agentDir', '--authenticator': 'authenticatorPath', '--timeout': 'timeoutS', '--poll': 'pollS' };
 
-export async function runSelftestCli(args, { baseDir, now, out, err, ask, transport = null, sleep }) {
+export async function runSelftestCli(args, { baseDir, now, out, err, ask, transport = null, sleep, signals = null, exit = null }) {
   const o = {};
   if (args.includes('--help')) { out(SELFTEST_HELP); return 0; }
   for (let i = 0; i < args.length; i += 1) {
@@ -44,7 +44,8 @@ export async function runSelftestCli(args, { baseDir, now, out, err, ask, transp
     o[k] = Number(o[k]);
   }
   try {
-    const r = await runSelftest({ ...o, timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, baseDir, now, out, ask, transport, sleep });
+    // live-8b: SIGINT / SIGTERM clean up first (the process and its exit, from the command)
+    const r = await runSelftest({ ...o, timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, baseDir, now, out, ask, transport, sleep, signals, exit });
     return r.exitCode;
   } catch (e) {
     if (e instanceof SelftestError || e?.name === 'ProvisionError') { err(`${e.message}\n`); return 2; }

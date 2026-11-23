@@ -9,8 +9,11 @@ export const CONTENT_TYPE = 'application/cbor';
  * @returns { call(method, path, body?, { raw?, contentType? }) → { status, body (decoded | null), bytes } }
  */
 export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000 }) {
-  /** `timeoutMs` per call overrides the client's (the self-test gives the Permit request the time the issuer's GitHub fetch takes). */
-  function call(method, path, body, { raw = null, contentType = CONTENT_TYPE, timeoutMs: limit = timeoutMs } = {}) {
+  /**
+   * `timeoutMs` per call overrides the client's (the self-test gives the Permit request the time the issuer's GitHub fetch takes);
+   * `signal` (an AbortSignal, live-8c) ends a call that is still open (the agent's SIGINT during /v1/executor/prepare).
+   */
+  function call(method, path, body, { raw = null, contentType = CONTENT_TYPE, timeoutMs: limit = timeoutMs, signal = undefined } = {}) {
     const payload = raw ?? (body !== undefined ? encode(body) : null);
     return new Promise((resolve, reject) => {
       // live-pr-app-1 (l14): every outcome settles the call once and nothing throws out of an event handler: a body that is not
@@ -19,7 +22,7 @@ export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000 }
       const done = (f) => (v) => { if (!settled) { settled = true; f(v); } };
       const ok = done(resolve); const fail = done(reject);
       const req = request({
-        host, port, path, method, ca: tls.ca, key: tls.key, cert: tls.cert, servername: 'localhost', timeout: limit,
+        host, port, path, method, ca: tls.ca, key: tls.key, cert: tls.cert, servername: 'localhost', timeout: limit, signal, // live-8c: an abort ends the call
         headers: payload ? { 'content-type': contentType, 'content-length': payload.length } : {},
       }, (res) => {
         const chunks = [];

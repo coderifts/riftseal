@@ -5,6 +5,7 @@
 // webhooks (the hosted check never runs) gives a FAIL on the timeout, exit 1. Also P5c in the provisioning: the webhook TLS pair is
 // generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { createServer as httpsServer } from 'node:https';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -47,10 +48,10 @@ async function withApprover(gw, m, fn) {
 /** agent-auth-3: every installation token the mock issued (the PR App's included): none may appear in an output or a log. */
 const tokensIn = (gw, text) => (gw.mock.tokensIssued ?? []).filter((t) => text.includes(t));
 
-async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now } = {}) {
+async function selftest(gw, m, statePath, extra = [], { ask = async () => 'yes', env = join('runtime', ENV_FILE), now = gw.now, signals = null, exit = null, onOut = null } = {}) {
   let out = ''; let err = '';
   const code = await runSelftestCli(['--env', env, '--agent-dir', m.agentHome, '--authenticator', statePath, ...extra], {
-    baseDir: m.baseDir, now, out: (t) => { out += t; }, err: (t) => { err += t; }, ask,
+    baseDir: m.baseDir, now, out: (t) => { out += t; onOut?.(out); }, err: (t) => { err += t; }, ask, signals, exit,
     // live-7: the CA of the local public webhook URL, for the probe of a (c) FAIL
     transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: existsSync(join(m.baseDir, WEBHOOK_TLS.cert)) ? readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) : undefined },
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
@@ -310,7 +311,7 @@ test('approver-2 selftest through the approver service: the provision approver s
  * request as a child process. `prApp: false` provisions without the PR App; `after(gw, m)` runs once the provisioning is done;
  * `runs` self-tests in one session; `refuse` is the mock's faults.refuse.
  */
-async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1 } = {}) {
+async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null } = {}) {
   const gw = await githubWorld();
   if (prApp) addPrApp(gw);
   const port = await freeTcpPort();
@@ -335,7 +336,11 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
       const from = gw.mock.log.length;
       for (let i = 0; i < runs; i += 1) {
         const t0 = Date.now();
-        results.push({ ...(await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'])), ms: Date.now() - t0 });
+        // live-8b: `interrupt` { signal, when (out) => bool }: the signal sent once when the output says so; the exit code recorded
+        const signals = interrupt ? new EventEmitter() : null; let exited = null; let sent = false;
+        const onOut = interrupt ? (text) => { if (!sent && interrupt.when(text)) { sent = true; signals.emit(interrupt.signal); } } : null;
+        const r = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { signals, onOut, exit: (c) => { exited = c; } });
+        results.push({ ...r, ms: Date.now() - t0, exited, openPrs: [...gw.mock.repo.pulls.values()].filter((p) => p.state === 'open').map((p) => p.number) });
       }
       calls = gw.mock.log.slice(from);
       inventory = { state: svc.integ.inventory.current(), writers: svc.integ.inventory.writers, list: svc.integ.inventory.writerList };
@@ -465,4 +470,43 @@ test('live-pr-app-1 riftseal-approver serve as a process (l14): hand-built agent
     rmSync(stateDir, { recursive: true, force: true });
     await gw.close();
   }
+});
+
+test('live-8 selftest cleanup: when (a) fails after the Permit and before the branch (the /v1/executor/prepare chain read refused), the branch never existed: the cleanup line says so (DELETE answered HTTP 422), not "deleted"', async () => {
+  // the executor App's read of the chain ref is refused: the preparation refuses after the Permit was issued; no branch, no PR
+  const refuse = (gw, e) => (e.method === 'GET' && e.path.endsWith('/git/ref/heads/coderifts/permits') && e.installationId === gw.apps.executor.installationId ? 500 : null);
+  const { result } = await prAppThroughApprover({ refuse });
+  assert.notEqual(result.code, 0);
+  assert.match(result.out, /^FAIL \(a\) .*riftseal-agent request exited 1: request: the executor's preparation refused: HTTP 403 E_EXECUTOR_REFUSED: the Permit chain could not be read/m);
+  // live-8b: the agent's own permit line names the Permit it got before the refusal: the cleanup names it as abandoned
+  assert.match(result.out, /^cleanup: branch riftseal-selftest-\S+ did not exist, nothing to delete \(DELETE answered HTTP 422\), Permit jti [0-9a-f]{32} abandoned \(issued, not consumed; it expires with its activation window\)$/m);
+  assert.doesNotMatch(result.out, /^cleanup: .*deleted HTTP/m);
+});
+
+
+test('live-8b selftest cleanup after the agent\'s PR: (a) fails after the PR opened (the self-test\'s read of the PR refused once): the cleanup closes the PR by the number the agent printed, deletes the branch and names the abandoned Permit', async () => {
+  let refused = false;
+  const refuse = (gw, e) => (!refused && e.method === 'GET' && /^\/repos\/o\/r\/pulls\/\d+$/.test(e.path) && e.installationId === 990111 ? ((refused = true), 500) : null);
+  const { result, gw } = await prAppThroughApprover({ refuse });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): pull request: HTTP 500/m);
+  const n = Number(/^cleanup: PR #(\d+) closed ok, branch riftseal-selftest-\S+ deleted ok, Permit jti [0-9a-f]{32} abandoned \(issued, not consumed; it expires with its activation window\)$/m.exec(result.out)?.[1]);
+  assert.ok(n > 0, result.out);
+  assert.equal(gw.mock.repo.pulls.get(n).state, 'closed');
+  assert.deepEqual(result.openPrs, [], 'no self-test PR left open');
+  assert.equal(result.out.match(/^cleanup: /gm).length, 1, 'one cleanup line');
+});
+
+test('live-8b selftest SIGINT after the PR opened: the agent\'s PR closed, the branch deleted, the Permit named, one cleanup line, "interrupted (SIGINT)", exit 130; no step after (a) runs', async () => {
+  const { result, gw } = await prAppThroughApprover({ interrupt: { signal: 'SIGINT', when: (out) => /^PASS \(a\) /m.test(out) } });
+  assert.equal(result.exited, 130);
+  assert.equal(result.code, 130);
+  assert.match(result.out, /^PASS \(a\) /m);
+  assert.doesNotMatch(result.out, /^(PASS|FAIL) \(b\) /m);
+  const n = Number(/^cleanup: PR #(\d+) closed ok, branch riftseal-selftest-\S+ deleted ok, Permit jti [0-9a-f]{32} abandoned \(issued, not consumed; it expires with its activation window\)$/m.exec(result.out)?.[1]);
+  assert.ok(n > 0, result.out);
+  assert.equal(gw.mock.repo.pulls.get(n).state, 'closed');
+  assert.deepEqual(result.openPrs, []);
+  assert.equal(result.out.match(/^cleanup: /gm).length, 1, 'one cleanup line');
+  assert.match(result.out, /^selftest: interrupted \(SIGINT\); cleanup done$/m);
 });

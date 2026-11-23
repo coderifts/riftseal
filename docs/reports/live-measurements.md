@@ -379,3 +379,36 @@ What it does not show:
 | live-pr-app-1: the approver's exit lines (70, 129, 1) | not live; only the Ctrl+C stop with exit 0 |
 | live-7c: the probe at Permit issuance | not measured: this run issued a Permit with the tunnel up, so the code probed at the issuance, but a passing probe logs nothing |
 | live-7/7b: a group-head poll with no delivery | not live: the deliveries arrived |
+
+## 2026-11-23: the agent's /v1/executor/prepare timeout, an abandoned Permit (live-8)
+
+The self-test's (a) step ran `riftseal-agent request`; the agent gave up on `/v1/executor/prepare` after its 5 s client timeout
+while the issuer was still preparing. Recorded from the serve log and the agent's stderr as reported by the operator.
+
+| Item | Value |
+|---|---|
+| The self-test stamp (the branch name) | `riftseal-selftest-1795418911-df76eb` (1795418911 = 2026-11-23T07:28:31Z) |
+| `executor.pr_token_issued` (serve step) | 1795418918 (07:28:38Z), measured |
+| `permit.issued` (serve step) | 1795418934 (07:28:54Z), measured |
+| `executor.prepared` (serve step) | 1795418954 (07:29:14Z), measured: 20 s after `permit.issued` |
+| `push.done` (serve step) | 1795418955 (07:29:15Z), measured |
+| The agent | exit 1: "the issuer endpoint 127.0.0.1:8443 does not answer /v1/executor/prepare (timeout: POST /v1/executor/prepare got no response within 5000 ms); is riftseal-github serve running?" |
+| Permit | jti `2bce4aad84eea2795fc8c6afdde7c719`, issued and published on the chain (commit `f0bf1e11e01ce51d65d86fc0a79afd140be080c5`); no PR: abandoned (the operator counts it as the eighth abandoned Permit of this deployment; this file names two of the earlier ones) |
+| The self-test cleanup | "branch riftseal-selftest-1795418911-df76eb deleted HTTP 422" for a branch that was never created |
+
+What it shows, live: the preparation took about 20 s from the Permit's issuance to `executor.prepared` (the 36 s from the PR token
+to `executor.prepared` also hold the agent's own GitHub pushes, the approval wait and the Permit request); a 5 s client timeout
+gives up while the issuer goes on and publishes the Permit, so the Permit is on the chain without a PR. Read from the code (not
+measured live), the preparation's GitHub calls are the tree read (unless the issuance read is cached), the chain search
+(`findPermit`, which walks the whole chain for a new Permit, four GitHub reads per element) and the chain publication (seven calls);
+it makes no call to the approver and issues no Permit.
+
+What it does not show: how the 20 s split between the tree read, the chain search and the publication (the serve now writes
+`executor.prepare_started`, `executor.prepare_tree`, `executor.prepare_chain_searched` and `executor.prepare_published`, so the next
+live run shows it); the chain's length at the time.
+
+The fix (live-8, live-8c): the agent waits for `/v1/executor/prepare` for the Permit it got as long as that Permit's remaining
+window (its not_after plus the issuer's leeway, 30 s), at most 330 s (the issuer's Permit TTL, 300 s, and the leeway), with a progress
+line every 10 s; a Permit whose window has already passed is not sent; any failure of the call says the issuer may have published the
+Permit meanwhile, by its jti. The cleanup names a branch that did not exist. With live-8b the self-test runs one cleanup on every
+failed step and on SIGINT / SIGTERM (an open PR closed, its branch deleted, an abandoned Permit named, from the agent's own lines too).

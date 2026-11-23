@@ -38,6 +38,7 @@ import { approverConfig, ApproverConfigError } from '../approver/config.js';
 import { approverPageClient } from '../approver/client.js';
 import { probeWebhook } from '../executor/github-hook/probe.js';
 import { LEEWAY } from '../issuer/constants.js';
+import { SIGNAL_EXIT } from '../agent/request.js';
 
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
 export const DEFAULT_TIMEOUT_S = 1800;
@@ -127,10 +128,12 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, transport, 
  * live-7: a wait may also end at `notAfter` (seconds on the self-test clock `now`), with the `expired` text: the Permit's
  * activation window (measured 2026-11-21: a wait that outlived it ended in "expired Permit" at the issuer).
  */
-function clock({ timeoutS, pollS, sleep, now }) {
+function clock({ timeoutS, pollS, sleep, now, stopped = () => null }) {
   const deadline = Date.now() + timeoutS * 1000;
   return async function until(what, probe, { notAfter = null, expired = null } = {}) {
     for (;;) {
+      // live-8b: a SIGINT / SIGTERM ends the wait; the handler cleans up
+      if (stopped()) throw new SelftestError(`interrupted (${stopped()}) while waiting for ${what}`);
       const v = await probe();
       if (v !== undefined) return v;
       if (notAfter !== null && now() > notAfter) throw new SelftestError(expired);
@@ -346,6 +349,16 @@ async function canaryDirectory(d, stamp) {
 /** How long the self-test waits for a stopped agent child process to exit (it revokes its tokens first). */
 export const AGENT_STOP_S = 10;
 
+/** live-8b: stops the agent child (SIGTERM: it revokes its tokens and exits 143), SIGKILL after AGENT_STOP_S. */
+function stopChild(child) {
+  return new Promise((r) => {
+    if (child.exitCode !== null || child.signalCode !== null) { r(); return; } // already gone
+    const t = setTimeout(() => child.kill('SIGKILL'), AGENT_STOP_S * 1000);
+    child.once('close', () => { clearTimeout(t); r(); });
+    child.kill('SIGTERM');
+  });
+}
+
 /** The named lines of `riftseal-agent request` (src/agent/request.js). */
 const AGENT_LINES = {
   approval: /^approval request ([A-Za-z0-9_-]{16}): /m,
@@ -361,12 +374,15 @@ const AGENT_LINES = {
  * canary tree, the message, the branch; its environment: PATH only). The self-test approves on the
  * page API as soon as the child names its approval request. @returns the child's stdout and the parsed lines
  */
-function runAgentRequest(d, o, { tree, message, branch, approver }) {
+function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {} }) {
   // the GitHub API comes from the agent directory's agent.json (the provisioning wrote it), not from the environment
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
   const child = spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', d.agentDir, '--tree', tree, '--message', message, '--branch', branch], { cwd: d.agentDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = ''; let stderr = ''; let approving = null; let approvalError = null; let killTimer = null;
-  return new Promise((done, fail) => {
+  // live-8b: the child is the self-test's to stop on a signal, and a failure carries what it printed (its pr and permit lines)
+  ctx.child = child;
+  return new Promise((done, failWith) => {
+    const fail = (e) => failWith(Object.assign(e, { stdout }));
     child.stdout.on('data', (c) => {
       stdout += c;
       const m = AGENT_LINES.approval.exec(stdout);
@@ -383,6 +399,7 @@ function runAgentRequest(d, o, { tree, message, branch, approver }) {
     child.stderr.on('data', (c) => { stderr += c; });
     child.on('error', (e) => fail(new SelftestError(`riftseal-agent request did not start: ${e.message}`)));
     child.on('close', async (code, signal) => {
+      ctx.child = null;
       await approving;
       clearTimeout(killTimer);
       const last = stderr.trim().split('\n').at(-1) ?? '';
@@ -396,25 +413,49 @@ function runAgentRequest(d, o, { tree, message, branch, approver }) {
   });
 }
 
-/** Closes the unmerged self-test PRs and deletes the self-test branches; never throws. @returns the cleanup line */
+/**
+ * live-8b: the one cleanup of every branch (PASS, every FAIL, a timeout, SIGINT / SIGTERM): what the run knows when it is called (the
+ * PR number and the branch from the agent's own lines too, live-8b: (a) failed after the agent's PR), each item said as found: an
+ * unmerged PR closed (closing also takes an entry out of the merge queue), a merged one left, one that did not exist; a branch
+ * deleted or not there; a Permit issued and not consumed named. The calls carry the executor PR App's identity, the one the PR was
+ * opened with (a fresh installation token; the agent's own was revoked at its exit); a call it cannot make leaves the item as it
+ * is, said with the reason. Never throws. @returns the cleanup line
+ */
 async function cleanUp(d, base, ctx) {
   const done = [];
-  const call = async (what, method, path, body) => {
+  const call = async (what, method, path, body, { absent = null } = {}) => {
     try {
       const r = await d.agentGh.call(method, path, body ? { body } : {});
-      done.push(`${what} ${r.status >= 200 && r.status < 300 ? 'ok' : `HTTP ${r.status}`}`);
+      // live-8: deleting a branch that does not exist answers 422 (GitHub: "Reference does not exist") or 404: not "deleted"
+      if (absent && [404, 422].includes(r.status)) done.push(`${absent} (DELETE answered HTTP ${r.status})`);
+      else done.push(`${what} ${r.status >= 200 && r.status < 300 ? 'ok' : `HTTP ${r.status}`}`);
     } catch (e) { done.push(`${what} failed (${e.message})`); }
   };
-  if (ctx.pr) {
-    const p = await d.agentGh.call('GET', `${base}/pulls/${ctx.pr.number}`).catch(() => null);
-    if (p?.status === 200 && p.body.merged) done.push(`PR #${ctx.pr.number} merged, left as is`);
-    else await call(`PR #${ctx.pr.number} closed`, 'PATCH', `${base}/pulls/${ctx.pr.number}`, { state: 'closed' });
-  }
-  if (ctx.replay) await call(`replay PR #${ctx.replay.pr.number} closed`, 'PATCH', `${base}/pulls/${ctx.replay.pr.number}`, { state: 'closed' });
-  for (const b of [ctx.branch, ctx.replay && `${ctx.branch}-replay`].filter(Boolean)) await call(`branch ${b} deleted`, 'DELETE', `${base}/git/refs/heads/${b}`);
-  // live-7: a Permit issued and never consumed by a merge stays behind at the issuer until it expires; the cleanup names it
-  if (ctx.permit && !ctx.mergeSha) done.push(`Permit jti ${hex(ctx.permit.get(7))} abandoned (issued, not consumed; it expires with its activation window)`);
+  const closePr = async (label, number) => {
+    let p;
+    try { p = await d.agentGh.call('GET', `${base}/pulls/${number}`); } catch (e) { done.push(`${label} #${number} left open: the PR App identity could not read it (${e.message})`); return; }
+    if (p.status === 404) { done.push(`${label} #${number} did not exist`); return; }
+    if (p.status === 200 && p.body.merged) { done.push(`${label} #${number} merged, left as is`); return; }
+    if (p.status === 200 && p.body.state === 'closed') { done.push(`${label} #${number} already closed`); return; }
+    await call(`${label} #${number} closed`, 'PATCH', `${base}/pulls/${number}`, { state: 'closed' });
+  };
+  const number = ctx.pr?.number ?? ctx.prNumber ?? null;
+  if (number) await closePr('PR', number);
+  if (ctx.replay) await closePr('replay PR', ctx.replay.pr.number);
+  for (const b of [ctx.branch, ctx.replay && `${ctx.branch}-replay`].filter(Boolean)) await call(`branch ${b} deleted`, 'DELETE', `${base}/git/refs/heads/${b}`, undefined, { absent: `branch ${b} did not exist, nothing to delete` });
+  // live-7: a Permit issued and never consumed by a merge stays behind at the issuer until it expires; the cleanup names it (live-8b:
+  // also when only the agent's permit line names it)
+  const jti = ctx.permit ? hex(ctx.permit.get(7)) : ctx.jti ?? null;
+  if (jti && !ctx.mergeSha) done.push(`Permit jti ${jti} abandoned (issued, not consumed; it expires with its activation window)`);
   return done.length ? done.join(', ') : 'nothing to clean up';
+}
+
+/** live-8b: the PR number and the jti from the agent's own lines, as soon as it printed them (also when the run fails afterwards). */
+function noteAgent(ctx, stdout) {
+  const pr = AGENT_LINES.pr.exec(stdout ?? '');
+  if (pr) ctx.prNumber = Number(pr[2]);
+  const permit = AGENT_LINES.permit.exec(stdout ?? '');
+  if (permit) ctx.jti = permit[1];
 }
 
 /** A commit with the Permit trailers on `parent`, a branch for it, and the PR. */
@@ -435,7 +476,7 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
 export async function runSelftest(o) {
   const rows = [];
   const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
-  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), now: o.now });
+  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), now: o.now, stopped: () => ctx.stopping ?? null });
   const d = deployment(o);
   const { owner, repo, ref } = d.config.scope;
   const base = `/repos/${owner}/${repo}`;
@@ -443,6 +484,21 @@ export async function runSelftest(o) {
   if (!o.yes && (await o.ask('Type "yes" to run it: ')).trim() !== 'yes') { o.out('not run: the answer was not "yes"\n'); return { rows, exitCode: 1 }; }
   const stamp = `${o.now()}-${randomBytes(3).toString('hex')}`;
   const ctx = {};
+  // live-8b: one cleanup, its line written once, whoever calls it first: the end of the steps (PASS, a FAIL, a timeout) or a signal
+  let cleaning = null;
+  const cleanupOnce = () => (cleaning ??= cleanUp(d, base, ctx).then((line) => { o.out(`cleanup: ${line}\n`); return line; }));
+  // live-8b: SIGINT / SIGTERM (when the caller passes the process): the agent child stopped first (it revokes its own tokens), then
+  // the cleanup, a line, and exit 130 / 143; the steps stop at their next wait or step
+  const handlers = Object.fromEntries(Object.entries(SIGNAL_EXIT).map(([sig, code]) => [sig, () => {
+    ctx.stopping = sig;
+    ctx.interrupted = (async () => {
+      if (ctx.child) await stopChild(ctx.child);
+      await cleanupOnce();
+      o.out(`selftest: interrupted (${sig}); cleanup done\n`);
+      o.exit?.(code);
+    })();
+  }]));
+  for (const [sig, fn] of Object.entries(handlers)) o.signals?.once(sig, fn);
   const steps = [
     ['(a) the agent\'s PR (riftseal-agent request)', async () => {
       if (!d.credential) throw new SelftestError(NO_PR_APP);
@@ -451,8 +507,9 @@ export async function runSelftest(o) {
       const canary = await canaryDirectory(d, stamp);
       let r;
       try {
-        r = await runAgentRequest(d, o, { tree: canary.dir, message: `riftseal selftest ${stamp}`, branch: ctx.branch, approver });
-      } finally { rmSync(canary.dir, { recursive: true, force: true }); }
+        r = await runAgentRequest(d, o, { tree: canary.dir, message: `riftseal selftest ${stamp}`, branch: ctx.branch, approver, ctx });
+      } catch (e) { noteAgent(ctx, e.stdout); throw e; } finally { rmSync(canary.dir, { recursive: true, force: true }); }
+      noteAgent(ctx, r.stdout);
       const [, treeOid, parent, treeHex] = r.got.tree;
       ctx.parent = parent; ctx.treeOid = treeOid; ctx.head = r.got.pr[4]; ctx.prNumber = Number(r.got.pr[2]);
       ctx.approvalPath = `the approver service ${approver.cfg.origin}`;
@@ -545,6 +602,7 @@ export async function runSelftest(o) {
     }],
   ];
   for (const [name, fn] of steps) {
+    if (ctx.stopping) break;
     // fail closed: any error of a step is its FAIL line (a SelftestError carries the measured reason, anything else its message)
     try { row(name, true, await fn()); } catch (e) {
       row(name, false, e instanceof SelftestError ? e.message : `${e?.name ?? 'Error'}: ${e?.message ?? e}`);
@@ -553,8 +611,9 @@ export async function runSelftest(o) {
   }
   // cleanup on every branch, the FAIL and timeout ones too (live-6: #41 stayed open after a timeout): an unmerged PR and the replay
   // PR are closed (closing also takes an entry out of the merge queue), the self-test branches deleted; the merge stays in history
-  const cleanup = await cleanUp(d, base, ctx);
-  o.out(`cleanup: ${cleanup}\n`);
+  await cleanupOnce();
+  for (const [sig, fn] of Object.entries(handlers)) o.signals?.removeListener(sig, fn);
+  if (ctx.interrupted) { await ctx.interrupted; return { rows, exitCode: SIGNAL_EXIT[ctx.stopping] }; }
   const all = rows.length === steps.length && rows.every((r) => r.pass);
   o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? (r.pass ? 'PASS' : 'FAIL') : 'SKIP'} ${name}`; }),
     `PR: ${ctx.pr?.html_url ?? '—'}`, `check runs: ${[ctx.prCheckUrl, ctx.mergeCheckUrl].filter(Boolean).join(', ') || '—'}`, `receipt: ${ctx.receiptDigest ?? '—'}`,

@@ -1,7 +1,7 @@
 // Flat-config copy of the CodeRifts root .eslintrc.json rules (ESM, Node). The Node globals are listed
 // by hand, because the only devDependency is eslint.
 const nodeGlobals = Object.fromEntries([
-  'Buffer', 'console', 'process', 'URL', 'TextEncoder', 'TextDecoder', 'setTimeout', 'clearTimeout',
+  'Buffer', 'console', 'process', 'URL', 'TextEncoder', 'TextDecoder', 'setTimeout', 'clearTimeout', 'AbortController',
   'setInterval', 'clearInterval', 'queueMicrotask', 'structuredClone', 'globalThis',
 ].map((g) => [g, 'readonly']));
 

@@ -6,7 +6,9 @@
 //   POST /v1/executor/pr-token    a one-hour installation token of the executor PR App, narrowed to the work repository
 //   POST /v1/executor/prepare     the issued Permit published on the chain with the executor's publishing App, and the activation
 //                                 evidence (Permit-Proof) signed with the executor key for the PR head, only for the parent and the
-//                                 tree of the Permit's own binding (the tree read through the check App, its action_digest)
+//                                 tree of the Permit's own binding (the tree read through the check App, its action_digest); its
+//                                 phases are steps (live-8): executor.prepare_started, prepare_tree, prepare_chain_searched,
+//                                 prepare_found (already on the chain) or prepare_published (a new publication), prepared
 // Every route refuses (HTTP 403, E_EXECUTOR_REFUSED, naming the workload) a workload that is not in the mandate's scope.workloads, and
 // the token route a deployment without the PR App. Each token issued is a log line (workload, installation, repository, expiry) and an
 // audit record; the token itself is never logged, never stored, and only sent in the response body.
@@ -68,7 +70,7 @@ export function executorRoutes(o) {
         ['repository_full_name', work], ['repository_id', config.scope.repositoryId], ['ref', config.scope.ref],
         ['aud', `${config.apps.check.appId}:${config.apps.check.installationId}`], ['executor_kid', thumbprint(o.executorCoseKey)],
         ['policy', o.policyBytes], ['mandate', o.mandateBytes], ['approver', approver], ['pr_app', Boolean(clients.pr)],
-        ['now', o.now()], ['mip_version', MIP_VERSION],
+        ['now', o.now()], ['permit_ttl', iss.config.permitTtl], ['mip_version', MIP_VERSION], // live-8c: the issuer's Permit TTL, said by the agent
       ]));
     },
 
@@ -97,6 +99,11 @@ export function executorRoutes(o) {
     '/v1/executor/prepare': async ({ workloadId, body }) => {
       const path = '/v1/executor/prepare';
       enrolled(path, workloadId, body);
+      // live-8: a step at each phase (timestamped by serve), so a live run shows where the time goes: the tree (the issuance read or a
+      // read through the check App), the chain search (findPermit walks the whole chain for a new Permit: four GitHub reads per
+      // element), the publication (the chain CAS). No approval and no Permit issuance happen here: they are /v1/permit's
+      // (permit.issued) and the approver service's, before this request
+      o.step('executor.prepare_started');
       const permitBytes = body.get('permit'); const pkg = body.get('package');
       const parent = body.get('parent_oid'); const tree = body.get('tree_oid');
       if (!(permitBytes instanceof Uint8Array) || !(pkg instanceof Map) || !bytes20(parent) || !bytes20(tree)) refuse(path, workloadId, 'the request carries permit (bstr), package (map), parent_oid and tree_oid (20 bytes each)');
@@ -121,6 +128,7 @@ export function executorRoutes(o) {
           refuse(path, workloadId, `tree_oid ${hex(tree)}: the tree cannot be read through the check App (${e.message})`);
         }
       }
+      o.step('executor.prepare_tree');
       const want = gitActionDigest({ repositoryId: config.scope.repositoryId, ref: config.scope.ref, parentOid: parent, treeSha256: sha });
       if (Buffer.compare(Buffer.from(want), Buffer.from(binding.get('action_digest'))) !== 0) {
         refuse(path, workloadId, `parent_oid ${hex(parent)} and tree_oid ${hex(tree)} (tree_sha256 ${hex(sha)}) are not the Permit's binding (its action_digest over repository_id, ref, parent_oid and tree_sha256, MIP-GIT-9): the activation evidence is signed only for the binding's own parent and tree`);
@@ -133,9 +141,11 @@ export function executorRoutes(o) {
       try { found = await findPermit(clients.executor, config.scope.chain, pd, { strict: true }); } catch (e) {
         refuse(path, workloadId, `the Permit chain could not be read (${e.message}); nothing is published`);
       }
-      if (found) chainOid = found.oid;
-      else {
+      o.step('executor.prepare_chain_searched');
+      // live-8c: the Permit already on the chain (a retry) and a new publication are separate steps
+      if (found) { chainOid = found.oid; o.step('executor.prepare_found'); } else {
         try { chainOid = (await publishPermit(clients.executor, config.scope.chain, { permitBytes, packagePayload: pkg })).oid; } catch (e) { refuse(path, workloadId, `the Permit could not be published on the chain: ${e.message}`); }
+        o.step('executor.prepare_published');
       }
       const proof = activationEvidence({
         jti: permit.get(7), aud: permit.get(3), iat: o.now(), packageDigest, consumptionPointId: o.consumptionPointId,

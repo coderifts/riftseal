@@ -122,7 +122,7 @@ test('MIP-CONF-866 riftseal-agent request: the PR of the directory\'s tree with 
   assert.match(res.out, /^github: an installation token of the executor PR App \(installation 990111, o\/r only\), expires \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; held in this process only$/m);
   assert.match(res.out, new RegExp(`^tree: [0-9a-f]{40} on [0-9a-f]{40} \\(${r.base.length + 2} files, tree_sha256 [0-9a-f]{64}\\)$`, 'm'));
   assert.match(res.out, /^permit: jti [0-9a-f]{32}, display_digest [0-9a-f]{64}, 2 approval\(s\)$/m);
-  assert.match(res.out, /^activation window ends: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(the Permit's not_after; the issuer's leeway 30 s\)$/m);
+  assert.match(res.out, /^activation window ends: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(the Permit's not_after; the issuer's leeway 30 s, Permit TTL 300 s\)$/m);
   const pr = /^pr: (https:\/\/github\.example\/o\/r\/pull\/(\d+)) \(#\d+, branch (riftseal-agent-\S+), head ([0-9a-f]{40})\)$/m.exec(res.out);
   assert.ok(pr, res.out);
   // the PR: by the PR App's bot, open, not merged, not enqueued; its head commit carries the four trailers and the message
@@ -148,7 +148,7 @@ test('MIP-CONF-866 riftseal-agent request: the PR of the directory\'s tree with 
   assert.ok(agentTokens.every((t) => JSON.stringify(r.tokenRepos[t]) === '["o/r"]'), 'each PR App token reaches o/r only');
   // agent-auth-3: every token of the run revoked at its end (DELETE /installation/token): gone from the mock, the output says so
   assert.deepEqual(agentTokens.filter((t) => !(gw.mock.tokensRevoked ?? []).includes(t) || gw.mock.tokens.has(t)), []);
-  assert.match(res.out, new RegExp(`^github: ${agentTokens.length} installation token\\(s\\) revoked \\(DELETE /installation/token, 204\\)$`, 'm'));
+  assert.match(res.out, new RegExp(`^github: PR App token revoked \\(${agentTokens.length} installation token\\(s\\), DELETE /installation/token, 204\\)$`, 'm'));
   // the executor's log line and audit record per token, never the token; nothing of it in the agent directory
   assert.match(r.serve.err, /^runtime: executor: PR App token issued to spiffe:\/\/\S+: installation 990111, repository o\/r, expires \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
   assert.ok(r.audit.some((a) => a.kind === 'executor_pr_token' && a.installation_id === 990111 && a.repository === 'o/r'), JSON.stringify(r.audit));
@@ -238,11 +238,11 @@ test('agent-auth-3 riftseal-agent request revokes its tokens on a failure too (t
   assert.match(r.failed.err, /^request: pull request: HTTP 422/m);
   assert.ok(r.failedTokens.length >= 1);
   assert.deepEqual(r.failedTokens.filter((t) => !gw.mock.tokensRevoked.includes(t)), [], 'revoked on the failure branch');
-  assert.match(r.failed.out, /^github: \d+ installation token\(s\) revoked \(DELETE \/installation\/token, 204\)$/m);
+  assert.match(r.failed.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
   assert.equal(r.unrevoked.code, 0, r.unrevoked.err);
   assert.match(r.unrevoked.out, /^pr: /m);
-  assert.match(r.unrevoked.out, /^github: a token of installation 990111 was not revoked \(DELETE \/installation\/token answered HTTP 500\); it stays valid until \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
-  assert.doesNotMatch(r.unrevoked.out, /installation token\(s\) revoked/);
+  assert.match(r.unrevoked.out, /^github: PR App token not revoked: a token of installation 990111 \(DELETE \/installation\/token answered HTTP 500\); it stays valid until \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+  assert.doesNotMatch(r.unrevoked.out, /PR App token revoked/);
   assert.ok(r.unrevokedTokens.length >= 1);
 });
 
@@ -278,6 +278,15 @@ test('MIP-CONF-866 /v1/executor/prepare signs the activation evidence only for t
   assert.equal(r.truePair.status, 200);
   assert.ok(r.truePair.body.get('proof') instanceof Uint8Array);
   assert.ok(r.chainSame, 'the chain did not grow: the Permit was already there, nothing new was published');
+  // live-8c: the agent's run publishes (prepare_published); the two forged pairs stop after the tree; the true pair finds the Permit
+  // already on the chain (prepare_found, no prepare_published)
+  const steps = [...r.serve.out.matchAll(/"step":"(executor\.prepare[a-z_]*|executor\.refused)"/g)].map((x) => x[1]);
+  assert.deepEqual(steps, [
+    'executor.prepare_started', 'executor.prepare_tree', 'executor.prepare_chain_searched', 'executor.prepare_published', 'executor.prepared',
+    'executor.prepare_started', 'executor.prepare_tree', 'executor.refused',
+    'executor.prepare_started', 'executor.prepare_tree', 'executor.refused',
+    'executor.prepare_started', 'executor.prepare_tree', 'executor.prepare_chain_searched', 'executor.prepare_found', 'executor.prepared',
+  ]);
   assert.match(r.serve.err, /^runtime: executor: \/v1\/executor\/prepare refused to spiffe:\/\/\S+: parent_oid [0-9a-f]{40} and tree_oid [0-9a-f]{40}/m);
 });
 
@@ -345,7 +354,7 @@ test('agent-auth-3 riftseal-agent request interrupted by SIGTERM while it waits 
   assert.equal(r.code, 143, r.err);
   assert.match(r.out, /^approval request [A-Za-z0-9_-]{16}: waiting/m);
   assert.match(r.err, /^request: interrupted \(SIGTERM\); tokens revoked$/m);
-  assert.match(r.out, /^github: \d+ installation token\(s\) revoked \(DELETE \/installation\/token, 204\)$/m);
+  assert.match(r.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
   assert.ok(r.issued.length >= 1);
   assert.deepEqual(r.revoked, r.issued, 'every token of the run revoked');
   assert.equal(r.pulls, 0, 'no PR opened');
@@ -429,7 +438,7 @@ test('agent-auth-3 SIGTERM while the first pr-token answer is still on its way: 
   assert.equal(r.issued.length, 1, 'the mock issued the token after the signal');
   assert.deepEqual(r.unrevoked, [], 'the token in flight at the signal is revoked');
   assert.match(r.err, /^request: interrupted \(SIGTERM\); tokens revoked$/m);
-  assert.match(r.out, /^github: 1 installation token\(s\) revoked \(DELETE \/installation\/token, 204\)$/m);
+  assert.match(r.out, /^github: PR App token revoked \(1 installation token\(s\), DELETE \/installation\/token, 204\)$/m);
 });
 
 test('agent-auth-3 SIGTERM during a token renewal: the held token and the renewal that arrives after the signal are both revoked, exit 143', async () => {
@@ -468,4 +477,151 @@ test('hygiene-1 treeShaCache: a hit for the same package digest, binding index a
   t += 1;
   assert.equal(c.get(pd, 0, 'a'.repeat(40)), null, 'expired: read again');
   assert.equal(c.size(), 0, 'the expired entry is gone');
+});
+
+/**
+ * live-8: `riftseal-agent request` in this process (agentRequest, the same function as the child's), the test playing the approvers'
+ * browser; `opts` are the function's own options (prepareTimeoutS, progressS), not a process seam. Once the Permit is issued, the
+ * executor App's GitHub calls (the /v1/executor/prepare chain search and publication) are held back `holdMs` in total.
+ */
+const HOLD_STEP_MS = 2000;
+async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: watch = null, ...opts }) {
+  const { agentRequest: runAgent } = await import('../src/agent/request.js');
+  const cfg = approverConfig(envFile(m));
+  const ca = readFileSync(join(m.baseDir, cfg.tlsCert));
+  const creds = loadSoftwareAuthenticator(statePath);
+  let out = ''; let err = ''; let approving = null; let armed = false; let held = 0;
+  // each held call stays under the issuer's own GitHub timeout (5 s, src/issuer/github/rest.js): the preparation is slow the way a
+  // long chain walk is, call by call (at most HOLD_STEP_MS each until holdMs in total)
+  gw.mock.faults = {
+    delay: (e) => {
+      if (!armed || held >= holdMs || e.installationId !== gw.apps.executor.installationId) return 0;
+      const d = Math.min(HOLD_STEP_MS, holdMs - held); held += d; return d;
+    },
+  };
+  const onOut = (t) => {
+    out += t;
+    watch?.(out);
+    if (/^permit: jti /m.test(out)) armed = true;
+    const id = /^approval request ([A-Za-z0-9_-]{16}): /m.exec(out)?.[1];
+    if (id && !approving) {
+      const page = approverPageClient({ port: cfg.port, rpId: cfg.rpId, origin: cfg.origin, ca });
+      approving = (async () => { for (const who of ['approver1', 'approver2']) { const o = await page.options(id); await page.assertion(id, softwareAssertion(creds[who], o.json.publicKey, { origin: cfg.origin, rpId: cfg.rpId })); } })();
+    }
+  };
+  const started = Date.now();
+  try {
+    const summary = await runAgent({ agentDir: m.agentHome, treeDir: tree, message: 'live-8 request', out: onOut, err: (t) => { err += t; }, ...opts });
+    return { ok: true, summary, out, err, ms: Date.now() - started, held };
+  } catch (e) {
+    return { ok: false, error: e, out, err, ms: Date.now() - started, held };
+  } finally { await approving; gw.mock.faults = {}; }
+}
+
+test('live-8 a /v1/executor/prepare that takes 7 s passes (the old 5000 ms client timeout would have failed it), with a progress line while it waits and the prepare steps in the serve log; with a 5 s wait the same request runs out: the error names the Permit the issuer may have published, and the PR App token is revoked', async () => {
+  const r = await deployment({}, async ({ gw, m, statePath }) => {
+    const out = {};
+    let tree = treeDir(gw);
+    try { out.slow = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, progressS: 2 }); } finally { rmSync(tree, { recursive: true, force: true }); }
+    const from = (gw.mock.tokensIssued ?? []).length;
+    tree = treeDir(gw);
+    try { out.short = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, prepareTimeoutS: 5 }); } finally { rmSync(tree, { recursive: true, force: true }); }
+    out.shortTokens = gw.mock.tokensIssued.slice(from).filter((t) => gw.mock.tokenInstallation?.get(t) === 990111);
+    return out;
+  });
+  const { slow, short, gw } = r;
+  // the default wait (the Permit's window): the 7 s preparation is waited for, the PR is opened
+  assert.equal(slow.held, 7000, 'the preparation\'s GitHub calls were held back 7 s in total');
+  assert.equal(slow.ok, true, slow.error?.message);
+  assert.match(slow.summary.pr, /\/pull\/\d+$/);
+  assert.ok((slow.out.match(/^waiting for the issuer: the preparation publishes a Permit on the chain, \d+ s so far$/gm) ?? []).length >= 2, slow.out);
+  assert.match(slow.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
+  const steps = [...r.serve.out.matchAll(/"step":"(executor\.prepare[a-z_]*)"/g)].map((x) => x[1]);
+  assert.deepEqual(steps.slice(0, 5), ['executor.prepare_started', 'executor.prepare_tree', 'executor.prepare_chain_searched', 'executor.prepare_published', 'executor.prepared'], r.serve.out.slice(-2000));
+  // the old 5 s wait: the same preparation runs out; the message names the Permit and its window; the token is revoked on this branch
+  assert.ok(short.held > 5000, `the preparation was held longer than the 5 s wait (${short.held} ms when the client gave up)`);
+  assert.equal(short.ok, false);
+  assert.match(short.error.message, /^the issuer endpoint 127\.0\.0\.1:\d+ gave no answer to \/v1\/executor\/prepare within 5 s \(timeout: POST \/v1\/executor\/prepare got no response within 5000 ms\): the issuer may have published Permit [0-9a-f]{32} \(not_after \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, leeway 30 s\) on the chain meanwhile; this client did not take it over, and it expires in its own window$/);
+  assert.match(short.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
+  assert.ok(r.shortTokens.length >= 1);
+  assert.deepEqual(r.shortTokens.filter((t) => !gw.mock.tokensRevoked.includes(t)), [], 'revoked on the /prepare timeout branch');
+});
+
+
+test('live-8c the /prepare wait is the Permit\'s remaining window: not_after = now + 15 gives 45 s (not 330); at most PREPARE_TIMEOUT_S; a passed window and a missing not_after are an AgentError with the jti before any call (no RangeError)', async () => {
+  const { prepareWait, prepareCall, PREPARE_TIMEOUT_S, AgentError } = await import('../src/agent/request.js');
+  const jti = '2bce4aad84eea2795fc8c6afdde7c719';
+  const now = 1795418934;
+  assert.equal(PREPARE_TIMEOUT_S, 330);
+  assert.equal(prepareWait({ jti, notAfter: now + 15, now }), 45);
+  assert.equal(prepareWait({ jti, notAfter: now + 300, now }), 330);
+  assert.equal(prepareWait({ jti, notAfter: now + 3000, now }), 330, 'at most PREPARE_TIMEOUT_S');
+  assert.equal(prepareWait({ jti, notAfter: now - 29, now }), 1, 'at least 1 s while the leeway lasts');
+  assert.throws(() => prepareWait({ jti, notAfter: now - 40, now }), (e) => e instanceof AgentError && e.message === `Permit ${jti}: its activation window has passed (not_after 2026-11-23T07:28:14Z, leeway 30 s, 10 s ago); /v1/executor/prepare is not called`);
+  for (const notAfter of [undefined, null, 'x', 1.5]) {
+    assert.throws(() => prepareWait({ jti, notAfter, now }), (e) => e instanceof AgentError && e.message === `Permit ${jti}: the Permit names no not_after; /v1/executor/prepare is not called`, String(notAfter));
+  }
+  // prepareCall: the limit goes to the call; a passed window makes no call
+  const calls = [];
+  const issuer = { call: async (method, path, body, opts) => { calls.push({ path, timeoutMs: opts.timeoutMs }); return { status: 200, body: new Map() }; } };
+  const a = { issuer: { host: '127.0.0.1', port: 8443 } };
+  await prepareCall({}, a, issuer, () => {}, new Map(), { jti, notAfter: now + 15, now: () => now });
+  assert.deepEqual(calls, [{ path: '/v1/executor/prepare', timeoutMs: 45000 }]);
+  await assert.rejects(prepareCall({}, a, issuer, () => {}, new Map(), { jti, notAfter: now - 40, now: () => now }), AgentError);
+  await assert.rejects(prepareCall({}, a, issuer, () => {}, new Map(), { jti, notAfter: undefined, now: () => now }), (e) => e instanceof AgentError && !(e instanceof RangeError));
+  assert.equal(calls.length, 1, 'no /prepare call for a passed window or a missing not_after');
+  // a failure that is not a timeout names the Permit too
+  const hangUp = { call: async () => { throw new Error('socket hang up'); } };
+  await assert.rejects(prepareCall({}, a, hangUp, () => {}, new Map(), { jti, notAfter: now + 300, now: () => now }),
+    (e) => e.message === `the issuer endpoint 127.0.0.1:8443 does not answer /v1/executor/prepare (socket hang up); is riftseal-github serve running? The issuer may have published Permit ${jti} (not_after 2026-11-23T07:33:54Z, leeway 30 s) on the chain meanwhile; this client did not take it over, and it expires in its own window`);
+});
+
+test('live-8c SIGINT during /v1/executor/prepare (in this process): the open call is aborted, the run\'s finally revokes the PR App token (one DELETE), the line names the Permit and that the issuer may still publish it, exit 130; no progress line after the signal', async () => {
+  const { EventEmitter } = await import('node:events');
+  const r = await deployment({}, async ({ gw, m, statePath }) => {
+    const tree = treeDir(gw);
+    const signals = new EventEmitter();
+    let exited = null; let sentAt = null;
+    const from = (gw.mock.tokensIssued ?? []).length;
+    const deletesBefore = gw.mock.log.filter((e) => e.method === 'DELETE' && e.path === '/installation/token').length;
+    let res;
+    try {
+      // the preparation is held (the executor App's calls, 2 s each up to 10 s); the signal comes 1 s after the Permit line
+      res = await inProcessRequest(gw, m, { tree, statePath, holdMs: 10000, progressS: 0.5, signals, exit: (c) => { exited = c; }, onOut: (t) => {
+        if (!sentAt && /^permit: jti /m.test(t)) { sentAt = Date.now(); setTimeout(() => signals.emit('SIGINT'), 1000); }
+      } });
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+    const tokens = gw.mock.tokensIssued.slice(from).filter((t) => gw.mock.tokenInstallation?.get(t) === 990111);
+    const deletes = gw.mock.log.filter((e) => e.method === 'DELETE' && e.path === '/installation/token').length - deletesBefore;
+    return { res, exited, tokens, deletes, sentAt };
+  });
+  const { res, gw } = r;
+  assert.equal(r.exited, 130);
+  assert.equal(res.ok, false);
+  const jti = /^permit: jti ([0-9a-f]{32}),/m.exec(res.out)[1];
+  assert.equal(res.error.message, `interrupted (SIGINT) while waiting for /v1/executor/prepare: the issuer may finish the preparation after this client exits and publish Permit ${jti} (not_after ${/^activation window ends: (\S+) /m.exec(res.out)[1]}, leeway 30 s) on the chain; this client does not take it over, and it expires in its own window`);
+  assert.match(res.err, new RegExp(`^request: interrupted \\(SIGINT\\) while waiting for /v1/executor/prepare: .*Permit ${jti} .*; tokens revoked$`, 'm'));
+  assert.equal(r.deletes, 1, 'one DELETE /installation/token');
+  assert.ok(r.tokens.length === 1 && gw.mock.tokensRevoked.includes(r.tokens[0]), 'the PR App token revoked');
+  assert.match(res.out, /^github: PR App token revoked \(1 installation token\(s\), DELETE \/installation\/token, 204\)$/m);
+  // the progress timer stopped with the abort: no waiting line after the revocation line
+  const tail = res.out.slice(res.out.indexOf('github: PR App token revoked'));
+  assert.doesNotMatch(tail, /waiting for the issuer/);
+  assert.ok(res.ms < 15000, `the run ended with the signal, not with the held preparation (${res.ms} ms)`);
+});
+
+test('live-8c publishPermit: five refused fast-forwards (HTTP 422) say that the chain ref did not move and that each attempt left its blobs, tree and commit in the repository without a ref', async () => {
+  const { publishPermit, ChainError, PUBLISH_RETRIES } = await import('../src/executor/github-hook/permit-chain.js');
+  const counts = { blobs: 0, trees: 0, commits: 0, patches: 0 };
+  const app = { call: async (method, path) => {
+    if (method === 'GET') return { status: 200, body: { object: { sha: 'a'.repeat(40) } } };
+    if (path.endsWith('/git/blobs')) { counts.blobs += 1; return { status: 201, body: { sha: 'b'.repeat(40) } }; }
+    if (path.endsWith('/git/trees')) { counts.trees += 1; return { status: 201, body: { sha: 'c'.repeat(40) } }; }
+    if (path.endsWith('/git/commits')) { counts.commits += 1; return { status: 201, body: { sha: 'd'.repeat(40) } }; }
+    counts.patches += 1; return { status: 422, body: { message: 'Update is not a fast forward' } };
+  } };
+  const permitBytes = (await import('../src/cbor.js')).encode([new Uint8Array(1), new Map(), (await import('../src/cbor.js')).encode(new Map([[7, new Uint8Array(16)]])), new Uint8Array(64)]);
+  await assert.rejects(publishPermit(app, { owner: 'o', repo: 'r-permits' }, { permitBytes, packagePayload: new Map() }),
+    (e) => e instanceof ChainError && e.status === 422 && e.message === `chain ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts (the fast-forward was refused each time): the chain ref did not move; each attempt created its three blobs, its tree and its commit in the repository, without a ref`);
+  assert.deepEqual(counts, { blobs: 15, trees: 5, commits: 5, patches: 5 });
 });

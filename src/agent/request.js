@@ -28,6 +28,7 @@ import { restClient } from '../issuer/github/rest.js';
 import { approverAgentClient } from '../approver/client.js';
 import { BUILTINS, descriptorOf } from '../xlt/registry.js';
 import { LEEWAY } from '../issuer/constants.js';
+import { DEFAULT_CONFIG } from '../issuer/issuer.js';
 
 export const AGENT_CONFIG_FILE = 'agent.json';
 export const AGENT_CONFIG_FORMAT = 'riftseal-agent-config/1';
@@ -38,6 +39,15 @@ export const AGENT_CONFIG_FORMAT = 'riftseal-agent-config/1';
  */
 export const LIVE_GITHUB_API = 'https://api.github.com';
 export const PERMIT_TIMEOUT_S = 120;
+/**
+ * live-8: /v1/executor/prepare publishes the Permit on the chain (the issuer walks the whole chain for it, then the chain CAS: GitHub
+ * calls), and it may publish while this client waits; measured live 20 s against a 5 s client timeout (the Permit abandoned). The
+ * client waits for the Permit's activation window: the issuer's Permit TTL and its leeway, after which the Permit is useless anyway.
+ * The deployment (answered from memory) and the PR token (one GitHub access_tokens call) keep the issuer client's 5 s.
+ */
+export const PREPARE_TIMEOUT_S = DEFAULT_CONFIG.permitTtl + LEEWAY;
+/** live-8: a line while the preparation runs. */
+export const PREPARE_PROGRESS_S = 10;
 /** A token closer than this to its expiry is replaced before the pushes. */
 const TOKEN_MARGIN_S = 300;
 const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
@@ -113,25 +123,35 @@ export async function agentRequest(o) {
   const a = readAgentDir(o.agentDir);
   // the tokens of this run: `held` (issued, not yet revoked), `inflight` (a pr-token request whose answer is still to come),
   // `stopping` (after a signal or at the end: no new token is requested)
-  const state = { held: [], inflight: null, stopping: false, signalled: null };
+  const state = { held: [], inflight: null, stopping: false, signalled: null, prepare: null, aborted: null };
   // agent-auth-3: SIGINT / SIGTERM (when the caller passes the process): the pending token request is awaited, every token is
   // revoked, one line, then exit 130 / 143
   const handlers = Object.fromEntries(Object.entries(SIGNAL_EXIT).map(([sig, code]) => [sig, () => {
+    // live-8c: during /v1/executor/prepare the open call is aborted and the run ends through its own try / finally (the tokens
+    // revoked there, once), then the line and the exit; no process exit while the call is open
+    if (state.prepare) { state.aborted = { sig, code }; state.prepare.abort(sig); return; }
     state.signalled = drainTokens(o, a, state).then(
       (r) => { o.err(`request: interrupted (${sig}); ${r.failed || r.unsettled ? `${r.failed} token(s) could not be revoked${r.unsettled ? ', a token request was still unanswered' : ''} (see above)` : 'tokens revoked'}\n`); o.exit(code); },
       (e) => { o.err(`request: interrupted (${sig}); the revocation failed (${e.message})\n`); o.exit(code); },
     );
   }]));
   for (const [sig, fn] of Object.entries(handlers)) o.signals?.once(sig, fn);
-  try { return await requestWith(o, a, state); } finally {
+  let failure = null;
+  try { return await requestWith(o, a, state); } catch (e) { failure = e; throw e; } finally {
     for (const [sig, fn] of Object.entries(handlers)) o.signals?.removeListener(sig, fn);
-    await drainTokens(o, a, state);
+    const r = await drainTokens(o, a, state);
+    // live-8c: the /prepare interruption: its line names the Permit (the failure's message), then exit 130 / 143; the error is
+    // thrown on (a process exit has already ended the process; a caller with its own exit sees the error)
+    if (state.aborted) {
+      o.err(`request: ${failure?.message ?? `interrupted (${state.aborted.sig})`}; ${r.failed || r.unsettled ? `${r.failed} token(s) could not be revoked (see above)` : 'tokens revoked'}\n`);
+      o.exit(state.aborted.code);
+    }
     // after a signal the handler owns the exit (130 / 143): the main path, which fails on "interrupted", does not exit before it
     if (state.signalled) { await state.signalled; await new Promise(() => {}); }
   }
 }
 
-/** How long a drain waits for a pr-token request in flight: the issuer client's call timeout (5 s) and a margin. */
+/** How long a drain waits for a pr-token request in flight: the issuer client's call timeout (5 s, kept for the pr-token call) and a margin. */
 export const INFLIGHT_WAIT_MS = 5500;
 
 /**
@@ -179,11 +199,52 @@ async function revokeTokens(o, a, held) {
     if (r.status === 204) revoked += 1;
     else {
       failed += 1;
-      o.out(`github: a token of installation ${t.installationId} was not revoked (DELETE /installation/token answered ${r.status ? `HTTP ${r.status}` : `nothing: ${r.error ?? 'no answer'}`}); it stays valid until ${iso(t.expiresAt)}\n`);
+      o.out(`github: PR App token not revoked: a token of installation ${t.installationId} (DELETE /installation/token answered ${r.status ? `HTTP ${r.status}` : `nothing: ${r.error ?? 'no answer'}`}); it stays valid until ${iso(t.expiresAt)}\n`);
     }
   }
-  if (revoked) o.out(`github: ${revoked} installation token(s) revoked (DELETE /installation/token, 204)\n`);
+  // live-8: the revocation goes to GitHub directly with the token itself (not through the issuer), so this client writes the line
+  if (revoked) o.out(`github: PR App token revoked (${revoked} installation token(s), DELETE /installation/token, 204)\n`);
   return { revoked, failed };
+}
+
+/** live-8c: a not_after as text; a value that is not a number is said as missing (no RangeError from a Date of it). */
+const notAfterText = (t) => (Number.isSafeInteger(t) ? `not_after ${iso(t)}` : 'the Permit names no not_after');
+
+/**
+ * live-8c: the wait for /v1/executor/prepare: the Permit's remaining window (its not_after and the issuer's leeway, on the executor's
+ * clock), at most PREPARE_TIMEOUT_S (or the caller's `maxS`), at least 1 s. A Permit whose window has already passed, or that names
+ * no not_after, is not sent: an AgentError with its jti, before any call.
+ * @returns the limit in seconds
+ */
+export function prepareWait({ jti, notAfter, now, maxS = PREPARE_TIMEOUT_S }) {
+  if (!Number.isSafeInteger(notAfter)) throw new AgentError(`Permit ${jti}: ${notAfterText(notAfter)}; /v1/executor/prepare is not called`);
+  const left = notAfter + LEEWAY - now;
+  if (left <= 0) throw new AgentError(`Permit ${jti}: its activation window has passed (${notAfterText(notAfter)}, leeway ${LEEWAY} s, ${-left} s ago); /v1/executor/prepare is not called`);
+  return Math.min(maxS, Math.max(1, left));
+}
+
+/**
+ * live-8, live-8c: POST /v1/executor/prepare, waiting the Permit's remaining window (prepareWait; o.prepareTimeoutS: a test's shorter
+ * maximum, the function's option only), a line every PREPARE_PROGRESS_S (o.progressS). The call is abortable (`state.prepare`, the
+ * SIGINT / SIGTERM handler). Every failure names the Permit: the issuer may have published it meanwhile.
+ */
+export async function prepareCall(o, a, issuer, say, body, { jti, notAfter, now, state = {} }) {
+  const limitS = prepareWait({ jti, notAfter, now: now(), maxS: o.prepareTimeoutS ?? PREPARE_TIMEOUT_S });
+  const started = Date.now();
+  const tick = setInterval(() => say(`waiting for the issuer: the preparation publishes a Permit on the chain, ${Math.round((Date.now() - started) / 1000)} s so far`), (o.progressS ?? PREPARE_PROGRESS_S) * 1000);
+  tick.unref?.();
+  const abort = new AbortController();
+  state.prepare = abort;
+  const permit = `Permit ${jti} (${notAfterText(notAfter)}, leeway ${LEEWAY} s)`;
+  try { return await issuer.call('POST', '/v1/executor/prepare', body, { timeoutMs: limitS * 1000, signal: abort.signal }); } catch (e) {
+    if (abort.signal.aborted) {
+      throw new AgentError(`interrupted (${abort.signal.reason}) while waiting for /v1/executor/prepare: the issuer may finish the preparation after this client exits and publish ${permit} on the chain; this client does not take it over, and it expires in its own window`);
+    }
+    if (/^timeout:/.test(e.message)) {
+      throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} gave no answer to /v1/executor/prepare within ${limitS} s (${e.message}): the issuer may have published ${permit} on the chain meanwhile; this client did not take it over, and it expires in its own window`);
+    }
+    throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} does not answer /v1/executor/prepare (${e.message}); is riftseal-github serve running? The issuer may have published ${permit} on the chain meanwhile; this client did not take it over, and it expires in its own window`);
+  } finally { clearInterval(tick); state.prepare = null; }
 }
 
 async function requestWith(o, a, state) {
@@ -279,10 +340,12 @@ async function requestWith(o, a, state) {
   const permit = decode(decode(permitBytes)[2]);
   const jti = hex(permit.get(7));
   say(`permit: jti ${jti}, display_digest ${hex(shown)}, ${records.length} approval(s)`);
-  say(`activation window ends: ${iso(permit.get(4))} (the Permit's not_after; the issuer's leeway ${LEEWAY} s)`);
+  // live-8c: the deployment names the issuer's Permit TTL (said here); the wait for /v1/executor/prepare comes from this not_after
+  const ttl = dep.get('permit_ttl');
+  say(`activation window ends: ${Number.isSafeInteger(permit.get(4)) ? iso(permit.get(4)) : 'not named (the Permit has no not_after)'} (the Permit's not_after; the issuer's leeway ${LEEWAY} s, Permit TTL ${Number.isSafeInteger(ttl) ? `${ttl} s` : 'not given by the deployment'})`);
 
-  // 4. the executor publishes the Permit and signs the evidence; the commit, the branch, the PR
-  const prep = answer('the executor\'s preparation', await call('/v1/executor/prepare', ask([['permit', permitBytes], ['package', sealed.pkg], ['parent_oid', raw(parent)], ['tree_oid', raw(treeOid)]])));
+  // 4. the executor publishes the Permit and signs the evidence; the commit, the branch, the PR. live-8: the wait is the Permit's window
+  const prep = answer('the executor\'s preparation', await prepareCall(o, a, issuer, say, ask([['permit', permitBytes], ['package', sealed.pkg], ['parent_oid', raw(parent)], ['tree_oid', raw(treeOid)]]), { jti, notAfter: permit.get(4), now, state }));
   say(`chain: the Permit published by the executor (${prep.get('chain_oid')})`);
   const trailers = trailerBlock({ jti, packageDigest: hex(sealed.digest), permitDigest: hex(prep.get('permit_digest')), proof: prep.get('proof') });
   const message = o.message ?? `riftseal agent request ${stamp}`;
