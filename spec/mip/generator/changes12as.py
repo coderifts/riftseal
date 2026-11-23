@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196 and U-197, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197 and U-198, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195), MIP-CONF-867 (U-196) and MIP-CONF-868 (U-197), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195), MIP-CONF-867 (U-196), MIP-CONF-868 (U-197) and MIP-CONF-869 (U-198), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -90,6 +90,14 @@ CONF_868 = ("| MIP-CONF-868 | negative | The `record` of the bundle consume leaf
             "the row, a field of the row missing, or a `reason` outside the closed MIP-OBJ-26 enum with REJECTED (or not null otherwise), "
             "while the store and log inclusion proofs hold over the changed bytes; both verifiers apply the store writer's rule and give "
             "E_CONSUME_LEAF_SCHEMA and MALFORMED, with the same output. | — | TL; 1.2as U-197 |")
+CONF_869 = ("| MIP-CONF-869 | negative | A receipt of table version 1.2as (2.1, 1.2as U-198): without one of the four fields "
+            "`writers_outside_executor_at_consumption`, `observed_tip_oid`, `observed_via`, `writer_baseline_digest` it is a schema error; "
+            "`INVENTORY_CLEAN` with a writer count other than 0 (or null) is E_CLAIM_BASIS; `TRANSITION_OBSERVED` on a git target with a null "
+            "`observed_tip_oid` is E_CLAIM_BASIS; an observed pair on a target that is not git (an MCP `target_scope`) and an "
+            "enforce receipt whose `new_tip_oid` and `observed_tip_oid` name different tips are E_RECEIPT_FIELD; a `writer-baseline` bundle element whose payload digest is not the receipt's "
+            "`writer_baseline_digest` is E_WRITER_BASELINE_DIGEST; each MALFORMED, with the same output in both verifiers, while the valid "
+            "1.2as observe and enforce receipts pass and a receipt of table version 1.2ar keeps its verdict and its JCS output byte for "
+            "byte. | T23, T58 | TL; 1.2as U-198 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -98,9 +106,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-seven items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866, MIP-CONF-867 and MIP-CONF-868, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-eight items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197, U-198), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866, MIP-CONF-867, MIP-CONF-868 and MIP-CONF-869, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -129,7 +137,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867 + "\n" + CONF_868),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867 + "\n" + CONF_868 + "\n" + CONF_869),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -330,6 +338,66 @@ EDITS = [
     ("or the schema file or the golden file is not under the name and at the location per table 4.1; the CI rejects it. | — | TL |",
      "or the schema file or the golden file is not under the name and at the location per table 4.1, or is absent; the CI rejects it. "
      "| — | TL; 1.2as U-197 |"),
+    # U-198 (schema-3, Peter's decision D8): table version 1.2as: the three receipt fields (four rows), the failure report's five
+    # non-mandatory fields optional, the writer-baseline bundle element, the new bases of MIP-OBJ-41
+    ("(a tstr, today `1.2ar`)", "(a tstr, today `1.2as`)"),
+    ("The rows below are the table of version 1.2ar (unchanged since 1.2ar).",
+     "The rows below are the table of version 1.2as (1.2as U-198), which producers write: the table of version 1.2ar (the 2.1 rows of "
+     "the 1.2ar release, kept for the objects without a spec version and those of version 1.2ar) with the four receipt rows "
+     "`writers_outside_executor_at_consumption`, `observed_tip_oid`, `observed_via` and `writer_baseline_digest` added (required, "
+     "nullable: a missing key is a schema error) and the five non-mandatory failure report fields marked optional."),
+    ("| `merge_group_size` | `merge_group_size` (tstr) | uint / null | the number of PRs in the hosted merge group; 1 with "
+     "`required_check_post`; null on a non-hosted path (MIP-OBJ-23, MIP-DIV-8) |",
+     "| `merge_group_size` | `merge_group_size` (tstr) | uint / null | the number of PRs in the hosted merge group; 1 with "
+     "`required_check_post`; null on a non-hosted path (MIP-OBJ-23, MIP-DIV-8) |\n"
+     "| `writers_outside_executor_at_consumption` | `writers_outside_executor_at_consumption` (tstr) | uint / null | the writer count "
+     "outside the executor measured at consumption (MIP-GIT-23); null when the count was not readable, and null on a path that does "
+     "not count writers (then no `INVENTORY_CLEAN`, MIP-OBJ-41; 1.2as U-198) |\n"
+     "| `observed_tip_oid` | `observed_tip_oid` (tstr) | bstr, 20 / null | the git OID the observed transition reached (MIP-GIT-3); "
+     "non-null exactly with `TRANSITION_OBSERVED` on a git target, null elsewhere; `new_tip_oid` keeps its meaning (1.2as U-198) |\n"
+     "| `observed_via` | `observed_via` (tstr) | tstr ∈ {`push`, `merge_group_destroyed`, `poll`} / null | the signal that observed the "
+     "transition: the push on the protected ref, the merge group destroyed with reason `merged` and the ref moved, or a poll of the ref "
+     "(the first readback is the first poll); null with a null `observed_tip_oid` (1.2as U-198) |\n"
+     "| `writer_baseline_digest` | `writer_baseline_digest` (tstr) | bstr, 32 / null | the 2.2 `input` digest of the payload bytes of the "
+     "owner-signed writer baseline the issuer used (MIP-GIT-18); null without a baseline; checked against the `writer-baseline` bundle "
+     "element when present (1.2as U-198) |"),
+    ("| `package_digest` | `package_digest` (tstr) | bstr, 32 | the package hash of the Permit; not mandatory (the five fields above are mandatory, MIP-GIT-17) |",
+     "| `package_digest` | `package_digest` (tstr) | bstr, 32, optional | the package hash of the Permit; not mandatory (the five fields above are mandatory, MIP-GIT-17) |"),
+    ("| `parents` | `parents` (tstr) | array (bstr) | the parent list of the commit of the measured merge result; not mandatory |",
+     "| `parents` | `parents` (tstr) | array (bstr), optional | the parent list of the commit of the measured merge result; not mandatory |"),
+    ("| `expected_tree_sha256` | `expected_tree_sha256` (tstr) | bstr, 32 / null | the `tree_sha256` of the tree bound in the Permit (MIP-GIT-9); not mandatory |",
+     "| `expected_tree_sha256` | `expected_tree_sha256` (tstr) | bstr, 32 / null, optional | the `tree_sha256` of the tree bound in the Permit (MIP-GIT-9); not mandatory |"),
+    ("| `observed_tree_sha256` | `observed_tree_sha256` (tstr) | bstr, 32 / null | the `tree_sha256` of the tree of the measured merge result; not mandatory |",
+     "| `observed_tree_sha256` | `observed_tree_sha256` (tstr) | bstr, 32 / null, optional | the `tree_sha256` of the tree of the measured merge result; not mandatory |"),
+    ("| `check_run_id` | `check_run_id` (tstr) | uint | the identifier of the failed check run; not mandatory |",
+     "| `check_run_id` | `check_run_id` (tstr) | uint, optional | the identifier of the failed check run; not mandatory |"),
+    ("**Bundle `log-consistency` element (CBOR)**",
+     "**Bundle `writer-baseline` element (COSE)** — MIP-GIT-18, MIP-OBJ-23 (optional, 1.2as U-198; the file `writer-baseline.cose`, the "
+     "5.1 `inputs` identifier `application/vnd.riftseal.writer-baseline.v1+cwt`): the owner-signed writer baseline of MIP-GIT-18 (a "
+     "COSE_Sign1 with the owner signing key). When present, the verifier checks it with the pinned owner key (otherwise "
+     "E_WRITER_BASELINE_SIGNATURE) and compares the 2.2 `input` digest of its payload bytes with the receipt's "
+     "`writer_baseline_digest`; a mismatch, a null digest or a receipt without the field is a schema error (E_WRITER_BASELINE_DIGEST). "
+     "Without the element the receipt is judged as before: the digest is then the executor's signed statement alone. A bundle of "
+     "table version 1.2as carries `spec_version: 1.2as` in pin.json.\n\n"
+     "**Bundle `log-consistency` element (CBOR)**"),
+    ("`TRANSITION_OBSERVED` and `REQUEST_DISPATCHED` ↔ the `outcome` of the same value;",
+     "`TRANSITION_OBSERVED` and `REQUEST_DISPATCHED` ↔ the `outcome` of the same value, and since table version 1.2as (U-198) "
+     "`TRANSITION_OBSERVED` on a git target (a Permit `target_scope` with `ref`, MIP-OBJ-40) ↔ also a non-null `observed_tip_oid`, the "
+     "observed transition (`observed_tip_oid` and `observed_via` are both null or both non-null, and non-null only with "
+     "`TRANSITION_OBSERVED` and non-null only on a git target, else E_RECEIPT_FIELD; on an enforce receipt `new_tip_oid` and "
+     "`observed_tip_oid`, when both non-null, name the same tip (E_RECEIPT_FIELD); on an MCP/HTTP or DB target the basis stays the `outcome`, and row (6) of MIP-VER-16 "
+     "the MIP-DEF-18 statement);"),
+    ("`INVENTORY_CLEAN` ↔ `inventory_state_at_issuance: clean` and `inventory_state_at_consumption: clean` (only if both are clean);",
+     "`INVENTORY_CLEAN` ↔ `inventory_state_at_issuance: clean` and `inventory_state_at_consumption: clean` (only if both are clean), "
+     "and since table version 1.2as (U-198) `writers_outside_executor_at_consumption: 0` (a null, unread count is not zero);"),
+    ("protected header (none: 1.2ar), the generators write each version's table from the MIP release of that version, and the schema "
+     "files of 4.1 are the current version's;",
+     "protected header (none: 1.2ar), the generators write each version's table from the MIP release of that version, and the schema "
+     "files of 4.1 are the current version's (the versions are 1.2ar and 1.2as, 1.2as U-198: 1.2as adds the four receipt fields and "
+     "marks the five non-mandatory failure report fields optional, and producers write it);"),
+    ("MIP-CONF-606, MIP-CONF-639, MIP-CONF-678 | — | — | T23, T24, T27, T49, T58 | verifier |", "MIP-CONF-606, MIP-CONF-639, MIP-CONF-678, MIP-CONF-869 | — | — | T23, T24, T27, T49, T58 | verifier |"),
+    ("| T23 | violation of writer-exclusivity (external writer) | ", "append:MIP-CONF-869"),
+    ("| T58 | writer after the inventory | ", "append:MIP-CONF-869"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -555,6 +623,33 @@ ITEMS_12AS = [
      "src/consume-record.js, src/store/soft/record.js, src/verifier/consume-leaf.js, src/fixtures/schemas.js, table41-objects.js, "
      "build.js, consume-leaf-build.js, scenarios.js, python/riftseal_verifier/verifier/consume_record.py, consume_record21.py, "
      "consume_leaf.py, python/tools/gen_schema21.py."),
+    ("U-198", "decision (wording, test)", "2.1, MIP-OBJ-41, MIP-SEAL-24, 4.1 (schema-3, Peter's decision D8 after seven AI votes): a new 2.1 table "
+     "version 1.2as; the 1.2ar table stays for the objects without a spec version and those of version 1.2ar, producers write 1.2as, and "
+     "both verifiers hold both tables (U-196). Four receipt fields, each required and nullable (a missing key is a schema error, null "
+     "has one meaning): `writers_outside_executor_at_consumption` (uint / null; null for an unread count, and null on a path that does "
+     "not count writers), `observed_tip_oid` (bstr, 20 / null) and `observed_via` (`push`, "
+     "`merge_group_destroyed`, `poll` / null), the observed transition (`new_tip_oid` keeps its meaning, null in observe), and "
+     "`writer_baseline_digest` (bstr, 32 / null, the 2.2 `input` digest of the payload of the owner-signed writer baseline the issuer "
+     "used). MIP-OBJ-41: `INVENTORY_CLEAN` only with a writer count of 0; `TRANSITION_OBSERVED` on a git target (a Permit `target_scope` "
+     "with `ref`) only with a non-null `observed_tip_oid`, the two observed fields both null or both set and set only with "
+     "`TRANSITION_OBSERVED` (E_RECEIPT_FIELD); on an enforce receipt new_tip_oid and observed_tip_oid, when both non-null, name the "
+     "same tip (E_RECEIPT_FIELD); on an MCP/HTTP or DB target the basis stays the `outcome` and row (6) the MIP-DEF-18 "
+     "statement (a scope reading: the observed fields are git OIDs and git signals). The optional `writer-baseline` bundle element "
+     "(writer-baseline.cose) is checked with the pinned owner key (E_WRITER_BASELINE_SIGNATURE) and against the digest "
+     "(E_WRITER_BASELINE_DIGEST); without it the receipt is judged as before. The bundle format version of a 1.2as bundle is 1.2as in "
+     "pin.json. The hosted runtime writes the measured count (U-194), the group head the ref reached and the signal of the observer "
+     "(the first readback is a poll; `merge_group.destroyed` only with reason `merged` and a moved ref), and its baseline digest; the "
+     "self-hosted hook writes its observed push and null for the writer count; the broker, MCP and DB paths write null for the four "
+     "fields, so they carry no `INVENTORY_CLEAN`. In the same table version the five non-mandatory failure report fields are optional "
+     "(`?` in the CDDL, outside `required` in the JSON Schema; the producer writes all ten). The schema files of 4.1 follow 1.2as; the "
+     "three golden files absent since 1.2ai (server-statement, mandate-history, anchor) are written, so MIP-CONF-795 has no remainder. "
+     "The texts of the consume leaf record check name a bstr, an array or a map by its type, a scalar as itself, in both verifiers. The "
+     "5.1 table and the verifier output version (riftseal-verify/0.1.0) do not change; the earlier bundles keep their verdict and their "
+     "JCS output byte for byte. New negative test MIP-CONF-869 with eleven bundles (receipt-1.2as-*); new code E_WRITER_BASELINE_DIGEST; "
+     "code: src/spec-version.js, src/verifier/receipt.js, writer-baseline.js, bundle.js, index.js, constants.js, schema21.js, "
+     "src/executor/receipt.js, github-hook/receipt.js, github-hook/observer.js, src/issuer/github/runtime.js, src/git-hook/service.js, "
+     "src/consume-record.js, src/fixtures/schemas.js, build.js, generate.js, scenarios.js, python/riftseal_verifier/spec_version.py, "
+     "verifier/rules.py, writer_baseline.py, bundle.py, core.py, constants.py, schema21.py, consume_record.py, python/tools/gen_schema21.py."),
 ]
 
 

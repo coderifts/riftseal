@@ -23,6 +23,12 @@ import { decode } from '../../cbor.js';
 import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
 import { OBSERVE_FILE, findHeadOf, lastRecords, readObservations, writeObservations } from './observer-state.js';
 
+/**
+ * schema-3 (1.2as U-198): the receipt `observed_via` of an observation source: the hosted check's readback is the first poll (U-190);
+ * `merge_group.destroyed` decides only with reason `merged` and a moved ref (#destroyed, #decide), otherwise it is no observation.
+ */
+export const OBSERVED_VIA = Object.freeze({ readback: 'poll', poll: 'poll', push: 'push', 'merge_group.destroyed': 'merge_group_destroyed' });
+
 export { OBSERVE_DEFAULTS, OBSERVE_FILE };
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -173,7 +179,7 @@ export class TransitionObserver {
     const enforce = this.enforceFor(e);
     try {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
-      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
+      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
       this.step('transition.receipt_written');
       this.log(`transition: the receipt of ${e.jti} (${e.head}) written (attempt ${attempt}), sha256 ${receiptDigest}`);

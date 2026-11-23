@@ -11,10 +11,10 @@ export const SPEC_VERSION_LABEL = 'spec_version';
 export const CRIT_LABEL = 2;
 /** The table version of an object or a bundle without the field. */
 export const LEGACY_SPEC_VERSION = '1.2ar';
-/** The table version a producer writes now (the 2.1 table has not changed since 1.2ar). */
-export const CURRENT_SPEC_VERSION = '1.2ar';
+/** The table version a producer writes now (schema-3, 1.2as U-198: the four receipt fields of D8 and the optional failure report fields). */
+export const CURRENT_SPEC_VERSION = '1.2as';
 /** The table versions this implementation knows (the verifiers hold one closed table per version). */
-export const SPEC_VERSIONS = Object.freeze(['1.2ar']);
+export const SPEC_VERSIONS = Object.freeze(['1.2ar', '1.2as']);
 export const E_SPEC_VERSION_UNSUPPORTED = 'E_SPEC_VERSION_UNSUPPORTED';
 
 /** The `typ` of the ten 2.1 CWT objects: the only objects that carry the field. */

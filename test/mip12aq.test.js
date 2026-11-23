@@ -100,16 +100,20 @@ const receiptOf = (bundle) => projectJson(decode(decode(read(`conformance/bundle
 test('MIP-CONF-185: A forbidden value missing from the JSON Schema / CDDL enum (SEAL-24 schema conformance) fails the schema check', () => {
   const json = JSON.parse(read('schemas/receipt.v1.schema.json'));
   const cddl = projectCddl(read('schemas/receipt.v1.cddl').toString('utf8'));
+  // schema-3 (1.2as U-198): schemas/ follows table version 1.2as, so it is measured on a 1.2as receipt (with the four fields of D8);
+  // a 1.2ar receipt lacks them (required) and is checked by the 1.2ar table of the verifier
+  const as12 = receiptOf('receipt-1.2as-enforce');
   for (const schema of [json, cddl]) {
-    const ok = receiptOf('valid-request.v1');
+    const ok = as12;
     assert.deepEqual(validate(schema, ok), []);
-    assert.deepEqual(validate(schema, receiptOf('solo-profile-receipt')), [], 'also with the optional `solo` field');
+    assert.ok(validate(schema, receiptOf('valid-request.v1')).some((e) => /writers_outside_executor_at_consumption/.test(e)), 'a 1.2ar receipt lacks the 1.2as fields');
+    assert.deepEqual(validate(schema, { ...as12, solo: receiptOf('solo-profile-receipt').solo }), [], 'also with the optional `solo` field');
     // forbidden values: outcome, claims element, proves outside the enum, and the `solo` substitute
     for (const [k, bad] of [['outcome', 'RESOURCE_TRANSITION'], ['proves', 'everything'], ['claims', [...ok.claims, 'FORGED_CLAIM']], ['enforcement', 'none']]) {
       const errs = validate(schema, { ...ok, [k]: bad });
       assert.ok(errs.some((e) => e.startsWith(`$.${k}`) && /enum/.test(e)), `${k}: ${errs}`);
     }
-    const solo = receiptOf('solo-profile-receipt');
+    const solo = { ...as12, solo: receiptOf('solo-profile-receipt').solo };
     assert.ok(validate(schema, { ...solo, solo: { ...solo.solo, substitutes: ['email_otp'] } }).some((e) => /\$\.solo\.substitutes\[0\].*enum/.test(e)));
     assert.ok(validate(schema, { ...solo, solo: { ...solo.solo, profile: 'team' } }).length > 0);
   }
@@ -164,12 +168,12 @@ test('MIP-CONF-854: Adapter passport whose every field references an existing CO
   }
   assert.equal(mcpBinding({ call: CALL, domain: 'mcp:x' }).get('form'), 'request');
   // MIP 1.2aq-c: the set of existing CONF tests is every non-deleted 12.9 id (the same as the CONF coverage rows); since 1.2as it is
-  // read from the current MIP (1.2as: the 751 ids of 1.2aq without MIP-CONF-212, retired by U-181, and MIP-CONF-857…868); the type
+  // read from the current MIP (1.2as: the 751 ids of 1.2aq without MIP-CONF-212, retired by U-181, and MIP-CONF-857…869); the type
   // check below stays on the Hungarian 1.2aq
   const text = read(MIP_AQ_FILE).toString('utf8');
   assert.deepEqual([...KNOWN_PASSPORT_TESTS].sort(), [...componentsOf(read(MIP_AS_FILE).toString('utf8')).keys()].sort());
-  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866', 'MIP-CONF-867', 'MIP-CONF-868'].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
-  assert.equal(KNOWN_PASSPORT_TESTS.size, 762);
+  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866', 'MIP-CONF-867', 'MIP-CONF-868', 'MIP-CONF-869'].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
+  assert.equal(KNOWN_PASSPORT_TESTS.size, 763);
   // the 9 references of the built-in passports (7 distinct ids) are part of it, and each is named by a test
   const refs = Object.values(BUILTIN_PASSPORTS).flatMap((p) => p.get('fields').map((f) => f.get('test')));
   assert.deepEqual([refs.length, new Set(refs).size], [9, 7]);

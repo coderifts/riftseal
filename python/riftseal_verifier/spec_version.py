@@ -7,8 +7,8 @@ import json
 SPEC_VERSION_LABEL = "spec_version"
 CRIT_LABEL = 2
 LEGACY_SPEC_VERSION = "1.2ar"
-CURRENT_SPEC_VERSION = "1.2ar"
-SPEC_VERSIONS = ("1.2ar",)
+CURRENT_SPEC_VERSION = "1.2as"  # schema-3 (1.2as U-198)
+SPEC_VERSIONS = ("1.2ar", "1.2as")
 E_SPEC_VERSION_UNSUPPORTED = "E_SPEC_VERSION_UNSUPPORTED"
 TABLE_TYPS = (
     "application/vnd.riftseal.permit.v1+cwt",

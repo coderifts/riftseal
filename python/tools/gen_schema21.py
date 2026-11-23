@@ -12,8 +12,9 @@ import pprint
 import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-# schema-1: the table version → its MIP file; the 1.2as 2.1 rows are the 1.2ar rows, so 1.2as objects use table version 1.2ar
-TABLE_SOURCES = {"1.2ar": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md")}
+# schema-1: the table version → its MIP file; schema-3 (1.2as U-198): 1.2as adds the four receipt rows of D8
+TABLE_SOURCES = {"1.2ar": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md"),
+                 "1.2as": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2as.md")}
 LEGACY_SPEC_VERSION = "1.2ar"
 MIP = TABLE_SOURCES[LEGACY_SPEC_VERSION]
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")

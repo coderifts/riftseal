@@ -33,6 +33,24 @@ const completeEffect = {
 };
 const observeReceipt = pipe(set([['enforcement', 'observe'], ['proves', 'decision']]), swapClaim('ENFORCE_ACTIVE', 'OBSERVE_ONLY'));
 
+
+// schema-3 (MIP 1.2as U-198): the hosted git target (MIP-OBJ-40) and the 1.2as receipt fields
+const GIT_SCOPE = M([['repository_id', 1001], ['installation_id', 2002], ['ref', 'refs/heads/main']]);
+const gitPermit = set([['target_scope', GIT_SCOPE], ['enforcement', 'required_check_post']]);
+const OBSERVED_TIP = fixed('git/observed-tip', 20);
+/** The owner-signed writer baseline (MIP-GIT-18, src/issuer/github/writer-baseline.js), deterministic. */
+const BASELINE_PAYLOAD = M([[6, T0 - 600], ['work_repository_id', 1001], ['chain_repository_id', 1002], ['installations', [M([
+  ['installation_id', 3003], ['app_id', 4004], ['app_slug', 'ci-bot'], ['repository_selection', 'selected'], ['updated_at', '2026-11-10T00:00:00Z'],
+  ['reaches_work_repo', false], ['reaches_chain_repo', false]])]]]);
+export const BASELINE_DIGEST = digest('input', encode(BASELINE_PAYLOAD));
+const withBaseline = (files, { keys }) => {
+  files['writer-baseline.cose'] = signWith({ alg: -19, kid: keys.owner.kid, typ: 'application/vnd.riftseal.writer-baseline.v1+cwt', payload: encode(BASELINE_PAYLOAD) }, keys.owner.signRaw);
+};
+const transitionAs12 = pipe(set([['outcome', 'TRANSITION_OBSERVED'], ['merge_group_size', 1],
+  ['writers_outside_executor_at_consumption', 0], ['observed_tip_oid', OBSERVED_TIP], ['observed_via', 'push'], ['writer_baseline_digest', BASELINE_DIGEST]]),
+swapClaim('REQUEST_DISPATCHED', 'TRANSITION_OBSERVED'));
+const enforceGit = set([['enforcement', 'required_check_post'], ['new_tip_oid', OBSERVED_TIP]]);
+
 const ACCEPT = { exit: 0, executor: 'SIGNATURE_VALID', issuer: 'SIGNATURE_VALID' };
 const ok = (proves, extra = {}) => ({ ...ACCEPT, countersign: 'valid', key: 'evaluated', mandate: 'evaluated', proves, ...extra });
 const malformed = (...reasons) => ({ exit: 2, executor: 'MALFORMED', issuer: 'MALFORMED', reasons });
@@ -387,6 +405,33 @@ export function scenarios() {
       files['receipt.cbor'] = encode([pb, new Map(), payload, keys.executor.signRaw(sigStructure(pb, payload))]);
     },
   }, malformed('E_PROTECTED'), 'MIP 1.2as U-196: a spec version that crit does not name is not accepted (RFC 9052 §3.1): the receipt is MALFORMED');
+
+  // schema-3 (MIP 1.2as U-198, MIP-CONF-869): receipts of table version 1.2as (the four fields of D8) on a hosted git target, with the
+  // owner-signed writer baseline element; the bundle format version 1.2as in pin.json; the negatives on the enforce form
+  const v12as = (receipt, more = {}) => ({ spec: '1.2as', pinSpec: '1.2as', permit: gitPermit, receipt: pipe(transitionAs12, receipt), post: withBaseline, ...more });
+  add('receipt-1.2as-enforce', ['MIP-CONF-869'], v12as(enforceGit), ok('request', { ceiling: 'request_row' }),
+    'MIP 1.2as U-198: an enforce (required_check_post) receipt of table version 1.2as: writer count 0 with INVENTORY_CLEAN, the observed transition (observed_tip_oid, observed_via push) and the writer baseline digest of the bundle element');
+  add('receipt-1.2as-observe', ['MIP-CONF-869'], v12as(pipe(observeReceipt, set([['observed_via', 'poll']]))), ok('decision', { ceiling: 'decision_observe' }),
+    'MIP 1.2as U-198: an observe receipt of table version 1.2as (new_tip_oid null, the observed transition by a poll, writer count 0 with INVENTORY_CLEAN)');
+  add('receipt-1.2as-missing-field', ['MIP-CONF-869'], v12as(pipe(enforceGit, (r) => { const c = new Map(r); c.delete('writers_outside_executor_at_consumption'); return c; })), malformed('E_SCHEMA'),
+    'MIP 1.2as U-198: a 1.2as receipt without writers_outside_executor_at_consumption (required, nullable): a schema error');
+  add('receipt-1.2as-inventory-clean-writers', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['writers_outside_executor_at_consumption', 1]]))), malformed('E_CLAIM_BASIS'),
+    'MIP 1.2as U-198: INVENTORY_CLEAN with one writer outside the executor at consumption (MIP-OBJ-41)');
+  add('receipt-1.2as-inventory-clean-unread', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['writers_outside_executor_at_consumption', null]]))), malformed('E_CLAIM_BASIS'),
+    'MIP 1.2as U-198: INVENTORY_CLEAN with an unread writer count (null is not zero, MIP-OBJ-41)');
+  add('receipt-1.2as-transition-null-tip', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['observed_tip_oid', null], ['observed_via', null]]))), malformed('E_CLAIM_BASIS'),
+    'MIP 1.2as U-198: TRANSITION_OBSERVED on a git target with a null observed_tip_oid (MIP-OBJ-41)');
+  add('receipt-1.2as-observed-without-pair', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['observed_via', null]]))), malformed('E_RECEIPT_FIELD'),
+    'MIP 1.2as U-198: observed_tip_oid without observed_via (both null or both set, MIP-OBJ-41)');
+  add('receipt-1.2as-baseline-digest-mismatch', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['writer_baseline_digest', fixed('other-baseline', 32)]]))), malformed('E_WRITER_BASELINE_DIGEST'),
+    'MIP 1.2as U-198: the writer-baseline element payload digest is not the receipt writer_baseline_digest');
+  // schema-3b: the observed fields off a git target (the golden Permit target_scope is the MCP/HTTP form) and two different tips
+  add('receipt-1.2as-observed-on-mcp-target', ['MIP-CONF-869'], v12as(set([['merge_group_size', null]]), { permit: undefined }), malformed('E_RECEIPT_FIELD'),
+    'MIP 1.2as U-198: TRANSITION_OBSERVED with the observed pair on an MCP target (target_scope without ref): the observed fields are set only on a git target (MIP-OBJ-41)');
+  add('receipt-1.2as-enforce-tip-mismatch', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['new_tip_oid', fixed('git/other-tip', 20)]]))), malformed('E_RECEIPT_FIELD'),
+    'MIP 1.2as U-198: an enforce receipt whose new_tip_oid and observed_tip_oid name different tips (MIP-OBJ-41)');
+  add('receipt-1.2as-baseline-absent', ['MIP-CONF-869'], v12as(enforceGit, { post: undefined }), ok('request', { ceiling: 'request_row' }),
+    'MIP 1.2as U-198: without the writer-baseline element the receipt is judged as before (the digest is the executor statement alone)');
   return S;
 }
 

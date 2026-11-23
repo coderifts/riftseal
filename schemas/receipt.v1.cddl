@@ -1,4 +1,4 @@
-; receipt.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; receipt.v1.cddl: generated from the MIP 1.2as 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 receipt = {
   6: uint,  ; iat (2.1: uint)
@@ -37,6 +37,10 @@ receipt = {
   "propagation_modeled": bool,  ; propagation_modeled (2.1: bool)
   "egress_closed": bool,  ; egress_closed (2.1: bool)
   "merge_group_size": (uint / null),  ; merge_group_size (2.1: uint / null)
+  "writers_outside_executor_at_consumption": (uint / null),  ; writers_outside_executor_at_consumption (2.1: uint / null)
+  "observed_tip_oid": (bstr .size 20 / null),  ; observed_tip_oid (2.1: bstr, 20 / null)
+  "observed_via": (("push" / "merge_group_destroyed" / "poll") / null),  ; observed_via (2.1: tstr ∈ {`push`, `merge_group_destroyed`, `poll`} / null)
+  "writer_baseline_digest": (bstr .size 32 / null),  ; writer_baseline_digest (2.1: bstr, 32 / null)
   "store_id": tstr,  ; store_id (2.1: tstr)
   "writer_epoch": uint,  ; writer_epoch (2.1: uint)
   ? "solo": receipt-solo,  ; solo (2.1: map, optional)

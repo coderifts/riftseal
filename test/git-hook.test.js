@@ -62,6 +62,11 @@ test('MIP-CONF-106: self-hosted push with a valid Permit and the proof in a push
     const post = hw.service.lastPost[0];
     assert.deepEqual([post.state, post.enforcement, post.receipt.verifier.exitCode], ['COMMITTED', 'observe', 0]);
     assert.equal(post.receipt.payload.get('new_tip_oid'), null, 'in an observe receipt new_tip_oid is null');
+    // schema-3b (1.2as U-198): the hook does not count writers, so the count is null and the receipt claims no INVENTORY_CLEAN;
+    // the observed transition is the push it saw
+    assert.equal(post.receipt.payload.get('writers_outside_executor_at_consumption'), null);
+    assert.equal(post.receipt.payload.get('claims').includes('INVENTORY_CLEAN'), false, post.receipt.payload.get('claims').join(', '));
+    assert.deepEqual([Buffer.from(post.receipt.payload.get('observed_tip_oid')).toString('hex'), post.receipt.payload.get('observed_via')], [p.tip, 'push']);
     assert.deepEqual(hw.service.audit, []);
     // MIP-GIT-1: the hook store is the only consume store; the same Permit does not consume a second time
     const again = await push(hw, p, { refspec: [`${p.tip}:refs/heads/other`] });

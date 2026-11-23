@@ -1,0 +1,17 @@
+{
+  "bundle": "receipt-1.2as-enforce",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: an enforce (required_check_post) receipt of table version 1.2as: writer count 0 with INVENTORY_CLEAN, the observed transition (observed_tip_oid, observed_via push) and the writer baseline digest of the bundle element",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row"
+  }
+}

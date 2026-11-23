@@ -20,18 +20,21 @@ export function activationEvidence({ jti, aud, iat, packageDigest, consumptionPo
  * @param o { permit (payload), outcome, iat, displayDigest, workloadId, keyStatusSnapshotId, storeId, writerEpoch,
  *   timeErrorBound, inventoryAtConsumption, receiptSeq, previousCoreDigest, decision, wireDigest (P5a, MIP-WIRE-10: the executor's
  *   signed claim on the request binding), inferenceEgressSummary (MIP-MCP-12), precondition, writersOutsideExecutor (agent-auth-2a:
- *   the hosted consumption point's writer count at consumption; absent on a path that does not count writers) }
+ *   the hosted consumption point's writer count at consumption; absent or null on a path that does not count writers),
+ *   observedTipOid and observedVia (the observed git transition, MIP-GIT-3), writerBaselineDigest (the 2.2 `input` digest of the
+ *   owner-signed writer baseline the issuer used, MIP-GIT-18) }
+ * schema-3 (table version 1.2as, U-198): the four fields are always written (required, nullable); a path that does not count writers
+ * writes null, so it carries no INVENTORY_CLEAN (MIP-OBJ-41), and a path that does not observe a git transition writes null twice.
  */
 export function observeReceiptPayload(o) {
   const p = o.permit;
   const claims = ['EFFECT_PERMITTED'];
   if (CLAIM_FOR[o.outcome]) claims.push(CLAIM_FOR[o.outcome]);
   if (o.timeErrorBound <= (o.maxTimeErrorBound ?? 0)) claims.push('DELAY_BOUNDED');
-  // agent-auth-2a (MIP-GIT-23): INVENTORY_CLEAN only with a clean inventory at issuance and at consumption and, where the consumption
-  // point counts the writers (the hosted path), none outside the executor at consumption; an unread count (null) is not zero. The
-  // receipt gets no new field: the count is in the runtime log and the check run summary (a receipt field is a 2.1 change)
-  const writersClear = o.writersOutsideExecutor === undefined || o.writersOutsideExecutor === 0;
-  if (p.get('inventory_state') === 'clean' && o.inventoryAtConsumption === 'clean' && writersClear) claims.push('INVENTORY_CLEAN');
+  // agent-auth-2a (MIP-GIT-23), schema-3 (1.2as U-198): INVENTORY_CLEAN only with a clean inventory at issuance and at consumption and
+  // a measured count of 0 writers outside the executor at consumption (the receipt field); an unread or uncounted count (null) is not zero
+  const writers = o.writersOutsideExecutor ?? null;
+  if (p.get('inventory_state') === 'clean' && o.inventoryAtConsumption === 'clean' && writers === 0) claims.push('INVENTORY_CLEAN');
   claims.push('OBSERVE_ONLY');
   const payload = new Map([
     [6, o.iat], ['package_digest', p.get('package_digest')], ['binding_index', p.get('binding_index')], ['decision', o.decision],
@@ -43,6 +46,8 @@ export function observeReceiptPayload(o) {
     ['egress_rule_version', '1'], ['inference_egress_summary', o.inferenceEgressSummary ?? new Map([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
     ['revert_package_commitment', null], ['proves', 'decision'], ['enforcement', 'observe'],
     ['inventory_state_at_issuance', p.get('inventory_state')], ['inventory_state_at_consumption', o.inventoryAtConsumption], ['new_tip_oid', null], ['merge_group_size', o.mergeGroupSize ?? null],
+    ['writers_outside_executor_at_consumption', writers], ['observed_tip_oid', o.observedTipOid ?? null], ['observed_via', o.observedVia ?? null],
+    ['writer_baseline_digest', o.writerBaselineDigest ?? null],
     ['mip_version', p.get('mip_version')], ['projection_version', '1'], ['clock_source', 'nts'], ['time_error_bound', o.timeErrorBound],
     ['claims', claims], ['wire_digest', o.wireDigest ?? null], ['receipt_seq', o.receiptSeq], ['previous_receipt_core_digest', o.previousCoreDigest],
     ['precondition', o.precondition ?? 'atomic_on_write'], ['propagation_modeled', false], ['egress_closed', false], ['store_id', o.storeId], ['writer_epoch', o.writerEpoch],

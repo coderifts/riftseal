@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/receipt.v1.schema.json",
   "title": "receipt (JSON projection)",
-  "description": "Generated from the MIP 1.2ar 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
+  "description": "Generated from the MIP 1.2as 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
   "type": "object",
   "properties": {
     "6": {
@@ -235,6 +235,58 @@
         }
       ]
     },
+    "writers_outside_executor_at_consumption": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "observed_tip_oid": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 27,
+          "maxLength": 27
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "observed_via": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "push",
+            "merge_group_destroyed",
+            "poll"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "writer_baseline_digest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "store_id": {
       "type": "string"
     },
@@ -319,6 +371,10 @@
     "propagation_modeled",
     "egress_closed",
     "merge_group_size",
+    "writers_outside_executor_at_consumption",
+    "observed_tip_oid",
+    "observed_via",
+    "writer_baseline_digest",
     "store_id",
     "writer_epoch"
   ],

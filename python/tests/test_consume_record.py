@@ -90,3 +90,33 @@ def test_the_leaf_check_returns_the_schema_code_before_the_proofs():
             pass
     leaf = load_bundle_dir(path("conformance", "bundles", "consume-leaf-record-extra-key"))["consume_leaf"]
     assert consume_leaf_issues(St(), leaf, {}, None) == ["E_CONSUME_LEAF_SCHEMA"]
+
+
+def _base(type_):
+    jti = bytes([1]) * 16
+    return {"id": [jti, type_, (1).to_bytes(8, "big")], "jti": jti, "package_digest": bytes(32), "binding_index": 0, "writer_epoch": 1,
+            "state": type_, "attempted_at": 10, "time_error_bound": 120, "reason": "other" if type_ == "REJECTED" else None,
+            "wire_evidence_hash": None, "outcome": None}
+
+
+def _with_id(t):
+    r = _base("COMMITTED")
+    return {**r, "id": [r["jti"], t, bytes(8)]}
+
+
+@pytest.mark.parametrize("name,rec,text", [
+    ("type-unknown-bstr", _with_id(b"\t\t"), "unknown mutation_type: bstr"),
+    ("type-unknown-array", _with_id([1, 2]), "unknown mutation_type: array"),
+    ("type-unknown-map", _with_id({"a": 1}), "unknown mutation_type: map"),
+    ("reason-rejected-bstr", {**_base("REJECTED"), "reason": b"\x03\x03"}, "reason must be from the closed enum with REJECTED, otherwise null (bstr)"),
+    ("reason-rejected-array", {**_base("REJECTED"), "reason": [1, 2]}, "reason must be from the closed enum with REJECTED, otherwise null (array)"),
+    ("outcome-bstr", {**_base("COMMITTED"), "outcome": b"\x05\x05"}, "unknown outcome: bstr"),
+    ("outcome-array", {**_base("COMMITTED"), "outcome": [1, 2]}, "unknown outcome: array"),
+    ("outcome-map", {**_base("COMMITTED"), "outcome": {"a": 1}}, "unknown outcome: map"),
+    ("outcome-int", {**_base("COMMITTED"), "outcome": 7}, "unknown outcome: 7"),
+    ("outcome-bool", {**_base("COMMITTED"), "outcome": True}, "unknown outcome: true"),
+    ("reason-text", {**_base("COMMITTED"), "reason": "x"}, "reason must be from the closed enum with REJECTED, otherwise null (x)"),
+], ids=lambda x: x if isinstance(x, str) and "-" in x and " " not in x else None)
+def test_the_value_a_text_names_is_the_type_name_or_the_scalar(name, rec, text):
+    # schema-3: the eight branches of the Grok schema-2 review, and three scalars (test/consume-record-rule.test.js pins the same)
+    assert consume_record_issue(rec) == text, name

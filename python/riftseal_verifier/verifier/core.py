@@ -16,6 +16,7 @@ from .objects import State, open_signed
 from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
 from .consume_leaf import consume_leaf_issues
+from .writer_baseline import writer_baseline_issues
 
 
 def _as_of(a):
@@ -265,6 +266,8 @@ def _evaluate(st, b, pin):
     rctx = {"anchored": anchor is not None, "countersignature_present": o["countersignature"] is not None,
             "policy": policy_content, "trusted_transition": trusted}
     r_issues = rules.receipt_issues(receipt, permit, rctx) + (consume_leaf_issues(st, b["consume_leaf"], receipt, next((a for a in anchors if a["kind"] == "log"), None)) if b.get("consume_leaf") is not None else [])
+    if b.get("writer_baseline") is not None:
+        r_issues += writer_baseline_issues(st, b["writer_baseline"], receipt, pin["owners"])
     if r_issues:
         st.reasons.extend({"object": "receipt", "code": c, "message": ""} for c in r_issues)
         return {"verdict": MALFORMED, "receipt": receipt}

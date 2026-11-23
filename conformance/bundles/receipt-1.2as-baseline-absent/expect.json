@@ -1,0 +1,17 @@
+{
+  "bundle": "receipt-1.2as-baseline-absent",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: without the writer-baseline element the receipt is judged as before (the digest is the executor statement alone)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row"
+  }
+}

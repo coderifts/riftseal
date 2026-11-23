@@ -1,0 +1,80 @@
+{
+  "vector": "anchor",
+  "version": 1,
+  "source": {
+    "mip": "spec/mip/riftseal-mip-v1.2ao.md",
+    "sha256": "0454f512cb89de9fdd7f2a7717ce9480d8e31019b082639ffaabae5743301dd5"
+  },
+  "form": "anchor",
+  "typ": "application/vnd.riftseal.anchor.v1+cbor",
+  "signer": {
+    "key_file": "conformance/keys/anchor-log.ed25519.json",
+    "alg": -19
+  },
+  "anchor_source": {
+    "kind": "log",
+    "name": "log-test",
+    "cose_key_hex": "a30101200621582002359dc857a4bb3f718b0d4492b9852e497096f0b71dd493aeea56fa0de49a9b"
+  },
+  "valid": {
+    "name": "anchor-valid",
+    "hex": "d2845832a4013204582039e6b50d2468fe766f0622b29618a8681aea458620386f6e7943ef5042c16dc80fa1061a6af3b0c819018b01a119018ca120815848830402825820786706c98c2f3003d4ff1aa604ef90ac16fe5f2277d83c596303bdede481e540582064a5b136301bfc0ffefa49d0998aebc85baec215b9821dc897740b48cf4c3b7cf65840e767b6ec14d8f24e8e48bfb2209ff4fcc586dcfdb75da70b6e142d79cd314a4d4f63afac87a6b85868d31526ce69c3dd5c7368a32bb130ebe007ad03cfd5a908",
+    "receipt_signature_hex": "dcbbe0be7feab6350c6eec41f3ce41b0090b9201d091be15487e0e936a66886024535d5e36151798f6d1996401305c9836fbfa34e7db08713c8797a5111ebf2b",
+    "time": 1794355400,
+    "tree_size": 4,
+    "root_hex": "7eaee201ecb3630f7903527a9484be0cdcb5da82c41994a8450a998ec26a0068"
+  },
+  "invalid": [
+    {
+      "name": "anchor-invalid-01",
+      "conf": "MIP-CONF-211",
+      "mutation": "inclusion proof with a leaf index outside the path (7)",
+      "hex": "d2845832a4013204582039e6b50d2468fe766f0622b29618a8681aea458620386f6e7943ef5042c16dc80fa1061a6af3b0c819018b01a119018ca120815848830407825820786706c98c2f3003d4ff1aa604ef90ac16fe5f2277d83c596303bdede481e540582064a5b136301bfc0ffefa49d0998aebc85baec215b9821dc897740b48cf4c3b7cf65840e767b6ec14d8f24e8e48bfb2209ff4fcc586dcfdb75da70b6e142d79cd314a4d4f63afac87a6b85868d31526ce69c3dd5c7368a32bb130ebe007ad03cfd5a908",
+      "expect": {
+        "layer": "anchor",
+        "code": "E_ANCHOR_PROOF"
+      }
+    },
+    {
+      "name": "anchor-invalid-02",
+      "conf": "MIP-CONF-211",
+      "mutation": "the first node of the inclusion path changed (another root, so the log signature fails)",
+      "hex": "d2845832a4013204582039e6b50d2468fe766f0622b29618a8681aea458620386f6e7943ef5042c16dc80fa1061a6af3b0c819018b01a119018ca120815848830402825820c501220a7d76af129a960526741a9dfbe91a7d781e4c7b13a287f988b4d3dd00582064a5b136301bfc0ffefa49d0998aebc85baec215b9821dc897740b48cf4c3b7cf65840e767b6ec14d8f24e8e48bfb2209ff4fcc586dcfdb75da70b6e142d79cd314a4d4f63afac87a6b85868d31526ce69c3dd5c7368a32bb130ebe007ad03cfd5a908",
+      "expect": {
+        "layer": "anchor",
+        "code": "E_ANCHOR_SIGNATURE"
+      }
+    },
+    {
+      "name": "anchor-invalid-03",
+      "conf": "MIP-CONF-211",
+      "mutation": "the log signature is over another root (forged)",
+      "hex": "d2845832a4013204582039e6b50d2468fe766f0622b29618a8681aea458620386f6e7943ef5042c16dc80fa1061a6af3b0c819018b01a119018ca120815848830402825820786706c98c2f3003d4ff1aa604ef90ac16fe5f2277d83c596303bdede481e540582064a5b136301bfc0ffefa49d0998aebc85baec215b9821dc897740b48cf4c3b7cf6584095ce507257e34d13cd35775d340417052627eb919a71409c9b02724284b34cf3fdd82adba9b40750f0a2b450c8e0ca4dafad8e6a0c26cc422bf16e4af9d51d0f",
+      "expect": {
+        "layer": "anchor",
+        "code": "E_ANCHOR_SIGNATURE"
+      }
+    },
+    {
+      "name": "anchor-invalid-04",
+      "conf": "MIP-CONF-211",
+      "mutation": "signed by a key that is not a log of the policy anchor_sources (the issuer key)",
+      "hex": "d2845832a40132045820101bd9d3d0ca4bb15873e7763e5ff687deb40af62063ef905fc3a3d8f28d45c80fa1061a6af3b0c819018b01a119018ca120815848830402825820786706c98c2f3003d4ff1aa604ef90ac16fe5f2277d83c596303bdede481e540582064a5b136301bfc0ffefa49d0998aebc85baec215b9821dc897740b48cf4c3b7cf6584043798a4d660a06c9c793ffd44d5a23fec2d4ce1ba1627abb638160439323d381cc7980fbc0f6666f8267acb7ddb11aa81b3b4829d2487004716949bc7deffe09",
+      "expect": {
+        "layer": "anchor",
+        "code": "E_ANCHOR_SOURCE"
+      }
+    },
+    {
+      "name": "anchor-invalid-05",
+      "conf": "MIP-CONF-798",
+      "mutation": "without the #6.18 tag",
+      "hex": "845832a4013204582039e6b50d2468fe766f0622b29618a8681aea458620386f6e7943ef5042c16dc80fa1061a6af3b0c819018b01a119018ca120815848830402825820786706c98c2f3003d4ff1aa604ef90ac16fe5f2277d83c596303bdede481e540582064a5b136301bfc0ffefa49d0998aebc85baec215b9821dc897740b48cf4c3b7cf65840e767b6ec14d8f24e8e48bfb2209ff4fcc586dcfdb75da70b6e142d79cd314a4d4f63afac87a6b85868d31526ce69c3dd5c7368a32bb130ebe007ad03cfd5a908",
+      "expect": {
+        "layer": "anchor",
+        "code": "E_ANCHOR_FORMAT"
+      }
+    }
+  ],
+  "not_generated": []
+}

@@ -1,4 +1,4 @@
-; sampling-record.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; sampling-record.v1.cddl: generated from the MIP 1.2as 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 sampling-record = {
   6: uint,  ; iat (2.1: uint)

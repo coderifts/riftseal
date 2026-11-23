@@ -9,6 +9,7 @@ FILES = {
     "countersignature": "countersignature.cbor", "anchor": "anchor.cbor", "log_consistency": "log-consistency.cbor",
     "failure_report": "failure-report.cbor",
     "consume_leaf": "consume-leaf.cbor",
+    "writer_baseline": "writer-baseline.cose",  # schema-3 (1.2as U-198): optional owner-signed writer baseline
     "pin": "pin.json", "as_of": "as-of.json",
 }
 LISTS = {"key_status_snapshots": "key-status-snapshot", "server_statements": "server-statement", "mandate_history": "mandate-history"}

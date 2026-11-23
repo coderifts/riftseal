@@ -15,7 +15,7 @@ from ..digest import digest
 from ..thumbprint import thumbprint, public_key_from_cose
 from ..cbor import CborError
 from .constants import (
-    PROJECTION_VERSIONS, PROVES, PROVES_CEILINGS, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY, SOLO_SUBSTITUTES,
+    PROJECTION_VERSIONS, PROVES, PROVES_CEILINGS, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, OBSERVED_VIA, INVENTORY, SOLO_SUBSTITUTES,
     PRECONDITIONS, ATTESTATION_STATUS, CLAIMS, PERMIT_MAX_TTL, LEEWAY, MAX_TIME_ERROR_BOUND, min_proves, proves_above,
     is_int, is_safe_uint, SAFE,
 )
@@ -261,6 +261,9 @@ def _enum_issues(r):
             out.append("E_RECEIPT_ENUM")
     if r["clock_source"] != "nts":
         out.append("E_RECEIPT_ENUM")
+    # schema-3 (table version 1.2as, U-198): the signal of the observed transition
+    if r.get("observed_via") is not None and r["observed_via"] not in OBSERVED_VIA:
+        out.append("E_RECEIPT_ENUM")
     # MIP 1.2aq U-164: the closed enums of the optional `solo` field (MIP-SOLO-8)
     solo = r.get("solo")
     if solo is not None and (solo.get("profile") != "solo" or not all(x in SOLO_SUBSTITUTES for x in solo.get("substitutes", []))):
@@ -301,6 +304,18 @@ def _binding_issues(r, permit):
         out.append("E_ASSURANCE_ABOVE_STORE")
     if r["enforcement"] != "observe" and not attested:
         out.append("E_ENFORCEMENT_ABOVE_STORE")
+    # schema-3 (1.2as U-198, MIP-OBJ-41): set only on a git target, together, only with TRANSITION_OBSERVED, and the same tip as
+    # new_tip_oid on an enforce receipt (GIT_ENFORCEMENT; schema-3c); at most one E_RECEIPT_FIELD from these (schema-3b), as the JS
+    if "observed_tip_oid" in r:
+        tip = r["observed_tip_oid"]
+        tip_set, via_set = tip is not None, r["observed_via"] is not None
+        new_tip = r["new_tip_oid"]
+        if (tip_set or via_set) and not is_git_target(permit):
+            out.append("E_RECEIPT_FIELD")
+        elif tip_set != via_set or (tip_set and "TRANSITION_OBSERVED" not in r["claims"]):
+            out.append("E_RECEIPT_FIELD")
+        elif r["enforcement"] in GIT_ENFORCEMENT and isinstance(tip, bytes) and isinstance(new_tip, bytes) and tip != new_tip:
+            out.append("E_RECEIPT_FIELD")
     if (r["receipt_seq"] == 0) != (r["previous_receipt_core_digest"] is None):
         out.append("E_RECEIPT_CHAIN")
     return out
@@ -311,14 +326,16 @@ def _claim_issues(r, ctx):
     policy = ctx["policy"]
     basis = {
         "EFFECT_PERMITTED": lambda: r["decision"] in ("approve", "auto"),
-        "TRANSITION_OBSERVED": lambda: r["outcome"] == "TRANSITION_OBSERVED",
+        # schema-3 (1.2as U-198): on a git target the basis is also the observed transition; elsewhere it stays the outcome
+        "TRANSITION_OBSERVED": lambda: r["outcome"] == "TRANSITION_OBSERVED" and not ("observed_tip_oid" in r and ctx.get("git_target") and r["observed_tip_oid"] is None),
         "REQUEST_DISPATCHED": lambda: r["outcome"] == "REQUEST_DISPATCHED",
         "NO_DISPATCH_PROVEN": lambda: False,
         "ANCHORED": lambda: ctx["anchored"],
         "COUNTERSIGNED": lambda: ctx["countersignature_present"],
         "STORE_ROOT_ANCHORED": lambda: False,
         "DELAY_BOUNDED": lambda: policy is None or r["time_error_bound"] <= policy["max_time_error_bound"],
-        "INVENTORY_CLEAN": lambda: clean,
+        # schema-3 (1.2as U-198): with the writer count field only a measured 0 (null is an unread count, not zero)
+        "INVENTORY_CLEAN": lambda: clean and (WRITERS_FIELD not in r or (is_int(r[WRITERS_FIELD]) and r[WRITERS_FIELD] == 0)),
         "ENFORCE_ACTIVE": lambda: r["enforcement"] != "observe" and clean and r["attestation_result"].get("status") == "pass",
         "OBSERVE_ONLY": lambda: r["enforcement"] == "observe",
     }
@@ -351,11 +368,19 @@ def row_ceiling(r, ctx):
     return "request", "request_row"
 
 
+WRITERS_FIELD = "writers_outside_executor_at_consumption"
+
+
+def is_git_target(permit):
+    """A git target (MIP-OBJ-40): both git forms of the Permit `target_scope` carry `ref`."""
+    return permit is not None and isinstance(permit.get("target_scope"), dict) and "ref" in permit["target_scope"]
+
+
 def receipt_issues(r, permit, ctx):
     out = _enum_issues(r)
     if out:
         return out
-    return _binding_issues(r, permit) + _claim_issues(r, ctx)
+    return _binding_issues(r, permit) + _claim_issues(r, {**ctx, "git_target": is_git_target(permit)})
 
 
 def overclaim(r, ctx):

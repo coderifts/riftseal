@@ -1,4 +1,4 @@
-; revocation-snapshot.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; revocation-snapshot.v1.cddl: generated from the MIP 1.2as 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 revocation-snapshot = {
   1: tstr,  ; iss (2.1: tstr)

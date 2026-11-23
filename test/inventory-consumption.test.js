@@ -64,7 +64,7 @@ test('MIP-CONF-865 enforce: with an attesting store the consumption goes on with
   } finally { await gw.close(); }
 });
 
-test('agent-auth-2a control: without a writer the receipt carries INVENTORY_CLEAN in observe and with an attesting store; the receipt payload has no new field', async () => {
+test('agent-auth-2a control: without a writer the receipt carries INVENTORY_CLEAN in observe and with an attesting store; schema-3: the receipt carries the measured count 0', async () => {
   for (const store of TPM.skip ? ['soft'] : ['soft', 'tpm']) {
     const gw = await githubWorld({ store });
     try {
@@ -72,7 +72,8 @@ test('agent-auth-2a control: without a writer the receipt carries INVENTORY_CLEA
       assert.equal(final?.state, 'COMMITTED', store);
       assert.ok(final.receipt.payload.get('claims').includes('INVENTORY_CLEAN'), store);
       assert.deepEqual(pairOf(final.receipt.payload.get('claims')), [store === 'tpm' ? 'ENFORCE_ACTIVE' : 'OBSERVE_ONLY'], store);
-      assert.equal([...final.receipt.payload.keys()].some((k) => /writers_outside/.test(String(k))), false, 'no writer count field in the receipt');
+      // schema-3 (1.2as U-198): the measured count is the receipt field (0 here); before 1.2as the receipt carried no such field
+      assert.equal(final.receipt.payload.get('writers_outside_executor_at_consumption'), 0, 'the measured writer count in the receipt');
       assert.equal(final.receipt.verifier.exitCode, 0, store);
     } finally { await gw.close(); }
   }
@@ -95,7 +96,7 @@ test('agent-auth-2a enforce (TPM store, swtpm): an unread writer count at consum
   } finally { await gw.close(); }
 });
 
-test('agent-auth-2a the receipt shape without swtpm: an enforced hosted receipt with writers (1), an unread count (null) or none (0) has exactly one of ENFORCE_ACTIVE / OBSERVE_ONLY, INVENTORY_CLEAN only with 0, and no receipt issue (MIP-OBJ-41)', async () => {
+test('agent-auth-2a the receipt shape without swtpm: an enforced hosted receipt with writers (1), an unread count (null) or none (0) has exactly one of ENFORCE_ACTIVE / OBSERVE_ONLY, INVENTORY_CLEAN only with 0, and no receipt issue (MIP-OBJ-41; schema-3: a path that does not count writes null)', async () => {
   const gw = await githubWorld();
   try {
     const { pr } = await consume(gw);
@@ -103,7 +104,7 @@ test('agent-auth-2a the receipt shape without swtpm: an enforced hosted receipt 
       permit: pr.permit.payload, outcome: 'TRANSITION_OBSERVED', iat: gw.now(), displayDigest: new Uint8Array(32), workloadId: 'w', keyStatusSnapshotId: 'k',
       storeId: 'tpm-store-1', writerEpoch: 1, timeErrorBound: 120, maxTimeErrorBound: gw.iss.policy.payload.get('max_time_error_bound'), inventoryAtConsumption: 'clean',
       receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest: digest('input', new TextEncoder().encode('attest')),
-      enforcement: 'required_check_post', prCount: 1, newTipOid: new Uint8Array(20).fill(0xb2),
+      enforcement: 'required_check_post', prCount: 1, newTipOid: new Uint8Array(20).fill(0xb2), observedVia: 'push',
     };
     // the permit of the soft world says observe; the enforced shape is judged against the same permit with enforcement set
     const permit = new Map([...pr.permit.payload, ['enforcement', 'required_check_post']]);
@@ -114,8 +115,9 @@ test('agent-auth-2a the receipt shape without swtpm: an enforced hosted receipt 
       assert.equal(claims.includes('INVENTORY_CLEAN'), clean, String(writers));
       assert.deepEqual(receiptIssues(r, permit, { policy: gw.iss.policy.payload }).map((i) => i.code ?? i), [], String(writers));
     }
-    // the observe shape: null and a positive count give no INVENTORY_CLEAN; 0 and undefined (a path that does not count) do
-    for (const [writers, clean] of [[null, false], [2, false], [0, true], [undefined, true]]) {
+    // the observe shape: null and a positive count give no INVENTORY_CLEAN, only 0 does; schema-3 (1.2as U-198): a path that does not
+    // count (undefined) writes null into the receipt field, so it gives none either (before 1.2as it did)
+    for (const [writers, clean] of [[null, false], [2, false], [0, true], [undefined, false]]) {
       const claims = observeReceiptPayload({ ...base, permit: pr.permit.payload, writersOutsideExecutor: writers }).get('claims');
       assert.equal(claims.includes('INVENTORY_CLEAN'), clean, String(writers));
       assert.deepEqual(pairOf(claims), ['OBSERVE_ONLY'], String(writers));

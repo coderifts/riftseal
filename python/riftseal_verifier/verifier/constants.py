@@ -32,6 +32,8 @@ OUTCOMES = ("APPROVED_REQUEST", "REQUEST_DISPATCHED", "UNCERTAIN", "TRANSITION_O
 DECISIONS = ("approve", "auto", "deny")
 ENFORCEMENT = ("server_hook", "required_check_post", "broker", "db_adapter", "observe")
 GIT_ENFORCEMENT = ("server_hook", "required_check_post")
+# schema-3 (1.2as U-198): the closed enum of the receipt `observed_via` (2.1)
+OBSERVED_VIA = ("push", "merge_group_destroyed", "poll")
 INVENTORY = ("clean", "unknown", "tainted")
 PRECONDITIONS = ("atomic_on_write", "read_only", "none")
 ATTESTATION_STATUS = ("pass", "fail", "not_evaluated")

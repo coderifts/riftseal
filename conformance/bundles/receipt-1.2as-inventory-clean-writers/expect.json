@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-inventory-clean-writers",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: INVENTORY_CLEAN with one writer outside the executor at consumption (MIP-OBJ-41)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

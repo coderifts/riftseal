@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-baseline-digest-mismatch",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: the writer-baseline element payload digest is not the receipt writer_baseline_digest",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_WRITER_BASELINE_DIGEST"
+    ]
+  }
+}

@@ -17,12 +17,19 @@ def _uint(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_UINT
 
 
-def _js(v):
-    """The JS String(v) of a decoded CBOR value, for the texts that name a value."""
+def _shown(v):
+    """schema-3: a value named in a text, the same as the JS shownValue: a scalar as itself (null, true, false, the integer, the
+    text), a bstr, an array or a map by its CBOR type name, not the host representation."""
     if v is None:
         return "null"
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, bytes):
+        return "bstr"
+    if isinstance(v, list):
+        return "array"
+    if isinstance(v, dict):
+        return "map"
     return v if isinstance(v, str) else str(v)
 
 
@@ -31,7 +38,7 @@ def _id_issue(id_):
         return "the mutation id must be a three-element array"
     jti, type_, seq = id_
     if type_ not in MUTATION_TYPES:
-        return f"unknown mutation_type: {_js(type_)}"
+        return f"unknown mutation_type: {_shown(type_)}"
     if not _bytes(seq, 8):
         return "the sequence number must be an 8-byte bstr"
     if (jti is not None) if type_ == "CANARY_IMPORT" else not _bytes(jti, _TYPE["jti"]["size"]):
@@ -65,13 +72,13 @@ def _jti_record_issue(rec):
         return "state must be from the MIP-OBJ-34 enum and match mutation_type"
     reason = rec["reason"]
     if (reason not in REASONS) if state == "REJECTED" else reason is not None:
-        return f"reason must be from the closed enum with REJECTED, otherwise null ({_js(reason)})"
+        return f"reason must be from the closed enum with REJECTED, otherwise null ({_shown(reason)})"
     ev = rec["wire_evidence_hash"]
     if ev is not None and not (_bytes(ev, _TYPE["wire_evidence_hash"]["size"]) and state == "REJECTED" and reason in EVIDENCE_REASONS):
         return "wire_evidence_hash is only allowed on a wire_mismatch / cas_conflict REJECTED"
     outcome = rec["outcome"]
     if outcome is not None and outcome not in OUTCOMES:
-        return f"unknown outcome: {_js(outcome)}"
+        return f"unknown outcome: {_shown(outcome)}"
     return None
 
 

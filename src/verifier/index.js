@@ -6,6 +6,7 @@ import { canonicalize } from '../jcs.js';
 import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP, MIP_VERSIONS } from './constants.js';
 import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
 import { createState, reason, openSigned, recordInputTyp } from './inputs.js';
+import { writerBaselineIssues } from './writer-baseline.js';
 import { newestOfChain, isAncestorOrSelf, keyState, verdictRow, accepting } from './status.js';
 import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
@@ -250,7 +251,8 @@ function evaluate(st, b, pin) {
   // come only from a policy valid under the pinned owner signature
   const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
   const rctx = { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted };
-  const rIssues = [...receiptIssues(receipt, permit, rctx), ...(b.consumeLeaf ? consumeLeafIssues(st, b.consumeLeaf, receipt, anchors.find((x) => x.kind === 'log') ?? null) : [])];
+  const rIssues = [...receiptIssues(receipt, permit, rctx), ...(b.consumeLeaf ? consumeLeafIssues(st, b.consumeLeaf, receipt, anchors.find((x) => x.kind === 'log') ?? null) : []),
+    ...(b.writerBaseline ? writerBaselineIssues(st, b.writerBaseline, receipt, pin.owners) : [])];
   if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
 
   const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers, ownerKeys: pin.owners });

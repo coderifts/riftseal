@@ -84,7 +84,7 @@ test('MIP-CONF-867 the verifier: an unknown spec version is E_SPEC_VERSION_UNSUP
     assert.equal(v.detail.reasons.some((x) => x.code === 'E_SCHEMA'), false, name);
   }
   // the shared text (python/tests/test_spec_version.py pins the same string)
-  assert.equal(unsupportedMessage('the receipt protected header', '9.9zz'), 'unsupported spec version "9.9zz" in the receipt protected header: this verifier knows 1.2ar (and objects without the field, read as 1.2ar)');
+  assert.equal(unsupportedMessage('the receipt protected header', '9.9zz'), 'unsupported spec version "9.9zz" in the receipt protected header: this verifier knows 1.2ar, 1.2as (and objects without the field, read as 1.2ar)');
 });
 
 test('MIP-CONF-867 a server statement opened after openAll: an unknown spec version on it alone is UNKNOWN_PROFILE_VERSION, also beside a request receipt that needs no trusted transition (before the fix: exit 0, SIGNATURE_VALID)', () => {

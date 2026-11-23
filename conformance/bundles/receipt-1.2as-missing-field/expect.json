@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-missing-field",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: a 1.2as receipt without writers_outside_executor_at_consumption (required, nullable): a schema error",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_SCHEMA"
+    ]
+  }
+}

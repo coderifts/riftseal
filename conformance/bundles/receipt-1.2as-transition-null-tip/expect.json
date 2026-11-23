@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-transition-null-tip",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: TRANSITION_OBSERVED on a git target with a null observed_tip_oid (MIP-OBJ-41)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_CLAIM_BASIS"
+    ]
+  }
+}

@@ -3,7 +3,7 @@
 // bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
-import { MIP_AR_FILE } from './mip-pin.js';
+import { MIP_AR_FILE, MIP_AS_FILE } from './mip-pin.js';
 import { CURRENT_SPEC_VERSION, LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../spec-version.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
@@ -16,9 +16,10 @@ export const TABLE41_SCHEMA_OBJECTS = ['activation-evidence', 'failure-report', 
 // MIP 1.2ar: every schema comes from the 2.1 field table of the English edition 1.2ar (closed enums as enums, optional fields outside
 // `required`, U-163)
 // schema-1 (MIP 1.2as U-196): one closed 2.1 table per spec version, each generated from the MIP release of that version (its own
-// file, so the provenance label is the actual source); the schemas/ files are the current version's. The 1.2as 2.1 table rows are
-// the 1.2ar rows (test/schema-mirror.test.js measures it), so 1.2as objects use table version 1.2ar, and schemas/ is unchanged.
-export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE });
+// file, so the provenance label is the actual source); the schemas/ files are the current version's. schema-3 (1.2as U-198): the
+// 1.2as table is the 1.2ar table with the four receipt rows of D8 and the optional failure report fields (test/schema-mirror.test.js
+// measures the difference), and schemas/ follows 1.2as.
+export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE, '1.2as': MIP_AS_FILE });
 const sourceOf = (v) => `MIP ${v} 2.1`;
 const SOURCE = sourceOf(CURRENT_SPEC_VERSION);
 const ANY_MAP = '{ * (tstr / int) => any }';

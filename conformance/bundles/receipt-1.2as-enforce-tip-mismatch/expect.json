@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-enforce-tip-mismatch",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: an enforce receipt whose new_tip_oid and observed_tip_oid name different tips (MIP-OBJ-41)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_RECEIPT_FIELD"
+    ]
+  }
+}

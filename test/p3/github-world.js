@@ -145,7 +145,7 @@ export function addPrApp(gw, { appId = 990101, installationId = 990111, slug = '
 }
 
 /** The receipt (soft: observe; TPM: required_check_post, with an RFC 3161 anchor), the countersignature with its own fetch, and the verifier. */
-export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enforcement, prCount, inventory, writers = null }) {
+export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, observedVia = null, enforcement, prCount, inventory, writers = null }) {
   const { iss, K } = gw;
   const kss = iss.latestKeyStatus();
   const kssId = decode(coseVerify(kss, K.issuer.publicKey).payload).get('snapshot_id');
@@ -159,7 +159,7 @@ export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, enfor
   const payload = hostedReceiptPayload({
     permit: permit.payload, outcome, iat: gw.now(), displayDigest: DISPLAY, workloadId: HOOK_SPIFFE, keyStatusSnapshotId: kssId,
     storeId: gw.store.storeId, writerEpoch: gw.lease().epoch, timeErrorBound: 120, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
-    inventoryAtConsumption: inventory, writersOutsideExecutor: writers, receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest, enforcement, newTipOid, prCount,
+    inventoryAtConsumption: inventory, writersOutsideExecutor: writers, receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest, enforcement, newTipOid, observedVia, prCount,
   });
   let bytes = signReceipt(payload, K.executor.privateKey);
   if (tpm) { gw.clock.t += 60; bytes = anchorReceipt(gw.tw.tsa, bytes, gw.now()).bytes; gw.clock.t += 10; }

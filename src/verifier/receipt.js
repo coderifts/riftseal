@@ -3,10 +3,14 @@
 // is unjudgeable (MALFORMED); an unknown MIP or projection version is UNKNOWN_PROFILE_VERSION (MIP-VER-21).
 import {
   MIP_VERSIONS, PROJECTION_VERSIONS, PROVES, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, INVENTORY,
-  ATTESTATION_STATUS, CLAIMS, PRECONDITIONS, SOLO_SUBSTITUTES, provesAbove,
+  ATTESTATION_STATUS, CLAIMS, PRECONDITIONS, SOLO_SUBSTITUTES, OBSERVED_VIA, provesAbove,
 } from './constants.js';
+import { sameBytes } from './keys.js';
 
 const issue = (code, message) => ({ object: 'receipt', code, message });
+const WRITERS_FIELD = 'writers_outside_executor_at_consumption';
+/** A git target (MIP-OBJ-40): both git forms of the Permit `target_scope` carry `ref`. */
+export const isGitTarget = (permit) => permit?.get('target_scope') instanceof Map && permit.get('target_scope').has('ref');
 
 /** UNKNOWN_PROFILE_VERSION issue or null (MIP-VER-21). */
 export function versionIssue(payload, object, registered = MIP_VERSIONS) {
@@ -24,6 +28,8 @@ function enumIssues(r) {
   inEnum('inventory_state_at_issuance', INVENTORY); inEnum('inventory_state_at_consumption', INVENTORY);
   inEnum('precondition', PRECONDITIONS);
   if (r.get('clock_source') !== 'nts') out.push(issue('E_RECEIPT_ENUM', 'clock_source ≠ nts (MIP-OBJ-23)'));
+  // schema-3 (table version 1.2as, U-198): the signal of the observed transition
+  if (r.has('observed_via') && r.get('observed_via') !== null && !OBSERVED_VIA.includes(r.get('observed_via'))) out.push(issue('E_RECEIPT_ENUM', `observed_via ∉ closed enum (${r.get('observed_via')})`));
   // MIP 1.2aq U-164: the closed enums of the optional `solo` field (MIP-SOLO-8)
   const solo = r.get('solo');
   if (solo !== undefined && (solo.get('profile') !== 'solo' || !solo.get('substitutes').every((x) => SOLO_SUBSTITUTES.includes(x)))) {
@@ -61,6 +67,20 @@ function bindingIssues(r, permit) {
   const attested = r.get('attestation_result').get('status') === 'pass';
   if (r.get('assurance_level') !== 'observe' && !attested) out.push(issue('E_ASSURANCE_ABOVE_STORE', 'non-observe assurance_level without an attested store (attestation_result: pass) (MIP-OBJ-43)'));
   if (r.get('enforcement') !== 'observe' && !attested) out.push(issue('E_ENFORCEMENT_ABOVE_STORE', 'non-observe enforcement without an attested store (attestation_result: pass) (MIP-OBJ-43)'));
+  // schema-3 (1.2as U-198, MIP-OBJ-41): the observed transition is a git OID and a git signal, so the two fields are set only on a git
+  // target; they come together, and only with TRANSITION_OBSERVED; on an enforce receipt (GIT_ENFORCEMENT) with new_tip_oid both name
+  // the same tip (in observe a set new_tip_oid is E_NEW_TIP_OID alone, schema-3c). At most one E_RECEIPT_FIELD from these (schema-3b)
+  if (r.has('observed_tip_oid')) {
+    const tip = r.get('observed_tip_oid'); const tipSet = tip !== null; const viaSet = r.get('observed_via') !== null;
+    const newTip = r.get('new_tip_oid');
+    if ((tipSet || viaSet) && !isGitTarget(permit)) {
+      out.push(issue('E_RECEIPT_FIELD', 'observed_tip_oid and observed_via are set only on a git target (a Permit target_scope with ref, MIP-OBJ-40, MIP-OBJ-41)'));
+    } else if (tipSet !== viaSet || (tipSet && !r.get('claims').includes('TRANSITION_OBSERVED'))) {
+      out.push(issue('E_RECEIPT_FIELD', 'observed_tip_oid and observed_via are both null or both set, and set only with TRANSITION_OBSERVED (MIP-OBJ-41)'));
+    } else if (GIT_ENFORCEMENT.includes(r.get('enforcement')) && tip instanceof Uint8Array && newTip instanceof Uint8Array && !sameBytes(tip, newTip)) {
+      out.push(issue('E_RECEIPT_FIELD', 'new_tip_oid and observed_tip_oid name different tips (MIP-OBJ-41)'));
+    }
+  }
   const seq = r.get('receipt_seq'); const prev = r.get('previous_receipt_core_digest');
   if ((seq === 0) !== (prev === null)) out.push(issue('E_RECEIPT_CHAIN', 'receipt_seq 0 ↔ previous_receipt_core_digest null (MIP-OBJ-23)'));
   return out;
@@ -76,7 +96,9 @@ function claimIssues(r, ctx) {
   const claims = r.get('claims');
   const basis = {
     EFFECT_PERMITTED: () => ['approve', 'auto'].includes(r.get('decision')),
-    TRANSITION_OBSERVED: () => r.get('outcome') === 'TRANSITION_OBSERVED',
+    // schema-3 (1.2as U-198): on a git target the basis is also the observed transition (observed_tip_oid); on an MCP/HTTP or DB
+    // target it stays the outcome (row (6) of MIP-VER-16 needs the MIP-DEF-18 statement)
+    TRANSITION_OBSERVED: () => r.get('outcome') === 'TRANSITION_OBSERVED' && !(r.has('observed_tip_oid') && ctx.gitTarget && r.get('observed_tip_oid') === null),
     REQUEST_DISPATCHED: () => r.get('outcome') === 'REQUEST_DISPATCHED',
     NO_DISPATCH_PROVEN: () => false,
     ANCHORED: () => ctx.anchored,
@@ -84,7 +106,9 @@ function claimIssues(r, ctx) {
     STORE_ROOT_ANCHORED: () => false,
     // without policy content the code cannot be judged: not a schema error (a missing policy acts through the proves ceiling)
     DELAY_BOUNDED: () => !ctx.policy || r.get('time_error_bound') <= ctx.policy.get('max_time_error_bound'),
-    INVENTORY_CLEAN: () => r.get('inventory_state_at_issuance') === 'clean' && r.get('inventory_state_at_consumption') === 'clean',
+    // schema-3 (1.2as U-198): with the writer count field only a measured 0 (null is an unread count, not zero)
+    INVENTORY_CLEAN: () => r.get('inventory_state_at_issuance') === 'clean' && r.get('inventory_state_at_consumption') === 'clean'
+      && (!r.has(WRITERS_FIELD) || r.get(WRITERS_FIELD) === 0),
     ENFORCE_ACTIVE: () => r.get('enforcement') !== 'observe' && r.get('inventory_state_at_issuance') === 'clean'
       && r.get('inventory_state_at_consumption') === 'clean' && r.get('attestation_result').get('status') === 'pass',
     OBSERVE_ONLY: () => r.get('enforcement') === 'observe',
@@ -121,7 +145,7 @@ export function rowCeiling(r, { trustedTransition, anchored }) {
 export function receiptIssues(r, permit, ctx) {
   const out = [...enumIssues(r)];
   if (out.length) return out;
-  out.push(...bindingIssues(r, permit), ...claimIssues(r, ctx));
+  out.push(...bindingIssues(r, permit), ...claimIssues(r, { ...ctx, gitTarget: isGitTarget(permit) }));
   return out;
 }
 

@@ -15,6 +15,7 @@ export const BUNDLE_FILES = Object.freeze({
   logConsistency: 'log-consistency.cbor',
   failureReport: 'failure-report.cbor', // P3b: optional failure report (MIP-GIT-17); a non-verdict output field
   consumeLeaf: 'consume-leaf.cbor', // MIP 1.2ap U-116 (MIP-VER-30): optional anchored consume leaf
+  writerBaseline: 'writer-baseline.cose', // schema-3 (1.2as U-198): optional owner-signed writer baseline (MIP-GIT-18)
   pin: 'pin.json',
   asOf: 'as-of.json',
 });

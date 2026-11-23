@@ -7,8 +7,15 @@ export class HostedReceiptError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'HostedReceiptError'; this.code = code; }
 }
 
-/** @param o the observe/enforced receipt fields, and { enforcement: 'observe' | 'required_check_post', newTipOid (20 bytes), prCount } */
+/**
+ * @param o the observe/enforced receipt fields, and { enforcement: 'observe' | 'required_check_post', newTipOid (20 bytes), prCount,
+ *   observedVia (schema-3: the signal that observed the transition, push | merge_group_destroyed | poll) }
+ * schema-3 (1.2as U-198): with TRANSITION_OBSERVED the observed transition is the group head the ref reached (`observed_tip_oid`, the
+ * same OID the hosted check hands over as `newTipOid`) and the signal; `new_tip_oid` stays null in observe (MIP-OBJ-23).
+ */
 export function hostedReceiptPayload(o) {
+  const seen = o.outcome === 'TRANSITION_OBSERVED';
+  o = { ...o, observedTipOid: seen ? o.newTipOid ?? null : null, observedVia: seen ? o.observedVia ?? null : null };
   // MIP 1.2ao DIV-8: the receipt carries the merge group PR count (`merge_group_size`), also with observe
   if (o.enforcement === 'observe') return observeReceiptPayload({ ...o, mergeGroupSize: o.prCount ?? null });
   if (o.enforcement !== 'required_check_post') throw new HostedReceiptError('E_ENFORCEMENT', 'the hosted check enforcement is observe or required_check_post (MIP-GIT-26)');

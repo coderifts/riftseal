@@ -17,11 +17,21 @@ const MAX_UINT = Number.MAX_SAFE_INTEGER; // 1.2an: 2^53 − 1
 const isBytes = (v, n) => v instanceof Uint8Array && (n === undefined || v.length === n);
 export const isRecordUint = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_UINT;
 const sameKeySet = (rec, keys) => rec.size === keys.length && keys.every((k) => rec.has(k));
+/**
+ * schema-3: a value named in a text, the same in both verifiers (python consume_record.py `_shown`): a scalar as itself (null, true,
+ * false, the integer, the text), a bstr, an array or a map by its CBOR type name, not the host representation.
+ */
+export function shownValue(v) {
+  if (v instanceof Uint8Array) return 'bstr';
+  if (Array.isArray(v)) return 'array';
+  if (v instanceof Map) return 'map';
+  return String(v);
+}
 
 function idIssue(id) {
   if (!Array.isArray(id) || id.length !== 3) return 'the mutation id must be a three-element array';
   const [jti, type, seq] = id;
-  if (!MUTATION_TYPES.includes(type)) return `unknown mutation_type: ${String(type)}`;
+  if (!MUTATION_TYPES.includes(type)) return `unknown mutation_type: ${shownValue(type)}`;
   if (!isBytes(seq, 8)) return 'the sequence number must be an 8-byte bstr';
   if (type === 'CANARY_IMPORT' ? jti !== null : !isBytes(jti, 16)) return 'the jti must be 16 bytes, null for a canary import';
   return null;
@@ -45,11 +55,11 @@ function jtiRecordIssue(rec) {
   const state = rec.get('state');
   if (!STATES.includes(state) || state !== type) return 'state must be from the MIP-OBJ-34 enum and match mutation_type';
   const reason = rec.get('reason');
-  if (state === 'REJECTED' ? !REASONS.includes(reason) : reason !== null) return `reason must be from the closed enum with REJECTED, otherwise null (${String(reason)})`;
+  if (state === 'REJECTED' ? !REASONS.includes(reason) : reason !== null) return `reason must be from the closed enum with REJECTED, otherwise null (${shownValue(reason)})`;
   const ev = rec.get('wire_evidence_hash');
   if (ev !== null && !(isBytes(ev, 32) && state === 'REJECTED' && EVIDENCE_REASONS.includes(reason))) return 'wire_evidence_hash is only allowed on a wire_mismatch / cas_conflict REJECTED';
   const outcome = rec.get('outcome');
-  if (outcome !== null && !OUTCOMES.includes(outcome)) return `unknown outcome: ${String(outcome)}`;
+  if (outcome !== null && !OUTCOMES.includes(outcome)) return `unknown outcome: ${shownValue(outcome)}`;
   return null;
 }
 

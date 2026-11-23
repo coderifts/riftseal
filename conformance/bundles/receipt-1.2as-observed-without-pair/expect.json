@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-observed-without-pair",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: observed_tip_oid without observed_via (both null or both set, MIP-OBJ-41)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_RECEIPT_FIELD"
+    ]
+  }
+}

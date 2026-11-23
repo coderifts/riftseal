@@ -1,0 +1,17 @@
+{
+  "bundle": "receipt-1.2as-observe",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: an observe receipt of table version 1.2as (new_tip_oid null, the observed transition by a poll, writer count 0 with INVENTORY_CLEAN)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "decision",
+    "ceiling": "decision_observe"
+  }
+}

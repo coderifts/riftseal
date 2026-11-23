@@ -22,6 +22,9 @@ export const TYP = Object.freeze({
   'key-register': 'application/vnd.riftseal.key-register.v1+cwt',
   'key-status-snapshot': 'application/vnd.riftseal.key-status-snapshot.v1+cwt',
   ...TABLE41_TYP, // schema-2 (1.2as U-197): the six 4.1 objects without a golden file
+  // schema-3 (1.2as U-198): the two 4.1 CWT objects whose golden file was missing
+  'server-statement': 'application/vnd.riftseal.server-statement.v1+cwt',
+  'mandate-history': 'application/vnd.riftseal.mandate-history.v1+cwt',
 });
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());
@@ -242,6 +245,9 @@ export function buildValid(keys) {
     receipt: { signer: 'executor', alg: ALG.ESP256, payload: receipt },
     countersignature: { signer: 'issuer', alg: ALG.Ed25519, payload: countersignature },
     ...table41Signed({ T0, fixed, M, jti: JTI, aud: AUD, package: d.package, receiptCore: d.receipt_core, targetScope: permit.get('target_scope') }),
+    // schema-3 (1.2as U-198): the MIP-DEF-18 statement of the trusted resource server and the mandate history chain element, as in the bundles
+    'server-statement': { signer: 'def18', alg: ALG.Ed25519, payload: M([[1, 'def18-test'], [6, T0 + 90], ['package_digest', d.package], ['binding_index', 0], ['transition_observed', true]]) },
+    'mandate-history': { signer: 'owner', alg: ALG.Ed25519, payload: M([[6, mandate.get(5)], ['mandate_version', 1], ['mandate_digest', d.mandate], ['valid_from', mandate.get(5)], ['previous_mandate_digest', null]]) },
   };
   for (const [slug, s] of Object.entries(signed)) {
     s.payloadBytes = encode(s.payload);
@@ -300,7 +306,7 @@ export function buildInvalid(keys, v) {
     const otherTyp = slug === 'receipt' ? TYP.permit : TYP.receipt;
     add(slug, { conf: 'MIP-CONF-794', mutation: `typ of another object type (${otherTyp})`, bytes: resignProtected(key, withField(base, 16, otherTyp), s.payloadBytes), expect: { layer: 'cose', code: 'E_TYP', expectedTyp: typ } });
     add(slug, { conf: 'MIP-CONF-794', mutation: 'foreign unprotected key (4)', bytes: resignProtected(key, base, s.payloadBytes, new Map([[4, key.kid]])), expect: { layer: 'cose', code: 'E_UNPROTECTED' } });
-    const other = slug === 'receipt' ? keys.issuer : keys.def18;
+    const other = slug === 'receipt' || s.signer === 'def18' ? keys.issuer : keys.def18; // schema-3: the server statement is signed by def18
     add(slug, { conf: 'MIP-CONF-794', mutation: `the kid is the thumbprint of another key (${other.name})`, bytes: resignProtected(key, withField(base, 4, other.kid), s.payloadBytes), expect: { layer: 'cose', code: 'E_KID' } });
     // MIP-CONF-798: tag 18, detached payload, modified payload (not valid over the Signature1 Sig_structure)
     add(slug, { conf: 'MIP-CONF-798', mutation: 'COSE_Sign1 tag 18 before the envelope', bytes: new Uint8Array([0xd2, ...s.bytes]), expect: { layer: 'cose', code: 'E_CBOR' } });

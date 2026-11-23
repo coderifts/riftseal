@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-1.2as-observed-on-mcp-target",
+  "conf": [
+    "MIP-CONF-869"
+  ],
+  "note": "MIP 1.2as U-198: TRANSITION_OBSERVED with the observed pair on an MCP target (target_scope without ref): the observed fields are set only on a git target (MIP-OBJ-41)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_RECEIPT_FIELD"
+    ]
+  }
+}

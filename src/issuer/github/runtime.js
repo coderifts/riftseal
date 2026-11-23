@@ -271,7 +271,7 @@ export default async function runtime({ config, clients, env = process.env, base
     if (e instanceof WriterBaselineError) throw new GithubConfigError(`${WRITER_BASELINE_FILE}: ${e.message}`);
     throw e;
   }
-  // the baseline digest has no field in a signed object (2.1, schemas/ unchanged): it is in this start log only
+  // schema-3 (1.2as U-198): the baseline digest is the receipt's writer_baseline_digest (and in this start log)
   log(writerBaseline ? `writer baseline: signed by the owner, ${writerBaseline.payload.get('installations').length} installation(s), digest ${hex(writerBaseline.digest)}` : 'writer baseline: none (every App installation with contents: write counts as a writer)');
   const issuerSigner = signerOf(readKey(baseDir, RUNTIME_KEYS.issuer));
   const executorKey = readKey(baseDir, RUNTIME_KEYS.executor);
@@ -383,7 +383,7 @@ export default async function runtime({ config, clients, env = process.env, base
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
-  const writeReceipt = async ({ permit, outcome, newTipOid, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
+  const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
     // display_digest: the rendering the approvers signed ([decision, package_digest, display_digest], matched by the issuer against
     // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then
     const approval = (permit.payload.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')));
@@ -395,8 +395,10 @@ export default async function runtime({ config, clients, env = process.env, base
     const payload = hostedReceiptPayload({
       permit: permit.payload, outcome, iat: now(), displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
       storeId: STORE_ID, writerEpoch: startWriter().epoch, timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
-      // agent-auth-2a: the writer count at consumption decides INVENTORY_CLEAN (an unknown count, null, is not zero); no new field
-      inventoryAtConsumption: inventory, writersOutsideExecutor: writers, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
+      // agent-auth-2a, schema-3 (1.2as U-198): the writer count at consumption is the receipt field and decides INVENTORY_CLEAN (an
+      // unknown count, null, is not zero); the observed transition (the group head the ref reached, and the signal); the baseline digest
+      inventoryAtConsumption: inventory, writersOutsideExecutor: writers,
+      observedVia, writerBaselineDigest: writerBaseline?.digest ?? null, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
       enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)),
     });
     const bytes = signReceipt(payload, executorKey);

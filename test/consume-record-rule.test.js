@@ -76,3 +76,25 @@ test('MIP-CONF-868 the three proof-consistent golden bundles: MALFORMED, exit 2,
   const ok = verifyBundle(loadBundleDir(new URL('conformance/bundles/consume-leaf-committed/', ROOT).pathname));
   assert.equal(ok.exitCode, 0);
 });
+
+test('schema-3: the value a text names is its CBOR type name (bstr, array, map) or the scalar, the same in both verifiers: the eight branches of the Grok schema-2 review (python/tests/test_consume_record.py pins the same strings)', () => {
+  const jti = new Uint8Array(16).fill(1);
+  const base = (type) => jtiRecord({ jti, type, seq: 1, packageDigest: new Uint8Array(32), bindingIndex: 0, writerEpoch: 1, attemptedAt: 10, timeErrorBound: 120, reason: type === 'REJECTED' ? 'other' : null });
+  const withId = (t) => new Map(base('COMMITTED')).set('id', [jti, t, new Uint8Array(8)]);
+  const set = (type, k, v) => new Map(base(type)).set(k, v);
+  const cases = [
+    ['type-unknown-bstr', withId(new Uint8Array([9, 9])), 'unknown mutation_type: bstr'],
+    ['type-unknown-array', withId([1, 2]), 'unknown mutation_type: array'],
+    ['type-unknown-map', withId(new Map([['a', 1]])), 'unknown mutation_type: map'],
+    ['reason-rejected-bstr', set('REJECTED', 'reason', new Uint8Array([3, 3])), 'reason must be from the closed enum with REJECTED, otherwise null (bstr)'],
+    ['reason-rejected-array', set('REJECTED', 'reason', [1, 2]), 'reason must be from the closed enum with REJECTED, otherwise null (array)'],
+    ['outcome-bstr', set('COMMITTED', 'outcome', new Uint8Array([5, 5])), 'unknown outcome: bstr'],
+    ['outcome-array', set('COMMITTED', 'outcome', [1, 2]), 'unknown outcome: array'],
+    ['outcome-map', set('COMMITTED', 'outcome', new Map([['a', 1]])), 'unknown outcome: map'],
+  ];
+  for (const [name, rec, text] of cases) assert.equal(rule.consumeRecordIssue(rec), text, name);
+  // the scalars stay themselves
+  assert.equal(rule.consumeRecordIssue(set('COMMITTED', 'outcome', 7)), 'unknown outcome: 7');
+  assert.equal(rule.consumeRecordIssue(set('COMMITTED', 'outcome', true)), 'unknown outcome: true');
+  assert.equal(rule.consumeRecordIssue(set('COMMITTED', 'reason', 'x')), 'reason must be from the closed enum with REJECTED, otherwise null (x)');
+});

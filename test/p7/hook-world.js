@@ -156,7 +156,7 @@ export function push(hw, p, { options, refspec, extra = [], env = {} } = {}) {
 export const refOf = (hw, ref = REF) => git(hw, ['rev-parse', ref], { cwd: hw.work });
 
 /** The hook receipt (soft: observe; TPM: server_hook with new_tip_oid and an RFC 3161 anchor), the countersignature and the verifier. */
-async function writeHookReceipt(hw, { permit, outcome, newTipOid, enforcement }) {
+async function writeHookReceipt(hw, { permit, outcome, newTipOid, observedVia = null, enforcement }) {
   const { iss, K } = hw;
   const kss = iss.latestKeyStatus();
   const kssId = decode(coseVerify(kss, K.issuer.publicKey).payload).get('snapshot_id');
@@ -171,6 +171,8 @@ async function writeHookReceipt(hw, { permit, outcome, newTipOid, enforcement })
     permit: permit.payload, outcome, iat: hw.now(), displayDigest: DISPLAY, workloadId: SPIFFE, keyStatusSnapshotId: kssId, storeId: hw.store.storeId,
     writerEpoch: hw.lease().epoch, timeErrorBound: 120, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'), inventoryAtConsumption: 'clean',
     receiptSeq: 0, previousCoreDigest: null, decision: 'approve', attestationDigest,
+    // schema-3 (1.2as U-198): the post-receive observed the push; the hook does not count writers (null)
+    observedTipOid: outcome === 'TRANSITION_OBSERVED' ? newTipOid : null, observedVia: outcome === 'TRANSITION_OBSERVED' ? observedVia : null,
   };
   const payload = enforced ? new Map([...enforcedReceiptPayload(base), ['new_tip_oid', newTipOid]]) : observeReceiptPayload(base);
   let bytes = signReceipt(payload, K.executor.privateKey);

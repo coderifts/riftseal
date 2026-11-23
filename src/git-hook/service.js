@@ -206,7 +206,7 @@ export class HookService {
       this.cp.store.commit(raw(jti), { outcome: 'TRANSITION_OBSERVED' }, lease);
       this.#write(jti, 'post-receive', 'COMMITTED');
       const enforcement = this.attesting && this.mode.mode === 'enforce' ? 'server_hook' : 'observe';
-      const receipt = this.writeReceipt ? await this.writeReceipt({ permit: p.permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(line.new), enforcement }) : null;
+      const receipt = this.writeReceipt ? await this.writeReceipt({ permit: p.permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(line.new), observedVia: 'push', enforcement }) : null;
       out.push({ jti, state: 'COMMITTED', enforcement, receipt });
     }
     this.lastPost = out;

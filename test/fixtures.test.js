@@ -12,6 +12,7 @@ import { KEY_FILES } from '../src/fixtures/keys.js';
 import { rfc6979k, signP256 } from '../src/fixtures/ecdsa-p256.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
 import { verifyBundle } from '../src/verifier/index.js';
+import { verifyAnchor, AnchorError } from '../src/verifier/anchor.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -21,7 +22,7 @@ const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 // file runs its valid re-encoding (its invalid cases are the sealer's), a `hook`-layer case is the hook's (test/mip12ap-sealer-hook.test.js)
 const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json'].includes(f)).sort();
 /** The vector cases this file runs (the Python test runs the same count, python/tests/test_vectors.py VECTOR_CASES). */
-const VECTOR_CASES = 196;
+const VECTOR_CASES = 226;
 let planned = 0;
 const pub = (file) => {
   const { jwk } = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
@@ -51,12 +52,29 @@ function codeOf(fn) {
   return null;
 }
 
-test('the vector set: 20 golden files for the objects of section 2 (schema-2: with seal-request, hook-config and the six 4.1 objects), the Python file list', () => {
-  assert.equal(VECTORS.length, 20);
+test('the vector set: 23 golden files for the objects of section 2 (schema-2: with seal-request, hook-config and the six 4.1 objects; schema-3: the server statement, the mandate history chain element and the anchor), the Python file list', () => {
+  assert.equal(VECTORS.length, 23);
 });
 
 for (const file of VECTORS) {
   const doc = JSON.parse(read(`conformance/vectors/${file}`));
+  if (doc.form === 'anchor') {
+    // schema-3 (1.2as U-198): the MIP-OBJ-28 anchor against the receipt signature field and the policy anchor_sources entry
+    const sources = [new Map([['kind', doc.anchor_source.kind], ['name', doc.anchor_source.name], ['public_key', decode(bytes(doc.anchor_source.cose_key_hex))]])];
+    const sig = bytes(doc.valid.receipt_signature_hex);
+    planned += 1;
+    test(`${doc.vector}: the valid anchor verifies against the receipt signature field, with the log root, tree size and time of the vector`, () => {
+      const a = verifyAnchor(bytes(doc.valid.hex), sig, sources);
+      assert.deepEqual([Buffer.from(a.root).toString('hex'), a.treeSize, a.time, a.source], [doc.valid.root_hex, doc.valid.tree_size, doc.valid.time, 'log-test']);
+    });
+    for (const c of doc.invalid) {
+      planned += 1;
+      test(`${c.name} (${c.conf}): ${c.mutation}`, () => {
+        assert.throws(() => verifyAnchor(bytes(c.hex), sig, sources), (e) => e instanceof AnchorError && e.code === c.expect.code);
+      });
+    }
+    continue;
+  }
   if (doc.signed === false) {
     planned += 1;
     test(`${doc.vector}: the valid case decodes and re-encodes byte-identically`, () => {

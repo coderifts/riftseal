@@ -1,4 +1,4 @@
-; effect-package.v1.cddl: generated from the MIP 1.2ar 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; effect-package.v1.cddl: generated from the MIP 1.2as 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 effect-package = {
   "bindings": [* { * (tstr / int) => any }],  ; bindings (2.1: array (map))

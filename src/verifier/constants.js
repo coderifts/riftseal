@@ -45,6 +45,8 @@ export const OUTCOMES = Object.freeze(['APPROVED_REQUEST', 'REQUEST_DISPATCHED',
 export const DECISIONS = Object.freeze(['approve', 'auto', 'deny']);
 export const ENFORCEMENT = Object.freeze(['server_hook', 'required_check_post', 'broker', 'db_adapter', 'observe']);
 export const GIT_ENFORCEMENT = Object.freeze(['server_hook', 'required_check_post']);
+/** schema-3 (1.2as U-198): the closed enum of the receipt `observed_via` (2.1). */
+export const OBSERVED_VIA = Object.freeze(['push', 'merge_group_destroyed', 'poll']);
 export const INVENTORY = Object.freeze(['clean', 'unknown', 'tainted']); // may only worsen: clean → unknown → tainted
 /** MIP-OBJ-14 precondition (the receipt `precondition`, MIP-OBJ-23). */
 export const PRECONDITIONS = Object.freeze(['atomic_on_write', 'read_only', 'none']);

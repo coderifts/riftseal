@@ -105,7 +105,8 @@ test('MIP-CONF-435: the RFC 3161 timestamp arrives in the 3161-ttc (269, protect
   const v = verifyBundle(b);
   assert.notEqual(v.exitCode, 0, 'the 269 protected anchor is not acceptable');
   assert.deepEqual(v.detail.reasons.map((x) => x.code), ['E_PROTECTED']);
-  const pb0 = encode(new Map([[1, -9], [4, k.kid], [16, 'application/vnd.riftseal.receipt.v1+cwt']]));
+  // the control in the producer form (schema-3: the payload is of table version 1.2as, so the header names it under crit, U-196)
+  const pb0 = encode(new Map([[1, -9], [2, ['spec_version']], [4, k.kid], [16, 'application/vnd.riftseal.receipt.v1+cwt'], ['spec_version', '1.2as']]));
   const plain = encode([pb0, new Map(), payload, k.signRaw(encode(['Signature1', pb0, new Uint8Array(0), payload]))]);
   assert.equal(verifyBundle({ ...bundleWith(rc.payload), receipt: plain }).exitCode, 0, 'control: the same without 269 is accepted');
 });

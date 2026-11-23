@@ -20,10 +20,15 @@ def test_schema21_is_generated_from_mip():
 
 def test_schema21_field_counts():
     from riftseal_verifier.verifier.schema21 import SCHEMA21, SCHEMA21_BY_VERSION
-    assert list(SCHEMA21_BY_VERSION) == ["1.2ar"] and SCHEMA21 is SCHEMA21_BY_VERSION["1.2ar"]
+    assert list(SCHEMA21_BY_VERSION) == ["1.2ar", "1.2as"] and SCHEMA21 is SCHEMA21_BY_VERSION["1.2ar"]
     counts = {k: len(v["fields"]) for k, v in SCHEMA21.items()}
     assert counts == {"permit": 26, "receipt": 42, "countersignature": 6, "mandate": 30, "policy": 35, "revocation-snapshot": 6,
                       "key-register": 8, "key-status-snapshot": 5, "server-statement": 5, "mandate-history": 5}
+    # schema-3 (1.2as U-198): the 1.2as table is the 1.2ar table with the four receipt fields of D8
+    new = {k: len(v["fields"]) for k, v in SCHEMA21_BY_VERSION["1.2as"].items()}
+    assert new == {**counts, "receipt": 46}
+    added = [f["path"] for f in SCHEMA21_BY_VERSION["1.2as"]["receipt"]["fields"] if f not in SCHEMA21["receipt"]["fields"]]
+    assert added == ["writers_outside_executor_at_consumption", "observed_tip_oid", "observed_via", "writer_baseline_digest"]
 
 
 def test_consume_record21_is_generated_from_mip():

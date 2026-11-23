@@ -15,6 +15,7 @@ from riftseal_verifier.jcs import canonicalize, canonical_bytes, JcsError
 from riftseal_verifier.thumbprint import thumbprint, required_params, public_key_from_cose
 from riftseal_verifier.verifier.bundle import load_bundle_dir
 from riftseal_verifier.verifier.core import verify_bundle
+from riftseal_verifier.anchor import verify_anchor, AnchorError
 
 A = load_json("test", "vectors", "rfc8949-appendix-a.json")["rows"]
 
@@ -85,7 +86,7 @@ def test_digest_prefix_vectors():
 # case, its chain elements and every invalid case but the `hook` layer (the hook-config mode-switch rules, test/mip12ap-sealer-hook.test.js)
 VECTORS = sorted(f for f in os.listdir(path("conformance", "vectors"))
                  if f.endswith(".v1.json") and f not in ("digest-prefix.v1.json", "verifier-output.v1.json"))
-VECTOR_CASES = 196  # the JS test/fixtures.test.js VECTOR_CASES
+VECTOR_CASES = 226  # the JS test/fixtures.test.js VECTOR_CASES
 
 
 def _public(key_file):
@@ -107,6 +108,10 @@ def _plan():
     out = []
     for f in VECTORS:
         doc = load_json("conformance", "vectors", f)
+        if doc.get("form") == "anchor":  # schema-3 (1.2as U-198): the MIP-OBJ-28 anchor
+            out.append((doc, "anchor", doc["valid"]))
+            out.extend((doc, "anchor-invalid", c) for c in doc["invalid"])
+            continue
         if doc.get("signed") is False:
             out.append((doc, "reencode", doc["valid"]))
             continue
@@ -120,12 +125,24 @@ PLAN = _plan()
 
 
 def test_vector_file_list_and_case_count():
-    assert len(VECTORS) == 20
+    assert len(VECTORS) == 23
     assert len(PLAN) == VECTOR_CASES
 
 
 @pytest.mark.parametrize("doc,kind,case", PLAN, ids=[f"{d['vector']}:{k}:{c['name']}" for d, k, c in PLAN])
 def test_conformance_vector(doc, kind, case):
+    if kind in ("anchor", "anchor-invalid"):
+        src = doc["anchor_source"]
+        sources = [{"kind": src["kind"], "name": src["name"], "public_key": decode(bytes.fromhex(src["cose_key_hex"]))}]
+        sig = bytes.fromhex(doc["valid"]["receipt_signature_hex"])
+        if kind == "anchor":
+            a = verify_anchor(bytes.fromhex(case["hex"]), sig, sources)
+            assert (a["root"].hex(), a["tree_size"], a["time"], a["source"]) == (case["root_hex"], case["tree_size"], case["time"], "log-test")
+        else:
+            with pytest.raises(AnchorError) as ex:
+                verify_anchor(bytes.fromhex(case["hex"]), sig, sources)
+            assert ex.value.code == case["expect"]["code"], case["name"]
+        return
     if kind == "reencode":
         b = bytes.fromhex(case["hex"])
         assert encode(decode(b)) == b
