@@ -26,6 +26,7 @@ import { trailerBlock } from '../executor/github-hook/trailers.js';
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
 import { restClient } from '../issuer/github/rest.js';
 import { approverAgentClient } from '../approver/client.js';
+import { REQUEST_TTL_S } from '../approver/service.js';
 import { BUILTINS, descriptorOf } from '../xlt/registry.js';
 import { LEEWAY } from '../issuer/constants.js';
 import { DEFAULT_CONFIG } from '../issuer/issuer.js';
@@ -123,13 +124,14 @@ export async function agentRequest(o) {
   const a = readAgentDir(o.agentDir);
   // the tokens of this run: `held` (issued, not yet revoked), `inflight` (a pr-token request whose answer is still to come),
   // `stopping` (after a signal or at the end: no new token is requested)
-  const state = { held: [], inflight: null, stopping: false, signalled: null, prepare: null, aborted: null };
+  const state = { held: [], inflight: null, stopping: false, signalled: null, prepare: null, approval: null, aborted: null };
   // agent-auth-3: SIGINT / SIGTERM (when the caller passes the process): the pending token request is awaited, every token is
   // revoked, one line, then exit 130 / 143
   const handlers = Object.fromEntries(Object.entries(SIGNAL_EXIT).map(([sig, code]) => [sig, () => {
-    // live-8c: during /v1/executor/prepare the open call is aborted and the run ends through its own try / finally (the tokens
-    // revoked there, once), then the line and the exit; no process exit while the call is open
-    if (state.prepare) { state.aborted = { sig, code }; state.prepare.abort(sig); return; }
+    // live-8c, live-8d: during the approval wait or /v1/executor/prepare the open call is aborted and the run ends through its own
+    // try / finally (the tokens revoked there, once), then the line and the exit; no process exit while the call is open
+    const open = state.prepare ?? state.approval;
+    if (open) { state.aborted = { sig, code }; open.abort(sig); return; }
     state.signalled = drainTokens(o, a, state).then(
       (r) => { o.err(`request: interrupted (${sig}); ${r.failed || r.unsettled ? `${r.failed} token(s) could not be revoked${r.unsettled ? ', a token request was still unanswered' : ''} (see above)` : 'tokens revoked'}\n`); o.exit(code); },
       (e) => { o.err(`request: interrupted (${sig}); the revocation failed (${e.message})\n`); o.exit(code); },
@@ -146,8 +148,9 @@ export async function agentRequest(o) {
       o.err(`request: ${failure?.message ?? `interrupted (${state.aborted.sig})`}; ${r.failed || r.unsettled ? `${r.failed} token(s) could not be revoked (see above)` : 'tokens revoked'}\n`);
       o.exit(state.aborted.code);
     }
-    // after a signal the handler owns the exit (130 / 143): the main path, which fails on "interrupted", does not exit before it
-    if (state.signalled) { await state.signalled; await new Promise(() => {}); }
+    // after a signal the handler owns the exit (130 / 143): the main path, which fails on "interrupted", does not exit before it.
+    // live-8d: an exit that returns (a caller in this process) gets the run's error, not a promise that never settles
+    if (state.signalled) { await state.signalled; throw failure ?? new AgentError('interrupted'); }
   }
 }
 
@@ -211,6 +214,36 @@ async function revokeTokens(o, a, held) {
 const notAfterText = (t) => (Number.isSafeInteger(t) ? `not_after ${iso(t)}` : 'the Permit names no not_after');
 
 /**
+ * live-8d: the most the client waits for /v1/executor/prepare: the issuer's Permit TTL the deployment names plus the leeway;
+ * PREPARE_TIMEOUT_S (the default TTL and the leeway) when the deployment names none.
+ */
+export const prepareCeiling = (permitTtl) => (Number.isSafeInteger(permitTtl) && permitTtl > 0 ? permitTtl + LEEWAY : PREPARE_TIMEOUT_S);
+
+/** receipt-ref-1c: the shape of a permit_ttl that is not a positive integer (its kind, not its value). */
+function ttlShape(v) {
+  if (v === null) return 'null';
+  if (typeof v === 'number') {
+    if (!Number.isInteger(v)) return 'a number that is not an integer';
+    return v > 0 ? 'an integer outside the safe range' : 'an integer not above 0';
+  }
+  if (typeof v === 'bigint') return 'an integer outside the safe range';
+  if (typeof v === 'string') return 'a text string';
+  if (typeof v === 'boolean') return 'a boolean';
+  if (v instanceof Uint8Array) return 'a byte string';
+  return Array.isArray(v) ? 'an array' : 'a map';
+}
+
+/**
+ * receipt-ref-1c: the deployment's permit_ttl as the activation-window line says it. One that is not a positive integer is ignored
+ * (prepareCeiling keeps PREPARE_TIMEOUT_S), and the line says so with the shape of what it got.
+ */
+export function ttlText(permitTtl) {
+  if (permitTtl === undefined) return 'Permit TTL not given by the deployment';
+  if (Number.isSafeInteger(permitTtl) && permitTtl > 0) return `Permit TTL ${permitTtl} s`;
+  return `the deployment's permit_ttl ignored: ${ttlShape(permitTtl)}, not a positive integer, so the wait for /v1/executor/prepare is at most the default ${PREPARE_TIMEOUT_S} s`;
+}
+
+/**
  * live-8c: the wait for /v1/executor/prepare: the Permit's remaining window (its not_after and the issuer's leeway, on the executor's
  * clock), at most PREPARE_TIMEOUT_S (or the caller's `maxS`), at least 1 s. A Permit whose window has already passed, or that names
  * no not_after, is not sent: an AgentError with its jti, before any call.
@@ -228,8 +261,8 @@ export function prepareWait({ jti, notAfter, now, maxS = PREPARE_TIMEOUT_S }) {
  * maximum, the function's option only), a line every PREPARE_PROGRESS_S (o.progressS). The call is abortable (`state.prepare`, the
  * SIGINT / SIGTERM handler). Every failure names the Permit: the issuer may have published it meanwhile.
  */
-export async function prepareCall(o, a, issuer, say, body, { jti, notAfter, now, state = {} }) {
-  const limitS = prepareWait({ jti, notAfter, now: now(), maxS: o.prepareTimeoutS ?? PREPARE_TIMEOUT_S });
+export async function prepareCall(o, a, issuer, say, body, { jti, notAfter, now, state = {}, maxS = PREPARE_TIMEOUT_S }) {
+  const limitS = prepareWait({ jti, notAfter, now: now(), maxS: o.prepareTimeoutS ?? maxS });
   const started = Date.now();
   const tick = setInterval(() => say(`waiting for the issuer: the preparation publishes a Permit on the chain, ${Math.round((Date.now() - started) / 1000)} s so far`), (o.progressS ?? PREPARE_PROGRESS_S) * 1000);
   tick.unref?.();
@@ -324,14 +357,24 @@ async function requestWith(o, a, state) {
   if (put.status !== 201) throw new AgentError(`the approval request: HTTP ${put.status}${put.json?.error ? `: ${put.json.error}` : ''}`);
   say(`approval request ${put.json.id}: waiting for the approvers on ${ap.get('origin')} (until ${iso(put.json.expires_at)})`);
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  // live-8d: the approval wait is abortable (SIGINT / SIGTERM): the open call and the pause end, the request stays at the approver
+  const approval = new AbortController();
+  state.approval = approval;
+  const stopped = () => new AgentError(`interrupted (${approval.signal.reason}) while waiting for the approvals: the approval request ${put.json.id} stays open at the approver service until its own expiry (${iso(put.json.expires_at)}, ${REQUEST_TTL_S} s after it was put down); no Permit was issued`);
   let records = null;
-  while (!records) {
-    const done = await approverApi.take(put.json.id);
-    if (done.status === 200 && done.json?.state === 'ready') records = done.json.records_hex.map((h) => decode(raw(h)));
-    else if (done.status !== 200) throw new AgentError(`the approval records: HTTP ${done.status}${done.json?.error ? `: ${done.json.error}` : ''}`);
-    else if (now() > put.json.expires_at) throw new AgentError(`the approval request ${put.json.id} expired at ${iso(put.json.expires_at)} without the approvals`);
-    else await sleep((o.pollS ?? 2) * 1000);
-  }
+  try {
+    while (!records) {
+      let done;
+      try { done = await approverApi.take(put.json.id, { signal: approval.signal }); } catch (e) { if (approval.signal.aborted) throw stopped(); throw e; }
+      if (done.status === 200 && done.json?.state === 'ready') records = done.json.records_hex.map((h) => decode(raw(h)));
+      else if (done.status !== 200) throw new AgentError(`the approval records: HTTP ${done.status}${done.json?.error ? `: ${done.json.error}` : ''}`);
+      else if (now() > put.json.expires_at) throw new AgentError(`the approval request ${put.json.id} expired at ${iso(put.json.expires_at)} without the approvals`);
+      else {
+        await Promise.race([sleep((o.pollS ?? 2) * 1000), new Promise((r) => approval.signal.addEventListener('abort', r, { once: true }))]);
+        if (approval.signal.aborted) throw stopped();
+      }
+    }
+  } finally { state.approval = null; }
   const shown = records[0].get('content')[2];
   const checkInstallationId = Number(dep.get('aud').split(':')[1]); // aud is "<check App ID>:<its installation ID>"
   const targetScope = M([['repository_id', repositoryId], ['installation_id', checkInstallationId], ['ref', ref], ['repository_full_name', work]]);
@@ -342,10 +385,10 @@ async function requestWith(o, a, state) {
   say(`permit: jti ${jti}, display_digest ${hex(shown)}, ${records.length} approval(s)`);
   // live-8c: the deployment names the issuer's Permit TTL (said here); the wait for /v1/executor/prepare comes from this not_after
   const ttl = dep.get('permit_ttl');
-  say(`activation window ends: ${Number.isSafeInteger(permit.get(4)) ? iso(permit.get(4)) : 'not named (the Permit has no not_after)'} (the Permit's not_after; the issuer's leeway ${LEEWAY} s, Permit TTL ${Number.isSafeInteger(ttl) ? `${ttl} s` : 'not given by the deployment'})`);
+  say(`activation window ends: ${Number.isSafeInteger(permit.get(4)) ? iso(permit.get(4)) : 'not named (the Permit has no not_after)'} (the Permit's not_after; the issuer's leeway ${LEEWAY} s, ${ttlText(ttl)})`);
 
   // 4. the executor publishes the Permit and signs the evidence; the commit, the branch, the PR. live-8: the wait is the Permit's window
-  const prep = answer('the executor\'s preparation', await prepareCall(o, a, issuer, say, ask([['permit', permitBytes], ['package', sealed.pkg], ['parent_oid', raw(parent)], ['tree_oid', raw(treeOid)]]), { jti, notAfter: permit.get(4), now, state }));
+  const prep = answer('the executor\'s preparation', await prepareCall(o, a, issuer, say, ask([['permit', permitBytes], ['package', sealed.pkg], ['parent_oid', raw(parent)], ['tree_oid', raw(treeOid)]]), { jti, notAfter: permit.get(4), now, state, maxS: prepareCeiling(ttl) }));
   say(`chain: the Permit published by the executor (${prep.get('chain_oid')})`);
   const trailers = trailerBlock({ jti, packageDigest: hex(sealed.digest), permitDigest: hex(prep.get('permit_digest')), proof: prep.get('proof') });
   const message = o.message ?? `riftseal agent request ${stamp}`;

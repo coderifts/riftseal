@@ -4,14 +4,15 @@
 import { request } from 'node:https';
 
 function jsonCall({ host, port, servername, tls, headers = {} }) {
-  return (method, path, body) => new Promise((resolve, reject) => {
+  // live-8d: `signal` (an AbortSignal) ends an open call (the agent's SIGINT during the approval wait)
+  return (method, path, body, { signal = undefined } = {}) => new Promise((resolve, reject) => {
     // live-pr-app-2: as the issuer client (live-pr-app-1): every outcome settles the call once; a body that is not JSON, a response
     // error and a response cut off before its end reject (a cut-off response left the call open for ever); an empty body is null
     let settled = false;
     const done = (f) => (v) => { if (!settled) { settled = true; f(v); } };
     const ok = done(resolve); const fail = done(reject);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = request({ host, port, path, method, servername, ...tls, timeout: 10000, headers: { ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}), ...headers } }, (res) => {
+    const req = request({ host, port, path, method, servername, ...tls, timeout: 10000, signal, headers: { ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}), ...headers } }, (res) => {
       const c = [];
       res.on('data', (x) => c.push(x));
       res.on('error', (e) => fail(new Error(`${method} ${path} on the approver service: the response failed (${e.code ?? e.message})`)));
@@ -37,7 +38,7 @@ export function approverAgentClient({ port, rpId, ca, key, cert, host = '127.0.0
   const call = jsonCall({ host, port, servername: rpId, tls: { ca, key, cert } });
   return {
     submit: (binding) => call('POST', '/v1/requests', binding),
-    take: (id) => call('GET', `/v1/requests/${encodeURIComponent(id)}`),
+    take: (id, opts) => call('GET', `/v1/requests/${encodeURIComponent(id)}`, undefined, opts),
   };
 }
 

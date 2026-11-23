@@ -400,15 +400,21 @@ What it shows, live: the preparation took about 20 s from the Permit's issuance 
 to `executor.prepared` also hold the agent's own GitHub pushes, the approval wait and the Permit request); a 5 s client timeout
 gives up while the issuer goes on and publishes the Permit, so the Permit is on the chain without a PR. Read from the code (not
 measured live), the preparation's GitHub calls are the tree read (unless the issuance read is cached), the chain search
-(`findPermit`, which walks the whole chain for a new Permit, four GitHub reads per element) and the chain publication (seven calls);
-it makes no call to the approver and issues no Permit.
+(`findPermit`) and the chain publication. On an indexed head (MIP 1.2as U-199) a new Permit is searched in six GitHub reads (the
+ref, the head's commit, its tree, two blobs and the index path) and published in twelve calls (the ref, the commit, the tree and two
+blobs read; four blobs, a tree and a commit written; the ref updated), counted on the P3 mock. The four reads per element along
+`previous` are the walk of a head without an index, as the live chain's head still is: its first publication since U-199 is the
+migration, which indexes every earlier element. The preparation makes no call to the approver and issues no Permit.
 
 What it does not show: how the 20 s split between the tree read, the chain search and the publication (the serve now writes
 `executor.prepare_started`, `executor.prepare_tree`, `executor.prepare_chain_searched` and `executor.prepare_published`, so the next
 live run shows it); the chain's length at the time.
 
-The fix (live-8, live-8c): the agent waits for `/v1/executor/prepare` for the Permit it got as long as that Permit's remaining
-window (its not_after plus the issuer's leeway, 30 s), at most 330 s (the issuer's Permit TTL, 300 s, and the leeway), with a progress
-line every 10 s; a Permit whose window has already passed is not sent; any failure of the call says the issuer may have published the
-Permit meanwhile, by its jti. The cleanup names a branch that did not exist. With live-8b the self-test runs one cleanup on every
-failed step and on SIGINT / SIGTERM (an open PR closed, its branch deleted, an abandoned Permit named, from the agent's own lines too).
+The fix (live-8, live-8c, live-8d): the agent waits for `/v1/executor/prepare` for the Permit it got as long as that Permit's
+remaining window (its not_after plus the issuer's leeway, 30 s), at most the issuer's Permit TTL that the deployment names plus the
+leeway (330 s, the default TTL of 300 s and the leeway, when the deployment names none), with a progress line every 10 s; a Permit whose
+window has already passed is not sent. A timeout or another failure of the call says, by the Permit's jti, that the issuer may have
+published it meanwhile; a SIGINT / SIGTERM during the call says that the issuer may finish the preparation after the client exits and
+publish it. The cleanup names a branch that did not exist. With live-8b and live-8d the self-test runs one cleanup on every failed
+step and on SIGINT / SIGTERM: on a signal the agent's child process is stopped and its exit awaited, the lines it printed are read (the
+PR number and the jti), and only then the cleanup closes an open PR, deletes its branch and names an abandoned Permit.

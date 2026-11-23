@@ -337,7 +337,7 @@ test('MIP-CONF-866 /v1/executor/pr-token hands out a token only when GitHub\'s a
   assert.ok(typeof r.good.body.get('token') === 'string');
 });
 
-test('agent-auth-3 riftseal-agent request interrupted by SIGTERM while it waits for the approvers: its PR token revoked, the line, exit 143', async () => {
+test('agent-auth-3 riftseal-agent request interrupted by SIGTERM while it waits for the approvers: its PR token revoked, the line (live-8d: the approval request left open named), exit 143', async () => {
   const r = await deployment({}, async ({ gw, m }) => {
     const tree = treeDir(gw);
     const from = gw.mock.tokensIssued.length;
@@ -353,7 +353,8 @@ test('agent-auth-3 riftseal-agent request interrupted by SIGTERM while it waits 
   });
   assert.equal(r.code, 143, r.err);
   assert.match(r.out, /^approval request [A-Za-z0-9_-]{16}: waiting/m);
-  assert.match(r.err, /^request: interrupted \(SIGTERM\); tokens revoked$/m);
+  // live-8d: the approval wait is aborted: the line says the approval request stays open at the approver (no Permit yet)
+  assert.match(r.err, /^request: interrupted \(SIGTERM\) while waiting for the approvals: the approval request [A-Za-z0-9_-]{16} stays open at the approver service until its own expiry \(\S+, 900 s after it was put down\); no Permit was issued; tokens revoked$/m);
   assert.match(r.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
   assert.ok(r.issued.length >= 1);
   assert.deepEqual(r.revoked, r.issued, 'every token of the run revoked');
@@ -485,7 +486,7 @@ test('hygiene-1 treeShaCache: a hit for the same package digest, binding index a
  * executor App's GitHub calls (the /v1/executor/prepare chain search and publication) are held back `holdMs` in total.
  */
 const HOLD_STEP_MS = 2000;
-async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: watch = null, ...opts }) {
+async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: watch = null, approve = true, ...opts }) {
   const { agentRequest: runAgent } = await import('../src/agent/request.js');
   const cfg = approverConfig(envFile(m));
   const ca = readFileSync(join(m.baseDir, cfg.tlsCert));
@@ -504,7 +505,7 @@ async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: wat
     watch?.(out);
     if (/^permit: jti /m.test(out)) armed = true;
     const id = /^approval request ([A-Za-z0-9_-]{16}): /m.exec(out)?.[1];
-    if (id && !approving) {
+    if (id && !approving && approve) {
       const page = approverPageClient({ port: cfg.port, rpId: cfg.rpId, origin: cfg.origin, ca });
       approving = (async () => { for (const who of ['approver1', 'approver2']) { const o = await page.options(id); await page.assertion(id, softwareAssertion(creds[who], o.json.publicKey, { origin: cfg.origin, rpId: cfg.rpId })); } })();
     }
@@ -612,16 +613,90 @@ test('live-8c SIGINT during /v1/executor/prepare (in this process): the open cal
 
 test('live-8c publishPermit: five refused fast-forwards (HTTP 422) say that the chain ref did not move and that each attempt left its blobs, tree and commit in the repository without a ref', async () => {
   const { publishPermit, ChainError, PUBLISH_RETRIES } = await import('../src/executor/github-hook/permit-chain.js');
+  const { encode } = await import('../src/cbor.js');
+  // the chain head: one element published before U-199 (no index); every attempt reads it and indexes it (the migration of one element)
+  const headPermit = encode([new Uint8Array(1), new Map(), encode(new Map([[7, new Uint8Array(16).fill(1)]])), new Uint8Array(64)]);
+  const files = { ['p'.repeat(40)]: headPermit, ['k'.repeat(40)]: new Uint8Array(1), ['v'.repeat(40)]: new Uint8Array(0) };
   const counts = { blobs: 0, trees: 0, commits: 0, patches: 0 };
   const app = { call: async (method, path) => {
-    if (method === 'GET') return { status: 200, body: { object: { sha: 'a'.repeat(40) } } };
+    if (method === 'GET' && path.includes('/git/ref/')) return { status: 200, body: { object: { sha: 'a'.repeat(40) } } };
+    if (method === 'GET' && path.includes('/git/commits/')) return { status: 200, body: { tree: { sha: 't'.repeat(40) }, parents: [] } };
+    if (method === 'GET' && path.includes('/git/trees/')) return { status: 200, body: { tree: [{ path: 'permit.cose', sha: 'p'.repeat(40), type: 'blob' }, { path: 'package.cbor', sha: 'k'.repeat(40), type: 'blob' }, { path: 'previous', sha: 'v'.repeat(40), type: 'blob' }] } };
+    if (method === 'GET' && path.includes('/git/blobs/')) return { status: 200, body: { content: Buffer.from(files[path.split('/').at(-1)]).toString('base64') } };
     if (path.endsWith('/git/blobs')) { counts.blobs += 1; return { status: 201, body: { sha: 'b'.repeat(40) } }; }
     if (path.endsWith('/git/trees')) { counts.trees += 1; return { status: 201, body: { sha: 'c'.repeat(40) } }; }
     if (path.endsWith('/git/commits')) { counts.commits += 1; return { status: 201, body: { sha: 'd'.repeat(40) } }; }
     counts.patches += 1; return { status: 422, body: { message: 'Update is not a fast forward' } };
   } };
-  const permitBytes = (await import('../src/cbor.js')).encode([new Uint8Array(1), new Map(), (await import('../src/cbor.js')).encode(new Map([[7, new Uint8Array(16)]])), new Uint8Array(64)]);
+  const permitBytes = encode([new Uint8Array(1), new Map(), encode(new Map([[7, new Uint8Array(16)]])), new Uint8Array(64)]);
   await assert.rejects(publishPermit(app, { owner: 'o', repo: 'r-permits' }, { permitBytes, packagePayload: new Map() }),
-    (e) => e instanceof ChainError && e.status === 422 && e.message === `chain ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts (the fast-forward was refused each time): the chain ref did not move; each attempt created its three blobs, its tree and its commit in the repository, without a ref`);
-  assert.deepEqual(counts, { blobs: 15, trees: 5, commits: 5, patches: 5 });
+    (e) => e instanceof ChainError && e.status === 422 && e.message === `chain ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts (the fast-forward was refused each time): the chain ref did not move; each attempt created its blobs (the three files and its index entries), its tree and its commit in the repository, without a ref`);
+  // receipt-ref-1: each attempt also wrote the head's index entry (four blobs per attempt)
+  assert.deepEqual(counts, { blobs: 20, trees: 5, commits: 5, patches: 5 });
+});
+
+
+test('live-8d the /prepare ceiling is the deployment\'s Permit TTL plus the leeway (330 only without it), the limit still the not_after\'s remainder: permit_ttl 60, not_after now + 3000 → 90; permit_ttl 600, not_after now + 500 → 530', async () => {
+  const { prepareWait, prepareCeiling, PREPARE_TIMEOUT_S } = await import('../src/agent/request.js');
+  const now = 1795418934; const jti = '2bce4aad84eea2795fc8c6afdde7c719';
+  assert.equal(prepareCeiling(60), 90);
+  assert.equal(prepareCeiling(600), 630);
+  assert.equal(prepareCeiling(undefined), PREPARE_TIMEOUT_S);
+  assert.equal(prepareWait({ jti, notAfter: now + 3000, now, maxS: prepareCeiling(60) }), 90);
+  assert.equal(prepareWait({ jti, notAfter: now + 500, now, maxS: prepareCeiling(600) }), 530);
+});
+
+test('receipt-ref-1c a permit_ttl that is not a positive integer keeps the 330 s ceiling, and the activation-window line says the deployment\'s TTL was ignored and why (its shape, not its value)', async () => {
+  const { prepareCeiling, ttlText, PREPARE_TIMEOUT_S } = await import('../src/agent/request.js');
+  const ignored = (shape) => `the deployment's permit_ttl ignored: ${shape}, not a positive integer, so the wait for /v1/executor/prepare is at most the default ${PREPARE_TIMEOUT_S} s`;
+  const cases = [[0, 'an integer not above 0'], [-30, 'an integer not above 0'], ['60', 'a text string'], [1.5, 'a number that is not an integer'], [null, 'null'], [false, 'a boolean'], [2 ** 60, 'an integer outside the safe range']];
+  for (const [ttl, shape] of cases) {
+    assert.equal(prepareCeiling(ttl), PREPARE_TIMEOUT_S, String(ttl));
+    assert.equal(ttlText(ttl), ignored(shape), String(ttl));
+  }
+  assert.doesNotMatch(ttlText('60'), /60/, 'the shape, not the value');
+  assert.equal(ttlText(300), 'Permit TTL 300 s');
+  assert.equal(ttlText(undefined), 'Permit TTL not given by the deployment');
+});
+
+test('live-8d SIGINT during the approval wait (in this process): the open approver call and the pause end, the finally revokes the token (one DELETE), the line says the approval request stays open at the approver until its 900 s expiry and names no Permit, exit 130; the run returns (no promise that never settles)', async () => {
+  const { EventEmitter } = await import('node:events');
+  const r = await deployment({}, async ({ gw, m, statePath }) => {
+    const tree = treeDir(gw);
+    const signals = new EventEmitter();
+    let exited = null; let sent = false;
+    const deletesBefore = gw.mock.log.filter((e) => e.method === 'DELETE' && e.path === '/installation/token').length;
+    let res;
+    try {
+      res = await inProcessRequest(gw, m, { tree, statePath, approve: false, signals, exit: (c) => { exited = c; }, onOut: (t) => {
+        if (!sent && /^approval request /m.test(t)) { sent = true; setTimeout(() => signals.emit('SIGINT'), 300); }
+      } });
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+    const deletes = gw.mock.log.filter((e) => e.method === 'DELETE' && e.path === '/installation/token').length - deletesBefore;
+    return { res, exited, deletes };
+  });
+  const { res } = r;
+  assert.equal(r.exited, 130);
+  assert.equal(res.ok, false);
+  const id = /^approval request ([A-Za-z0-9_-]{16}): waiting for the approvers on \S+ \(until (\S+)\)$/m.exec(res.out);
+  assert.equal(res.error.message, `interrupted (SIGINT) while waiting for the approvals: the approval request ${id[1]} stays open at the approver service until its own expiry (${id[2]}, 900 s after it was put down); no Permit was issued`);
+  assert.match(res.err, /^request: interrupted \(SIGINT\) while waiting for the approvals: .*; tokens revoked$/m);
+  assert.doesNotMatch(res.out, /^permit: /m);
+  assert.equal(r.deletes, 1);
+  assert.ok(res.ms < 20000, `${res.ms} ms`);
+});
+
+test('live-8d publishPermit: a refused ref update other than 422 says that the chain ref did not move and that this one attempt left its blobs, tree and commit in the repository without a ref', async () => {
+  const { publishPermit, ChainError } = await import('../src/executor/github-hook/permit-chain.js');
+  const { encode } = await import('../src/cbor.js');
+  const app = { call: async (method, path) => {
+    if (method === 'GET') return { status: 404, body: null }; // no chain yet: the first element, POST /git/refs
+    if (path.endsWith('/git/blobs')) return { status: 201, body: { sha: 'b'.repeat(40) } };
+    if (path.endsWith('/git/trees')) return { status: 201, body: { sha: 'c'.repeat(40) } };
+    if (path.endsWith('/git/commits')) return { status: 201, body: { sha: 'd'.repeat(40) } };
+    return { status: 409, body: { message: 'Conflict' } };
+  } };
+  const permitBytes = encode([new Uint8Array(1), new Map(), encode(new Map([[7, new Uint8Array(16)]])), new Uint8Array(64)]);
+  await assert.rejects(publishPermit(app, { owner: 'o', repo: 'r-permits' }, { permitBytes, packagePayload: new Map() }),
+    (e) => e instanceof ChainError && e.status === 409 && e.message === `chain ref update: HTTP 409: the chain ref did not move; this attempt created its blobs (the three files and its index entries), its tree and its commit ${'d'.repeat(40)} in the repository, without a ref`);
 });

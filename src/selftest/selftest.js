@@ -369,6 +369,9 @@ const AGENT_LINES = {
   pr: /^pr: (\S+) \(#(\d+), branch (\S+), head ([0-9a-f]{40})\)$/m,
 };
 
+/** receipt-ref-1c: how the agent child ended: its exit code, or the signal that stopped it (a signalled child has no exit code). */
+export const childEnded = (code, signal) => (code === null ? `was stopped by ${signal}` : `exited ${code}`);
+
 /**
  * agent-auth-3: `riftseal-agent request` as a child process: the agent directory is all it gets (its arguments: the directory, the
  * canary tree, the message, the branch; its environment: PATH only). The self-test approves on the
@@ -385,6 +388,7 @@ function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {} }) {
     const fail = (e) => failWith(Object.assign(e, { stdout }));
     child.stdout.on('data', (c) => {
       stdout += c;
+      ctx.childStdout = stdout; // live-8d: what the child printed, for the signal handler's noteAgent
       const m = AGENT_LINES.approval.exec(stdout);
       // agent-auth-3: a failed approval stops the child with SIGTERM (it revokes its tokens and exits 143); the self-test waits for
       // its exit, at most AGENT_STOP_S, then SIGKILL (a token that could not be revoked then lives until its expiry: said in the line)
@@ -404,7 +408,7 @@ function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {} }) {
       clearTimeout(killTimer);
       const last = stderr.trim().split('\n').at(-1) ?? '';
       if (approvalError) { fail(new SelftestError(`${approvalError.message}; riftseal-agent request stopped (${signal === 'SIGKILL' ? `SIGKILL after ${AGENT_STOP_S} s: its tokens may not be revoked` : `exit ${code}: ${last}`})`)); return; }
-      if (code !== 0) { fail(new SelftestError(`riftseal-agent request exited ${code}: ${last}`)); return; }
+      if (code !== 0) { fail(new SelftestError(`riftseal-agent request ${childEnded(code, signal)}: ${last}`)); return; }
       const got = Object.fromEntries(Object.entries(AGENT_LINES).map(([k, re]) => [k, re.exec(stdout)]));
       const missing = Object.keys(got).filter((k) => !got[k]);
       if (missing.length) { fail(new SelftestError(`riftseal-agent request printed no ${missing.join(', ')} line`)); return; }
@@ -421,28 +425,32 @@ function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {} }) {
  * opened with (a fresh installation token; the agent's own was revoked at its exit); a call it cannot make leaves the item as it
  * is, said with the reason. Never throws. @returns the cleanup line
  */
-async function cleanUp(d, base, ctx) {
+export async function cleanUp(d, base, ctx) { // exported for the tests (test/selftest.test.js)
   const done = [];
-  const call = async (what, method, path, body, { absent = null } = {}) => {
+  const call = async (what, method, path, body, { absent = null, refused = what } = {}) => {
     try {
       const r = await d.agentGh.call(method, path, body ? { body } : {});
       // live-8: deleting a branch that does not exist answers 422 (GitHub: "Reference does not exist") or 404: not "deleted"
       if (absent && [404, 422].includes(r.status)) done.push(`${absent} (DELETE answered HTTP ${r.status})`);
-      else done.push(`${what} ${r.status >= 200 && r.status < 300 ? 'ok' : `HTTP ${r.status}`}`);
+      else if (r.status >= 200 && r.status < 300) done.push(`${what} ok`);
+      // live-8d: a refused call left the item as it was: said so, not "deleted HTTP 401" / "closed HTTP 422"
+      else done.push(`${refused} (HTTP ${r.status})`);
     } catch (e) { done.push(`${what} failed (${e.message})`); }
   };
   const closePr = async (label, number) => {
     let p;
     try { p = await d.agentGh.call('GET', `${base}/pulls/${number}`); } catch (e) { done.push(`${label} #${number} left open: the PR App identity could not read it (${e.message})`); return; }
     if (p.status === 404) { done.push(`${label} #${number} did not exist`); return; }
+    // live-8d: the PR App identity cannot read it (an expired or refused credential): no PATCH, the PR is left as it is
+    if (p.status === 401 || p.status === 403) { done.push(`${label} #${number} left open: the PR App identity could not read it (HTTP ${p.status})`); return; }
     if (p.status === 200 && p.body.merged) { done.push(`${label} #${number} merged, left as is`); return; }
     if (p.status === 200 && p.body.state === 'closed') { done.push(`${label} #${number} already closed`); return; }
-    await call(`${label} #${number} closed`, 'PATCH', `${base}/pulls/${number}`, { state: 'closed' });
+    await call(`${label} #${number} closed`, 'PATCH', `${base}/pulls/${number}`, { state: 'closed' }, { refused: `${label} #${number} left open` });
   };
   const number = ctx.pr?.number ?? ctx.prNumber ?? null;
   if (number) await closePr('PR', number);
   if (ctx.replay) await closePr('replay PR', ctx.replay.pr.number);
-  for (const b of [ctx.branch, ctx.replay && `${ctx.branch}-replay`].filter(Boolean)) await call(`branch ${b} deleted`, 'DELETE', `${base}/git/refs/heads/${b}`, undefined, { absent: `branch ${b} did not exist, nothing to delete` });
+  for (const b of [ctx.branch, ctx.replay && `${ctx.branch}-replay`].filter(Boolean)) await call(`branch ${b} deleted`, 'DELETE', `${base}/git/refs/heads/${b}`, undefined, { absent: `branch ${b} did not exist, nothing to delete`, refused: `branch ${b} not deleted` });
   // live-7: a Permit issued and never consumed by a merge stays behind at the issuer until it expires; the cleanup names it (live-8b:
   // also when only the agent's permit line names it)
   const jti = ctx.permit ? hex(ctx.permit.get(7)) : ctx.jti ?? null;
@@ -488,11 +496,13 @@ export async function runSelftest(o) {
   let cleaning = null;
   const cleanupOnce = () => (cleaning ??= cleanUp(d, base, ctx).then((line) => { o.out(`cleanup: ${line}\n`); return line; }));
   // live-8b: SIGINT / SIGTERM (when the caller passes the process): the agent child stopped first (it revokes its own tokens), then
-  // the cleanup, a line, and exit 130 / 143; the steps stop at their next wait or step
+  // its lines read (live-8d), the cleanup, a line, and exit 130 / 143; the steps stop at their next wait or step
   const handlers = Object.fromEntries(Object.entries(SIGNAL_EXIT).map(([sig, code]) => [sig, () => {
     ctx.stopping = sig;
     ctx.interrupted = (async () => {
+      // live-8d: the child stopped and closed first, then its lines read (the PR number and the jti it printed), then the cleanup
       if (ctx.child) await stopChild(ctx.child);
+      noteAgent(ctx, ctx.childStdout);
       await cleanupOnce();
       o.out(`selftest: interrupted (${sig}); cleanup done\n`);
       o.exit?.(code);
@@ -525,7 +535,7 @@ export async function runSelftest(o) {
       const commit = ok(await d.agentGh.call('GET', `${base}/git/commits/${ctx.head}`), 'the PR head commit');
       const t = permitTrailers(commit.message);
       if (!t.ok) throw new SelftestError(`the PR head ${ctx.head}: ${t.reason}`);
-      const found = await findPermit(d.clients.check, d.config.scope.chain, t.permitDigest);
+      const found = await findPermit(d.clients.check, d.config.scope.chain, t.permitDigest, { jti: t.jti });
       if (!found) throw new SelftestError(`the Permit ${t.permitDigest} of the PR head is not on the chain`);
       ctx.permitBytes = found.permitBytes;
       ctx.permit = decode(coseVerify(ctx.permitBytes, d.issuerPublic).payload);
@@ -605,6 +615,8 @@ export async function runSelftest(o) {
     if (ctx.stopping) break;
     // fail closed: any error of a step is its FAIL line (a SelftestError carries the measured reason, anything else its message)
     try { row(name, true, await fn()); } catch (e) {
+      // receipt-ref-1c: under a signal the step's failure is the signal's own doing; its line is the signal's, not a FAIL row
+      if (ctx.stopping) break;
       row(name, false, e instanceof SelftestError ? e.message : `${e?.name ?? 'Error'}: ${e?.message ?? e}`);
       break; // the later steps need the earlier ones
     }

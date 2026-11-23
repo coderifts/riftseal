@@ -249,14 +249,24 @@ export class Inventory {
       const c = await this.issuerApp.call('GET', `/repos/${this.scope.chain.owner}/${this.scope.chain.repo}/compare/${prev}...${chain.head}`, { query: { per_page: 1 } });
       if (c.status !== 200 || c.body.status !== 'ahead') { this.#taint(`the chain ref (${CHAIN_REF}) history is not fast-forward: ${prev} → ${chain.head} (${c.status === 200 ? c.body.status : `HTTP ${c.status}`})`); return; }
     }
-    // MIP 1.2ao (MIP-GIT-7): on every read, an integrity walk of the new chain elements over the `previous` field
-    const w = await walkChain(this.issuerApp, this.scope.chain, { from: chain.head, to: prev });
-    if (!w.ok) this.#taint(`the chain ref (${CHAIN_REF}) integrity is broken: ${w.reason}`);
+    // MIP 1.2ao (MIP-GIT-7): on every read, an integrity walk of the new chain elements over the `previous` field; receipt-ref-1b
+    // (1.2as U-199): on an indexed head also the jti index (every walked element but the head, and every entry checked before, the
+    // earlier head's included, at this head); the first indexed head after an unindexed one is walked to the chain's start once
+    const known = new Map([...(this.chainIndex ?? new Map()), ...(this.chainHeadEntry ? [[this.chainHeadEntry.jti, this.chainHeadEntry.sha]] : [])]);
+    let w = await walkChain(this.issuerApp, this.scope.chain, { from: chain.head, to: prev, index: true, known: this.chainIndexed ? known : new Map() });
+    if (w.ok && w.indexed && !this.chainIndexed && prev) w = await walkChain(this.issuerApp, this.scope.chain, { from: chain.head, to: null, index: true });
+    if (!w.ok) { this.#taint(`the chain ref (${CHAIN_REF}) integrity is broken: ${w.reason}`); return; }
+    this.chainIndexed = w.indexed;
+    this.chainIndex = w.indexed ? w.entries : new Map();
+    this.chainHeadEntry = w.head ?? this.chainHeadEntry;
+    this.chainIndexNote = w.indexed ? `the Permit chain index holds the ${w.checked} earlier element(s), checked` : 'the Permit chain is not indexed yet (published before MIP 1.2as U-199; its next publication indexes it)';
   }
 
   #set(state, reason) { this.state = state; this.reason = reason; }
 
   #taint(reason) {
+    // receipt-ref-1c: a tainted inventory keeps no earlier "checked" sentence of the chain index
+    this.chainIndexNote = null;
     if (!this.tainted) this.onAlert('inventory_tainted', { reason });
     this.tainted = this.tainted ?? { reason };
   }

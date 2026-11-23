@@ -284,6 +284,17 @@ them; a receipt does not show that it did:
 - MIP-SOLO-2: in the solo profile, the substitute key is not on the machine where the agent or the executor runs.
 - MIP-SOLO-11: the approver app runs outside the agent's session (its own device or browser profile and RP domain).
 
+## The Permit chain index
+
+The executor publishes each Permit on the append-only chain ref `refs/heads/coderifts/permits` of the Permit repository
+(MIP-GIT-7). Since MIP 1.2as U-199 each element's tree also carries `index/<jti>` for every earlier element (a 99-byte CBOR map:
+the element's commit OID and its Permit digest), so the search for a Permit reads the head element and one index path, whatever the
+chain's length (on the mock, a chain of 51 elements: 6 reads instead of 201). A chain published before U-199 is searched along
+`previous` once more, and its next publication indexes all of it. GitHub's documented limits bound only a recursive listing of the
+head tree, which the search does not make: 100,000 entries and 7 MB for such a listing, so up to 99,996 index entries (the three
+files and the index directory besides), and the raw git tree of the index (60 bytes an entry) under 7 MB up to 116,666 entries; a
+blob may be up to 100 MB.
+
 ## Numbers
 
 | | |

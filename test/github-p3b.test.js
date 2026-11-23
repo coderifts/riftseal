@@ -9,7 +9,7 @@ import { readdirSync } from 'node:fs';
 import { decode } from '../src/cbor.js';
 import { verify as coseVerify } from '../src/cose.js';
 import { digest } from '../src/digest.js';
-import { publishPermit, findPermit, permitDigest, CHAIN_REF, CHAIN_FILES } from '../src/executor/github-hook/permit-chain.js';
+import { publishPermit, findPermit, permitDigest, CHAIN_REF, CHAIN_FILES, indexPath } from '../src/executor/github-hook/permit-chain.js';
 import { FAILURE_REPORT_TYP, FAILURE_REPORT_MIP_FIELDS, failureReportPayload, signFailureReport } from '../src/executor/github-hook/failure-report.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
 import { verifyBundle } from '../src/verifier/index.js';
@@ -36,7 +36,11 @@ test('MIP-CONF-821: chain ref: the executor appends the Permit and the package t
     const e1 = gw.chainRepo.commits.get(e2.parents[0]);
     assert.deepEqual([e2.parents.length, e1.parents.length], [1, 0]);
     const files = (c) => Object.fromEntries(gw.chainRepo.trees.get(c.tree).map((e) => [e.path, e.content]));
-    assert.deepEqual(Object.keys(files(e2)).sort(), Object.values(CHAIN_FILES).sort());
+    // receipt-ref-1 (1.2as U-199): the second element's tree also carries the jti index entry of the first (the head is not indexed)
+    const jti1 = hex(decode(decode(new Uint8Array(files(e1)['permit.cose']))[2]).get(7));
+    assert.deepEqual(Object.keys(files(e2)).sort(), [...Object.values(CHAIN_FILES), indexPath(jti1)].sort());
+    assert.deepEqual(Object.keys(files(e1)).sort(), Object.values(CHAIN_FILES).sort());
+    assert.deepEqual(decode(new Uint8Array(files(e2)[indexPath(jti1)])), new Map([['element', e1.sha], ['permit_digest', permitDigest(new Uint8Array(files(e1)['permit.cose']))]]));
     assert.equal(files(e2).previous.toString('utf8'), e1.sha);
     assert.equal(files(e1).previous.toString('utf8'), '');
     const digests = [e1, e2].map((c) => hex(permitDigest(new Uint8Array(files(c)['permit.cose']))));

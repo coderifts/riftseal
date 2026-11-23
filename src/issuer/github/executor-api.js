@@ -138,7 +138,7 @@ export function executorRoutes(o) {
       let chainOid;
       // agent-auth-3: an unreadable chain, or a walk that reaches its limit, is not "not on the chain": nothing is published then
       let found;
-      try { found = await findPermit(clients.executor, config.scope.chain, pd, { strict: true }); } catch (e) {
+      try { found = await findPermit(clients.executor, config.scope.chain, pd, { strict: true, jti: hex(permit.get(7)) }); } catch (e) { // receipt-ref-1: by the jti index
         refuse(path, workloadId, `the Permit chain could not be read (${e.message}); nothing is published`);
       }
       o.step('executor.prepare_chain_searched');

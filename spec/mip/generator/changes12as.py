@@ -1,11 +1,11 @@
 # MIP 1.2as: the first release on the English base (1.2ar, changes12ar.py, base12ar.md).
 #
-# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197 and U-198, section 17.3) as exact,
+# apply() takes the 1.2ar text that gen.py composes in memory and applies the 1.2as items (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197, U-198 and U-199, section 17.3) as exact,
 # single-occurrence edits: every old text must occur exactly once, so a 1.2ar change that moves it stops the generation instead of
 # silently skipping the edit. The MIP-OBJ-45 table is regenerated from src/issuer/state-table.js (English condition texts since
 # 1.2as) and must equal the 1.2ar table; annex 18 is regenerated from the live grep of src/ (the 1.2aq and 1.2ar annex use the
 # frozen snapshot, changes12aq.frozen_error_codes). Rules, fields, codes, golden vectors and bundles are unchanged except for the
-# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195), MIP-CONF-867 (U-196), MIP-CONF-868 (U-197) and MIP-CONF-869 (U-198), the new code
+# new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195), MIP-CONF-867 (U-196), MIP-CONF-868 (U-197), MIP-CONF-869 (U-198) and MIP-CONF-870 (U-199), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
 import os
@@ -98,6 +98,14 @@ CONF_869 = ("| MIP-CONF-869 | negative | A receipt of table version 1.2as (2.1, 
             "`writer_baseline_digest` is E_WRITER_BASELINE_DIGEST; each MALFORMED, with the same output in both verifiers, while the valid "
             "1.2as observe and enforce receipts pass and a receipt of table version 1.2ar keeps its verdict and its JCS output byte for "
             "byte. | T23, T58 | TL; 1.2as U-198 |")
+CONF_870 = ("| MIP-CONF-870 | negative | The jti index of the Permit chain (MIP-GIT-7, 1.2as U-199): an index entry that names another "
+            "element (whose Permit has another jti), a permit_digest that the named element does not carry, or an element that is not an "
+            "ancestor of the head, is a chain error (the search rejects and nothing is published); a jti that the index of an indexed "
+            "head does not hold, and that the head element does not carry, is not on the chain without a walk along `previous`; a chain "
+            "whose head has no index is walked, and its next publication indexes every earlier element, up to at most 1000 elements (on a "
+            "longer chain without an index the publication rejects (“the index migration reached the 1000 element limit before the chain's start”), the ref does not move and the chain stays without an index); the inventory taints a chain whose "
+            "indexed head lacks or changes the entry of a walked element or of an entry checked on an earlier read, and a head element "
+            "that carries the searched jti with another Permit is a chain error, not “not on the chain”. | T41, T43 | TL; 1.2as U-199 |")
 CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinned module but brings a render function that the measured "
             "module does not export (a translator object assembled apart from the module, or a copy of the loaded translator with its "
             "render function replaced); it is not admitted (E_TRANSLATOR_UNMEASURED, MIP-XLT-15). | T12 | TL; 1.2as U-177 |")
@@ -106,9 +114,9 @@ CONF_859 = ("| MIP-CONF-859 | negative | A translator names the path of the pinn
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2ar is the English edition of MIP 1.2aq; rules, tests, fields and codes are unchanged. ",
-     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-eight items "
-     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197, U-198), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
-     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866, MIP-CONF-867, MIP-CONF-868 and MIP-CONF-869, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
+     "MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release on the English base: the twenty-nine items "
+     "of section 17.3 (U-167…U-183, U-186, U-187, U-188, U-189, U-190, U-193, U-194, U-195, U-196, U-197, U-198, U-199), with the new rule MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, "
+     "MIP-CONF-859, MIP-CONF-860, MIP-CONF-861, MIP-CONF-862, MIP-CONF-863, MIP-CONF-864, MIP-CONF-865, MIP-CONF-866, MIP-CONF-867, MIP-CONF-868, MIP-CONF-869 and MIP-CONF-870, and the retired test MIP-CONF-212; the other rules, tests, fields and codes are those of 1.2ar. "),
     ("- **Version.** This file is MIP 1.2ar, the English edition of 1.2aq; ",
      "- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); "),
     # U-167: MIP-WIRE-8 and MIP-CONF-138, narrow reading (the store's REJECTED leaf records the step-back, not the receipt core)
@@ -137,7 +145,7 @@ EDITS = [
      "issuer process), and with any permission missing the result of the inventory is `unknown`. | 1.2as U-178; TL; docs.github.com"),
     # U-172…U-175: MIP-XLT-15, MIP-CONF-857 and MIP-CONF-858
     (XLT_13, XLT_13 + "\n" + XLT_15),
-    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867 + "\n" + CONF_868 + "\n" + CONF_869),
+    (CONF_854, CONF_854 + "\n" + CONF_857 + "\n" + CONF_858 + "\n" + CONF_859 + "\n" + CONF_860 + "\n" + CONF_861 + "\n" + CONF_862 + "\n" + CONF_863 + "\n" + CONF_864 + "\n" + CONF_865 + "\n" + CONF_866 + "\n" + CONF_867 + "\n" + CONF_868 + "\n" + CONF_869 + "\n" + CONF_870),
     ("| T12 | translator manipulation, rendering ≠ signed hash | ", None),  # the T12 row: MIP-CONF-857, -858, -859 appended (see t12_row)
     ("| MIP-XLT-9 | MUST | MIP-CONF-276 | ", "| MIP-XLT-9 | MUST | MIP-CONF-276, MIP-CONF-858, MIP-CONF-859 | "),
     ("| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369 | ", "| MIP-XLT-13 | MUST NOT | MIP-CONF-276, MIP-CONF-369, MIP-CONF-857, MIP-CONF-858, MIP-CONF-859 | "),
@@ -398,6 +406,30 @@ EDITS = [
     ("MIP-CONF-606, MIP-CONF-639, MIP-CONF-678 | — | — | T23, T24, T27, T49, T58 | verifier |", "MIP-CONF-606, MIP-CONF-639, MIP-CONF-678, MIP-CONF-869 | — | — | T23, T24, T27, T49, T58 | verifier |"),
     ("| T23 | violation of writer-exclusivity (external writer) | ", "append:MIP-CONF-869"),
     ("| T58 | writer after the inventory | ", "append:MIP-CONF-869"),
+    # U-199 (receipt-ref-1): the jti index of the Permit chain (MIP-GIT-7)
+    ("every element is a commit whose flat tree carries the COSE bytes of the Permit (`permit.cose`), the deterministic CBOR of the "
+     "package (`package.cbor`) and the 40-hex OID of the previous element (`previous`, empty for the first element),",
+     "every element is a commit whose tree carries the COSE bytes of the Permit (`permit.cose`), the deterministic CBOR of the "
+     "package (`package.cbor`) and the 40-hex OID of the previous element (`previous`, empty for the first element), and since 1.2as "
+     "U-199 the jti index of the earlier elements: one entry `index/<jti, 32 lowercase hex>` per earlier element, the deterministic CBOR "
+     "map {`element` (tstr, the 40-hex OID of the element's commit), `permit_digest` (bstr, 32, the 2.2 `permit-digest` of its Permit)}, "
+     "written by the next publication on the tree of the head (an element commit cannot name its own OID in its own tree), so the "
+     "head element is the one element the index does not hold, and the first publication on a chain whose head has no index indexes "
+     "every earlier element, said in its commit message, up to at most 1000 elements: on a longer chain without an index the publication rejects (“the index migration reached the 1000 element limit before the chain's start”), the ref does not move and the chain stays without an index;"),
+    ("the check searches, by the Permit digest of the PR trailer (MIP-GIT-12), from the head of the chain backwards along `previous`, "
+     "up to at most 1000 elements,",
+     "the check searches, by the Permit digest of the PR trailer (MIP-GIT-12), from the head of the chain: the head element, then, "
+     "since 1.2as U-199, the index entry of the trailer's jti at the head (an entry is believed only with its element: the element "
+     "carries a Permit with that jti and the entry's `permit_digest`, and it is an ancestor of the head, otherwise a chain error; no "
+     "entry is not on the chain), and on a chain whose head has no index backwards along `previous`, up to at most 1000 elements,"),
+    ("(`previous` is the single parent of the commit, the three files are present)",
+     "(`previous` is the single parent of the commit, the three files are present, besides them only the index of 1.2as U-199; on an "
+     "indexed head every walked element but the head has its index entry at the head, naming its OID and its `permit_digest`, and every "
+     "entry checked on an earlier read stays, otherwise an integrity error; a head without an index is not checked, and the inventory "
+     "says the chain is not indexed yet)"),
+    ("| MIP-GIT-7 | MUST | MIP-CONF-220, MIP-CONF-821, MIP-CONF-824 |", "| MIP-GIT-7 | MUST | MIP-CONF-220, MIP-CONF-821, MIP-CONF-824, MIP-CONF-870 |"),
+    ("| T41 | Permit-ref fetch from the sandbox | ", "append:MIP-CONF-870"),
+    ("| T43 | `aud` is not the consumer on hosted git | ", "append:MIP-CONF-870"),
     # U-193: the assertion checks beyond the UV bit (MIP-OBJ-18): UP, crossOrigin / topOrigin, the sign count per credential
     ("the UV bit is always 0, WebAuthn L3 §6.1.2). | TL; internal rationale |",
      "the UV bit is always 0, WebAuthn L3 §6.1.2). The issuer also requires the UP bit (bit 0) of the assertion; a `clientDataJSON` "
@@ -650,6 +682,28 @@ ITEMS_12AS = [
      "src/executor/receipt.js, github-hook/receipt.js, github-hook/observer.js, src/issuer/github/runtime.js, src/git-hook/service.js, "
      "src/consume-record.js, src/fixtures/schemas.js, build.js, generate.js, scenarios.js, python/riftseal_verifier/spec_version.py, "
      "verifier/rules.py, writer_baseline.py, bundle.py, core.py, constants.py, schema21.py, consume_record.py, python/tools/gen_schema21.py."),
+    ("U-199", "decision (wording, test)", "MIP-GIT-7 (receipt-ref-1): the jti index of the Permit chain. Measured live (#53, the serve "
+     "steps): the chain search of /v1/executor/prepare took 18 s of its 22 s, four reads per element along `previous` on a chain of about a "
+     "dozen elements, and every abandoned Permit lengthens it. The chain stays the append-only list bound by `previous` (its integrity is "
+     "that binding); its elements' trees now also carry the jti index of the earlier elements, `index/<jti>`: the deterministic CBOR map "
+     "{`element` (the 40-hex OID of the element's commit), `permit_digest` (bstr 32)}. An element commit cannot name its own OID in its "
+     "own tree, so each publication indexes the element before it, built on the head's tree (the index carries over); the CAS update of "
+     "the ref is unchanged (`force: false`, 422 rebuilt at most 5 times, the index entry with it). A search with the jti reads the head "
+     "element, then one index path at the head (the contents of `index/<jti>` at the head's OID): no entry is not on the chain, without "
+     "a walk; an entry is believed only with its element (the jti, the `permit_digest`, an ancestor of the head), otherwise a chain "
+     "error and nothing is published. A chain whose head has no index (published before U-199, the live chain) is walked along "
+     "`previous` as before, and its next publication indexes every earlier element once, said in its commit message; the migration "
+     "indexes at most 1000 elements: on a longer chain without an index the publication rejects (“the index migration reached the 1000 element limit before the chain's start”), the ref does not move and the chain stays without an index. Measured on the "
+     "P3 mock, a chain of 51 elements: a new Permit 201 reads without the index, 6 with it; an old element through the index 12. The "
+     "GitHub limits (the tree listing: 100,000 entries and 7 MB with the recursive parameter; a blob up to 100 MB) bound only a "
+     "recursive listing of the head tree, which the search does not make: the index holds up to 99,996 entries within the 100,000 of "
+     "such a listing (the three files and the index tree besides), and the raw git tree of the index (60 bytes an entry) stays under "
+     "7 MB up to 116,666 entries; an entry is a blob of 99 bytes. The inventory measures the index "
+     "on every read (one more read per walked element, the head's index once): an indexed head that lacks or changes the entry of a "
+     "walked element, or of one checked on an earlier read, is an integrity error (tainted, MIP-GIT-28), since a missing entry would "
+     "answer “not on the chain” and let a published Permit be published again; a head carrying the searched jti with another "
+     "Permit is a chain error. The self-hosted hook keeps its walk by jti (its chain has no index). New negative test MIP-CONF-870; no new code; code: "
+     "src/executor/github-hook/permit-chain.js, hosted-check.js, src/issuer/github/executor-api.js, src/selftest/selftest.js."),
 ]
 
 

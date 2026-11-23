@@ -166,7 +166,7 @@ async function inventoryCheck(clients, config, { env, baseDir }) {
     const advice = writerAdvice({ org: config.scope.org, appWriters: inv.appWriters, baseline: b.baseline });
     return { line: fail('inventory', `${inv.writers} writer(s) outside the executor${others.length ? `: ${others.join(', ')}` : ''}${advice ? `${others.length ? '; ' : '. '}${advice}` : ''}`), inv };
   }
-  return { line: pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}`), inv };
+  return { line: pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}${inv.chainIndexNote ? `; ${inv.chainIndexNote}` : ''}`), inv };
 }
 
 /**

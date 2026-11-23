@@ -48,6 +48,8 @@ const ROUTES = [
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/commits\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getCommit'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/trees\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getTree'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/git\/blobs\/([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'getBlob'],
+  // receipt-ref-1: a file's content at a commit (docs: GET /repos/{owner}/{repo}/contents/{path}?ref=, base64 content of a file)
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/contents\/(.+)$/, 'token', ['contents', 'read'], 'getContents'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/, 'token', ['contents', 'read'], 'compare'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits$/, 'token', ['contents', 'read'], 'listCommits'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/commits\/([0-9a-f]{40})\/pulls$/, 'token', ['pull_requests', 'read'], 'commitPulls'],
@@ -470,6 +472,20 @@ export class GithubMock {
     const t = this.#repoOf(m).trees.get(m[2]);
     if (!t) throw new HttpError(404, 'Not Found');
     return [200, { sha: m[2], truncated: false, tree: t.map((e) => ({ path: e.path, mode: e.mode, type: e.type, sha: e.sha, ...(e.content ? { size: e.content.length } : {}) })) }];
+  }
+
+  /** receipt-ref-1: a file of the tree at `ref` (a commit OID or a ref); the trees are flat, so the path is one entry. 404 otherwise. */
+  getContents({ m, query }) {
+    const r = this.#repoOf(m);
+    const ref = query.ref ?? r.default_branch ?? 'main';
+    const sha = /^[0-9a-f]{40}$/.test(ref) ? ref : r.refs.get(ref.startsWith('refs/') ? ref : `refs/heads/${ref}`);
+    const commit = sha && r.commits.get(sha);
+    if (!commit) throw new HttpError(404, 'No commit found for the ref');
+    const path = decodeURIComponent(m[2]);
+    const e = (r.trees.get(commit.tree) ?? []).find((x) => x.path === path);
+    if (!e) throw new HttpError(404, 'Not Found');
+    const content = r.blobs.get(e.sha);
+    return [200, { type: 'file', encoding: 'base64', name: path.split('/').at(-1), path, sha: e.sha, size: content.length, content: Buffer.from(content).toString('base64') }];
   }
 
   getBlob({ m }) {

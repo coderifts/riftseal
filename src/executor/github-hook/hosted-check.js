@@ -123,7 +123,7 @@ export class HostedCheck {
     const t = permitTrailers(c.message);
     if (!t.ok) return { error: t.reason };
     let found;
-    try { found = await this.#fromChain(t.permitDigest); } catch (e) { if (e instanceof ChainError) return { error: `the Permit chain is invalid: ${e.message}`, t }; throw e; }
+    try { found = await this.#fromChain(t.permitDigest, t.jti); } catch (e) { if (e instanceof ChainError) return { error: `the Permit chain is invalid: ${e.message}`, t }; throw e; }
     if (!found) return { error: 'the Permit is not found on the chain (CodeRifts-Permit-Digest, MIP-GIT-7)', t };
     const permit = { bytes: found.permitBytes, payload: found.permitPayload };
     if (hex(permit.payload.get(7)) !== t.jti) return { error: 'the jti of the Permit found on the chain is not the jti of the CodeRifts-Permit trailer', t };
@@ -135,12 +135,12 @@ export class HostedCheck {
   }
 
   /** The Permit and the package from the chain; the tests' internal world can override it for fault injection (faults). */
-  async #fromChain(digestHex) {
+  async #fromChain(digestHex, jtiHex = null) {
     if (this.faults?.permitSource) {
       const p = this.faults.permitSource(digestHex);
       return p ? { permitBytes: p.bytes, permitPayload: p.payload, packagePayload: this.faults.packageSource(hex(p.payload.get('package_digest'))), oid: null } : null;
     }
-    return findPermit(this.app, this.chain, digestHex);
+    return findPermit(this.app, this.chain, digestHex, { jti: jtiHex }); // receipt-ref-1: the CodeRifts-Permit trailer's jti, the index
   }
 
   /** Reading check (MIP-GIT-17): does not consume, does not write to the store. */

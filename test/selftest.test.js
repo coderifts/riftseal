@@ -338,7 +338,15 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
         const t0 = Date.now();
         // live-8b: `interrupt` { signal, when (out) => bool }: the signal sent once when the output says so; the exit code recorded
         const signals = interrupt ? new EventEmitter() : null; let exited = null; let sent = false;
-        const onOut = interrupt ? (text) => { if (!sent && interrupt.when(text)) { sent = true; signals.emit(interrupt.signal); } } : null;
+        const onOut = interrupt?.when ? (text) => { if (!sent && interrupt.when(text)) { sent = true; signals.emit(interrupt.signal); } } : null;
+        // live-8d: `interrupt.onMock(gw, entry)` → milliseconds to hold that GitHub answer; the signal goes 100 ms after the first hold
+        if (interrupt?.onMock) {
+          gw.mock.faults = { ...(gw.mock.faults ?? {}), delay: (e) => {
+            const hold = sent ? 0 : interrupt.onMock(gw, e);
+            if (hold) { sent = true; setTimeout(() => signals.emit(interrupt.signal), 100); }
+            return hold;
+          } };
+        }
         const r = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { signals, onOut, exit: (c) => { exited = c; } });
         results.push({ ...r, ms: Date.now() - t0, exited, openPrs: [...gw.mock.repo.pulls.values()].filter((p) => p.state === 'open').map((p) => p.number) });
       }
@@ -509,4 +517,44 @@ test('live-8b selftest SIGINT after the PR opened: the agent\'s PR closed, the b
   assert.deepEqual(result.openPrs, []);
   assert.equal(result.out.match(/^cleanup: /gm).length, 1, 'one cleanup line');
   assert.match(result.out, /^selftest: interrupted \(SIGINT\); cleanup done$/m);
+});
+
+
+test('live-8d selftest SIGINT during (a), after the agent printed its pr: and permit: lines (its token revocation held back): the child is stopped and closed, its lines read, then the one cleanup closes the PR, deletes the branch and names the jti; exit 130', async () => {
+  const onMock = (gw, e) => (e.method === 'DELETE' && e.path === '/installation/token' ? 3000 : 0);
+  const { result, gw } = await prAppThroughApprover({ interrupt: { signal: 'SIGINT', onMock } });
+  assert.equal(result.exited, 130);
+  assert.doesNotMatch(result.out, /^PASS \(a\) /m, 'the signal came during (a)');
+  const n = Number(/^cleanup: PR #(\d+) closed ok, branch riftseal-selftest-\S+ deleted ok, Permit jti [0-9a-f]{32} abandoned \(issued, not consumed; it expires with its activation window\)$/m.exec(result.out)?.[1]);
+  assert.ok(n > 0, result.out);
+  assert.equal(gw.mock.repo.pulls.get(n).state, 'closed');
+  assert.deepEqual(result.openPrs, []);
+  assert.equal(result.out.match(/^cleanup: /gm).length, 1, 'one cleanup line');
+  assert.match(result.out, /^selftest: interrupted \(SIGINT\); cleanup done$/m);
+  // receipt-ref-1c: under the signal the step writes no FAIL row (the signal's line is enough), and nothing says "exited null"
+  assert.doesNotMatch(result.out, /^FAIL /m);
+  assert.doesNotMatch(result.out, /exited null/);
+});
+
+test('receipt-ref-1c selftest: a FAIL row of an agent child ended by a signal names the signal, not "exited null"', async () => {
+  const { childEnded } = await import('../src/selftest/selftest.js');
+  assert.equal(childEnded(null, 'SIGTERM'), 'was stopped by SIGTERM');
+  assert.equal(childEnded(null, 'SIGKILL'), 'was stopped by SIGKILL');
+  assert.equal(childEnded(1, null), 'exited 1');
+});
+
+test('live-8d selftest cleanup: a PR the PR App identity cannot read (HTTP 401 / 403) is left open without a PATCH; a refused branch DELETE is "not deleted (HTTP 401)", a refused PATCH "left open (HTTP 422)"', async () => {
+  const { cleanUp } = await import('../src/selftest/selftest.js');
+  const run = async (answers, ctx) => {
+    const calls = [];
+    const d = { agentGh: { call: async (method, path) => { calls.push(`${method} ${path}`); return answers(method, path); } } };
+    return { line: await cleanUp(d, '/repos/o/r', ctx), calls };
+  };
+  for (const status of [401, 403]) {
+    const r = await run(() => ({ status }), { prNumber: 5, branch: 'b' });
+    assert.equal(r.line, `PR #5 left open: the PR App identity could not read it (HTTP ${status}), branch b not deleted (HTTP ${status})`);
+    assert.deepEqual(r.calls, ['GET /repos/o/r/pulls/5', 'DELETE /repos/o/r/git/refs/heads/b'], 'no PATCH');
+  }
+  const r = await run((method) => (method === 'GET' ? { status: 200, body: { state: 'open', merged: false } } : method === 'PATCH' ? { status: 422 } : { status: 204 }), { prNumber: 6, branch: 'c' });
+  assert.equal(r.line, 'PR #6 left open (HTTP 422), branch c deleted ok');
 });
