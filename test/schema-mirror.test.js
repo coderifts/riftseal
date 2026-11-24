@@ -122,7 +122,7 @@ function table41Rows() {
 
 test('MIP-CONF-795 (1.2as U-197, U-198): every schema file and golden file a 4.1 row names exists under that name; the head assertion row names no CDDL file and points to the 2.2 prefix and the TPMS_ATTEST structure; the configuration change row is marked as not emitted', () => {
   const rows = table41Rows();
-  assert.equal(rows.length, 24); // schema-4 (1.2at U-200): + the owner key change
+  assert.equal(rows.length, 25); // schema-4 (1.2at U-200): + the owner key change; receipt-ref-2 (U-201): + the bundle file
   // schema-3 (1.2as U-198): the three golden files of the schema-2 remainder (server statement, mandate history, anchor) are written
   const missing = rows.flatMap((r) => [...r.schemas, ...r.golden].filter((p) => !existsSync(new URL(p, ROOT))));
   assert.deepEqual(missing, []);
@@ -191,7 +191,12 @@ test('MIP 1.2as U-196, U-198 (MIP-CONF-867, MIP-CONF-869): the 2.1 field tables 
   assert.deepEqual(back, ar, 'without the U-198 rows the 1.2as 2.1 table is the 1.2ar table');
   // schema-4 (1.2at U-200): the 1.2at 2.1 rows are the 1.2as rows with exactly the key change block (its heading, the header and its
   // six rows) before the sampling record; the 5.1 output table is byte-identical
-  assert.equal(block(read(MIP_AT_FILE), '\n### 5.1 ', '\n## 6. '), out51, '5.1 unchanged in 1.2at');
+  // receipt-ref-2 (1.2at U-201): 5.1 gains the paragraph of the one-file bundle (a bundle format, not a 2.1 row); the output table is
+  // unchanged
+  const at51 = block(read(MIP_AT_FILE), '\n### 5.1 ', '\n## 6. ');
+  const bundleFile = at51.split('\n').find((l) => l.startsWith('The bundle in one file (1.2at U-201, MIP-VER-31): `bundle.cbor`'));
+  assert.ok(bundleFile, 'the one-file bundle paragraph');
+  assert.equal(at51.replace(`\n${bundleFile}\n`, ''), out51, '5.1 otherwise unchanged in 1.2at');
   const at = rows(read(MIP_AT_FILE));
   const kc = at.indexOf(at.find((l) => l.startsWith('**Owner key change** — `typ` `application/vnd.riftseal.key-change.v1+cwt`')));
   assert.ok(kc > 0);

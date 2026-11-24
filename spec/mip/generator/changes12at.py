@@ -116,12 +116,78 @@ ITEMS_12AT = [
      "src/provision/rotate.js (riftseal-provision owner-key rotate)."),
 ]
 
+# receipt-ref-2 (D10, Peter's decision of 2026-11-22): the receipt bundle on the receipt ref (U-201)
+REF_CONF = [f"MIP-CONF-{n}" for n in range(882, 890)]
+GIT_30 = ("| MIP-GIT-30 | MUST | The receipt bundle on the Permit repository (1.2at U-201): after the hosted runtime wrote a receipt, it publishes "
+          "the receipt's bundle in its one-file form (`bundle.cbor`, 5.1) on the branch `refs/heads/coderifts/receipts` of the Permit "
+          "repository (MIP-GIT-7), at `receipts/<jti, 32 lowercase hex>/bundle.cbor`; each commit's tree is the previous one with this "
+          "entry added and its single parent is the previous head; the update is `force: false`, after a concurrent update (HTTP 422) the "
+          "commit is rebuilt on the new head, at most 5 times; a jti has one bundle: the same bytes again add no commit (the same blob OID "
+          "at its path), other bytes for a published jti are refused. The writer is the executor's publishing App (its `contents: write` "
+          "on the Permit repository, the same as for the chain); until the publication succeeds the receipt stands and the publication is "
+          "retried with the same bytes, never with a second receipt. The ruleset of the Permit repository protects both branches by their "
+          "exact names (`non_fast_forward`, `deletion`, no bypass actor), and the work repository carries neither branch name (MIP-GIT-8). "
+          "The merge group check run summary names the bundle's URL after the receipt line, or a fixed sentence while it is not "
+          "published, and is patched again until it does; the conclusion is the decision and is not patched. | 1.2at U-201; MIP-GIT-7; "
+          "docs.github.com (git refs, blobs, trees) |")
+VER_31 = ("| MIP-VER-31 | MUST | The bundle has two forms with the same verification (1.2at U-201): the directory of 5.1's bundle files, and "
+          "one file `bundle.cbor`, the deterministic CBOR map from those file names (tstr) to their bytes (bstr), `pin.json` and "
+          "`as-of.json` included as their bytes; both forms give the same bundle and byte-identical output in both verifiers. The "
+          "one-file form is closed: a name outside the bundle's file names, a value that is not a bstr, or a JSON element that is not JSON "
+          "is refused. The format is not a 2.1 object (no new table version). | 1.2at U-201 |")
+REF_ROWS = [
+    ("882", "positive", "The receipt bundle on the receipt ref: the first publication creates `refs/heads/coderifts/receipts` with "
+     "`receipts/<jti>/bundle.cbor`, the next jti appends (the tree keeps the earlier bundle, the single parent is the previous head), "
+     "written with the executor's publishing App (MIP-GIT-30).", "T24"),
+    ("883", "negative", "The same bundle bytes again for a published jti add no commit (the same blob OID at its path) and name the "
+     "commit that carries them; other bytes for that jti are refused (MIP-GIT-30).", "T24"),
+    ("884", "fault injection", "A concurrent update of the receipt ref between the read and the ref update (HTTP 422): the commit is "
+     "rebuilt on the new head; five refused updates stop with the ref where it was (MIP-GIT-30).", "T24"),
+    ("885", "positive", "The merge group check run summary names the published bundle's URL after the receipt line; the conclusion "
+     "stays the decision (`success`), the summary PATCH carries no conclusion (MIP-GIT-30).", "T24"),
+    ("886", "negative", "A failed first publication: the summary carries the fixed sentence that the bundle is not published, the "
+     "receipt stands; a further failed attempt leaves the summary as it is (its text does not change: no PATCH); the attempt that "
+     "publishes the same bytes (no second receipt) patches the summary again with the URL and closes the entry, after which nothing "
+     "patches it (MIP-GIT-30).", "T24"),
+    ("887", "negative", "The ruleset of the Permit repository without the exact receipt ref (only the chain ref): the deployment "
+     "check fails; a branch with the receipt ref's name in the work repository fails as well (MIP-GIT-30, MIP-GIT-8).", "T24"),
+    ("888", "positive", "Every bundle in its one-file form `bundle.cbor` gives the same bundle and the byte-identical output of its "
+     "directory form, in both verifiers and through the command line; the golden copies give their directory bundle's expected "
+     "output (MIP-VER-31).", "T34"),
+    ("889", "negative", "A one-file bundle with a name outside the bundle's file names, a value that is not a bstr, a `pin.json` "
+     "that is not JSON, or a CBOR value that is not a map is refused (MIP-VER-31).", "T34"),
+]
+REF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | 1.2at U-201 |" for n, kind, text, t in REF_ROWS)
+BUNDLE_FILE_PARAGRAPH = ("The bundle in one file (1.2at U-201, MIP-VER-31): `bundle.cbor` is the deterministic CBOR map from the file "
+                         "names of the bundle directory (`receipt.cbor`, `permit.cbor`, …, the `<prefix>.<n>.<ext>` list elements, "
+                         "`pin.json`, `as-of.json`) to their bytes; the verifier reads it with the same result as the directory "
+                         "(`riftseal-verify --bundle-file`). It is a bundle format, not a 2.1 object: the 2.1 table and its version "
+                         "(1.2at) are unchanged. The hosted runtime publishes it on the receipt ref (MIP-GIT-30).")
+U_201 = ("MIP-GIT-30, MIP-VER-31, 4.1, 5.1, U-190 (receipt-ref-2, Peter's decision D10 of 2026-11-22): the receipt bundle leaves the "
+         "deployment's machine. The bundle gets a one-file form, `bundle.cbor` (the deterministic CBOR map of the bundle file names to "
+         "their bytes; both verifiers read it with the directory's result; a bundle format, no 2.1 row and no new table version). The "
+         "hosted runtime publishes it on the second branch of the Permit repository, `refs/heads/coderifts/receipts`, at "
+         "`receipts/<jti>/bundle.cbor`, append-only with the CAS pattern of the chain (`force: false`, rebuilt after HTTP 422, at most 5 "
+         "times), one bundle per jti (the same bytes again: no commit); the writer is the executor's publishing App with the "
+         "`contents: write` it has on that repository (measured in the code: no new permission; the check App reads it with its "
+         "`contents: read`). The merge group check run summary names the bundle's URL after the receipt line, or a fixed sentence while it "
+         "is not published, patched again until it does; there is no separate check run. U-190 is narrowed to the conclusion: the check "
+         "run's conclusion is written once at the activation and not patched, it is the decision; the receipt is the evidence. The "
+         "self-test reads the bundle from the receipt ref and checks it with both verifiers; the runtime's receipt directory is a second "
+         "measurement. The Permit repository's ruleset includes both branches by their exact names (the deployment check reads the "
+         "exact names, a pattern is not evaluated), the work repository carries neither name. New rules MIP-GIT-30, MIP-VER-31; new "
+         "tests MIP-CONF-882…MIP-CONF-889; no new code; code: src/executor/github-hook/receipt-ref.js, src/verifier/bundle-file.js, "
+         "python/riftseal_verifier/verifier/bundle.py, src/executor/github-hook/observer.js, src/selftest/selftest.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-201", "decision (wording, test)", U_201)]
+
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release",
-     "MIP 1.2at supersedes 1.2as: the item of section 17.4 (U-200), the owner key rotation, with the key change object of MIP-DEF-22 in "
-     "the 2.1 table (table version 1.2at), the new rule MIP-OBJ-46 and the new tests " + NEW_CONF_TEXT + "; the other rules, tests, "
-     "fields and codes are those of 1.2as. MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release"),
+     "MIP 1.2at supersedes 1.2as: the items of section 17.4, U-200, the owner key rotation, with the key change object of MIP-DEF-22 in "
+     "the 2.1 table (table version 1.2at), the new rule MIP-OBJ-46 and the new tests " + NEW_CONF_TEXT + ", and U-201, the receipt "
+     "bundle on the receipt ref of the Permit repository and the one-file bundle, with the new rules MIP-GIT-30 and MIP-VER-31 and the "
+     "new tests MIP-CONF-882…MIP-CONF-889; the other rules, tests, fields and codes are those of 1.2as. MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release"),
     ("- **Version.** This file is MIP 1.2as, which supersedes 1.2ar (the English edition of 1.2aq); ",
      "- **Version.** This file is MIP 1.2at, which supersedes 1.2as (1.2as supersedes 1.2ar, the English edition of 1.2aq); "),
     # 2.1: the table version 1.2at, an object's own table version
@@ -163,6 +229,20 @@ EDITS = [
      "| MIP-OBJ-45 | MUST | MIP-CONF-137, MIP-CONF-848 | — | — | — | issuer |\n| MIP-OBJ-46 | MUST | " + ", ".join(NEW_CONF)
      + " | — | — | T20 | verifier |"),
     ("| T20 | mandate widening without a signature | ", "append:" + ", ".join(NEW_CONF)),
+    # receipt-ref-2 (U-201): the receipt ref, the one-file bundle, U-190 narrowed to the conclusion
+    ("shorter than `total_commits` (MIP-CONF-628); measured only on the mock GitHub (2026-11-13), the live measurement after deployment |",
+     "shorter than `total_commits` (MIP-CONF-628); measured only on the mock GitHub (2026-11-13), the live measurement after deployment |\n" + GIT_30),
+    ("MIP-PROTO-44, MIP-OBJ-28 (1.2ap fix); MIP-OBJ-26, 1.2as U-197 |", "MIP-PROTO-44, MIP-OBJ-28 (1.2ap fix); MIP-OBJ-26, 1.2as U-197 |\n" + VER_31),
+    ("\n## 6. GIT", "\n" + BUNDLE_FILE_PARAGRAPH + "\n\n## 6. GIT"),
+    ("| Verifier output (MIP-VER-29) |", "| Bundle file (MIP-VER-31) | — (no CDDL file: a bundle format, the CBOR map of the 5.1 bundle file names to their bytes; not a 2.1 object, 1.2at U-201) | `conformance/bundle-files/valid-request.v1.bundle.cbor` | MIP-CONF-888 | MIP-CONF-889 |\n| Verifier output (MIP-VER-29) |"),
+    ("the check run is written once at the activation and not patched.", "the check run is written once at the activation and not patched (1.2at U-201: narrowed to the conclusion, which is the decision; the summary is a display, MIP-GIT-30)."),
+    (CONF_LINES, CONF_LINES + "\n" + REF_LINES),
+    ("| MIP-VER-30 | MUST | MIP-CONF-763, MIP-CONF-838, MIP-CONF-839, MIP-CONF-840, MIP-CONF-849, MIP-CONF-868 | — | — | T4, T27 | verifier |",
+     "| MIP-VER-30 | MUST | MIP-CONF-763, MIP-CONF-838, MIP-CONF-839, MIP-CONF-840, MIP-CONF-849, MIP-CONF-868 | — | — | T4, T27 | verifier |\n| MIP-VER-31 | MUST | MIP-CONF-888, MIP-CONF-889 | — | — | T34 | verifier |"),
+    ("| MIP-GIT-29 | MUST | MIP-CONF-520, MIP-CONF-543, MIP-CONF-544, MIP-CONF-558, MIP-CONF-572, MIP-CONF-573, MIP-CONF-589, MIP-CONF-607, MIP-CONF-609, MIP-CONF-610, MIP-CONF-628, MIP-CONF-813 | app | atomic_on_write | T4, T23, T45 | issuer |",
+     "| MIP-GIT-29 | MUST | MIP-CONF-520, MIP-CONF-543, MIP-CONF-544, MIP-CONF-558, MIP-CONF-572, MIP-CONF-573, MIP-CONF-589, MIP-CONF-607, MIP-CONF-609, MIP-CONF-610, MIP-CONF-628, MIP-CONF-813 | app | atomic_on_write | T4, T23, T45 | issuer |\n| MIP-GIT-30 | MUST | " + ", ".join(REF_CONF[:6]) + " | app | — | T24 | integration |"),
+    ("| T24 | lying projection of a hosted issuer | ", "append:" + ", ".join(REF_CONF[:6])),
+    ("| T34 | preimage mismatch in the dual digest, parser differential | ", "append:MIP-CONF-888, MIP-CONF-889"),
 ]
 
 
@@ -184,16 +264,17 @@ def apply(as_text):
     at = lines.index("## 18. Annex: error codes by area (not normative)")
     while lines[at - 1] == "":
         at -= 1
-    lines[at:at] = ["", "### 17.4 1.2as → 1.2at", "", "The item of this release; the class is wording, decision, field or test.",
+    lines[at:at] = ["", "### 17.4 1.2as → 1.2at", "", "The items of this release; the class is wording, decision, field or test.",
                     ""] + AS.items_table(ITEMS_12AT)
     return AS.live_annex("\n".join(lines), codes=AQ.error_codes())
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (MUST) and eleven tests."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), all MUST, and nineteen tests."""
     kw = dict(stats["keywords"])
-    kw["MUST"] = kw.get("MUST", 0) + 1
+    kw["MUST"] = kw.get("MUST", 0) + 3
     area = dict(stats["per_area"])
-    area["OBJ"] = area.get("OBJ", 0) + 1
-    return dict(stats, rules=stats["rules"] + 1, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF),
-                must_total=stats["must_total"] + 1, version=VERSION)
+    for a in ("OBJ", "GIT", "VER"):
+        area[a] = area.get(a, 0) + 1
+    return dict(stats, rules=stats["rules"] + 3, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF),
+                must_total=stats["must_total"] + 3, version=VERSION)

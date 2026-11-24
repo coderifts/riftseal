@@ -163,7 +163,7 @@ test('MIP-CONF-627: the inventory App omits a team write permission from its rep
 test('P3 inventory: clean when the two App reports match, the enforce conditions (force push and deletion ban, merge queue 1/1/MERGE, required check, zero bypass) hold; every read is logged on the mock', async () => {
   await withGw({}, async (gw) => {
     assert.equal(inv(gw).current(), 'clean');
-    assert.deepEqual(inv(gw).protections, { non_fast_forward: true, deletion: true, merge_queue: true, required_check: true, bypass_actors: 0, chain_non_fast_forward: true, chain_deletion: true, work_repo_coderifts_refs: 0, mode: 'enforce' });
+    assert.deepEqual(inv(gw).protections, { non_fast_forward: true, deletion: true, merge_queue: true, required_check: true, bypass_actors: 0, chain_non_fast_forward: true, chain_deletion: true, chain_unprotected: [], work_repo_coderifts_refs: 0, mode: 'enforce' });
     for (const n of ['inventory', 'issuer']) {
       const calls = gw.mock.log.filter((e) => e.installationId === gw.apps[n].installationId).map((e) => e.path);
       for (const p of ['/repos/o/r/rulesets', '/repos/o/r/rulesets/1', '/repos/o/r/rulesets/1/history', '/repos/o/r/collaborators', '/repos/o/r/keys', '/repos/o/r/teams', '/orgs/o/installations']) assert.ok(calls.includes(p), `${n}: ${p}`);

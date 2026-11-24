@@ -25,10 +25,12 @@ import { githubConfig, GithubConfigError } from '../issuer/github/config.js';
 import { appClients } from '../issuer/github/live.js';
 import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { OBSERVATION_FILE, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
-import { assembleBundle } from '../executor/stub.js';
 import { issuerClient } from '../executor/client.js';
 import { permitTrailers, parseTrailers } from '../executor/github-hook/trailers.js';
 import { findPermit } from '../executor/github-hook/permit-chain.js';
+import { RECEIPT_REF, receiptPath } from '../executor/github-hook/receipt-ref.js';
+import { loadBundleFile, BUNDLE_FILE_NAME } from '../verifier/bundle-file.js';
+import { pythonVerify } from './python-verifier.js';
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
 import { CHECK_NAME } from '../executor/github-hook/hosted-check.js';
 import { rulesetsFor, requiredChecksOf } from '../issuer/github/preflight.js';
@@ -636,29 +638,37 @@ export async function runSelftest(o) {
       return `${attempts > 1 ? `enqueued on attempt ${attempts}; ` : ''}merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}; jti ${hex(ctx.permit.get(7))}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}`;
     }],
     ['(d) receipt verified', async () => {
-      const dir = d.rc.receiptDir;
-      const found = await until('the receipt of the Permit', async () => {
-        if (!existsSync(dir)) return undefined;
-        const hit = readdirSync(dir).sort().reverse().find((n) => { try { return Buffer.compare(readFileSync(join(dir, n, 'permit.cose')), Buffer.from(ctx.permitBytes)) === 0; } catch { return false; } });
-        return hit ?? undefined;
+      // receipt-ref-2 (D10, MIP-GIT-30): the receipt bundle as the receipt ref of the Permit repository carries it (read with the check
+      // App, which reads that repository), checked with both verifiers; the runtime's receipt directory is a second measurement
+      const jti = hex(ctx.permit.get(7));
+      const { owner: co, repo: cr } = d.config.scope.chain;
+      const path = receiptPath(jti);
+      const published = await until(`${path} on ${RECEIPT_REF}`, async () => {
+        const r = await d.clients.check.call('GET', `/repos/${co}/${cr}/contents/${path}`, { query: { ref: RECEIPT_REF.replace(/^refs\/heads\//, '') } });
+        if (r.status === 404) return undefined;
+        if (r.status !== 200) throw new SelftestError(`GET ${path} on ${RECEIPT_REF}: HTTP ${r.status}`);
+        return { bytes: new Uint8Array(Buffer.from(r.body.content, 'base64')), blob: r.body.sha };
       });
-      const at = (f) => join(dir, found, f);
-      const receipt = new Uint8Array(readFileSync(at('receipt.cose')));
-      const snap = async (kind) => {
-        const r = await d.issuer.call('GET', `/v1/snapshots/${kind}`);
-        if (r.status !== 200) throw new SelftestError(`snapshot ${kind}: HTTP ${r.status}`);
-        return r.body.get('object');
-      };
-      const bundle = assembleBundle({
-        receipt, permit: ctx.permitBytes, mandateBytes: d.mandate.bytes, policyBytes: d.policy.bytes, register: await snap('register'), revocation: await snap('revocation'),
-        keyStatus: [await snap('key-status')], countersignature: existsSync(at('countersignature.cose')) ? new Uint8Array(readFileSync(at('countersignature.cose'))) : null,
-        owner: d.ownerPin, issuer: d.issuerPin, mandateHistory: [d.historyBytes], asOf: { value: o.now(), source: 'nts' },
-      });
+      let bundle;
+      try { bundle = loadBundleFile(published.bytes); } catch (e) { throw new SelftestError(`${path} on ${RECEIPT_REF}: ${e.message}`); }
+      if (Buffer.compare(Buffer.from(bundle.permit ?? []), Buffer.from(ctx.permitBytes)) !== 0) throw new SelftestError(`${path} on ${RECEIPT_REF} carries another Permit than jti ${jti}`);
+      const receipt = bundle.receipt;
       const v = verifyBundle(bundle);
       ctx.receiptDigest = createHash('sha256').update(receipt).digest('hex');
-      if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest}`);
+      if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest} (${path} on ${RECEIPT_REF})`);
+      const py = await pythonVerify(published.bytes);
+      if (py.ran && (py.exitCode !== v.exitCode || py.json !== v.json)) throw new SelftestError(`the Python verifier gives exit ${py.exitCode} and ${py.json === v.json ? 'the same' : 'another'} output for ${path}, the JS exit ${v.exitCode} (MIP-VER-25)`);
+      const pyText = py.ran ? 'Python exit 0, the same output' : `Python not run (${py.reason})`;
+      // the second measurement: the runtime's receipt directory of this Permit, and its copy of the bundle
+      const dir = d.rc.receiptDir;
+      const local = existsSync(dir) ? readdirSync(dir).sort().reverse().find((n) => { try { return Buffer.compare(readFileSync(join(dir, n, 'permit.cose')), Buffer.from(ctx.permitBytes)) === 0; } catch { return false; } }) : undefined;
+      const at = (f) => join(dir, local, f);
+      const localText = !local ? 'not found in the receipt directory'
+        : existsSync(at(BUNDLE_FILE_NAME)) && Buffer.compare(readFileSync(at(BUNDLE_FILE_NAME)), Buffer.from(published.bytes)) === 0 ? 'the receipt directory holds the same bundle.cbor'
+          : 'the receipt directory holds another or no bundle.cbor';
+      ctx.receiptSource = `${path} on ${RECEIPT_REF}, blob ${published.blob}`;
       const enforcement = decode(decode(receipt)[2]).get('enforcement') ?? '—';
-      return `receipt sha256 ${ctx.receiptDigest}, verifier exit 0, proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; ${timeline(ctx, readObservation(at(OBSERVATION_FILE)))}; approvals: ${ctx.approvalPath}`;
+      return `receipt sha256 ${ctx.receiptDigest} from ${ctx.receiptSource}; verifier exit 0 (JS; ${pyText}), proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; second measurement: ${localText}; ${timeline(ctx, local ? readObservation(at(OBSERVATION_FILE)) : null)}; approvals: ${ctx.approvalPath}`;
     }],
     ['(e) replay of the same Permit refused', async () => {
       // the same Permit and evidence on a new commit with the same parent and tree (only the message differs), so the hosted check's

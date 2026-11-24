@@ -19,17 +19,26 @@ export const CHAIN_REF = 'refs/heads/coderifts/permits';
 /** The namespace that does not exist in the work repo either (MIP-GIT-8). */
 export const RESERVED_NAMESPACE = 'refs/coderifts/';
 
+/** receipt-ref-2 (MIP-GIT-30): the receipt ref of the Permit repository (src/executor/github-hook/receipt-ref.js names it as well). */
+export const RECEIPT_BRANCH = 'refs/heads/coderifts/receipts';
+/** The branches of the Permit repository that the work repo must not hold under the same name. */
+export const RESERVED_BRANCHES = Object.freeze([CHAIN_REF, RECEIPT_BRANCH]);
+
 /**
- * The refs the work repo must not hold (MIP-GIT-8, U-187): anything under refs/coderifts/ and a branch with the chain ref's name.
- * @returns { ok: true, refs: [ref] } or { ok: false, error }
+ * The refs the work repo must not hold (MIP-GIT-8, U-187): anything under refs/coderifts/ and a branch with the chain ref's or
+ * (receipt-ref-2) the receipt ref's name. @returns { ok: true, refs: [ref] } or { ok: false, error }
  */
 export async function workRepoReservedRefs(app, repo) {
   const base = `/repos/${repo.owner}/${repo.repo}/git`;
   const ns = await app.call('GET', `${base}/matching-refs/coderifts`);
   if (ns.status !== 200) return { ok: false, error: `GET matching-refs/coderifts HTTP ${ns.status}` };
-  const branch = await app.call('GET', `${base}/ref/${CHAIN_REF.replace(/^refs\//, '')}`);
-  if (branch.status !== 200 && branch.status !== 404) return { ok: false, error: `GET ref/${CHAIN_REF.replace(/^refs\//, '')} HTTP ${branch.status}` };
-  return { ok: true, refs: [...ns.body.map((x) => x.ref), ...(branch.status === 200 ? [CHAIN_REF] : [])].sort() };
+  const held = [];
+  for (const ref of RESERVED_BRANCHES) {
+    const branch = await app.call('GET', `${base}/ref/${ref.replace(/^refs\//, '')}`);
+    if (branch.status !== 200 && branch.status !== 404) return { ok: false, error: `GET ref/${ref.replace(/^refs\//, '')} HTTP ${branch.status}` };
+    if (branch.status === 200) held.push(ref);
+  }
+  return { ok: true, refs: [...ns.body.map((x) => x.ref), ...held].sort() };
 }
 export const CHAIN_FILES = Object.freeze({ permit: 'permit.cose', package: 'package.cbor', previous: 'previous' });
 /** The upper bound of the chain walk in elements: beyond it the search is "not found" (the check rejects, it returns no wrong Permit). */

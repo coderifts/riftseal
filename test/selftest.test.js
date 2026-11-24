@@ -170,9 +170,11 @@ test('selftest: provisioned with the software authenticator and a generated webh
     for (const step of ['(a) the agent\'s PR', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(d) receipt verified', '(e) replay of the same Permit refused']) {
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
     }
-    assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0/);
+    // receipt-ref-2 (MIP-GIT-30): the receipt bundle read from the receipt ref of the Permit repository, both verifiers, the receipt
+    // directory as the second measurement
+    assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from receipts\/[0-9a-f]{32}\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob [0-9a-f]{40}; verifier exit 0 \(JS; (Python exit 0, the same output|Python not run \([^)]*\))\)/);
     // live-5: the three instants of the jti (ISO UTC) with the differences in seconds, the observation source, proves and enforcement
-    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64}, verifier exit 0, proves \w+, enforcement observe, countersign \w+; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: the approver service https:\/\/approve\.riftseal\.invalid:\d+$/m);
+    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from .*\), proves \w+, enforcement observe, countersign \w+; second measurement: the receipt directory holds the same bundle\.cbor; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: the approver service https:\/\/approve\.riftseal\.invalid:\d+$/m);
     assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /^PASS \(d\) receipt verified: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], 'the same jti on both lines');
     // U-190: the queue merged after the hosted check's response (the other checks closed after it); the receipt came from the push event
     assert.match(serve.err, /^runtime: transition observed \(push\): [0-9a-f]{40} on refs\/heads\/main, COMMITTED$/m);
@@ -656,4 +658,25 @@ test('MIP-CONF-871 schema-4 (1.2at U-200) a planned owner key change before serv
       assert.ok(o.inputs.some((i) => i.typ === 'application/vnd.riftseal.key-change.v1+cwt'), 'the key change is an input of the runtime bundle');
     }
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+test('MIP-CONF-888 receipt-ref-2 (MIP-GIT-30) selftest (d): the receipt bundle is read from the receipt ref of the Permit repository (GET contents receipts/<jti>/bundle.cbor, the check App), verified with both verifiers (the Python one when an interpreter with its dependency is there); the receipt directory is the second measurement', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const python = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean).find((p) => { try { execFileSync(p, ['-c', 'import cryptography'], { stdio: 'ignore' }); return true; } catch { return false; } });
+  const before = process.env.RIFTSEAL_PYTHON;
+  if (python) process.env.RIFTSEAL_PYTHON = python;
+  try {
+    const { result, calls, gw } = await prAppThroughApprover();
+    assert.equal(result.code, 0, result.out + result.err);
+    const line = /^PASS \(d\) receipt verified: (.*)$/m.exec(result.out)[1];
+    assert.match(line, /^receipt sha256 [0-9a-f]{64} from receipts\/([0-9a-f]{32})\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob ([0-9a-f]{40}); /);
+    assert.match(line, python ? /verifier exit 0 \(JS; Python exit 0, the same output\)/ : /verifier exit 0 \(JS; Python not run \(/);
+    assert.match(line, /second measurement: the receipt directory holds the same bundle\.cbor/);
+    const jti = /receipts\/([0-9a-f]{32})\//.exec(line)[1];
+    const read = calls.find((e) => e.method === 'GET' && e.path === `/repos/o/r-permits/contents/receipts/${jti}/bundle.cbor`);
+    assert.ok(read, 'the blob was read from the mock');
+    assert.equal(read.installationId, gw.apps.check.installationId, 'with the check App');
+  } finally {
+    if (before === undefined) delete process.env.RIFTSEAL_PYTHON; else process.env.RIFTSEAL_PYTHON = before;
+  }
 });

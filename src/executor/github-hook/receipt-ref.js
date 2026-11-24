@@ -1,0 +1,87 @@
+// receipt-ref-2 (D10, MIP 1.2at U-201, MIP-GIT-30): the receipt bundle on the Permit repository. After the hosted runtime wrote a
+// receipt, its bundle.cbor (src/verifier/bundle-file.js) is published on the branch RECEIPT_REF of the Permit repository, append-only
+// with the CAS pattern of the Permit chain (MIP-GIT-7): a `force: false` ref update, rebuilt on the new head after HTTP 422, at most
+// PUBLISH_RETRIES times. Each commit's tree is the previous one with one more entry, receipts/<jti hex>/bundle.cbor (flat, as the chain's
+// index); the commit's single parent is the previous head. A publication of the same bytes for the same jti is a no-op (the same blob
+// OID is already at the path: no second element for a jti, also on a CAS retry); other bytes for a published jti are refused. The
+// writer is the executor's publishing App (contents: write on the Permit repository only, the same as the chain).
+import { createHash } from 'node:crypto';
+import { ChainError, PUBLISH_RETRIES, RECEIPT_BRANCH, gitBlobOid } from './permit-chain.js';
+
+/** The receipt ref, a branch of the Permit repository (GitHub rulesets protect refs/heads/ patterns only, U-187). */
+export const RECEIPT_REF = RECEIPT_BRANCH;
+export const receiptPath = (jtiHex) => `receipts/${jtiHex}/bundle.cbor`;
+/** The default web address of the repositories (the commit and blob URLs of the check run summary). */
+export const GITHUB_WEB = 'https://github.com';
+
+const refName = RECEIPT_REF.replace(/^refs\//, '');
+const sha256 = (b) => createHash('sha256').update(b).digest('hex');
+
+/** The web URL of the published bundle at its commit. */
+export const receiptUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}/${repo.owner}/${repo.repo}/blob/${commitOid}/${receiptPath(jtiHex)}`;
+
+/**
+ * Publishes the bundle of `jti` (with the executor's publishing App). @returns { commit (the commit that carries the bundle), blob,
+ * path, url, attempts, existing (true: the same bytes were already published) }
+ */
+export async function publishReceiptBundle(app, repo, { jti, bytes, web = GITHUB_WEB }) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const r = await publishOnce(app, repo, { jti, bytes });
+      return { ...r, url: receiptUrl(repo, r.commit, jti, web), attempts: attempt };
+    } catch (e) {
+      if (e instanceof ChainError && e.status === 422 && attempt >= PUBLISH_RETRIES) {
+        throw Object.assign(new ChainError(`receipt ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts (the fast-forward was refused each time): ${RECEIPT_REF} did not move; each attempt created its blob, its tree and its commit in the repository, without a ref`), { status: 422 });
+      }
+      if (!(e instanceof ChainError && e.status === 422)) throw e;
+    }
+  }
+}
+
+/** The commit on `head`'s line that first carries `path` with `blob` (the head itself when the path is new on it). */
+async function carrier(app, base, head, path, blob) {
+  let oid = head;
+  for (let n = 0; n < 1000; n += 1) {
+    const c = await app.call('GET', `${base}/git/commits/${oid}`);
+    if (c.status !== 200) return head;
+    const parent = c.body.parents?.[0]?.sha;
+    if (!parent) return oid;
+    const p = await app.call('GET', `${base}/contents/${path}`, { query: { ref: parent } });
+    if (p.status !== 200 || p.body?.sha !== blob) return oid;
+    oid = parent;
+  }
+  return oid;
+}
+
+async function publishOnce(app, repo, { jti, bytes }) {
+  const base = `/repos/${repo.owner}/${repo.repo}`;
+  const path = receiptPath(jti);
+  const blob = gitBlobOid(bytes);
+  const cur = await app.call('GET', `${base}/git/ref/${refName}`);
+  if (![200, 404].includes(cur.status)) throw new ChainError(`the receipt ref cannot be read (HTTP ${cur.status})`);
+  const head = cur.status === 200 ? cur.body.object.sha : null;
+  let baseTree = null;
+  if (head) {
+    const at = await app.call('GET', `${base}/contents/${path}`, { query: { ref: head } });
+    if (at.status === 200) {
+      if (at.body?.sha === blob) return { commit: await carrier(app, base, head, path, blob), blob, path, existing: true };
+      throw new ChainError(`${RECEIPT_REF} already carries another receipt bundle for jti ${jti} (${path}: blob ${at.body?.sha}, not ${blob}); a jti has one receipt bundle`);
+    }
+    if (at.status !== 404) throw new ChainError(`${path} on ${RECEIPT_REF} cannot be read (HTTP ${at.status})`);
+    const c = await app.call('GET', `${base}/git/commits/${head}`);
+    if (c.status !== 200) throw new ChainError(`the receipt ref head (${head}) cannot be read (HTTP ${c.status})`);
+    baseTree = c.body.tree.sha;
+  }
+  const b = await app.call('POST', `${base}/git/blobs`, { body: { content: Buffer.from(bytes).toString('base64'), encoding: 'base64' } });
+  if (b.status !== 201) throw new ChainError(`blob ${path}: HTTP ${b.status}`);
+  const entry = [{ path, mode: '100644', type: 'blob', sha: b.body.sha }];
+  const t = await app.call('POST', `${base}/git/trees`, { body: baseTree ? { base_tree: baseTree, tree: entry } : { tree: entry } });
+  if (t.status !== 201) throw new ChainError(`tree: HTTP ${t.status}`);
+  const c = await app.call('POST', `${base}/git/commits`, { body: { message: `receipt ${jti}\n\nbundle.cbor sha256 ${sha256(bytes)}`, tree: t.body.sha, parents: head ? [head] : [] } });
+  if (c.status !== 201) throw new ChainError(`commit: HTTP ${c.status}`);
+  const r = head
+    ? await app.call('PATCH', `${base}/git/refs/${refName}`, { body: { sha: c.body.sha, force: false } })
+    : await app.call('POST', `${base}/git/refs`, { body: { ref: RECEIPT_REF, sha: c.body.sha } });
+  if (![200, 201].includes(r.status)) throw Object.assign(new ChainError(`receipt ref update: HTTP ${r.status}${r.status === 422 ? '' : `: ${RECEIPT_REF} did not move; this attempt created its blob, its tree and its commit ${c.body.sha} in the repository, without a ref`}`), { status: r.status });
+  return { commit: c.body.sha, blob, path, existing: false };
+}

@@ -5,11 +5,12 @@
 // re-read, means `unknown`; `tainted` recovers only with the owner's signed reattestation. The webhook is secondary: a delivery
 // failure does not relax anything.
 // P3b (MIP-GIT-7, MIP-GIT-8): the ruleset of the separate Permit chain repo is also part of the inventory (without force push and
-// deletion prohibitions on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), the target is observe), the work
-// repo must not hold `refs/coderifts/*` or a branch with the chain ref's name (otherwise observe), and if the chain ref moved
+// deletion prohibitions on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), and since receipt-ref-2b on the
+// receipt ref refs/heads/coderifts/receipts (MIP-GIT-30), each by its exact name without a bypass actor, the target is observe), the
+// work repo must not hold `refs/coderifts/*` or a branch with either name (otherwise observe), and if the chain ref moved
 // non-fast-forward between two inventories (or disappeared), the inventory is tainted.
 import { isDeepStrictEqual } from 'node:util';
-import { CHAIN_REF, walkChain, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
+import { CHAIN_REF, RESERVED_BRANCHES, walkChain, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 import { installationWriter } from './writer-baseline.js';
 
 const WRITE_TEAM = ['push', 'maintain', 'admin'];
@@ -128,9 +129,15 @@ export function protections(s, { ref, checkAppId }) {
   const bypass = active.reduce((n, r) => n + r.bypass_actors.length, 0);
   const out = { non_fast_forward: has('non_fast_forward'), deletion: has('deletion'), merge_queue: mergeQueue, required_check: requiredCheck, bypass_actors: bypass };
   // P3b: force push and deletion prohibitions on the chain ref (in the chain repo), and no refs/coderifts/* and no chain-ref branch in
-  // the work repo (MIP-GIT-8, U-187)
-  const chainRules = (s.chain?.rulesets ?? []).filter((r) => r.enforcement === 'active' && r.conditions?.ref_name?.include?.includes(CHAIN_REF) && r.bypass_actors.length === 0).flatMap((r) => r.rules.map((x) => x.type));
-  const chain = s.chain ? { chain_non_fast_forward: chainRules.includes('non_fast_forward'), chain_deletion: chainRules.includes('deletion'), work_repo_coderifts_refs: s.chain.workRefs.length } : {};
+  // the work repo (MIP-GIT-8, U-187). receipt-ref-2b (MIP-GIT-30): the same for the receipt ref; each branch by its exact name in an
+  // active ruleset without a bypass actor (~ALL, ~DEFAULT_BRANCH or a pattern does not count); a branch without both rules is named
+  const rulesOf = (ref) => (s.chain?.rulesets ?? []).filter((r) => r.enforcement === 'active' && r.conditions?.ref_name?.include?.includes(ref) && !r.conditions?.ref_name?.exclude?.includes(ref) && r.bypass_actors.length === 0).flatMap((r) => r.rules.map((x) => x.type));
+  const byRef = RESERVED_BRANCHES.map((ref) => ({ ref, rules: rulesOf(ref) }));
+  const chain = s.chain ? {
+    chain_non_fast_forward: byRef.every((x) => x.rules.includes('non_fast_forward')), chain_deletion: byRef.every((x) => x.rules.includes('deletion')),
+    chain_unprotected: byRef.filter((x) => !(x.rules.includes('non_fast_forward') && x.rules.includes('deletion'))).map((x) => x.ref),
+    work_repo_coderifts_refs: s.chain.workRefs.length,
+  } : {};
   const chainOk = !s.chain || (chain.chain_non_fast_forward && chain.chain_deletion && chain.work_repo_coderifts_refs === 0);
   return { ...out, ...chain, mode: out.non_fast_forward && out.deletion && out.merge_queue && out.required_check && bypass === 0 && chainOk ? 'enforce' : 'observe' };
 }

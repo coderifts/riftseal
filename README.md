@@ -295,6 +295,19 @@ head tree, which the search does not make: 100,000 entries and 7 MB for such a l
 files and the index directory besides), and the raw git tree of the index (60 bytes an entry) under 7 MB up to 116,666 entries; a
 blob may be up to 100 MB.
 
+## The receipt ref
+
+Since MIP 1.2at U-201 the hosted runtime publishes each receipt's bundle, as one file `bundle.cbor` (the verifier reads it with
+`riftseal-verify --bundle-file`), on a second branch of the Permit repository, `refs/heads/coderifts/receipts`, at
+`receipts/<jti>/bundle.cbor`: append-only (a `force: false` update, rebuilt after a concurrent one), one bundle per jti, written by the
+executor's publishing App with the `contents: write` it already has on that repository. The merge group check run summary names the
+bundle's URL (or says it is not published yet); its conclusion stays the decision, and the receipt is the evidence.
+
+Manual step (no provisioning step writes rulesets): the ruleset of the Permit repository that protects the chain ref (active,
+`non_fast_forward` and `deletion`, no bypass actor) includes both branches by their exact names, `refs/heads/coderifts/permits` and
+`refs/heads/coderifts/receipts`. The preflight's chain-ruleset line reads the exact names (a pattern such as `coderifts/*` is not
+evaluated) and fails while the receipt ref is missing; it also fails when the work repository carries a branch with either name.
+
 ## Numbers
 
 | | |

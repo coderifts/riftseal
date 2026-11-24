@@ -53,7 +53,8 @@ export const REPOS = Object.freeze({ check: ['o/r', 'o/r-permits'], issuer: null
 /** The ruleset of the chain ref in the chain repo: force push and deletion are forbidden (MIP-GIT-7, MIP-GIT-8). */
 export const chainRuleset = (o = {}) => ({
   id: 11, name: 'protect-permit-chain', target: 'branch', source_type: 'Repository', source: 'o/r-permits', enforcement: 'active',
-  conditions: { ref_name: { include: [CHAIN_REF], exclude: [] } }, rules: [{ type: 'non_fast_forward' }, { type: 'deletion' }], bypass_actors: [], ...o,
+  // receipt-ref-2 (MIP-GIT-30): the receipt ref of the Permit repository by its exact name too
+  conditions: { ref_name: { include: [CHAIN_REF, 'refs/heads/coderifts/receipts'], exclude: [] } }, rules: [{ type: 'non_fast_forward' }, { type: 'deletion' }], bypass_actors: [], ...o,
 });
 
 export const hostedScope = (checkApp) => M([['repository_id', SCOPE.repositoryId], ['installation_id', checkApp.installationId], ['ref', SCOPE.ref], ['repository_full_name', 'o/r']]);
@@ -111,7 +112,7 @@ export async function githubWorld(o = {}) {
     refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
     writersAtConsumption: () => integ.writersAtConsumption(), observeAllowed: () => integ.observeAllowed(),
     writeReceipt: (x) => writeHostedReceipt(gw, x), onPush: (p) => integ.onEvent('push', p), faults: o.hookFaults ?? null,
-    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l), step: (x) => gw.observeSteps.push(x) },
+    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l), step: (x) => gw.observeSteps.push(x), publishReceipt: o.observe?.publishReceipt ?? null },
   });
   gw.observeLog = []; gw.observeSteps = [];
   if (o.observe?.start) gw.hook.observer.start();

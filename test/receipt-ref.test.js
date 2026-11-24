@@ -1,0 +1,148 @@
+// Covers: MIP-CONF-882…MIP-CONF-887 (receipt-ref-2, D10, MIP 1.2at U-201, MIP-GIT-30): the receipt bundle on the receipt ref of the
+// Permit repository. Against the P3 mock: the first publication creates the ref, a second jti appends (the tree keeps the first bundle,
+// the commit's parent is the previous head); the same bytes again add nothing and name the commit that carries them; other bytes for a
+// published jti are refused; a concurrent publication (HTTP 422) rebuilds on the new head, five refused fast-forwards stop; the merge
+// group check run summary gets the bundle's URL, or the fixed sentence while it is not published, and is patched again when it is
+// (the conclusion is never touched); the preflight measures both branches of the Permit repository, and the work repo may not carry the
+// receipt ref's name.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, SCOPE } from './p3/github-world.js';
+import { publishReceiptBundle, RECEIPT_REF, receiptPath, receiptUrl } from '../src/executor/github-hook/receipt-ref.js';
+import { ChainError, CHAIN_REF, PUBLISH_RETRIES, gitBlobOid, workRepoReservedRefs } from '../src/executor/github-hook/permit-chain.js';
+import { RECEIPT_REF_MISSING, receiptRefLine } from '../src/executor/github-hook/observer.js';
+
+const CHAIN = SCOPE.chain;
+const golden = (n) => new Uint8Array(readFileSync(new URL(`../conformance/bundle-files/${n}.bundle.cbor`, import.meta.url)));
+const A = golden('valid-request.v1'); const B = golden('rotation-planned-foreign-signer');
+const JA = 'a1'.repeat(16); const JB = 'b2'.repeat(16);
+
+async function withGw(o, fn) {
+  const gw = await githubWorld(o);
+  try { return await fn(gw); } finally { await gw.close(); }
+}
+const head = (gw) => gw.mock.ref(RECEIPT_REF, gw.chainRepo);
+const treeOf = (gw, commit) => gw.chainRepo.trees.get(gw.chainRepo.commits.get(commit).tree);
+
+test('MIP-CONF-882 the receipt bundle on the receipt ref: the first publication creates the branch, the next jti appends (the tree keeps the earlier bundle, the parent is the previous head); the URL names the commit and the path', async () => {
+  await withGw({}, async (gw) => {
+    const a = await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
+    assert.deepEqual([a.existing, a.attempts, a.path, a.blob], [false, 1, receiptPath(JA), gitBlobOid(A)]);
+    assert.equal(head(gw), a.commit);
+    assert.equal(a.url, `https://github.com/${CHAIN.owner}/${CHAIN.repo}/blob/${a.commit}/receipts/${JA}/bundle.cbor`);
+    const b = await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JB, bytes: B });
+    assert.equal(head(gw), b.commit);
+    assert.deepEqual(gw.chainRepo.commits.get(b.commit).parents, [a.commit], 'append-only: the single parent is the previous head');
+    assert.deepEqual(treeOf(gw, b.commit).map((e) => e.path), [receiptPath(JA), receiptPath(JB)]);
+    assert.deepEqual(Buffer.from(gw.chainRepo.blobs.get(treeOf(gw, b.commit).find((e) => e.path === receiptPath(JB)).sha)), Buffer.from(B));
+    // the Permit chain is another branch of the same repository, untouched
+    assert.equal(gw.mock.ref(CHAIN_REF, gw.chainRepo) ?? null, null);
+  });
+});
+
+test('MIP-CONF-883 the same bytes again for a published jti: no new element (the same blob OID at the path), the result names the commit that carries them; other bytes for that jti are refused', async () => {
+  await withGw({}, async (gw) => {
+    const a = await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
+    await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JB, bytes: B });
+    const tip = head(gw);
+    const again = await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
+    assert.deepEqual([again.existing, again.commit, again.url], [true, a.commit, receiptUrl(CHAIN, a.commit, JA)]);
+    assert.equal(head(gw), tip, 'the ref did not move');
+    await assert.rejects(publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: B }),
+      (e) => e instanceof ChainError && e.message === `${RECEIPT_REF} already carries another receipt bundle for jti ${JA} (${receiptPath(JA)}: blob ${gitBlobOid(A)}, not ${gitBlobOid(B)}); a jti has one receipt bundle`);
+    assert.equal(head(gw), tip);
+  });
+});
+
+test('MIP-CONF-884 a concurrent publication between the read and the ref update (HTTP 422, not a fast-forward): rebuilt on the new head, one element per jti; five refused updates stop with the ref where it was', async () => {
+  await withGw({}, async (gw) => {
+    await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
+    let raced = false;
+    const racing = { call: async (method, path, opts) => {
+      if (method === 'PATCH' && !raced) { raced = true; await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: 'c3'.repeat(16), bytes: golden('consume-leaf-record-extra-key') }); }
+      return gw.gh.executor.call(method, path, opts);
+    } };
+    const b = await publishReceiptBundle(racing, CHAIN, { jti: JB, bytes: B });
+    assert.equal(b.attempts, 2);
+    assert.deepEqual(treeOf(gw, head(gw)).map((e) => e.path).sort(), [receiptPath(JA), receiptPath(JB), receiptPath('c3'.repeat(16))].sort());
+    // the same bytes of the racing jti on a retry: no second element for it
+    const tip = head(gw);
+    const refused = { call: async (method, path, opts) => (method === 'PATCH' ? { status: 422, body: { message: 'Update is not a fast forward' } } : gw.gh.executor.call(method, path, opts)) };
+    await assert.rejects(publishReceiptBundle(refused, CHAIN, { jti: 'd4'.repeat(16), bytes: golden('receipt-1.2as-baseline-digest-mismatch') }),
+      (e) => e instanceof ChainError && e.status === 422 && e.message.startsWith(`receipt ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts`));
+    assert.equal(head(gw), tip);
+  });
+});
+
+/** PR → merge group → consuming check → the observed merge, with the receipt writer of the world giving a bundle.cbor too. */
+async function settledRun(gw) {
+  gw.hook.writeReceipt = async (x) => ({ ...(await writeHostedReceipt(gw, x)), bundleBytes: A });
+  gw.mock.automation = { installationId: gw.apps.check.installationId };
+  const pr = openPr(gw);
+  assert.equal((await deliverPr(gw, pr)).status, 200);
+  const h = mergeGroup(gw, pr);
+  await deliverMergeGroup(gw, h, pr.parent);
+  await gw.mock.idle();
+  return { pr, head: h };
+}
+const summaryOf = (gw, h) => [...gw.mock.repo.checkRuns.values()].find((r) => r.head_sha === h && r.name === 'riftseal');
+
+test('MIP-CONF-885 the merge group check run summary: after the receipt line, the URL of the published bundle; the conclusion stays the decision (success), never patched', async () => {
+  let w = null;
+  await withGw({ observe: { publishReceipt: (o) => publishReceiptBundle(w.gh.executor, CHAIN, o) } }, async (gw) => {
+    w = gw;
+    const { head: h } = await settledRun(gw);
+    const r = gw.hook.observer.resultOfHead(h);
+    assert.match(r.receiptRef.url, /^https:\/\/github\.com\/o\/r-permits\/blob\/[0-9a-f]{40}\/receipts\/[0-9a-f]{32}\/bundle\.cbor$/);
+    const run = summaryOf(gw, h);
+    const lines = run.output.summary.split('\n');
+    const i = lines.findIndex((l) => l.startsWith('Receipt sha256 '));
+    assert.equal(lines[i + 1], receiptRefLine(r.receiptRef.url));
+    assert.equal(run.conclusion, 'success');
+    for (const p of gw.mock.calls('PATCH', /\/check-runs\/\d+$/)) assert.equal(p.body?.conclusion, undefined, 'the summary PATCH carries no conclusion');
+    assert.ok(gw.observeSteps.includes('transition.receipt_published'));
+  });
+});
+
+test('MIP-CONF-886 a failed first publication: the summary says the bundle is not published (the fixed sentence), the entry stays ref_pending with the same bytes; a second failed attempt leaves the summary as it is (its text did not change: no PATCH); the publication on the next poll patches it again with the URL and closes the entry, after which nothing patches it', async () => {
+  let w = null; let fail = 2;
+  const publishReceipt = async (o) => {
+    if (fail > 0) { fail -= 1; throw new ChainError('injected: the receipt ref cannot be read (HTTP 502)'); }
+    return publishReceiptBundle(w.gh.executor, CHAIN, o);
+  };
+  await withGw({ observe: { publishReceipt } }, async (gw) => {
+    w = gw;
+    const { head: h } = await settledRun(gw);
+    const patches = () => gw.mock.calls('PATCH', /\/check-runs\/\d+$/).length;
+    const first = gw.hook.observer.resultOfHead(h);
+    assert.deepEqual([first.state, first.receiptRef, first.receiptRefError], ['COMMITTED', null, 'injected: the receipt ref cannot be read (HTTP 502)']);
+    assert.ok(summaryOf(gw, h).output.summary.split('\n').includes(RECEIPT_REF_MISSING));
+    const afterFirst = patches();
+    const receiptsBefore = gw.observeSteps.filter((s) => s === 'transition.receipt_written').length;
+    await gw.hook.observer.poll(); // the second attempt fails as well
+    assert.equal(patches(), afterFirst, 'the same summary text: no PATCH');
+    assert.equal(gw.hook.observer.byHead(h)?.phase, 'ref_pending');
+    await gw.hook.observer.poll(); // the third attempt publishes
+    const done = gw.hook.observer.resultOfHead(h);
+    assert.match(done.receiptRef.url, /\/blob\/[0-9a-f]{40}\/receipts\/[0-9a-f]{32}\/bundle\.cbor$/);
+    assert.deepEqual(Buffer.from(gw.chainRepo.blobs.get(treeOf(gw, head(gw))[0].sha)), Buffer.from(A), 'the same bytes');
+    assert.equal(gw.observeSteps.filter((s) => s === 'transition.receipt_written').length, receiptsBefore, 'no second receipt');
+    assert.equal(patches(), afterFirst + 1, 'patched again with the URL');
+    assert.equal(gw.hook.observer.byHead(h), null, 'the entry is closed');
+    const summary = summaryOf(gw, h).output.summary.split('\n');
+    assert.ok(summary.includes(receiptRefLine(done.receiptRef.url)) && !summary.includes(RECEIPT_REF_MISSING));
+    assert.equal(summaryOf(gw, h).conclusion, 'success');
+    await gw.hook.observer.poll();
+    assert.equal(patches(), afterFirst + 1, 'closed: not patched again');
+    assert.deepEqual(gw.observeSteps.filter((s) => s.startsWith('transition.receipt_')), ['transition.receipt_written', 'transition.receipt_ref_pending', 'transition.receipt_ref_pending', 'transition.receipt_published']);
+  });
+});
+
+test('MIP-CONF-887 the work repo may not carry a branch with the receipt ref\'s name (MIP-GIT-8, U-187): workRepoReservedRefs names it', async () => {
+  await withGw({}, async (gw) => {
+    gw.mock.setRef(RECEIPT_REF, gw.mock.ref('refs/heads/main'));
+    const r = await workRepoReservedRefs(gw.gh.check, SCOPE);
+    assert.deepEqual(r, { ok: true, refs: [RECEIPT_REF] });
+  });
+});

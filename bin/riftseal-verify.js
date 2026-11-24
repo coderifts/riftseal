@@ -4,12 +4,14 @@ import { parseArgs } from 'node:util';
 import { writeFileSync } from 'node:fs';
 import { verifyBundle } from '../src/verifier/index.js';
 import { loadBundleDir, loadBundlePaths } from '../src/verifier/bundle.js';
+import { loadBundleFile } from '../src/verifier/bundle-file.js';
 import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
 
 const HELP = `riftseal-verify: offline RiftSeal receipt verifier (MIP 1.2ao, MIP-VER-29)
 
 Usage:
   riftseal-verify --bundle <dir> [--as-of <unix>:<source>] [--out <file>]
+  riftseal-verify --bundle-file <bundle.cbor> [--as-of <unix>:<source>] [--out <file>]
   riftseal-verify --receipt <f> --permit <f> --mandate <f> --policy <f> --key-register <f>
                   --key-status-snapshot <f> [...] --revocation-snapshot <f> --pin <pin.json>
                   [--countersignature <f>] [--anchor <f>] [--log-consistency <f>] [--server-statement <f> ...]
@@ -20,6 +22,8 @@ Options:
                                  key-register.cbor, key-status-snapshot.<n>.cbor, revocation-snapshot.cbor,
                                  countersignature.cbor, anchor.cbor, log-consistency.cbor, server-statement.<n>.cbor,
                                  mandate-history.<n>.cbor, pin.json, as-of.json)
+  --bundle-file <bundle.cbor>    the bundle as one file (MIP 1.2at U-201): the deterministic CBOR map of the bundle file
+                                 names to their bytes; the same verification as --bundle with those files
   --receipt, --permit, --mandate, --policy, --key-register, --revocation-snapshot,
   --countersignature, --anchor, --log-consistency <file>   one input object each (COSE_Sign1, RFC 9942 anchor,
                                  or the VER-20 consistency proof; the RFC 3161 token is in header 270 of the receipt)
@@ -40,7 +44,7 @@ Exit codes (5.1):
 `;
 
 const OPTIONS = {
-  help: { type: 'boolean' }, bundle: { type: 'string' }, 'as-of': { type: 'string' }, out: { type: 'string' },
+  help: { type: 'boolean' }, bundle: { type: 'string' }, 'bundle-file': { type: 'string' }, 'as-of': { type: 'string' }, out: { type: 'string' },
   receipt: { type: 'string' }, permit: { type: 'string' }, mandate: { type: 'string' }, policy: { type: 'string' },
   'key-register': { type: 'string' }, 'revocation-snapshot': { type: 'string' }, countersignature: { type: 'string' },
   anchor: { type: 'string' }, 'log-consistency': { type: 'string' }, pin: { type: 'string' },
@@ -65,7 +69,7 @@ function main() {
   if (args.help) { process.stdout.write(HELP); return; }
   let bundle;
   try {
-    bundle = args.bundle ? loadBundleDir(args.bundle) : loadBundlePaths({
+    bundle = args['bundle-file'] ? loadBundleFile(args['bundle-file']) : args.bundle ? loadBundleDir(args.bundle) : loadBundlePaths({
       receipt: args.receipt, permit: args.permit, mandate: args.mandate, policy: args.policy, keyRegister: args['key-register'],
       revocationSnapshot: args['revocation-snapshot'], countersignature: args.countersignature, anchor: args.anchor, logConsistency: args['log-consistency'], pin: args.pin,
       keyStatusSnapshots: args['key-status-snapshot'] ?? [], serverStatements: args['server-statement'] ?? [], mandateHistory: args['mandate-history'] ?? [],

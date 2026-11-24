@@ -447,3 +447,26 @@ test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: ten PASS 
   r = await runPreflight({ prApp: {} }, (d) => { delete d.env.RIFTSEAL_GITHUB_PR_INSTALLATION_ID; return d; });
   assert.equal(formatLine(r.byCheck.config), 'FAIL config: RIFTSEAL_GITHUB_PR_APP_ID and _INSTALLATION_ID must be positive integers (decimal), both or neither');
 });
+
+test('MIP-CONF-887 receipt-ref-2 (MIP-GIT-30) preflight chain-ruleset: both branches of the Permit repository by their exact names (the chain and the receipt ref); a ruleset without the receipt ref fails; the receipt ref\'s name in the work repo fails', async () => {
+  const ok = await runPreflight({});
+  assert.equal(formatLine(ok.byCheck['chain-ruleset']), 'PASS chain-ruleset: refs/heads/coderifts/permits and refs/heads/coderifts/receipts protected (non_fast_forward, deletion), no refs/coderifts/* and neither branch in the work repo');
+  const one = await runPreflight({ chainRuleset: { conditions: { ref_name: { include: [CHAIN_REF], exclude: [] } } } });
+  assert.equal(formatLine(one.byCheck['chain-ruleset']), 'FAIL chain-ruleset: no active non_fast_forward rule on refs/heads/coderifts/receipts in o/r-permits; no active deletion rule on refs/heads/coderifts/receipts in o/r-permits');
+  const stray = await runPreflight({ setup: (mock) => { mock.setRef('refs/heads/coderifts/receipts', mock.ref('refs/heads/main')); } });
+  assert.equal(formatLine(stray.byCheck['chain-ruleset']), 'FAIL chain-ruleset: the work repo carries refs/heads/coderifts/receipts');
+});
+
+test('MIP-CONF-887 receipt-ref-2b (MIP-GIT-30): the chain repo ruleset counts by exact names only: an include of ~ALL fails with its token (and the inventory is observe), a bypass actor fails with its type and id (observe), a permits-only ruleset leaves the receipt ref unprotected (FAIL; the inventory line names it, observe)', async () => {
+  const all = await runPreflight({ chainRuleset: { name: 'chain-all', conditions: { ref_name: { include: ['~ALL'], exclude: [] } } } });
+  assert.equal(formatLine(all.byCheck['chain-ruleset']), 'FAIL chain-ruleset: the ruleset chain-all includes ~ALL, not the exact branch names; the deployment check reads exact names; no active non_fast_forward rule on refs/heads/coderifts/permits in o/r-permits; no active deletion rule on refs/heads/coderifts/permits in o/r-permits; no active non_fast_forward rule on refs/heads/coderifts/receipts in o/r-permits; no active deletion rule on refs/heads/coderifts/receipts in o/r-permits');
+  assert.match(formatLine(all.byCheck.inventory), /mode observe \(not protected by an exact-name ruleset without a bypass actor: refs\/heads\/coderifts\/permits, refs\/heads\/coderifts\/receipts\)/);
+  const bypass = await runPreflight({ chainRuleset: { name: 'chain-exact', bypass_actors: [{ actor_id: 12345, actor_type: 'Integration', bypass_mode: 'always' }] } });
+  assert.equal(formatLine(bypass.byCheck['chain-ruleset']), 'FAIL chain-ruleset: the ruleset chain-exact on refs/heads/coderifts/permits has a bypass actor (Integration 12345, always); the ruleset chain-exact on refs/heads/coderifts/receipts has a bypass actor (Integration 12345, always)');
+  assert.match(formatLine(bypass.byCheck.inventory), /mode observe \(not protected by an exact-name ruleset without a bypass actor: refs\/heads\/coderifts\/permits, refs\/heads\/coderifts\/receipts\)/);
+  const permitsOnly = await runPreflight({ chainRuleset: { conditions: { ref_name: { include: [CHAIN_REF], exclude: [] } } } });
+  assert.match(formatLine(permitsOnly.byCheck['chain-ruleset']), /^FAIL chain-ruleset: no active non_fast_forward rule on refs\/heads\/coderifts\/receipts in o\/r-permits/);
+  assert.match(formatLine(permitsOnly.byCheck.inventory), /mode observe \(not protected by an exact-name ruleset without a bypass actor: refs\/heads\/coderifts\/receipts\)/);
+  const exact = await runPreflight({});
+  assert.doesNotMatch(formatLine(exact.byCheck.inventory), /not protected by an exact-name ruleset/);
+});

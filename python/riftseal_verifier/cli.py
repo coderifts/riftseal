@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from .verifier.bundle import load_bundle_dir, load_bundle_paths
+from .verifier.bundle import load_bundle_dir, load_bundle_file, load_bundle_paths
 from .verifier.constants import AS_OF_SOURCES, EXIT_NO_AS_OF, EXIT_UNJUDGEABLE
 from .verifier.core import verify_bundle
 
@@ -26,6 +26,7 @@ def _parser():
     p = _Parser(prog="riftseal-verify", description="offline RiftSeal receipt verifier (MIP 1.2ao, MIP-VER-29)",
                 epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("--bundle", help="the bundle directory")
+    p.add_argument("--bundle-file", help="the bundle as one file, bundle.cbor (MIP 1.2at U-201)")
     for name in ("receipt", "permit", "mandate", "policy", "key-register", "revocation-snapshot", "countersignature",
                  "anchor", "log-consistency", "pin"):
         p.add_argument(f"--{name}", help="one input object each")
@@ -46,7 +47,9 @@ def _as_of(s):
 def main(argv=None):
     args = _parser().parse_args(argv)
     try:
-        if args.bundle:
+        if args.bundle_file:
+            bundle = load_bundle_file(args.bundle_file)
+        elif args.bundle:
             bundle = load_bundle_dir(args.bundle)
         else:
             bundle = load_bundle_paths({

@@ -6,8 +6,10 @@
 // 3 installation-repositories: per App the repositories of the installation equal requiredRepos exactly; 4 inventory: the writer
 // inventory (MIP-GIT-18/19/28) is clean with no writer outside the executor (MIP-GIT-23); 5 work-ruleset: an active ruleset on the
 // protected ref with merge_queue (MERGE, 1/1) and the `riftseal` required check bound to the check App (MIP-GIT-15, MIP-GIT-17);
-// 6 chain-ruleset: an active ruleset on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), in the chain repo
-// with non_fast_forward and deletion, and no refs/coderifts/* ref and no branch of that name in the work repo (MIP-GIT-7, MIP-GIT-8).
+// 6 chain-ruleset: in the chain repo, the two branches refs/heads/coderifts/permits (CHAIN_REF, U-187) and refs/heads/coderifts/receipts
+// (the receipt ref, MIP-GIT-30), each by its exact name in an active ruleset with non_fast_forward and deletion and without a bypass
+// actor (an include of ~ALL or ~DEFAULT_BRANCH, or a pattern, is not read as the branch: it fails with its token), and no
+// refs/coderifts/* ref and no branch of either name in the work repo (MIP-GIT-7, MIP-GIT-8, MIP-GIT-30).
 // 7 approver: the approver service's configuration, page certificate and trust (approver-2, approver-3); 8 webhook: the check App
 // delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189); 9 pr-app:
 // the executor's PR App is configured (agent-auth-3) and is no bypass actor (agent-auth-2a, MIP-GIT-8); 10 owner-key: the owner
@@ -26,7 +28,7 @@ import { Inventory } from './inventory.js';
 import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-baseline.js';
 import { RUNTIME_FILES } from './runtime.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
-import { CHAIN_REF, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
+import { RESERVED_BRANCHES, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 import { webhookCheck } from './webhook-check.js';
 import { JOURNAL_FILE } from '../../provision/journal.js';
 
@@ -166,7 +168,7 @@ async function inventoryCheck(clients, config, { env, baseDir }) {
     const advice = writerAdvice({ org: config.scope.org, appWriters: inv.appWriters, baseline: b.baseline });
     return { line: fail('inventory', `${inv.writers} writer(s) outside the executor${others.length ? `: ${others.join(', ')}` : ''}${advice ? `${others.length ? '; ' : '. '}${advice}` : ''}`), inv };
   }
-  return { line: pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${b.baseline ? ', writer baseline signed by the owner' : ''}${inv.chainIndexNote ? `; ${inv.chainIndexNote}` : ''}`), inv };
+  return { line: pass('inventory', `clean, no writer outside the executor, mode ${inv.mode}${inv.protections?.chain_unprotected?.length ? ` (not protected by an exact-name ruleset without a bypass actor: ${inv.protections.chain_unprotected.join(', ')})` : ''}${b.baseline ? ', writer baseline signed by the owner' : ''}${inv.chainIndexNote ? `; ${inv.chainIndexNote}` : ''}`), inv };
 }
 
 /**
@@ -248,17 +250,46 @@ async function workRulesetCheck(clients, config) {
   return bad.length ? fail('work-ruleset', bad.join('; ')) : pass('work-ruleset', `merge_queue MERGE 1/1 and required check "${CHECK_NAME}" bound to the check App on ${scope.ref}`);
 }
 
+/** receipt-ref-2b: the active rulesets of a repository with their details (the include is read as written, no token or pattern applied). */
+async function activeRulesets(app, { owner, repo }) {
+  const base = `/repos/${owner}/${repo}`;
+  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  if (list.status !== 200) return { error: `GET ${base}/rulesets HTTP ${list.status}` };
+  const out = [];
+  for (const s of list.body) {
+    const d = await app.call('GET', `${base}/rulesets/${s.id}`);
+    if (d.status !== 200) return { error: `GET ${base}/rulesets/${s.id} HTTP ${d.status}` };
+    if (d.body.enforcement === 'active') out.push(d.body);
+  }
+  return { rulesets: out };
+}
+
+/** The include tokens that cover every branch (or the default branch) instead of naming it. */
+export const INCLUDE_TOKENS = Object.freeze(['~ALL', '~DEFAULT_BRANCH']);
+
 async function chainRulesetCheck(clients, config) {
   const { scope } = config;
-  const r = await rulesetsFor(clients.inventory, scope.chain, CHAIN_REF);
-  if (r.error) return fail('chain-ruleset', r.error);
-  const rules = r.rulesets.flatMap((s) => s.rules ?? []).map((x) => x.type);
   const bad = [];
-  for (const t of ['non_fast_forward', 'deletion']) if (!rules.includes(t)) bad.push(`no active ${t} rule on ${CHAIN_REF} in ${scope.chain.owner}/${scope.chain.repo}`);
+  const where = `${scope.chain.owner}/${scope.chain.repo}`;
+  const r = await activeRulesets(clients.inventory, scope.chain);
+  if (r.error) return fail('chain-ruleset', r.error);
+  // receipt-ref-2b (MIP-GIT-30): an include token is not the exact branch name: the deployment check names it and fails
+  for (const s of r.rulesets) {
+    const tokens = (s.conditions?.ref_name?.include ?? []).filter((x) => INCLUDE_TOKENS.includes(x));
+    for (const t of tokens) bad.push(`the ruleset ${s.name ?? s.id} includes ${t}, not the exact branch names; the deployment check reads exact names`);
+  }
+  // receipt-ref-2 (MIP-GIT-30): both branches of the Permit repository, each by its exact name in an active ruleset's include,
+  // without a bypass actor (receipt-ref-2b)
+  for (const ref of RESERVED_BRANCHES) {
+    const own = r.rulesets.filter((s) => (s.conditions?.ref_name?.include ?? []).includes(ref) && !(s.conditions?.ref_name?.exclude ?? []).includes(ref));
+    const rules = own.flatMap((s) => s.rules ?? []).map((x) => x.type);
+    for (const t of ['non_fast_forward', 'deletion']) if (!rules.includes(t)) bad.push(`no active ${t} rule on ${ref} in ${where}`);
+    for (const s of own) for (const a of s.bypass_actors ?? []) bad.push(`the ruleset ${s.name ?? s.id} on ${ref} has a bypass actor (${a.actor_type} ${a.actor_id ?? '—'}, ${a.bypass_mode ?? 'always'})`);
+  }
   const stray = await workRepoReservedRefs(clients.inventory, scope);
   if (!stray.ok) bad.push(stray.error);
   else if (stray.refs.length) bad.push(`the work repo carries ${stray.refs.join(', ')}`);
-  return bad.length ? fail('chain-ruleset', bad.join('; ')) : pass('chain-ruleset', `${CHAIN_REF} protected (non_fast_forward, deletion), no refs/coderifts/* and no ${CHAIN_REF} in the work repo`);
+  return bad.length ? fail('chain-ruleset', bad.join('; ')) : pass('chain-ruleset', `${RESERVED_BRANCHES.join(' and ')} protected (non_fast_forward, deletion), no refs/coderifts/* and neither branch in the work repo`);
 }
 
 /**

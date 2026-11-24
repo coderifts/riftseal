@@ -166,7 +166,7 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     });
     assert.equal(run1.code, 0, run1.err);
     const steps = run1.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'service.stopped']);
+    assert.deepEqual(steps, ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'receipt.ref_published', 'transition.receipt_published', 'service.stopped']);
     assert.match(run1.err, /runtime: store hosted-store-1: loaded, 0 records, writer epoch 1, backend soft, enforcement observe/);
     // the receipt: seq 0, written with the verifier output; the store: the records of the consumption on disk
     const receipts = readdirSync(d.receiptDir);
@@ -247,7 +247,7 @@ test('MIP 1.2as U-190 serve restart: a pending activation (ATTEMPTED, the queue 
     assert.deepEqual([final.state, final.outcome, final.observedBy], ['COMMITTED', 'TRANSITION_OBSERVED', 'poll']);
     assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the observed transition');
     const steps = run2.out.trim().split('\n').map((l) => JSON.parse(l).step);
-    assert.deepEqual(steps.filter((x) => /^(service\.observation|transition\.)/.test(x)), ['service.observation_resumed', 'transition.committed', 'transition.receipt_written']);
+    assert.deepEqual(steps.filter((x) => /^(service\.observation|transition\.)/.test(x)), ['service.observation_resumed', 'transition.committed', 'transition.receipt_written', 'transition.receipt_published']);
     assert.match(run2.err, /transition observation: 1 pending activation\(s\) resumed with the rest of the 600 s window/);
     assert.deepEqual(JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8')), [], 'nothing pending');
   } finally {
@@ -528,7 +528,7 @@ test('P4c issuer endpoint: the agent requests the Permit over mTLS with a SPIFFE
     assert.equal(run.code, 0, run.err);
     const steps = run.out.trim().split('\n').map((l) => JSON.parse(l));
     assert.deepEqual(steps.map((x) => x.step), ['issuer.listening', 'service.inventory_clean', 'service.enforcement_observe_only', 'service.listening',
-      'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
+      'permit.issued', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'receipt.ref_published', 'transition.receipt_published', 'permit.rejected.E_MANDATE_SCOPE', 'permit.rejected.E_MANDATE_SCOPE', 'service.stopped']);
     for (const x of steps) assert.deepEqual(Object.keys(x).sort(), ['at', 'kind', 'step'], 'no body, no secret, only the harness fields');
     assert.equal(readdirSync(d.receiptDir).length, 1, 'the receipt of the consumed Permit');
   } finally {

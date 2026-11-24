@@ -57,6 +57,8 @@ import { SignCountBook, SIGN_COUNT_FILE } from '../sign-counts.js';
 import { approverConfig, approverConfigured, ApproverConfigError } from '../../approver/config.js';
 import { executorRoutes } from './executor-api.js';
 import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin } from './owner-chain.js';
+import { bundleFileBytes, bundleFiles, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
+import { publishReceiptBundle } from '../../executor/github-hook/receipt-ref.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -416,6 +418,8 @@ export default async function runtime({ config, clients, env = process.env, base
       countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [...historyArchive, historyBytes], asOf: { value: now(), source: 'nts' }, ...ownerChain,
     });
     const v = verifyBundle(bundle);
+    // receipt-ref-2 (D10): the bundle as one file, the bytes the receipt ref carries (and the receipt directory, a second copy)
+    const bundleBytes = bundleFileBytes(bundleFiles(bundle));
     const sha = createHash('sha256').update(bytes).digest('hex');
     const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
     mkdirSync(out, { mode: 0o700 });
@@ -423,14 +427,22 @@ export default async function runtime({ config, clients, env = process.env, base
     writeFileSync(join(out, 'permit.cose'), permit.bytes, { mode: 0o600 });
     if (cs.countersignature) writeFileSync(join(out, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
     writeFileSync(join(out, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
+    writeFileSync(join(out, BUNDLE_FILE_NAME), bundleBytes, { mode: 0o600 });
     // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
     if (observation) writeFileSync(join(out, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
-    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output }, path: out };
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output }, path: out, bundleBytes };
+  };
+  // receipt-ref-2 (MIP-GIT-30): the receipt bundle on the receipt ref of the Permit repository, with the executor's publishing App (its
+  // contents: write on that repository, the same permission as the Permit chain); the observer retries it with the same bytes
+  const publishReceipt = async ({ jti, bytes: bundleBytes }) => {
+    const r = await publishReceiptBundle(clients.executor, config.scope.chain, { jti, bytes: bundleBytes });
+    step(r.existing ? 'receipt.ref_present' : 'receipt.ref_published');
+    return r;
   };
 
   return {
-    iss, cp, executorKey, attesting: false, writeReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
     startWriter, writerStarted: () => lease !== null, writerEpochNote,
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
     observeFile: join(rc.storeDir, OBSERVE_FILE),
