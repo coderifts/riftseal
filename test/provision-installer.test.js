@@ -6,21 +6,29 @@
 // URL (nothing run but `cloudflared --version`), and E_CREDENTIALS_RP_ID for credentials of another RP ID.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { createHash, createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { EventEmitter } from 'node:events';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { get } from 'node:http';
 import { createServer, connect } from 'node:net';
 import { join } from 'node:path';
 import { runProvisionCli } from '../src/provision/cli.js';
-import { JOURNAL_FILE } from '../src/provision/journal.js';
+import { JOURNAL_FILE, Journal } from '../src/provision/journal.js';
 import { REQUIRED_EVENTS, REQUIRED_PERMISSIONS, APP_NAMES } from '../src/issuer/github/config.js';
 import { MERGE_QUEUE, RULESET_NAMES, chainRuleset, rulesetDigest, rulesetForm, workRuleset } from '../src/provision/rulesets.js';
 import { TUNNEL_CONFIG } from '../src/provision/tunnel.js';
-import { githubWorld, SCOPE } from './p3/github-world.js';
+import { githubWorld, SCOPE, addPrApp } from './p3/github-world.js';
+import { certSan, isLoopback, issuerRecord, parseSan } from '../src/provision/issuer-endpoint.js';
+import { approverIssuerAddress } from '../src/provision/steps.js';
+import { runtimeConfig } from '../src/issuer/github/runtime.js';
+import { issuerEndpointCheck } from '../src/issuer/github/preflight.js';
+import { runAgentCli } from '../src/provision/agent-cli.js';
 import { pem } from './p3/github-mock.js';
-import { machine, provision, freePort, credential, macTrustExec } from './p5/provisioned.js';
+import { machine, provision, freePort, credential, macTrustExec, enroll, envFile, runner } from './p5/provisioned.js';
+
+const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 
 const UID = process.getuid();
 const PUBLIC_URL = 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL';
@@ -500,4 +508,288 @@ test('installer-1c rulesets: the other required checks of the repo stay: two for
     assert.deepEqual(gw.mock.repo.rulesets.get(1).rules.find((x) => x.type === 'merge_queue').parameters, { ...MERGE_QUEUE, grouping_strategy: 'HEADGREEN' });
     assert.deepEqual(journalOf(m).rulesets.work.merge_queue_written, { ...MERGE_QUEUE, grouping_strategy: 'HEADGREEN' });
   } finally { m.cleanup(); await gw.close(); }
+});
+
+// ---- installer-2: the issuer endpoint's address and certificate names from the journal ----
+
+const runtimeEnv = (listen) => ({ RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_RUNTIME_STORE_BACKEND: 'soft', RIFTSEAL_RUNTIME_PROFILE: 'solo', RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: 'https://approve.riftseal.invalid:8444', RIFTSEAL_RUNTIME_RP_ID: 'approve.riftseal.invalid', RIFTSEAL_RUNTIME_WORKLOAD_ID: 'spiffe://riftseal.test/x', ...(listen === undefined ? {} : { RIFTSEAL_ISSUER_LISTEN: listen }) });
+
+test('installer-2b parseSan, isLoopback, one journal save, approver address', () => {
+  assert.deepEqual(parseSan('LocalHost, localhost, Issuer.Example.Test, issuer.example.test').list, ['localhost', 'issuer.example.test']);
+  assert.deepEqual(parseSan('192.0.2.10, 127.0.0.1').list, ['192.0.2.10', '127.0.0.1']);
+  for (const bad of ['0.0.0.0', '192.168.001.001', '192.168.1', '256.1.2.3', '1.2.3.4.5']) {
+    assert.equal(parseSan(bad).error, `${bad}: not an IPv4 address`);
+  }
+  assert.equal(isLoopback('127.0.0.1'), true);
+  assert.equal(isLoopback('127.0.0.2'), true);
+  assert.equal(isLoopback('127.999.999.999'), false);
+  assert.equal(isLoopback('localhost'), true);
+  assert.equal(isLoopback('::1'), true);
+  assert.equal(isLoopback('0.0.0.0'), false);
+  assert.deepEqual([approverIssuerAddress('0.0.0.0:8443'), approverIssuerAddress('[::]:8443'), approverIssuerAddress('192.0.2.10:9443'), approverIssuerAddress(null)], ['127.0.0.1:8443', '[::]:8443', '192.0.2.10:9443', '']);
+  const dir = mkdtempSync(join(tmpdir(), 'rs-issuer-journal-'));
+  try {
+    const j = new Journal(dir);
+    j.recordIssuer({ listen: '127.0.0.1:8443', san: [], at: 1 });
+    j.remember({ RIFTSEAL_ISSUER_LISTEN: '127.0.0.1:8443', other: 'kept' });
+    const before = readFileSync(j.path);
+    assert.throws(() => j.recordIssuerDecision({ listen: '192.0.2.10:9443', san: ['issuer.example.test'], at: 2 }, () => { throw new Error('after record'); }), /after record/);
+    assert.deepEqual(readFileSync(j.path), before);
+    const again = new Journal(dir);
+    assert.deepEqual([again.issuer().listen, again.answer('RIFTSEAL_ISSUER_LISTEN'), again.answer('other')], ['127.0.0.1:8443', '127.0.0.1:8443', 'kept']);
+    again.recordIssuerDecision({ listen: '192.0.2.10:9443', san: ['issuer.example.test'], at: 2 });
+    assert.deepEqual([again.issuer().listen, again.issuer().san, again.answer('RIFTSEAL_ISSUER_LISTEN')], ['192.0.2.10:9443', ['issuer.example.test'], '192.0.2.10:9443']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const writes = [];
+  const fake = (record, env) => ({ journal: { issuer: () => record, result: (s) => (s === 'keys' ? { issuer_listen: record ? null : env.RIFTSEAL_ISSUER_LISTEN } : null), answer: () => undefined, recordIssuer: (e) => writes.push(e) }, options: {}, env, now: () => 1, out: () => {} });
+  assert.throws(() => issuerRecord(fake({ listen: '127.0.0.1:8443', san: [] }, { RIFTSEAL_ISSUER_LISTEN: '[::1]:8443' }), (c, k) => c.env[k]), (e) => e.code === 'E_OPERATOR_INPUT' && /\[::1\]:8443 is an IPv6 address: the certificate carries IPv4 addresses and DNS names/.test(e.message));
+  assert.throws(() => issuerRecord(fake(null, { RIFTSEAL_ISSUER_LISTEN: '[::]:8443' }), (c, k) => c.env[k]), (e) => e.code === 'E_OPERATOR_INPUT' && /\[::\]:8443 is an IPv6 address/.test(e.message));
+  assert.equal(writes.length, 0);
+});
+
+const certNames = (m) => certSan(readFileSync(join(m.baseDir, '.coderifts/keys/issuer-tls.cert.pem')));
+const certKey = (m) => new X509Certificate(readFileSync(join(m.baseDir, '.coderifts/keys/issuer-tls.cert.pem'))).publicKey.export({ type: 'spki', format: 'der' }).toString('hex');
+
+test('installer-2 keys: a new provisioning asked without an answer records 127.0.0.1:8443 and no extra name, the certificate names 127.0.0.1 and localhost; given a wildcard listen address with a name and an IP, it records them, the certificate names them, agent.json names the DNS name, the status says network', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    delete m.env.RIFTSEAL_ISSUER_LISTEN; delete m.env.RIFTSEAL_ISSUER_SAN;
+    const r = await provision(gw, m, ['keys', '--owner-key', m.ownerKey], { answers: { 'Issuer endpoint listen address': '', 'Names the agents of other machines': '' } });
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(r.asked.map((q) => q.replace(/ \(Enter: .*$/, '')).slice(-2), [
+      'Issuer endpoint listen address for the agents (host:port; another machine\'s agent needs a non-loopback address)',
+      'Names the agents of other machines reach the issuer under, for its certificate (DNS names and IPv4 addresses, comma-separated)']);
+    const j = journalOf(m);
+    assert.deepEqual([j.issuer.listen, j.issuer.san, j.steps.keys.result.issuer_listen], ['127.0.0.1:8443', [], '127.0.0.1:8443']);
+    assert.deepEqual(certNames(m), ['IP:127.0.0.1', 'DNS:localhost']);
+    assert.match((await provision(gw, m, ['status'])).out, /^issuer endpoint: 127\.0\.0\.1:8443 \(loopback: agents on this machine only\); certificate names IP:127\.0\.0\.1, DNS:localhost$/m);
+  } finally { m.cleanup(); await gw.close(); }
+  const gw2 = await githubWorld();
+  const m2 = await machine(gw2);
+  try {
+    const port = await freePort();
+    Object.assign(m2.env, { RIFTSEAL_ISSUER_LISTEN: `0.0.0.0:${port}`, RIFTSEAL_ISSUER_SAN: 'issuer.example.test, 192.0.2.10' });
+    assert.equal((await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey])).code, 0);
+    assert.deepEqual(journalOf(m2).issuer.san, ['issuer.example.test', '192.0.2.10']);
+    assert.deepEqual(certNames(m2), ['IP:127.0.0.1', 'DNS:localhost', 'DNS:issuer.example.test', 'IP:192.0.2.10']);
+    assert.equal((await provision(gw2, m2, ['apps'])).code, 0);
+    const e = await enroll(m2);
+    const ok = await provision(gw2, m2, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m2.agentHome]);
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal(JSON.parse(readFileSync(join(m2.agentHome, 'agent.json'), 'utf8')).issuer, `issuer.example.test:${port}`);
+    assert.match((await provision(gw2, m2, ['status'])).out, new RegExp(`^issuer endpoint: 0\\.0\\.0\\.0:${port} \\(network: agents reach it at issuer\\.example\\.test:${port}\\); certificate names IP:127\\.0\\.0\\.1, DNS:localhost, DNS:issuer\\.example\\.test, IP:192\\.0\\.2\\.10$`, 'm'));
+    // a wildcard listen address without a name: refused (no address an agent could use)
+    const bare = await machine(gw2);
+    try {
+      Object.assign(bare.env, { RIFTSEAL_ISSUER_LISTEN: `0.0.0.0:${port}` });
+      const w = await provision(gw2, bare, ['keys', '--owner-key', bare.ownerKey]);
+      assert.equal(w.code, 1);
+      assert.match(w.err, /^E_OPERATOR_INPUT: RIFTSEAL_ISSUER_LISTEN 0\.0\.0\.0:\d+ is a wildcard address: RIFTSEAL_ISSUER_SAN names the address the agents use/);
+      for (const listen of ['[::1]:8443', '[::]:8443']) {
+        bare.env.RIFTSEAL_ISSUER_LISTEN = listen;
+        const v6 = await provision(gw2, bare, ['keys', '--owner-key', bare.ownerKey]);
+        assert.equal(v6.code, 1);
+        assert.match(v6.err, new RegExp(`^E_OPERATOR_INPUT: RIFTSEAL_ISSUER_LISTEN: ${listen.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is an IPv6 address: the certificate carries IPv4 addresses and DNS names; an IPv6 listen address is not supported`));
+      }
+      assert.equal(journalOf(bare).issuer, undefined);
+    } finally { bare.cleanup(); }
+  } finally { m2.cleanup(); await gw2.close(); }
+});
+
+test('installer-2 env: an earlier journal without the issuer record adopts its listen address, no extra name, with one journal write and nothing else (the environment file unchanged); the status names it; a SAN that differs from the certificate is shown as a difference, "no" changes nothing, "yes" issues it again for the same TLS key', async () => {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const m = await machine(gw);
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    // the journal of an earlier version: no issuer record
+    const path = join(m.runtimeDir, JOURNAL_FILE);
+    const { issuer: _dropped, ...earlier } = journalOf(m);
+    writeFileSync(path, JSON.stringify(earlier));
+    const envBefore = readFileSync(join(m.runtimeDir, 'riftseal.env'));
+    const certBefore = readFileSync(join(m.baseDir, '.coderifts/keys/issuer-tls.cert.pem'));
+    const a = await provision(gw, m, ['env']);
+    assert.equal(a.code, 0, a.err);
+    assert.match(a.out, new RegExp(`^issuer endpoint: adopted from the earlier journal: ${m.env.RIFTSEAL_ISSUER_LISTEN.replace(/\./g, '\\.')}, no extra names \\(recorded once; `, 'm'));
+    assert.match(a.out, /^env: done \(\d+\), inputs unchanged, adopting the existing result$/m);
+    const after = journalOf(m);
+    const { issuer, ...rest } = after;
+    assert.deepEqual(rest, earlier, 'the only journal change is the issuer record');
+    assert.deepEqual([issuer.listen, issuer.san, issuer.adopted], [m.env.RIFTSEAL_ISSUER_LISTEN, [], true]);
+    assert.deepEqual(readFileSync(join(m.runtimeDir, 'riftseal.env')), envBefore);
+    assert.deepEqual(readFileSync(join(m.baseDir, '.coderifts/keys/issuer-tls.cert.pem')), certBefore);
+    assert.match(readFileSync(join(m.runtimeDir, 'riftseal.env'), 'utf8'), new RegExp(`^RIFTSEAL_ISSUER_LISTEN=${m.env.RIFTSEAL_ISSUER_LISTEN.replace(/\./g, '\\.')}$`, 'm'));
+    assert.match((await provision(gw, m, ['status'])).out, /^issuer endpoint: 127\.0\.0\.1:\d+ \(loopback: agents on this machine only\); certificate names IP:127\.0\.0\.1, DNS:localhost; adopted from the earlier journal/m);
+    const again = await provision(gw, m, ['env']);
+    assert.doesNotMatch(again.out, /adopted from the earlier journal/);
+    // another name: the difference, "no" leaves the certificate and the record as they are
+    m.env.RIFTSEAL_ISSUER_SAN = 'issuer.example.test';
+    const no = await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'no' } });
+    assert.equal(no.code, 1);
+    assert.match(no.out, /names IP:127\.0\.0\.1, DNS:localhost; the record needs \(- in the certificate only, \+ to add\):\n\+ DNS:issuer\.example\.test\n/);
+    assert.match(no.err, /^E_NOT_CONFIRMED: the issuer endpoint certificate is not issued again/);
+    assert.deepEqual(readFileSync(join(m.baseDir, '.coderifts/keys/issuer-tls.cert.pem')), certBefore);
+    assert.deepEqual(journalOf(m).issuer.san, []);
+    const keyBefore = certKey(m);
+    const journalBefore = readFileSync(path);
+    const crashed = await provision(gw, m, ['env'], { faults: { crashAt: 'issuer:after-record' }, answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'yes' } });
+    assert.equal(crashed.code, 'interrupted');
+    assert.deepEqual(readFileSync(path), journalBefore, 'a throw after the record is staged leaves the old journal');
+    assert.deepEqual(certNames(m), ['IP:127.0.0.1', 'DNS:localhost', 'DNS:issuer.example.test']);
+    assert.equal(certKey(m), keyBefore, 'the same TLS key');
+    delete m.env.RIFTSEAL_ISSUER_SAN;
+    const dropped = await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'no' } });
+    assert.equal(dropped.code, 1);
+    assert.match(dropped.out, /- DNS:issuer\.example\.test/);
+    assert.deepEqual(readFileSync(path), journalBefore);
+    m.env.RIFTSEAL_ISSUER_SAN = 'issuer.example.test';
+    const yes = await provision(gw, m, ['env']);
+    assert.equal(yes.code, 0, yes.err);
+    assert.deepEqual(certNames(m), ['IP:127.0.0.1', 'DNS:localhost', 'DNS:issuer.example.test']);
+    assert.equal(certKey(m), keyBefore, 'the same TLS key');
+    assert.deepEqual([journalOf(m).issuer.listen, journalOf(m).issuer.san, journalOf(m).answers.RIFTSEAL_ISSUER_LISTEN], [m.env.RIFTSEAL_ISSUER_LISTEN, ['issuer.example.test'], m.env.RIFTSEAL_ISSUER_LISTEN]);
+    const port = m.env.RIFTSEAL_ISSUER_LISTEN.split(':')[1];
+    m.env.RIFTSEAL_ISSUER_LISTEN = `192.0.2.10:${port}`;
+    const moved = await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'yes' } });
+    assert.equal(moved.code, 0, moved.err);
+    assert.deepEqual([journalOf(m).issuer.listen, journalOf(m).answers.RIFTSEAL_ISSUER_LISTEN], [`192.0.2.10:${port}`, `192.0.2.10:${port}`]);
+    assert.match(readFileSync(join(m.runtimeDir, 'riftseal.env'), 'utf8'), new RegExp(`^RIFTSEAL_ISSUER_LISTEN=192\\.0\\.2\\.10:${port}$`, 'm'));
+    const rerun = await provision(gw, m, ['env']);
+    assert.equal(rerun.code, 0, rerun.err);
+    assert.match(rerun.out, /adopting the existing result/);
+    assert.doesNotMatch(rerun.out, /issuer endpoint: recorded/);
+    assert.equal(journalOf(m).issuer.listen, `192.0.2.10:${port}`);
+    assert.doesNotMatch(yes.out + yes.err, /PRIVATE KEY/);
+    assert.doesNotMatch(readFileSync(path, 'utf8'), /PRIVATE KEY/);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('installer-2 serve: without RIFTSEAL_ISSUER_LISTEN in the environment the runtime configuration stops with E_ISSUER_LISTEN (no loopback fallback); the preflight line fails the same way', async () => {
+  assert.throws(() => runtimeConfig(runtimeEnv(), tmpdir()),
+    (e) => e instanceof Error && e.code === undefined && e.message.startsWith('E_ISSUER_LISTEN: RIFTSEAL_ISSUER_LISTEN is not in the environment'));
+  for (const bad of ['', '8443', ':8443', '*:8443', '127.0.0.1', '127.0.0.1:8443 ']) {
+    assert.throws(() => runtimeConfig(runtimeEnv(bad), tmpdir()), (e) => e.message.startsWith('E_ISSUER_LISTEN:'), bad);
+  }
+  assert.throws(() => runtimeConfig(runtimeEnv('not a host'), tmpdir()), (e) => e.message === 'E_ISSUER_LISTEN: RIFTSEAL_ISSUER_LISTEN must be "host:port" (the issuer endpoint)');
+  for (const listen of ['[::1]:8443', '[::]:8443']) {
+    assert.throws(() => runtimeConfig(runtimeEnv(listen), tmpdir()), (e) => e.message === `E_ISSUER_LISTEN: RIFTSEAL_ISSUER_LISTEN ${listen} is an IPv6 address: the certificate carries IPv4 addresses and DNS names; an IPv6 listen address is not supported`, listen);
+  }
+  const line = await issuerEndpointCheck({ RIFTSEAL_RUNTIME_DIR: 'runtime' }, tmpdir());
+  assert.deepEqual([line.ok, line.detail.startsWith('E_ISSUER_LISTEN: ')], [false, true]);
+});
+
+/** The first non-loopback IPv4 address of this machine (the second machine's view of the deployment), or null. */
+const lanAddress = () => Object.values(networkInterfaces()).flat().find((i) => i && !i.internal && i.family === 'IPv4')?.address ?? null;
+
+test('installer-2 agent over the network: the issuer listens on every address, its certificate names this machine\'s network address; the agent\'s request reaches the issuer there (the SAN checked against that address with the pinned deployment CA); after the name is taken out of the certificate the same agent stops with E_ISSUER_SAN before any request; the preflight line compares the running endpoint', async (t) => {
+  const lan = lanAddress();
+  if (!lan) { t.skip('no non-loopback IPv4 interface on this machine'); return; }
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const m = await machine(gw);
+  try {
+    const port = await freePort();
+    Object.assign(m.env, { RIFTSEAL_ISSUER_LISTEN: `0.0.0.0:${port}`, RIFTSEAL_ISSUER_SAN: lan });
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    const e = await enroll(m);
+    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
+    assert.equal((await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    assert.equal(JSON.parse(readFileSync(join(m.agentHome, 'agent.json'), 'utf8')).issuer, `${lan}:${port}`);
+    // serve without the approver service: the agent's first call (the deployment) is answered, then it stops on the approver
+    const env = Object.fromEntries(Object.entries(envFile(m)).filter(([k]) => !k.startsWith('RIFTSEAL_RUNTIME_APPROVER_')));
+    const agent = async () => { let out = ''; let err = ''; const code = await runAgentCli(['request', '--agent-dir', m.agentHome, '--tree', m.env.RIFTSEAL_GITHUB_AGENT_WORKDIRS], { baseDir: m.baseDir, out: (x) => { out += x; }, err: (x) => { err += x; } }); return { code, out, err }; };
+    let through = null; let line = null;
+    const s1 = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env, async () => {
+      through = await agent();
+      line = await issuerEndpointCheck(env, m.baseDir);
+    });
+    assert.equal(s1.code, 0, s1.err);
+    assert.equal(through.code, 1);
+    assert.match(through.err, /^request: the deployment has no approver service/m, 'the deployment call was answered over the network address');
+    assert.doesNotMatch(through.err, /E_ISSUER_SAN/);
+    assert.equal(line.ok, true, line.detail);
+    assert.match(line.detail, new RegExp(`^0\\.0\\.0\\.0:${port} is the journal's; the certificate of the endpoint listening on 0\\.0\\.0\\.0:${port} \\(branch: the running endpoint presented a certificate\\) names IP:127\\.0\\.0\\.1, DNS:localhost, IP:${lan.replace(/\./g, '\\.')}$`));
+    // the network address taken out of the certificate (another name instead); agent.json still names the address
+    m.env.RIFTSEAL_ISSUER_SAN = 'issuer.example.test';
+    assert.equal((await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'yes' } })).code, 0);
+    const env2 = Object.fromEntries(Object.entries(envFile(m)).filter(([k]) => !k.startsWith('RIFTSEAL_RUNTIME_APPROVER_')));
+    let refused = null;
+    const s2 = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env2, async () => { refused = await agent(); });
+    assert.equal(s2.code, 0, s2.err);
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, new RegExp(`^request: E_ISSUER_SAN: the issuer endpoint's certificate does not name ${lan.replace(/\./g, '\\.')} `, 'm'));
+    assert.doesNotMatch(refused.out, /^deployment: /m);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('installer-2 preflight issuer-endpoint: an environment listen address other than the journal\'s, and a certificate that lacks a recorded name, fail by name', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-issuer-line-'));
+  try {
+    mkdirSync(join(dir, 'runtime')); mkdirSync(join(dir, '.coderifts/keys'), { recursive: true });
+    writeFileSync(join(dir, '.coderifts/keys/issuer-tls.cert.pem'), pem('server.cert.pem'));
+    const port = await freePort();
+    const journal = (issuer) => writeFileSync(join(dir, 'runtime', JOURNAL_FILE), JSON.stringify({ format: 'riftseal-provision-journal/1', steps: {}, agents: [], answers: {}, issuer }));
+    const env = { RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${port}` };
+    journal({ listen: `127.0.0.1:${port}`, san: [] });
+    assert.equal((await issuerEndpointCheck(env, dir)).ok, true);
+    journal({ listen: `127.0.0.1:${port + 1}`, san: [] });
+    assert.match((await issuerEndpointCheck(env, dir)).detail, new RegExp(`^RIFTSEAL_ISSUER_LISTEN is 127\\.0\\.0\\.1:${port}, the journal records 127\\.0\\.0\\.1:${port + 1}`));
+    journal({ listen: `127.0.0.1:${port}`, san: ['issuer.example.test'] });
+    const l = await issuerEndpointCheck(env, dir);
+    assert.equal(l.ok, false);
+    assert.match(l.detail, /^the certificate of \.coderifts\/keys\/issuer-tls\.cert\.pem \(branch: connection refused, nothing listens on 127\.0\.0\.1:\d+\) does not name DNS:issuer\.example\.test \(it names DNS:localhost, IP:127\.0\.0\.1\)/);
+    const open = new Set();
+    const tcp = createServer((socket) => { open.add(socket); socket.on('close', () => open.delete(socket)); socket.end('hello'); });
+    await new Promise((resolve) => tcp.listen(0, '127.0.0.1', resolve));
+    try {
+      const busy = tcp.address().port;
+      journal({ listen: `127.0.0.1:${busy}`, san: [] });
+      const accepted = await issuerEndpointCheck({ ...env, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${busy}` }, dir);
+      assert.equal(accepted.ok, false);
+      assert.match(accepted.detail, new RegExp(`^something listens on the address and does not present a certificate \\(127\\.0\\.0\\.1:${busy}; branch: accepted, no peer certificate`));
+    } finally { for (const socket of open) socket.destroy(); tcp.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('installer-2c preflight issuer-endpoint, the branches without a certificate: a connector that neither refuses nor accepts before the timeout (timeout branch); an error before the connection is accepted (unreachable, not "something listens"); a listener that accepts and stays silent (accepted, no peer certificate; timeout)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-issuer-branches-'));
+  const silent = new Set();
+  const quiet = createServer((socket) => { silent.add(socket); socket.on('close', () => silent.delete(socket)); });
+  await new Promise((resolve) => quiet.listen(0, '127.0.0.1', resolve));
+  try {
+    mkdirSync(join(dir, 'runtime'));
+    const listenOn = (port) => { writeFileSync(join(dir, 'runtime', JOURNAL_FILE), JSON.stringify({ format: 'riftseal-provision-journal/1', steps: {}, agents: [], answers: {}, issuer: { listen: `127.0.0.1:${port}`, san: [] } })); return { RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${port}` }; };
+    // a socket of a mock connector: the connection is still being opened when its timeout fires (a mock server cannot hold a
+    // connection between "not refused" and "not accepted": the kernel completes the handshake of a listening socket)
+    const fakeSocket = (act) => (opts) => { const s = new EventEmitter(); s.readyState = 'opening'; s.destroy = () => { s.destroyed = true; }; s.opts = opts; queueMicrotask(() => act(s)); return s; };
+    const timedOut = await issuerEndpointCheck(listenOn(9), dir, { connect: fakeSocket((s) => s.emit('timeout')) });
+    assert.deepEqual([timedOut.ok, timedOut.detail], [false, 'no peer certificate from 127.0.0.1:9 (branch: timeout before the connection was refused or accepted)']);
+    const unreachable = await issuerEndpointCheck(listenOn(9), dir, { connect: fakeSocket((s) => s.emit('error', Object.assign(new Error('connect EHOSTUNREACH'), { code: 'EHOSTUNREACH' }))) });
+    assert.deepEqual([unreachable.ok, unreachable.detail], [false, 'no peer certificate from 127.0.0.1:9 (branch: the connection failed before it was accepted; EHOSTUNREACH)']);
+    // the connector gets the probe's options: the wildcard target, the timeout, no client certificate
+    let seen = null;
+    await issuerEndpointCheck(listenOn(9), dir, { timeoutMs: 123, connect: fakeSocket((s) => { seen = s.opts; s.emit('timeout'); }) });
+    assert.deepEqual([seen.host, seen.port, seen.timeout, seen.rejectUnauthorized, seen.key, seen.cert], ['127.0.0.1', 9, 123, false, undefined, undefined]);
+    // a real listener that accepts and says nothing: the open socket's timeout is the accepted branch
+    const port = quiet.address().port;
+    const silentLine = await issuerEndpointCheck(listenOn(port), dir, { timeoutMs: 300 });
+    assert.deepEqual([silentLine.ok, silentLine.detail], [false, `something listens on the address and does not present a certificate (127.0.0.1:${port}; branch: accepted, no peer certificate; timeout)`]);
+  } finally { for (const s of silent) s.destroy(); quiet.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('installer-2c journal: a decision whose save is refused (beforeSave throws) is in neither the file nor the journal in memory; a later save in the same process does not write it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-issuer-staged-'));
+  try {
+    const j = new Journal(dir);
+    j.recordIssuer({ listen: '127.0.0.1:8443', san: [], at: 1 });
+    j.remember({ RIFTSEAL_ISSUER_LISTEN: '127.0.0.1:8443' });
+    assert.throws(() => j.recordIssuerDecision({ listen: '192.0.2.10:9443', san: ['issuer.example.test'], at: 2 }, () => { throw new Error('refused'); }), /refused/);
+    assert.deepEqual([j.issuer().listen, j.answer('RIFTSEAL_ISSUER_LISTEN')], ['127.0.0.1:8443', '127.0.0.1:8443']);
+    j.remember({ other: 'later' });
+    const disk = new Journal(dir);
+    assert.deepEqual([disk.issuer().listen, disk.issuer().san, disk.answer('RIFTSEAL_ISSUER_LISTEN'), disk.answer('other')], ['127.0.0.1:8443', [], '127.0.0.1:8443', 'later']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

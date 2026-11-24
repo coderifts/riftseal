@@ -78,7 +78,12 @@ The test CA and client certificates for the mutual TLS endpoints are under `conf
 `bin/riftseal-provision.js` (`src/provision/`) installs it in this order; `riftseal-provision status` names the steps left, in the
 same order (`steps left, in order: …`, then `next step:`):
 
-1. `keys --owner-key <path>`: the owner and recovery keys, the runtime keys, the deployment CA, the endpoint certificates.
+1. `keys --owner-key <path>`: the owner and recovery keys, the runtime keys, the deployment CA, the endpoint certificates. It asks
+   the issuer endpoint's listen address (`RIFTSEAL_ISSUER_LISTEN`, default `127.0.0.1:8443`) and the names agents on other machines
+   reach it under (`RIFTSEAL_ISSUER_SAN`, DNS names and IPv4 addresses, default none) and records both in the journal (installer-2).
+   An IPv6 listen address, including the `[::]` wildcard, is refused (`E_OPERATOR_INPUT` at this step and in the env step's record,
+   `E_ISSUER_LISTEN` when that address is in the runtime environment): the certificate carries IPv4 addresses and DNS names, and an
+   IPv6 listen address is not supported.
 2. `apps create` (installer-1): the five GitHub Apps (check, issuer, inventory, executor, pr) from the GitHub App Manifest flow. A
    one-shot page on 127.0.0.1 posts each manifest, with exactly the permissions and events the deployment requires, to
    `github.com/organizations/<org>/settings/apps/new`; you confirm "Create GitHub App" on GitHub, the page takes the code back and
@@ -120,6 +125,26 @@ RP ID than the current one; an entry without `rp_id` (it inherits none; the step
 `"rp_id"` to an entry enrolled at the current RP ID's page, enroll any other key again); a signed mandate whose journal record
 names another RP ID, or none. The software authenticator's key signs for any RP ID, so its credentials get no RP ID check, and the
 sign step says so.
+
+The issuer endpoint and a second machine (installer-2): the journal records the issuer's listen address and its certificate's
+extra names; the env step writes the address into `runtime/riftseal.env` as `RIFTSEAL_ISSUER_LISTEN`, and serve listens on that
+value only (without the line it stops with `E_ISSUER_LISTEN`, it does not fall back to a loopback address). A malformed listen
+value stops with the same code. An IPv6 listen address, including `[::]`, is refused, at the keys step and in the runtime
+configuration: the certificate carries IPv4 addresses and DNS names, and an IPv6 listen address is not supported. The certificate
+always names 127.0.0.1 and localhost. The listen host is a name of the certificate when it is an IPv4 address or a DNS name; the
+`0.0.0.0` wildcard is not, and then the names in `RIFTSEAL_ISSUER_SAN` are what gives the agent its address. When the record and
+the certificate differ, the env step shows the difference and, after "yes", issues the certificate again for the same TLS key.
+`agent.json` names the first recorded DNS name (else the first recorded address, else the listen host). The agent checks the
+certificate against that address, with the deployment CA it holds (measured with a real certificate: one that does not name the
+address stops the agent with `E_ISSUER_SAN` on the deployment call, before a request; on `/v1/executor/prepare` the same TLS error
+is mapped to `E_ISSUER_SAN`, measured with the error injected into the call). Whether an agent on a
+second machine reaches the issuer over the network is not measured. The `tunnel` step's `runtime/cloudflared/config.yml` contains
+one ingress hostname, the public hostname of the webhook (`src/provision/tunnel.js` writes that hostname and no issuer hostname);
+that is a fact of the file, not a measurement of a path between two machines. A journal of an earlier version adopts the listen
+address the deployment runs on, with no extra names (one journal write, named by `status`); the preflight's `issuer-endpoint`
+line checks that the environment's address is the journal's and that the certificate names every recorded name: the running
+endpoint's certificate when it presents one, the file only when the connection is refused, and a failure when something accepts
+the connection and presents no certificate, when the connection fails before it is accepted, or when the probe times out.
 
 Manual blocks, counted on the list of the 2026-11-22 process review (18 blocks from an empty organization to the first receipt):
 18 before, 16 after. The two ruleset blocks are gone (written and measured by `rulesets`, a manual form only after a 403). The five
@@ -360,10 +385,11 @@ Since MIP 1.2at U-201 the hosted runtime publishes each receipt's bundle, as one
 executor's publishing App with the `contents: write` it already has on that repository. The merge group check run summary names the
 bundle's URL (or says it is not published yet); its conclusion stays the decision, and the receipt is the evidence.
 
-Manual step (no provisioning step writes rulesets): the ruleset of the Permit repository that protects the chain ref (active,
-`non_fast_forward` and `deletion`, no bypass actor) includes both branches by their exact names, `refs/heads/coderifts/permits` and
-`refs/heads/coderifts/receipts`. The preflight's chain-ruleset line reads the exact names (a pattern such as `coderifts/*` is not
-evaluated) and fails while the receipt ref is missing; it also fails when the work repository carries a branch with either name.
+The `rulesets` step writes the Permit repository's ruleset with both ref names, `refs/heads/coderifts/permits` and
+`refs/heads/coderifts/receipts` (active, `non_fast_forward` and `deletion`, no bypass actor). After a 403 the manual save remains:
+the step prints the JSON and the settings page, and measures what was saved. The preflight's chain-ruleset line reads the exact
+names (a pattern such as `coderifts/*` is not evaluated) and fails while the receipt ref is missing; it also fails when the work
+repository carries a branch with either name.
 
 ## Numbers
 

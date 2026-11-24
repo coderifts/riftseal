@@ -2414,7 +2414,7 @@ The items of this release; the class is wording, decision, field or test.
 
 ## 18. Annex: error codes by area (not normative)
 
-The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 458 codes, 23 areas (MIP-CONF-9).
+The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 460 codes, 24 areas (MIP-CONF-9).
 
 **src/adapter** (9)
 
@@ -2429,6 +2429,12 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_MCP_JSON` | `src/adapter/mcp/frame.js` | 1 | — |
 | `E_MCP_SSE` | `src/adapter/mcp/outcome.js` | 1 | — |
 | `E_SURFACE` | `src/adapter/mcp/surface.js` | 2 | — |
+
+**src/agent** (1)
+
+| Code | First file | Occurrences | MIP |
+|---|---|---|---|
+| `E_ISSUER_SAN` | `src/agent/request.js` | 1 | — |
 
 **src/anchor** (11)
 
@@ -2629,7 +2635,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_POLICY_SIGNATURE` | `src/git-hook/service.js` | 1 | — |
 | `E_TARGET_SCOPE` | `src/git-hook/scope.js` | 1 | — |
 
-**src/issuer** (109)
+**src/issuer** (110)
 
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
@@ -2674,6 +2680,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_GITHUB` | `src/issuer/github/integration.js` | 1 | — |
 | `E_HUMAN_PENDING` | `src/issuer/permit.js` | 5 | normative |
 | `E_HUMAN_REQUIRED` | `src/issuer/state-table.js` | 2 | normative |
+| `E_ISSUER_LISTEN` | `src/issuer/github/runtime.js` | 1 | — |
 | `E_KEY_CLASS` | `src/issuer/webauthn.js` | 1 | — |
 | `E_KEY_CLOSED` | `src/issuer/key-register.js` | 1 | — |
 | `E_MANDATE_SCHEMA` | `src/issuer/mandate.js` | 1 | — |
@@ -2781,11 +2788,11 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_ENV` | `src/provision/steps.js` | 9 | — |
 | `E_JOURNAL` | `src/provision/journal.js` | 2 | — |
 | `E_KEY_CHANGE_CHAIN` | `src/provision/rotate.js` | 1 | normative |
-| `E_KEY_PLACEMENT` | `src/provision/rotate.js` | 6 | — |
+| `E_KEY_PLACEMENT` | `src/provision/issuer-endpoint.js` | 7 | — |
 | `E_MANDATE` | `src/provision/steps.js` | 1 | — |
 | `E_MANDATE_SIGNED` | `src/provision/steps.js` | 2 | — |
-| `E_NOT_CONFIRMED` | `src/provision/rulesets.js` | 2 | — |
-| `E_OPERATOR_INPUT` | `src/provision/steps.js` | 4 | — |
+| `E_NOT_CONFIRMED` | `src/provision/issuer-endpoint.js` | 3 | — |
+| `E_OPERATOR_INPUT` | `src/provision/issuer-endpoint.js` | 9 | — |
 | `E_OWNER_KEY` | `src/provision/rotate.js` | 2 | — |
 | `E_OWNER_KEY_EXISTS` | `src/provision/rotate.js` | 2 | — |
 | `E_OWNER_KEY_PRESENT` | `src/provision/steps.js` | 1 | — |
@@ -2793,7 +2800,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_RECOVERY_KEY` | `src/provision/rotate.js` | 2 | normative |
 | `E_RECOVERY_NOT_PINNED` | `src/provision/rotate.js` | 1 | normative |
 | `E_RULESETS` | `src/provision/rulesets.js` | 1 | — |
-| `E_STEP_ORDER` | `src/provision/journal.js` | 7 | — |
+| `E_STEP_ORDER` | `src/provision/issuer-endpoint.js` | 8 | — |
 | `E_STORE_EXISTS` | `src/provision/steps.js` | 1 | — |
 | `E_TUNNEL` | `src/provision/tunnel.js` | 1 | — |
 | `E_WRITER_BASELINE` | `src/provision/steps.js` | 4 | normative |

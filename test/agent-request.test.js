@@ -486,12 +486,12 @@ test('hygiene-1 treeShaCache: a hit for the same package digest, binding index a
  * executor App's GitHub calls (the /v1/executor/prepare chain search and publication) are held back `holdMs` in total.
  */
 const HOLD_STEP_MS = 2000;
-async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: watch = null, approve = true, hold = null, faults = {}, ...opts }) {
+async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, holdSteps = [], onOut: watch = null, approve = true, hold = null, faults = {}, ...opts }) {
   const { agentRequest: runAgent } = await import('../src/agent/request.js');
   const cfg = approverConfig(envFile(m));
   const ca = readFileSync(join(m.baseDir, cfg.tlsCert));
   const creds = loadSoftwareAuthenticator(statePath);
-  let out = ''; let err = ''; let approving = null; let armed = false; let held = 0;
+  let out = ''; let err = ''; let approving = null; let armed = false; let held = 0; let step = 0;
   // each held call stays under the issuer's own GitHub timeout (5 s, src/issuer/github/rest.js): the preparation is slow the way a
   // long chain walk is, call by call (at most HOLD_STEP_MS each until holdMs in total)
   gw.mock.faults = {
@@ -501,7 +501,8 @@ async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: wat
       const h = hold?.(e) ?? 0;
       if (h) return h;
       if (!armed || held >= holdMs || e.installationId !== gw.apps.executor.installationId) return 0;
-      const d = Math.min(HOLD_STEP_MS, holdMs - held); held += d; return d;
+      // installer-2c: `holdSteps` gives the first holds their own lengths (then HOLD_STEP_MS each)
+      const d = Math.min(holdSteps[step] ?? HOLD_STEP_MS, holdMs - held); held += d; step += 1; return d;
     },
   };
   const onOut = (t) => {
@@ -530,7 +531,10 @@ test('live-8 a /v1/executor/prepare that takes 7 s passes (the old 5000 ms clien
     try { out.slow = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, progressS: 2 }); } finally { rmSync(tree, { recursive: true, force: true }); }
     const from = (gw.mock.tokensIssued ?? []).length;
     tree = treeDir(gw);
-    try { out.short = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, prepareTimeoutS: 5 }); } finally { rmSync(tree, { recursive: true, force: true }); }
+    // installer-2c: two holds of 2600 ms are armed by the time the 5 s wait runs out when the second executor call arrives before it
+    // (2.4 s of slack for one timer and one issuer step); 2000 ms steps needed the third call within 5 s (about 1 s over two timers,
+    // measured 4.01 s after arming at rest, past 5 s under the parallel suite); each hold stays 2.4 s under the issuer's 5 s timeout
+    try { out.short = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, holdSteps: [2600, 2600], prepareTimeoutS: 5 }); } finally { rmSync(tree, { recursive: true, force: true }); }
     out.shortTokens = gw.mock.tokensIssued.slice(from).filter((t) => gw.mock.tokenInstallation?.get(t) === 990111);
     return out;
   });
@@ -579,6 +583,14 @@ test('live-8c the /prepare wait is the Permit\'s remaining window: not_after = n
   const hangUp = { call: async () => { throw new Error('socket hang up'); } };
   await assert.rejects(prepareCall({}, a, hangUp, () => {}, new Map(), { jti, notAfter: now + 300, now: () => now }),
     (e) => e.message === `the issuer endpoint 127.0.0.1:8443 does not answer /v1/executor/prepare (socket hang up); is riftseal-github serve running? The issuer may have published Permit ${jti} (not_after 2026-11-23T07:33:54Z, leeway 30 s) on the chain meanwhile; this client did not take it over, and it expires in its own window`);
+  const altname = Object.assign(new Error('Hostname/IP does not match certificate\'s altnames: IP: 127.0.0.1 is not in the cert\'s list: '), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+  await assert.rejects(prepareCall({}, a, { call: async () => { throw altname; } }, () => {}, new Map(), { jti, notAfter: now + 300, now: () => now }),
+    (e) => e.message.startsWith('E_ISSUER_SAN: the issuer endpoint\'s certificate does not name 127.0.0.1 (') && e.message.includes(altname.message));
+  for (const code of ['CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE']) {
+    const node = Object.assign(new Error(`node:${code}`), { code });
+    await assert.rejects(prepareCall({}, a, { call: async () => { throw node; } }, () => {}, new Map(), { jti, notAfter: now + 300, now: () => now }),
+      (e) => e.message.includes(code) && !e.message.includes('E_ISSUER_SAN'));
+  }
 });
 
 test('live-8c SIGINT during /v1/executor/prepare (in this process): the open call is aborted, the run\'s finally revokes the PR App token (one DELETE), the line names the Permit and that the issuer may still publish it, exit 130; no progress line after the signal', async () => {

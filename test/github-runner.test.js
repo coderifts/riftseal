@@ -27,6 +27,8 @@ const UID = process.getuid();
 // live-7: the webhook listen port of this file's deployments (the preflight's webhook line listens on it when serve is not running)
 const HOOK_PORT = await new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const PUBLIC_URL = `https://127.0.0.1:${HOOK_PORT}/webhook`;
+// installer-2: the issuer endpoint of this file's deployments (the preflight's issuer-endpoint line reads its certificate file)
+const ISSUER_PORT = await new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 /** A base directory with the files of the live configuration (test App keys, test TLS pair, webhook secret), mode 0600. */
 function deployment(gw, { keyMode = 0o600 } = {}) {
@@ -39,14 +41,16 @@ function deployment(gw, { keyMode = 0o600 } = {}) {
   put('.coderifts/keys/github-webhook.key.pem', pem('server.key.pem'), 0o600);
   put('.coderifts/keys/github-webhook.cert.pem', pem('server.cert.pem'), 0o644);
   put('secrets/webhook-secret', `${WEBHOOK_SECRET}\n`, 0o600);
+  put('.coderifts/keys/issuer-tls.cert.pem', pem('server.cert.pem'), 0o644);
   const env = {
     RIFTSEAL_GITHUB_LIVE: '1', RIFTSEAL_GITHUB_ORG: SCOPE.org, RIFTSEAL_GITHUB_REPOSITORY: `${SCOPE.owner}/${SCOPE.repo}`, RIFTSEAL_GITHUB_REPOSITORY_ID: String(SCOPE.repositoryId),
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${HOOK_PORT}`,
     RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL: PUBLIC_URL, RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentDir,
     RIFTSEAL_RUNTIME_DIR: 'runtime', // hygiene-1: the provisioning journal the owner-key line reads
+    RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${ISSUER_PORT}`, // installer-2: the issuer-endpoint line
   };
-  ownerKeyRemovedJournal(join(baseDir, 'runtime'));
+  ownerKeyRemovedJournal(join(baseDir, 'runtime'), undefined, { issuerListen: env.RIFTSEAL_ISSUER_LISTEN });
   // the check App delivers to the deployment's public URL (GET /app/hook/config of the mock)
   gw.mock.hookUrls = new Map([[gw.apps.check.appId, PUBLIC_URL]]);
   for (const n of APP_NAMES.filter((x) => gw.apps[x])) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
@@ -306,7 +310,7 @@ test('P4a bin: usage errors exit 2; preflight without a live configuration print
     const p = run(['preflight']);
     assert.equal(p.status, 1);
     const out = p.stdout.trim().split('\n');
-    assert.equal(out.length, 10); // approver-2: the approver check is the seventh; live-7: the webhook check the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth
+    assert.equal(out.length, 11); // approver-2: the approver check is the seventh; live-7: the webhook check the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth; installer-2: issuer-endpoint the eleventh
     assert.equal(out[0], 'FAIL config: without RIFTSEAL_GITHUB_LIVE only the local mock can be used (no base URL)');
     assert.ok(out.slice(1).every((l) => /^FAIL [a-z-]+: not run: the configuration is not valid$/.test(l)));
     const s = run(['serve', '--runtime', 'runtime.js']);
@@ -415,10 +419,10 @@ test('live-7d preflight webhook line: a forecast that cannot read the open PRs s
   assert.equal(formatLine(r.byCheck.webhook), `${ownListenerPass}; the open pull requests on main could not be counted (GET /repos/o/r/pulls answered 500); the first poll retries`);
 });
 
-test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: ten PASS (the PR App is the deployment\'s own App, no writer); it reaching the Permit repo, an extra permission, a bypass actor entry and one of its two IDs each fail by name', async () => {
+test('MIP-CONF-865 preflight (agent-auth-2a) with the executor PR App: eleven PASS (the PR App is the deployment\'s own App, no writer); it reaching the Permit repo, an extra permission, a bypass actor entry and one of its two IDs each fail by name', async () => {
   let r = await runPreflight({ prApp: {} });
   assert.deepEqual(r.lines.filter((l) => !l.ok).map(formatLine), []);
-  assert.equal(r.lines.length, 10);
+  assert.equal(r.lines.length, 11);
   // live-pr-app-1 (l12): the config line counts the configured Apps (it said "4 Apps" with five)
   assert.match(formatLine(r.byCheck.config), /^PASS config: 5 Apps, o\/r refs\/heads\/main, chain o\/r-permits, /);
   assert.match(formatLine((await runPreflight({ prApp: null })).byCheck.config), /^PASS config: 4 Apps, /);

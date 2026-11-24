@@ -92,6 +92,8 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     RIFTSEAL_GITHUB_REF: SCOPE.ref, RIFTSEAL_GITHUB_CHAIN_REPOSITORY: `${SCOPE.chain.owner}/${SCOPE.chain.repo}`, RIFTSEAL_GITHUB_CHAIN_REPOSITORY_ID: String(SCOPE.chain.repositoryId),
     RIFTSEAL_GITHUB_OWNER_LOGIN: 'owner-admin', RIFTSEAL_GITHUB_WEBHOOK_SECRET_FILE: 'secrets/webhook-secret', RIFTSEAL_GITHUB_WEBHOOK_LISTEN: `127.0.0.1:${hookPort}`,
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
+    // installer-2: no extra names for the issuer certificate (a loopback deployment, the question's default)
+    RIFTSEAL_ISSUER_SAN: '',
     // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports; approver-3b:
     // the operator's names (the environment file carries the RIFTSEAL_RUNTIME_ ones)
     RIFTSEAL_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort()}`, RIFTSEAL_RP_ID: approval?.rpId ?? APPROVER_RP,
@@ -170,12 +172,14 @@ export async function runner(gw, m, args, env, session = async () => {}, { webho
  * hygiene-1 (MIP-DIV-21): a provisioning journal for a hand-built deployment whose owner signing key is recorded as removed (the
  * preflight's owner-key line reads it); the key path does not exist.
  */
-export function ownerKeyRemovedJournal(runtimeDir, keyPath = '/nonexistent/riftseal-test/owner-signing.pem') {
+export function ownerKeyRemovedJournal(runtimeDir, keyPath = '/nonexistent/riftseal-test/owner-signing.pem', { issuerListen = null } = {}) {
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
   const journal = {
     format: 'riftseal-provision-journal/1', agents: [], answers: {},
     steps: { keys: { state: 'done', at: 0, result: { owner_key_path: keyPath, owner_fingerprint: 'test-owner-fingerprint' } } },
     owner_key_removed: { path: keyPath, fingerprint: 'test-owner-fingerprint', removed_at: 0 },
+    // installer-2: the issuer endpoint's record the preflight's issuer-endpoint line compares the environment with
+    ...(issuerListen ? { issuer: { listen: issuerListen, san: [], at: 0 } } : {}),
   };
   writeFileSync(join(runtimeDir, 'provision-journal.json'), `${JSON.stringify(journal, null, 2)}\n`, { mode: 0o600 });
 }

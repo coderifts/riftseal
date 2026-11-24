@@ -57,9 +57,17 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const iso = (t) => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
+/** installer-2: the issuer endpoint's certificate does not name the address agent.json gives (checked against the pinned CA). */
+export const E_ISSUER_SAN = 'E_ISSUER_SAN';
+
 export class AgentError extends Error {
   /** @param exit 1 (a refusal or a failure) or 2 (usage, an unreadable agent directory) */
   constructor(message, exit = 1) { super(message); this.name = 'AgentError'; this.exit = exit; }
+}
+
+/** The same refusal for the deployment call and for /v1/executor/prepare. */
+function issuerSanRefusal(host, e) {
+  return new AgentError(`${E_ISSUER_SAN}: the issuer endpoint's certificate does not name ${host} (${e.message}); agent.json's issuer address must be one of its names (on the deployment's machine: RIFTSEAL_ISSUER_SAN, then riftseal-provision env issues the certificate again, and riftseal-provision agent config --out <this directory>)`);
 }
 
 /** The agent directory: the key, the certificate (its SPIFFE ID), the issuer CA and agent.json. */
@@ -286,15 +294,18 @@ export async function prepareCall(o, a, issuer, say, body, { jti, notAfter, now,
     if (/^timeout:/.test(e.message)) {
       throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} gave no answer to /v1/executor/prepare within ${limitS} s (${e.message}): the issuer may have published ${permit} on the chain meanwhile; this client did not take it over, and it expires in its own window`);
     }
+    if (e?.code === 'ERR_TLS_CERT_ALTNAME_INVALID') throw issuerSanRefusal(a.issuer.host, e);
     throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} does not answer /v1/executor/prepare (${e.message}); is riftseal-github serve running? The issuer may have published ${permit} on the chain meanwhile; this client did not take it over, and it expires in its own window`);
   } finally { clearInterval(tick); state.prepare = null; }
 }
 
 async function requestWith(o, a, state) {
   const say = (t) => o.out(`${t}\n`);
-  const issuer = issuerClient({ host: a.issuer.host, port: a.issuer.port, tls: { key: a.key, cert: a.cert, ca: a.ca } });
+  // installer-2: the endpoint certificate's SAN is checked against the address agent.json names (with the deployment CA it holds)
+  const issuer = issuerClient({ host: a.issuer.host, port: a.issuer.port, tls: { key: a.key, cert: a.cert, ca: a.ca }, servername: a.issuer.host });
   const call = async (path, body, opts) => {
     try { return await issuer.call('POST', path, body, opts); } catch (e) {
+      if (e?.code === 'ERR_TLS_CERT_ALTNAME_INVALID') throw issuerSanRefusal(a.issuer.host, e);
       // live-9: a call that timed out reached a listening issuer that did not answer in time; only a refused connection asks for serve
       if (/^timeout: /.test(e.message)) throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} did not answer ${path} within the client's deadline (${e.message}): the issuer did not answer in time and may still be working on it`);
       throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} does not answer ${path} (${e.message}); is riftseal-github serve running?`);

@@ -64,7 +64,7 @@ async function provisionAll(gw, m) {
   return run;
 }
 
-test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, ten preflight PASS (the owner key moved off the machine and recorded), and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
+test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, eleven preflight PASS (the owner key moved off the machine and recorded), and the enrolled agent\'s Permit consumed PR → merge group → COMMITTED with the receipt; a wrong pairing code is rejected', async () => {
   const gw = await githubWorld();
   addPrApp(gw); // agent-auth-3: the preflight's pr-app line fails without it
   const m = await machine(gw);
@@ -149,10 +149,10 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, ten p
     assert.deepEqual(Object.keys(recorded).sort(), ['fingerprint', 'path', 'removed_at']);
     assert.equal(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8').includes('PRIVATE KEY'), false);
     assert.match((await provision(gw, m, ['status'])).out, /^owner signing key: removed from this machine \(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, fingerprint \S+\)$/m);
-    // the preflight: ten PASS (the approver line with the trust measured through the seam; live-7: the webhook line)
+    // the preflight: eleven PASS (installer-2: the issuer-endpoint line) (the approver line with the trust measured through the seam; live-7: the webhook line)
     pf = await runner(gw, m, ['preflight'], env);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 10);
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 11);
     assert.match(pf.out, /^PASS owner-key: the owner signing key is not on this machine \(removed \S+, fingerprint \S+; MIP-DIV-21\)$/m);
     // the first serve runs: the store is provisioned and re-attested already
     const issuerPub = createPublicKey(issuerPriv);

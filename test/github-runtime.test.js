@@ -47,7 +47,6 @@ async function deployment(gw) {
   const keys = join(baseDir, '.coderifts', 'keys');
   const dir = join(baseDir, 'runtime');
   mkdirSync(keys, { recursive: true }); mkdirSync(join(baseDir, 'secrets')); mkdirSync(dir);
-  ownerKeyRemovedJournal(dir); // hygiene-1: the preflight's owner-key line
   const put = (path, data, mode) => { writeFileSync(path, data); chmodSync(path, mode); };
   const pkcs8 = (k) => k.export({ type: 'pkcs8', format: 'pem' });
   for (const n of APP_NAMES.filter((x) => gw.apps[x])) put(join(keys, `github-app-${n}.pem`), pkcs8(gw.apps[n].privateKey), 0o600);
@@ -78,6 +77,8 @@ async function deployment(gw) {
     RIFTSEAL_RUNTIME_DIR: 'runtime', RIFTSEAL_RUNTIME_STORE_BACKEND: 'soft', RIFTSEAL_RUNTIME_PROFILE: 'solo', RIFTSEAL_RUNTIME_APPROVAL_ORIGIN: ORIGIN,
     RIFTSEAL_RUNTIME_RP_ID: RP_ID, RIFTSEAL_RUNTIME_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
   };
+  // hygiene-1: the preflight's owner-key line; installer-2: its issuer-endpoint line (the journal's record of the listen address)
+  ownerKeyRemovedJournal(dir, undefined, { issuerListen: env.RIFTSEAL_ISSUER_LISTEN });
   for (const n of APP_NAMES.filter((x) => gw.apps[x])) Object.assign(env, { [`RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`]: String(gw.apps[n].appId), [`RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`]: String(gw.apps[n].installationId) });
   return { baseDir, dir, env, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts'), cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
 }
@@ -396,7 +397,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     d = await deployment(gw);
     const pf = await cli(gw, d, ['preflight']);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 10); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 11); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth; installer-2: issuer-endpoint the eleventh
     unlinkSync(join(d.dir, RUNTIME_FILES.mandateHistory));
     let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);
@@ -558,7 +559,8 @@ test('P4c issuer endpoint: a missing issuer TLS file, a 0644 issuer TLS key and 
     const { RIFTSEAL_ISSUER_LISTEN: _dropped, ...env } = d.env;
     r = await cli(gw, { ...d, env }, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);
-    assert.match(r.err, /RIFTSEAL_ISSUER_LISTEN must be "host:port" \(the issuer endpoint\)/);
+    // installer-2: a named code, no fallback to a loopback address
+    assert.match(r.err, /^configuration: E_ISSUER_LISTEN: RIFTSEAL_ISSUER_LISTEN is not in the environment: .*serve does not fall back to a loopback address$/m);
   } finally {
     d?.cleanup();
     await gw.close();

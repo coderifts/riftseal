@@ -52,13 +52,12 @@ export function caCertificate(ca, now) {
 }
 
 /**
- * The issuer endpoint certificate (serverAuth), SAN: the host of RIFTSEAL_ISSUER_LISTEN (an IPv4 address or a DNS name) and
- * `localhost`, the server name the agent client checks (src/executor/client.js).
+ * The issuer endpoint certificate (serverAuth). installer-2: its SAN is the list `san` ({ ip } / { dns } entries: 127.0.0.1 and
+ * localhost always, the listen host, the journal's issuer.san; src/provision/issuer-endpoint.js issuerSan), its CN the first name.
  */
-export function serverCertificate(ca, subject, host, now) {
-  const own = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ? { ip: host } : { dns: host };
-  const san = own.dns === 'localhost' ? [own] : [own, { dns: 'localhost' }];
-  const der = buildCertificate({ serial: serial(), issuer: CA_NAME, subject: name([ORG, [OIDS.cn, host]]), notBefore: now - 60, notAfter: now + LEAF_VALIDITY, subjectKey: subject, issuerKey: ca, ca: false, eku: [OIDS.serverAuth], san });
+export function serverCertificate(ca, subject, san, now) {
+  const cn = san.find((n) => n.dns && n.dns !== 'localhost')?.dns ?? san.find((n) => n.ip && n.ip !== '127.0.0.1')?.ip ?? san[0].dns ?? san[0].ip;
+  const der = buildCertificate({ serial: serial(), issuer: CA_NAME, subject: name([ORG, [OIDS.cn, cn]]), notBefore: now - 60, notAfter: now + LEAF_VALIDITY, subjectKey: subject, issuerKey: ca, ca: false, eku: [OIDS.serverAuth], san });
   return toPem(der);
 }
 

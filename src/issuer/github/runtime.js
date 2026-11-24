@@ -31,6 +31,7 @@
 // does not know it), which rejects, it does not pass; the consume records and binding uniqueness persist in the store.
 import { createHash, createPublicKey, createPrivateKey, sign as cryptoSign } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 import { encode, decode } from '../../cbor.js';
 import { verify as coseVerify } from '../../cose.js';
@@ -79,6 +80,9 @@ export class RuntimeError extends Error {
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
+/** installer-2: the code of a missing issuer endpoint address (serve and the preflight's issuer-endpoint line). */
+export const E_ISSUER_LISTEN = 'E_ISSUER_LISTEN';
+
 /** The runtime configuration from the environment; every value required. */
 export function runtimeConfig(env, baseDir) {
   const need = (k, test, what) => {
@@ -93,7 +97,13 @@ export function runtimeConfig(env, baseDir) {
   const approvalOrigin = need('RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', (v) => { try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v; } catch { return false; } }, 'an https:// origin');
   const rpId = need('RIFTSEAL_RUNTIME_RP_ID', (v) => /^[a-z0-9.-]{1,253}$/i.test(v ?? ''), 'a WebAuthn RP ID (a host name)');
   const workloadId = need('RIFTSEAL_RUNTIME_WORKLOAD_ID', (v) => /^spiffe:\/\/[^/\s]+\/\S+$/.test(v ?? ''), 'a SPIFFE ID');
-  const issuerListen = parseListen(need('RIFTSEAL_ISSUER_LISTEN', (v) => parseListen(v) !== null, '"host:port" (the issuer endpoint)'));
+  // installer-2: the address is the provisioning journal's recorded decision, written into the environment file; without the line
+  // serve stops, it never falls back to a loopback address
+  if (env.RIFTSEAL_ISSUER_LISTEN === undefined || env.RIFTSEAL_ISSUER_LISTEN === '') throw new GithubConfigError(`${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN is not in the environment: the issuer endpoint has no address (riftseal-provision env writes it into runtime/riftseal.env from the journal); serve does not fall back to a loopback address`);
+  const issuerListen = parseListen(env.RIFTSEAL_ISSUER_LISTEN);
+  // GithubConfigError carries no code field (the class is not coded elsewhere): the code is the start of the message
+  if (!issuerListen) throw new GithubConfigError(`${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN must be "host:port" (the issuer endpoint)`);
+  if (isIP(issuerListen.host) === 6) throw new GithubConfigError(`${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN ${env.RIFTSEAL_ISSUER_LISTEN} is an IPv6 address: the certificate carries IPv4 addresses and DNS names; an IPv6 listen address is not supported`);
   return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
 }
 

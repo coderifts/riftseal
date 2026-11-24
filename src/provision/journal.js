@@ -107,6 +107,25 @@ export class Journal {
     this.#save();
   }
 
+  /** installer-2: the issuer endpoint's recorded decision { listen, san, adopted?, at }, or null (a journal of an earlier version). */
+  issuer() { return this.data.issuer ?? null; }
+  recordIssuer(entry) {
+    this.data = { ...this.data, issuer: entry };
+    this.#save();
+  }
+
+  /**
+   * installer-2b: the changed decision, one save. The issuer record and the RIFTSEAL_ISSUER_LISTEN answer are written together.
+   * `beforeSave` runs after both are staged and before the write; a throw leaves the previous file and the previous journal in
+   * memory (installer-2c: the staged data is taken over only with the save, so a later save in this process cannot write it).
+   */
+  recordIssuerDecision(entry, beforeSave = () => {}) {
+    const next = { ...this.data, issuer: entry, answers: { ...this.data.answers, RIFTSEAL_ISSUER_LISTEN: entry.listen } };
+    beforeSave();
+    this.data = next;
+    this.#save();
+  }
+
   agents() { return this.data.agents; }
   addAgent(entry) {
     this.data = { ...this.data, agents: [...this.data.agents.filter((a) => a.spiffe_id !== entry.spiffe_id), entry] };

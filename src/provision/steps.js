@@ -30,6 +30,7 @@ import { checkEnrollRequest, SPIFFE_ID } from './agent.js';
 import { AGENT_CONFIG_FILE, AGENT_CONFIG_FORMAT, LIVE_GITHUB_API } from '../agent/request.js';
 import { credentialEntries, describe, historyPayload, mandateBase, mandateDigestOf, policyDigestOf, policyPayload, signObject } from './objects.js';
 import { pinEntry } from './rotate.js';
+import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
 import { RECOVERY_PIN } from '../issuer/github/owner-chain.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
@@ -90,7 +91,7 @@ function prAppAnswers(ctx) {
 }
 
 /** Every name the operator gives a value under (the environment or the question), as the usage lists them. */
-export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), ...PR_APP_KEYS, 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', ...Object.keys(OPERATOR_INPUTS)]);
+export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), ...PR_APP_KEYS, 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', 'RIFTSEAL_ISSUER_SAN', ...Object.keys(OPERATOR_INPUTS)]);
 
 /** The journal's answer for an operator input (under its name, or under the runtime name of an earlier version). */
 const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] ? ctx.journal.answer(OPERATOR_INPUTS[key]) : undefined);
@@ -166,7 +167,9 @@ export async function keysStep(ctx) {
     return null;
   }));
   if (existsSync(ownerPath) && !restarting) throw new ProvisionError('E_OWNER_KEY_EXISTS', `${ownerPath} exists; this provisioning does not overwrite a key it did not write (choose another path)`);
-  const listen = await value(ctx, 'RIFTSEAL_ISSUER_LISTEN', 'Issuer endpoint listen address for the agents (host:port)', (v) => (parseListen(v) ? null : '"host:port"'));
+  // installer-2: the listen address (default loopback, 127.0.0.1:8443) and the names agents of other machines use
+  const issuerEndpoint = await issuerInputs(ctx, value);
+  const listen = issuerEndpoint.listen;
   // the webhook TLS pair of the P4a configuration: adopted when both files exist, generated when neither does (or when this
   // journal generated it in an interrupted run), refused when only one exists
   const have = [WEBHOOK_TLS.key, WEBHOOK_TLS.cert].map((p) => existsSync(join(ctx.baseDir, p)));
@@ -191,7 +194,7 @@ export async function keysStep(ctx) {
   put(at(RUNTIME_KEYS.issuerTlsKey), privatePem(tls.privateKey), 0o600);
   put(at(CA_KEY), privatePem(ca.privateKey), 0o600);
   put(at(ISSUER_TLS_PUBLIC.clientCa), caCertificate(ca.material, now), 0o644);
-  put(at(ISSUER_TLS_PUBLIC.cert), serverCertificate(ca.material, tls.material, parseListen(listen).host, now), 0o644);
+  put(at(ISSUER_TLS_PUBLIC.cert), serverCertificate(ca.material, tls.material, issuerSan(issuerEndpoint), now), 0o644);
   if (generateWebhook) {
     const hook = p256();
     put(at(WEBHOOK_TLS.key), privatePem(hook.privateKey), 0o600);
@@ -211,6 +214,7 @@ export async function keysStep(ctx) {
   ctx.out(`recovery key fingerprint ${result.recovery_fingerprint}; its private key, shown once and written nowhere (write it down offline):\n`);
   ctx.out(`  ${ed25519SeedHex(recovery.privateKey)}\n`);
   ctx.out(`runtime keys under ${LIVE_KEY_DIR}/ (0600): issuer ${result.issuer_fingerprint}, executor ${result.executor_fingerprint}, deployment CA ${result.ca_fingerprint}; webhook TLS pair ${result.webhook_tls}\n`);
+  journal.recordIssuer({ ...issuerEndpoint, at: ctx.now() });
   journal.finish('keys', ctx.now(), result);
   return result;
 }
@@ -332,7 +336,9 @@ export async function agentApprove(ctx, { requestPath, code, outDir }) {
  * Without the apps step the work repository is not known yet: the line says to write it later with `agent config`.
  */
 function writeAgentConfig(ctx, out, spiffeId) {
-  const issuer = ctx.journal.result('keys')?.issuer_listen;
+  // installer-2: the address an agent on another machine uses (the record's first name; loopback without one)
+  const listen = ctx.journal.result('keys')?.issuer_listen;
+  const issuer = listen ? agentAddress(ctx.journal.issuer() ?? { listen, san: [] }) : null;
   const repository = answerOf(ctx, 'RIFTSEAL_GITHUB_REPOSITORY'); const repositoryId = Number(answerOf(ctx, 'RIFTSEAL_GITHUB_REPOSITORY_ID')); const ref = answerOf(ctx, 'RIFTSEAL_GITHUB_REF');
   if (!issuer || !repository || !Number.isSafeInteger(repositoryId) || !ref) {
     ctx.out(`agent configuration: not written yet (the work repository is known after the apps step): riftseal-provision agent config --out ${out}\n`);
@@ -646,6 +652,11 @@ export async function storeStep(ctx) {
  * approver-3b: no measurement of the ports here (the env step measures them only before it writes, so that an adopted environment
  * does not fail on the running approver service). @returns { vars, ports: [[description, port]] }
  */
+/** installer-2b: the approver on this machine reaches a 0.0.0.0 listen on 127.0.0.1. The address is the journal's issuer.listen. */
+export function approverIssuerAddress(listen) {
+  return String(listen ?? '').replace(/^0\.0\.0\.0:/, '127.0.0.1:');
+}
+
 function approverVars(ctx, origin) {
   if (!Object.values(APPROVER_FILES).every((f) => existsSync(join(ctx.baseDir, f)))) {
     ctx.out('approver service: not configured (its certificate and key files are not in place; approvals go through riftseal-approve or the selftest)\n');
@@ -662,7 +673,8 @@ function approverVars(ctx, origin) {
     vars: [
       ['RIFTSEAL_RUNTIME_APPROVER_PORT', port], ['RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', agentPort],
       ['RIFTSEAL_RUNTIME_APPROVER_TLS_CERT', APPROVER_FILES.tlsCert], ['RIFTSEAL_RUNTIME_APPROVER_TLS_KEY', APPROVER_FILES.tlsKey],
-      ['RIFTSEAL_RUNTIME_APPROVER_ISSUER', ctx.journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+      // installer-2b: the address is the journal's issuer.listen; a 0.0.0.0 listen is reached on loopback from this machine
+      ['RIFTSEAL_RUNTIME_APPROVER_ISSUER', approverIssuerAddress(ctx.journal.issuer()?.listen)],
       ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT', APPROVER_FILES.clientCert], ['RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY', APPROVER_FILES.clientKey],
       ['RIFTSEAL_RUNTIME_APPROVER_MANDATE', `${ctx.runtimeRel}/${RUNTIME_FILES.mandate}`],
       // enroll: the hardware keys are appended to this file, and its MDS entries come from the owner (the FIDO MDS3 roots of the key models)
@@ -837,6 +849,11 @@ export async function envStep(ctx) {
   journal.requireBefore('env');
   const { origin, rpId } = await approvalInputs(ctx);
   const publicUrl = await webhookPublicUrl(ctx);
+  // installer-2: the issuer endpoint's record (an earlier journal adopts its listen address) and its certificate's names
+  const issuerDecision = issuerRecord(ctx, given);
+  const issuerEndpoint = issuerDecision.record;
+  await issuerCertificate(ctx, issuerEndpoint, { put, caKeyPath: join(ctx.baseDir, CA_KEY) });
+  commitIssuerRecord(ctx, issuerDecision);
   const prApp = prAppAnswers(ctx);
   ctx.journal.remember(prApp);
   const approver = approverVars(ctx, origin);
@@ -848,7 +865,7 @@ export async function envStep(ctx) {
     [PUBLIC_URL, publicUrl],
     ['RIFTSEAL_RUNTIME_DIR', ctx.runtimeRel], ['RIFTSEAL_RUNTIME_STORE_BACKEND', 'soft'], ['RIFTSEAL_RUNTIME_PROFILE', 'solo'],
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
-    ['RIFTSEAL_RUNTIME_WORKLOAD_ID', answerOf(ctx, 'RIFTSEAL_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', journal.answer('RIFTSEAL_ISSUER_LISTEN')],
+    ['RIFTSEAL_RUNTIME_WORKLOAD_ID', answerOf(ctx, 'RIFTSEAL_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', issuerEndpoint.listen],
     ...approver.vars,
   ];
   const env = Object.fromEntries(vars);
@@ -891,7 +908,7 @@ export const MANUAL_STEPS = Object.freeze([
   'Apps: riftseal-provision apps create posts each manifest from a local page; on GitHub you confirm "Create GitHub App" and install it with the repositories it names (GitHub has no endpoint for either); Apps whose IDs you give are adopted',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (ten PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
+  'Selftest: node bin/riftseal-github.js preflight (eleven PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
 
 /**
@@ -978,6 +995,7 @@ export function status(ctx) {
   lines.push(`approver credentials: ${credentialsMarker(journal)}`);
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(ownerKeyStatus(ctx));
+  lines.push(issuerStatusLine(journal.issuer()));
   lines.push(...approverStatus(ctx));
   // live-7 (U-189): the webhook path; the status itself does not probe (no network), serve and the preflight do
   // agent-auth-2a: the executor's PR App (the agent's own GitHub identity; agent-auth-3: the only one)

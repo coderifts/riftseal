@@ -1,14 +1,19 @@
 // Client for the issuer endpoints (the executor stub and the tests): HTTPS mTLS with the test CA, CBOR request and response bodies.
 import { request } from 'node:https';
+import { isIP } from 'node:net';
 import { encode, decode } from '../cbor.js';
 
 export const CONTENT_TYPE = 'application/cbor';
 
 /**
- * @param o { host, port, tls: { key?, cert?, ca }, timeoutMs }
+ * @param o { host, port, tls: { key?, cert?, ca }, timeoutMs, servername (installer-2: the name the certificate's SAN is checked
+ *   against; default `localhost`, the deployment's own loopback clients; the agent gives the address it connects to, and an IP
+ *   address is checked against the certificate's IP names) }
  * @returns { call(method, path, body?, { raw?, contentType? }) → { status, body (decoded | null), bytes } }
  */
-export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000 }) {
+export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000, servername = 'localhost' }) {
+  // an IP address is not a TLS server name: without one, the certificate is checked against the host address itself
+  const sni = isIP(servername) ? {} : { servername };
   /**
    * `timeoutMs` per call overrides the client's (the self-test gives the Permit request the time the issuer's GitHub fetch takes);
    * `signal` (an AbortSignal, live-8c) ends a call that is still open (the agent's SIGINT during /v1/executor/prepare).
@@ -22,7 +27,7 @@ export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000 }
       const done = (f) => (v) => { if (!settled) { settled = true; f(v); } };
       const ok = done(resolve); const fail = done(reject);
       const req = request({
-        host, port, path, method, ca: tls.ca, key: tls.key, cert: tls.cert, servername: 'localhost', timeout: limit, signal, // live-8c: an abort ends the call
+        host, port, path, method, ca: tls.ca, key: tls.key, cert: tls.cert, ...sni, timeout: limit, signal, // live-8c: an abort ends the call
         headers: payload ? { 'content-type': contentType, 'content-length': payload.length } : {},
       }, (res) => {
         const chunks = [];

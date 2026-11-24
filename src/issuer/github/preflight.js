@@ -31,8 +31,11 @@ import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { RESERVED_BRANCHES, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 import { webhookCheck } from './webhook-check.js';
 import { JOURNAL_FILE } from '../../provision/journal.js';
+import { certSan, issuerSan, sanText } from '../../provision/issuer-endpoint.js';
+import { connect as tlsConnect } from 'node:tls';
+import { E_ISSUER_LISTEN, ISSUER_TLS_PUBLIC } from './runtime.js';
 
-export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app', 'owner-key']);
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app', 'owner-key', 'issuer-endpoint']);
 
 /** hygiene-1 (MIP-DIV-21): the line while the owner signing key file is on this machine (the provision command says the same). */
 export const OWNER_KEY_PRESENT = (path) => `the owner signing key is still on this machine at ${path}: move it to an external medium (MIP-DIV-21) and record it with riftseal-provision owner-key removed`;
@@ -320,7 +323,78 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
   lines.push(await webhookCheck(clients, config, { baseDir, ca: transport?.webhookCa }));
   lines.push(await prAppCheck(clients, config, inventory.inv));
   lines.push(ownerKeyCheck(env, baseDir));
+  lines.push(await issuerEndpointCheck(env, baseDir));
   return { ok: lines.every((l) => l.ok), lines };
+}
+
+/**
+ * installer-2b: the certificate a listening endpoint presents.
+ * `refused` — the connection was refused (nothing listens); the caller reads the certificate file.
+ * `presented` — the handshake yielded a peer certificate.
+ * `no-certificate` — something accepted the connection and no peer certificate arrived.
+ * `timeout` — the wait ended before a refusal or an acceptance.
+ */
+export function servedSan(host, port, { timeoutMs = 2000, connect = tlsConnect } = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (v) => { if (settled) return; settled = true; resolve(v); };
+    const target = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+    const s = connect({ host: target, port, servername: 'localhost', rejectUnauthorized: false, timeout: timeoutMs });
+    // installer-2c: whether the TCP connection was accepted; an error before it is not "something listens"
+    let accepted = false;
+    s.once('connect', () => { accepted = true; });
+    const stop = () => { s.destroy(); };
+    s.once('secureConnect', () => {
+      const cert = s.getPeerCertificate();
+      const alt = cert?.subjectaltname ?? '';
+      const names = alt.split(', ').filter(Boolean).map((x) => x.replace(/^IP Address:/, 'IP:'));
+      stop();
+      finish(cert?.raw ? { branch: 'presented', names } : { branch: 'no-certificate' });
+    });
+    s.once('error', (e) => {
+      stop();
+      if (e?.code === 'ECONNREFUSED') finish({ branch: 'refused' });
+      else finish(accepted ? { branch: 'no-certificate', code: e?.code } : { branch: 'unreachable', code: e?.code ?? e?.message });
+    });
+    s.once('timeout', () => {
+      const open = s.readyState === 'open';
+      stop();
+      finish(open ? { branch: 'no-certificate', code: 'timeout' } : { branch: 'timeout' });
+    });
+  });
+}
+
+/**
+ * 11 issuer-endpoint (installer-2): the environment's RIFTSEAL_ISSUER_LISTEN (the address serve listens on) is the provisioning
+ * journal's issuer.listen, and the endpoint certificate names everything the record requires (127.0.0.1, localhost, the listen
+ * host when it is an IPv4 address or a DNS name, issuer.san). The certificate is the one the running endpoint presents. The file
+ * is read only when the connection is refused. A listener that presents no peer certificate fails the line. Any difference: FAIL.
+ */
+export async function issuerEndpointCheck(env, baseDir, probeOptions = {}) {
+  const listen = env.RIFTSEAL_ISSUER_LISTEN;
+  if (!listen) return fail('issuer-endpoint', `${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN is not in the environment (riftseal-provision env writes it from the journal)`);
+  if (!env.RIFTSEAL_RUNTIME_DIR) return fail('issuer-endpoint', 'the environment names no runtime directory (RIFTSEAL_RUNTIME_DIR): the provisioning journal cannot be read');
+  let record;
+  try { record = JSON.parse(readFileSync(join(resolve(baseDir, env.RIFTSEAL_RUNTIME_DIR), JOURNAL_FILE), 'utf8')).issuer ?? null; } catch { record = null; }
+  if (!record) return fail('issuer-endpoint', 'the provisioning journal records no issuer endpoint (riftseal-provision env records it)');
+  if (record.listen !== listen) return fail('issuer-endpoint', `RIFTSEAL_ISSUER_LISTEN is ${listen}, the journal records ${record.listen}; riftseal-provision env writes the journal's value`);
+  const [, host, port] = /^\[?(.+?)\]?:(\d+)$/.exec(listen) ?? [];
+  const probe = await servedSan(host, Number(port), probeOptions);
+  if (probe.branch === 'no-certificate') return fail('issuer-endpoint', `something listens on the address and does not present a certificate (${listen}; branch: accepted, no peer certificate${probe.code ? `; ${probe.code}` : ''})`);
+  if (probe.branch === 'timeout') return fail('issuer-endpoint', `no peer certificate from ${listen} (branch: timeout before the connection was refused or accepted)`);
+  if (probe.branch === 'unreachable') return fail('issuer-endpoint', `no peer certificate from ${listen} (branch: the connection failed before it was accepted; ${probe.code})`);
+  let names;
+  let source;
+  if (probe.branch === 'presented') {
+    names = probe.names;
+    source = `the endpoint listening on ${listen} (branch: the running endpoint presented a certificate)`;
+  } else {
+    try { names = certSan(readFileSync(join(baseDir, ISSUER_TLS_PUBLIC.cert))); } catch { return fail('issuer-endpoint', `connection refused on ${listen} (branch: connection refused, nothing listens) and ${ISSUER_TLS_PUBLIC.cert} cannot be read`); }
+    source = `${ISSUER_TLS_PUBLIC.cert} (branch: connection refused, nothing listens on ${listen})`;
+  }
+  const missing = issuerSan(record).map(sanText).filter((n) => !names.includes(n));
+  if (missing.length) return fail('issuer-endpoint', `the certificate of ${source} does not name ${missing.join(', ')} (it names ${names.join(', ') || 'nothing'}); riftseal-provision env issues it again, then restart serve`);
+  return pass('issuer-endpoint', `${listen} is the journal's; the certificate of ${source} names ${names.join(', ')}`);
 }
 
 /**
