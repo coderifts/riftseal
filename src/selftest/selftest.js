@@ -23,7 +23,7 @@ import { verify as coseVerify } from '../cose.js';
 import { thumbprint, coseKeyFromKeyObject } from '../thumbprint.js';
 import { githubConfig, GithubConfigError } from '../issuer/github/config.js';
 import { appClients } from '../issuer/github/live.js';
-import { restClient } from '../issuer/github/rest.js';
+import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { OBSERVATION_FILE, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
 import { assembleBundle } from '../executor/stub.js';
 import { issuerClient } from '../executor/client.js';
@@ -38,7 +38,7 @@ import { approverConfig, ApproverConfigError } from '../approver/config.js';
 import { approverPageClient } from '../approver/client.js';
 import { probeWebhook } from '../executor/github-hook/probe.js';
 import { LEEWAY } from '../issuer/constants.js';
-import { SIGNAL_EXIT } from '../agent/request.js';
+import { SIGNAL_EXIT, INFLIGHT_WAIT_MS } from '../agent/request.js';
 
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
 export const DEFAULT_TIMEOUT_S = 1800;
@@ -265,17 +265,71 @@ async function probeRequired(d, sha, required) {
     const done = mine.filter((x) => x.status === 'completed');
     const bad = done.find((x) => CHECK_FAILED.includes(x.conclusion) || (hosted && x.conclusion !== 'success'));
     if (bad) throw new SelftestError(`the required check "${c.context}" concluded ${bad.conclusion} on ${sha}${hosted && bad.conclusion === 'neutral' ? ' (MIP-GIT-16: neutral is not a pass for the hosted check)' : ''}${bad.html_url ? ` (${bad.html_url})` : ''}`);
+    // live-9b: a commit status of the required name counts beside the check run, with an integration_id too (the ruleset binds the
+    // check run to the App; a commit status is not bound to an App, the line says so). The troubleshooting page: "If a check and a
+    // commit status have the same name, both must pass when that name is required": a pending one keeps the name open
+    const status = (st.body.statuses ?? []).find((x) => x.context === c.context) ?? null;
+    const unbound = c.integration_id != null ? ', not bound to an App' : '';
+    if (status && ['failure', 'error'].includes(status.state)) throw new SelftestError(`the required check "${c.context}" (commit status${unbound}) is ${status.state} on ${sha}`);
     const good = done.find((x) => CHECK_PASSED.includes(x.conclusion));
-    if (good) { out.push({ name: c.context, conclusion: good.conclusion }); continue; }
-    const status = c.integration_id == null ? (st.body.statuses ?? []).find((x) => x.context === c.context) : null;
-    if (status && ['failure', 'error'].includes(status.state)) throw new SelftestError(`the required check "${c.context}" (commit status) is ${status.state} on ${sha}`);
-    if (status?.state === 'success') { out.push({ name: c.context, conclusion: 'success (status)' }); continue; }
-    waiting = true; // not yet closed: wait
+    if (good && (!status || status.state === 'success')) {
+      out.push({ name: c.context, conclusion: status ? `${good.conclusion}, commit status success${unbound}` : good.conclusion, id: good.id, completedAt: good.completed_at ?? null });
+      continue;
+    }
+    if (!good && status?.state === 'success' && c.integration_id == null) { out.push({ name: c.context, conclusion: 'success (status)' }); continue; }
+    waiting = true; // not yet closed (a check run still open, or a commit status of the same name still pending): wait
   }
   return waiting ? undefined : out;
 }
 
 const checkList = (l) => l.map((c) => `${c.name} ${c.conclusion}`).join(', ');
+/** live-9: the required checks as the check-run API showed them (the run id and its completion), for an enqueue FAIL. */
+const checkRunsSeen = (l) => l.map((c) => `${c.name} ${c.conclusion}${c.id != null ? ` (check run ${c.id}, completed ${c.completedAt ?? '—'})` : ''}`).join(', ');
+
+/**
+ * live-9 (measured 2026-11-24, PR #55): GitHub refused the enqueue with 'Required status check "CodeRifts / contract-gate" is
+ * queued.' while the check-run API showed that check's one run completed with success three seconds after its start: the merge
+ * queue's own view of the required checks lags the check-run API. A refusal that names a required check as not yet closed (queued,
+ * pending, expected, in progress; or GitHub's "N of M required status checks have not succeeded: K expected" form, K > 0) is
+ * transient: the self-test waits for the required checks again and repeats the enqueue within the Permit's activation window.
+ */
+export const ENQUEUE_TRANSIENT = /status check "[^"]+" is (queued|pending|expected|in_progress|in progress)\b|have not succeeded: [1-9]\d* expected\b/i;
+
+/**
+ * live-9: the enqueue, repeated while GitHub's refusal is transient (ENQUEUE_TRANSIENT), at the self-test's poll interval, until the
+ * Permit's activation window (not_after + leeway) passes; one line per attempt with GitHub's text. live-9b: before each attempt the
+ * PR is read (GET …/pulls/{n}); a `mergeable` of null is GitHub's background job computing it (the pulls REST page: "After giving
+ * the job time to complete, resubmit the request"), read again at the poll interval; the attempt's line says `mergeable` and
+ * `mergeable_state`. The mutation carries `expectedHeadOid`, the head the (c) PR-head step measured: a refusal for another head is
+ * not transient. @returns the attempt count
+ */
+async function enqueueWithin(d, o, until, ctx, pause) {
+  const { owner, repo } = d.config.scope;
+  const query = 'mutation($pullRequestId: ID!, $expectedHeadOid: GitObjectID) { enqueuePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid }) { mergeQueueEntry { id } } }';
+  let last = null; // the last refusal: { text, attempt }
+  const passed = () => new SelftestError(last
+    ? `enqueue: ${last.text} (attempt ${last.attempt}, the last); ${ctx.window.expired}; the check-run API showed: ${checkRunsSeen(ctx.closed ?? [])}`
+    : ctx.window.expired);
+  const inWindow = async (fn) => {
+    try { return await fn(); } catch (e) { throw e instanceof SelftestError && e.message === ctx.window.expired ? passed() : e; }
+  };
+  for (let attempt = 1; ; attempt += 1) {
+    const pr = await inWindow(() => until('the mergeability of the PR (mergeable null: GitHub computes it in the background)', async () => {
+      const p = ok(await d.agentGh.call('GET', `/repos/${owner}/${repo}/pulls/${ctx.pr.number}`), 'pull request');
+      return p.mergeable === null ? undefined : p;
+    }, ctx.window));
+    const merge = `mergeable ${pr.mergeable ?? '—'}, mergeable_state ${pr.mergeable_state ?? '—'}`;
+    const q = ok(await d.agentGh.call('POST', '/graphql', { body: { query, variables: { pullRequestId: ctx.pr.node_id, expectedHeadOid: ctx.head } } }), 'enqueue');
+    if (!q.errors?.length) { o.out(`enqueue attempt ${attempt} (${merge}): enqueued\n`); return attempt; }
+    const text = q.errors.map((e) => e.message).join('; ');
+    if (!ENQUEUE_TRANSIENT.test(text)) throw new SelftestError(`enqueue: ${text} (expected head ${ctx.head}; ${merge})`);
+    o.out(`enqueue attempt ${attempt} (${merge}): refused, GitHub names a required check as not closed yet: ${text}\n`);
+    last = { text, attempt };
+    if (o.now() > ctx.window.notAfter) throw passed();
+    await pause();
+    ctx.closed = await inWindow(() => requiredChecksClosed(d, until, ctx.head, ctx.required, 'the required checks on the PR head', ctx.window));
+  }
+}
 
 /** An instant as ISO UTC to the second, or "—". */
 const isoUtc = (t) => (t && Number.isFinite(Date.parse(t)) ? new Date(Date.parse(t)).toISOString().replace(/\.\d{3}Z$/, 'Z') : '—');
@@ -346,8 +400,11 @@ async function canaryDirectory(d, stamp) {
   return { dir, head, expected };
 }
 
-/** How long the self-test waits for a stopped agent child process to exit (it revokes its tokens first). */
-export const AGENT_STOP_S = 10;
+/**
+ * How long the self-test waits for a stopped agent child process to exit: it awaits a pr-token request in flight (INFLIGHT_WAIT_MS,
+ * live-9: longer than the issuer's own GitHub deadlines) and revokes its tokens (a GitHub call, GITHUB_CALL_TIMEOUT_MS).
+ */
+export const AGENT_STOP_S = Math.ceil((INFLIGHT_WAIT_MS + GITHUB_CALL_TIMEOUT_MS) / 1000);
 
 /** live-8b: stops the agent child (SIGTERM: it revokes its tokens and exits 143), SIGKILL after AGENT_STOP_S. */
 function stopChild(child) {
@@ -484,7 +541,9 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
 export async function runSelftest(o) {
   const rows = [];
   const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
-  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep: o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), now: o.now, stopped: () => ctx.stopping ?? null });
+  const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep, now: o.now, stopped: () => ctx.stopping ?? null });
+  const pause = () => sleep((o.pollS ?? DEFAULT_POLL_S) * 1000);
   const d = deployment(o);
   const { owner, repo, ref } = d.config.scope;
   const base = `/repos/${owner}/${repo}`;
@@ -559,11 +618,11 @@ export async function runSelftest(o) {
       // running ("2 of 3 required status checks have not succeeded"); every required check of the PR head is closed first
       ctx.required = await requiredChecks(d);
       const closed = await requiredChecksClosed(d, until, p.head, ctx.required, 'the required checks on the PR head', ctx.window);
+      ctx.closed = closed;
       return `PR ${p.pr.html_url}, check run ${run.html_url}; required checks: ${checkList(closed)}`;
     }],
     ['(c) merge queue and merge', async () => {
-      const q = ok(await d.agentGh.call('POST', '/graphql', { body: { query: 'mutation($pullRequestId: ID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId }) { mergeQueueEntry { id } } }', variables: { pullRequestId: ctx.pr.node_id } } }), 'enqueue');
-      if (q.errors?.length) throw new SelftestError(`enqueue: ${q.errors.map((e) => e.message).join('; ')}`);
+      const attempts = await enqueueWithin(d, o, until, ctx, pause);
       const merged = await until('the merge (GitHub may build the merge group minutes after the enqueue; measured once 12 minutes)', async () => {
         const p = ok(await d.agentGh.call('GET', `${base}/pulls/${ctx.pr.number}`), 'pull request');
         return p.merged ? p : undefined;
@@ -574,7 +633,7 @@ export async function runSelftest(o) {
       hostedConclusion(run, 'the merge group check');
       ctx.checkCompletedAt = run.completed_at ?? null;
       const closed = await requiredChecksClosed(d, until, ctx.mergeSha, ctx.required, 'the required checks on the merge group');
-      return `merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}; jti ${hex(ctx.permit.get(7))}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}`;
+      return `${attempts > 1 ? `enqueued on attempt ${attempts}; ` : ''}merged as ${ctx.mergeSha}, check run ${run.html_url}; required checks: ${checkList(closed)}; jti ${hex(ctx.permit.get(7))}: riftseal check completed ${isoUtc(ctx.checkCompletedAt)}`;
     }],
     ['(d) receipt verified', async () => {
       const dir = d.rc.receiptDir;

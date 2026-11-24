@@ -540,7 +540,10 @@ export class GithubMock {
   getPull({ m }) {
     const p = this.#repoOf(m).pulls.get(Number(m[2]));
     if (!p) throw new HttpError(404, 'Not Found');
-    return [200, p];
+    // live-9b: GitHub's mergeability fields (documented: true, false or null while a background job computes it); a test may set
+    // them (`faults.mergeable(pr)` → { mergeable, mergeable_state }, or null for the default: true, clean)
+    const merge = this.faults?.mergeable?.(p) ?? { mergeable: true, mergeable_state: 'clean' };
+    return [200, { ...p, ...merge }];
   }
 
   // ---- rulesets, writers ----
@@ -805,10 +808,15 @@ export class GithubMock {
     return [200, { total_count: runs.length, check_runs: runs.slice((page - 1) * per, page * per) }];
   }
 
-  /** GET …/commits/{sha}/status: the combined commit status (the mock's checks are check runs; the statuses list is empty). */
+  /**
+   * GET …/commits/{sha}/status: the combined commit status (the mock's checks are check runs; the statuses list is empty, unless a
+   * test gives commit statuses: live-9b `faults.statuses(sha)` → [{ context, state }])
+   */
   combinedStatus({ m }) {
     this.#repoOf(m);
-    return [200, { state: 'pending', sha: m[2], total_count: 0, statuses: [] }];
+    const statuses = this.faults?.statuses?.(m[2]) ?? [];
+    const state = statuses.some((x) => ['failure', 'error'].includes(x.state)) ? 'failure' : statuses.length && statuses.every((x) => x.state === 'success') ? 'success' : 'pending';
+    return [200, { state, sha: m[2], total_count: statuses.length, statuses }];
   }
 
   /**
@@ -844,6 +852,13 @@ export class GithubMock {
     const r = this.repo;
     const pr = [...r.pulls.values()].find((x) => x.node_id === id);
     if (!pr || pr.state !== 'open') return [200, { errors: [{ message: 'Could not resolve to a PullRequest' }] }];
+    // live-9b: `expectedHeadOid` (documented: "The expected head OID of the pull request."); the mock's own refusal text, not GitHub's
+    const expected = body?.variables?.expectedHeadOid;
+    if (expected !== undefined && expected !== pr.head.sha) return [200, { errors: [{ message: `mock: the head of the pull request is ${pr.head.sha}, not the expected head OID ${expected}` }] }];
+    // live-9: a test may refuse the enqueue with GitHub's lagging text (`faults.enqueueRefusal(pr)` → the message, or null), measured
+    // 2026-11-24 with every required check of the head completed on the check-run API
+    const lag = this.faults?.enqueueRefusal?.(pr) ?? null;
+    if (lag) return [200, { errors: [{ message: lag }] }];
     // GitHub refuses the enqueue while a required check of the PR head has not succeeded (measured 2026-11-19, the message form)
     const st = this.#requiredState(pr.head.sha);
     if (!st.satisfied) return [200, { errors: [{ message: `Pull request ${st.notSucceeded} of ${st.total} required status checks have not succeeded: ${st.expected} expected` }] }];

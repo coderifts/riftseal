@@ -486,7 +486,7 @@ test('hygiene-1 treeShaCache: a hit for the same package digest, binding index a
  * executor App's GitHub calls (the /v1/executor/prepare chain search and publication) are held back `holdMs` in total.
  */
 const HOLD_STEP_MS = 2000;
-async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: watch = null, approve = true, ...opts }) {
+async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: watch = null, approve = true, hold = null, faults = {}, ...opts }) {
   const { agentRequest: runAgent } = await import('../src/agent/request.js');
   const cfg = approverConfig(envFile(m));
   const ca = readFileSync(join(m.baseDir, cfg.tlsCert));
@@ -495,7 +495,11 @@ async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, onOut: wat
   // each held call stays under the issuer's own GitHub timeout (5 s, src/issuer/github/rest.js): the preparation is slow the way a
   // long chain walk is, call by call (at most HOLD_STEP_MS each until holdMs in total)
   gw.mock.faults = {
+    ...faults,
     delay: (e) => {
+      // live-9: `hold(entry)` → milliseconds to hold that GitHub answer (any installation)
+      const h = hold?.(e) ?? 0;
+      if (h) return h;
       if (!armed || held >= holdMs || e.installationId !== gw.apps.executor.installationId) return 0;
       const d = Math.min(HOLD_STEP_MS, holdMs - held); held += d; return d;
     },
@@ -699,4 +703,68 @@ test('live-8d publishPermit: a refused ref update other than 422 says that the c
   const permitBytes = encode([new Uint8Array(1), new Map(), encode(new Map([[7, new Uint8Array(16)]])), new Uint8Array(64)]);
   await assert.rejects(publishPermit(app, { owner: 'o', repo: 'r-permits' }, { permitBytes, packagePayload: new Map() }),
     (e) => e instanceof ChainError && e.status === 409 && e.message === `chain ref update: HTTP 409: the chain ref did not move; this attempt created its blobs (the three files and its index entries), its tree and its commit ${'d'.repeat(40)} in the repository, without a ref`);
+});
+
+test('live-9 /v1/executor/pr-token: GitHub holds the issuer\'s access_tokens call 8 s; the issuer ends it at its own deadline (GITHUB_CALL_TIMEOUT_MS) and refuses with the cause named, not "HTTP 0"; the agent waits longer (PR_TOKEN_TIMEOUT_MS) and gets that answer; the step is executor.refused', async () => {
+  const { PR_TOKEN_TIMEOUT_MS, ISSUER_MARGIN_MS } = await import('../src/agent/request.js');
+  const { GITHUB_CALL_TIMEOUT_MS } = await import('../src/issuer/github/rest.js');
+  assert.equal(PR_TOKEN_TIMEOUT_MS, 2 * GITHUB_CALL_TIMEOUT_MS + ISSUER_MARGIN_MS);
+  const r = await deployment({}, async ({ gw, m, statePath }) => {
+    const tree = treeDir(gw);
+    let held = 0;
+    const path = `/app/installations/${gw.apps.pr.installationId}/access_tokens`;
+    try {
+      return { res: await inProcessRequest(gw, m, { tree, statePath, hold: (e) => (e.method === 'POST' && e.path === path && held++ === 0 ? 8000 : 0) }) };
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+  const { res } = r;
+  assert.equal(res.ok, false);
+  assert.equal(res.error.message, `the PR token refused: HTTP 403 ${E_EXECUTOR_REFUSED}: the executor PR App gave no installation token: POST ${`/app/installations/${r.gw.apps.pr.installationId}/access_tokens`} got no answer (timeout)`);
+  assert.doesNotMatch(res.error.message, /HTTP 0|serve running/);
+  // the issuer's call ends at its whole deadline, or earlier: a reused keep-alive socket's inactivity timeout counts from its last use
+  assert.ok(res.ms < PR_TOKEN_TIMEOUT_MS, `${res.ms} ms`);
+  assert.match(r.serve.out + r.serve.err, /executor\.refused/);
+  assert.match(r.serve.out + r.serve.err, /\/v1\/executor\/pr-token refused to spiffe:\/\/\S+: the executor PR App gave no installation token: POST \/app\/installations\/\d+\/access_tokens got no answer \(timeout\)/);
+});
+
+test('live-9 an issuer that does not answer within the client\'s deadline: the line says the issuer did not answer in time, not that serve is missing', async () => {
+  const { agentRequest, AGENT_CONFIG_FILE } = await import('../src/agent/request.js');
+  const silent = tcpServer((sock) => { sock.on('error', () => {}); }); // accepts, never answers (no TLS handshake)
+  await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  const dir = mkdtempSync(join(tmpdir(), 'rs-agent-silent-'));
+  try {
+    const r = await deployment({}, async ({ m }) => {
+      for (const f of readdirSync(m.agentHome)) writeFileSync(join(dir, f), readFileSync(join(m.agentHome, f)));
+      const cfg = JSON.parse(readFileSync(join(dir, AGENT_CONFIG_FILE), 'utf8'));
+      writeFileSync(join(dir, AGENT_CONFIG_FILE), JSON.stringify({ ...cfg, issuer: `127.0.0.1:${silent.address().port}` }));
+      try { await agentRequest({ agentDir: dir, treeDir: dir, message: 'm', out: () => {}, err: () => {} }); return { e: null }; } catch (e) { return { e }; }
+    });
+    assert.equal(r.e?.message, `the issuer endpoint 127.0.0.1:${silent.address().port} did not answer /v1/executor/deployment within the client's deadline (timeout: POST /v1/executor/deployment got no response within 5000 ms): the issuer did not answer in time and may still be working on it`);
+  } finally {
+    silent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('live-9 /v1/executor/pr-token takes the issuer longer than 5 s (a token that is not narrowed, its revocation held): the agent, which gave up after 5000 ms before, waits and gets the issuer\'s refusal with the revocation\'s cause', async () => {
+  const { PR_TOKEN_TIMEOUT_MS } = await import('../src/agent/request.js');
+  const r = await deployment({}, async ({ gw, m, statePath }) => {
+    const tree = treeDir(gw);
+    const path = `/app/installations/${gw.apps.pr.installationId}/access_tokens`;
+    let issued = 0; let revoked = 0;
+    try {
+      return { res: await inProcessRequest(gw, m, { tree, statePath,
+        // the first narrowed token request answers after 3 s with all repositories; the issuer's revocation of it is held 8 s
+        faults: { tokenResponse: (answer) => (answer.repositories ? { ...answer, repository_selection: 'all' } : answer) },
+        hold: (e) => {
+          if (e.method === 'POST' && e.path === path && issued++ === 0) return 3000;
+          if (e.method === 'DELETE' && e.path === '/installation/token' && revoked++ === 0) return 8000;
+          return 0;
+        } }) };
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+  const { res } = r;
+  assert.equal(res.ok, false);
+  assert.match(res.error.message, /^the PR token refused: HTTP 403 \S+: the PR App token GitHub issued is not narrowed to o\/r only \(repository_selection all, repositories \[o\/r\]\); it is not handed out and its revocation failed \(timeout\), it expires at \S+ \(MIP-GIT-8\)$/);
+  assert.ok(res.ms > 5000 && res.ms < PR_TOKEN_TIMEOUT_MS, `${res.ms} ms`);
 });

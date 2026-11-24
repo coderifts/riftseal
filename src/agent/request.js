@@ -24,7 +24,7 @@ import { sealPackage, gitBinding } from '../executor/package.js';
 import { permitRequest } from '../executor/stub.js';
 import { trailerBlock } from '../executor/github-hook/trailers.js';
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
-import { restClient } from '../issuer/github/rest.js';
+import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { approverAgentClient } from '../approver/client.js';
 import { REQUEST_TTL_S } from '../approver/service.js';
 import { BUILTINS, descriptorOf } from '../xlt/registry.js';
@@ -154,8 +154,18 @@ export async function agentRequest(o) {
   }
 }
 
-/** How long a drain waits for a pr-token request in flight: the issuer client's call timeout (5 s, kept for the pr-token call) and a margin. */
-export const INFLIGHT_WAIT_MS = 5500;
+/** live-9: the margin of the agent's waits over the issuer's own GitHub deadlines (its local work, the mTLS round trip). */
+export const ISSUER_MARGIN_MS = 1000;
+
+/**
+ * live-9 (measured 2026-11-24: the client gave up after 5000 ms, the serve refused 15 s later): the agent's wait for
+ * /v1/executor/pr-token exceeds the issuer's own: the route makes at most two GitHub calls, each with the whole deadline
+ * GITHUB_CALL_TIMEOUT_MS (the installation token, and the revocation of a token that is not narrowed), and ISSUER_MARGIN_MS.
+ */
+export const PR_TOKEN_TIMEOUT_MS = 2 * GITHUB_CALL_TIMEOUT_MS + ISSUER_MARGIN_MS;
+
+/** How long a drain waits for a pr-token request in flight: the pr-token call's own timeout (PR_TOKEN_TIMEOUT_MS) and a margin. */
+export const INFLIGHT_WAIT_MS = PR_TOKEN_TIMEOUT_MS + 500;
 
 /**
  * agent-auth-3: the end of the run's tokens, the same on a signal and at the end: no new token is requested any more; a pr-token
@@ -284,7 +294,11 @@ async function requestWith(o, a, state) {
   const say = (t) => o.out(`${t}\n`);
   const issuer = issuerClient({ host: a.issuer.host, port: a.issuer.port, tls: { key: a.key, cert: a.cert, ca: a.ca } });
   const call = async (path, body, opts) => {
-    try { return await issuer.call('POST', path, body, opts); } catch (e) { throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} does not answer ${path} (${e.message}); is riftseal-github serve running?`); }
+    try { return await issuer.call('POST', path, body, opts); } catch (e) {
+      // live-9: a call that timed out reached a listening issuer that did not answer in time; only a refused connection asks for serve
+      if (/^timeout: /.test(e.message)) throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} did not answer ${path} within the client's deadline (${e.message}): the issuer did not answer in time and may still be working on it`);
+      throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} does not answer ${path} (${e.message}); is riftseal-github serve running?`);
+    }
   };
   const ask = (extra = []) => M([['mip_version', 'riftseal-mip/1.0'], ...extra]);
 
@@ -311,7 +325,7 @@ async function requestWith(o, a, state) {
     if (!state.inflight) {
       state.inflight = (async () => {
         try {
-          const t = answer('the PR token', await call('/v1/executor/pr-token', ask()));
+          const t = answer('the PR token', await call('/v1/executor/pr-token', ask(), { timeoutMs: PR_TOKEN_TIMEOUT_MS }));
           const got = { token: t.get('token'), expiresAt: t.get('expires_at'), installationId: t.get('installation_id') };
           state.held.push(got);
           lease = got;

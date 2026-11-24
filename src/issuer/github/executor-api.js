@@ -86,8 +86,8 @@ export function executorRoutes(o) {
       const narrowed = t.repositorySelection === 'selected' && Array.isArray(t.repositories) && t.repositories.length === 1 && typeof t.repositories[0]?.full_name === 'string' && t.repositories[0].full_name === work;
       if (!narrowed) {
         const seen = Array.isArray(t.repositories) ? `[${t.repositories.map((x) => (typeof x?.full_name === 'string' ? x.full_name : '<no full_name>')).join(', ')}]` : 'missing';
-        const r = await clients.pr.rest.call('DELETE', '/installation/token', { auth: `token ${t.token}` });
-        const fate = r.status === 204 ? 'it was revoked' : `its revocation failed (${r.status ? `HTTP ${r.status}` : r.error ?? 'no answer'}), it expires at ${iso(t.expiresAt)}`;
+        const r = await clients.pr.rest.call('DELETE', '/installation/token', { auth: `token ${t.token}`, deadline: true });
+        const fate = r.status === 204 ? 'it was revoked' : `its revocation failed (${r.status ? `HTTP ${r.status}` : r.cause ?? r.error ?? 'no answer'}), it expires at ${iso(t.expiresAt)}`;
         refuse(path, workloadId, `the PR App token GitHub issued is not narrowed to ${work} only (repository_selection ${t.repositorySelection ?? 'missing'}, repositories ${seen}); it is not handed out and ${fate} (MIP-GIT-8)`);
       }
       o.log(`executor: PR App token issued to ${workloadId}: installation ${clients.pr.installationId}, repository ${work}, expires ${iso(t.expiresAt)}`);

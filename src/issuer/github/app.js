@@ -37,8 +37,12 @@ export class GithubApp {
    * checks them; nothing is dropped here). @returns { token, expiresAt, repositories (as given, or undefined), repositorySelection } | { error }
    */
   async repositoryToken({ repositoryIds }) {
-    const r = await this.appCall('POST', `/app/installations/${this.installationId}/access_tokens`, { body: { repository_ids: repositoryIds } });
-    if (r.status !== 201 || typeof r.body?.token !== 'string') return { error: `POST /app/installations/${this.installationId}/access_tokens answered HTTP ${r.status}${r.body?.message ? ` (${r.body.message})` : ''}` };
+    // live-9: the call has a whole deadline (GITHUB_CALL_TIMEOUT_MS), so the agent's wait for /v1/executor/pr-token can exceed it
+    const r = await this.appCall('POST', `/app/installations/${this.installationId}/access_tokens`, { body: { repository_ids: repositoryIds }, deadline: true });
+    const path = `POST /app/installations/${this.installationId}/access_tokens`;
+    // live-9 (measured 2026-11-24: "answered HTTP 0"): a call without an answer names its cause, not a status
+    if (r.status === 0) return { error: `${path} got no answer (${r.cause ?? r.error ?? 'no cause given'})` };
+    if (r.status !== 201 || typeof r.body?.token !== 'string') return { error: `${path} answered HTTP ${r.status}${r.body?.message ? ` (${r.body.message})` : ''}` };
     return { token: r.body.token, expiresAt: Math.floor(Date.parse(r.body.expires_at) / 1000), repositories: r.body.repositories, repositorySelection: r.body.repository_selection };
   }
 

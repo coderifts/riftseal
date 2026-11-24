@@ -418,3 +418,89 @@ published it meanwhile; a SIGINT / SIGTERM during the call says that the issuer 
 publish it. The cleanup names a branch that did not exist. With live-8b and live-8d the self-test runs one cleanup on every failed
 step and on SIGINT / SIGTERM: on a signal the agent's child process is stopped and its exit awaited, the lines it printed are read (the
 PR number and the jti), and only then the cleanup closes an open PR, deletes its branch and names an abandoned Permit.
+
+## 2026-11-24: the PR token wait, the merge queue's lag, the chain index migration (live-9)
+
+Two self-test runs on one serve (about 07:3x local, 06:3x UTC), recorded from the serve log and the self-test output as reported by
+the operator. "Measured" marks the serve's log lines and steps, the self-test's lines and the check-run API's output; anything else is
+the operator's account or read from the code.
+
+### The first run: the agent gave up on /v1/executor/pr-token before the issuer answered
+
+| Item | Value |
+|---|---|
+| The agent (the self-test's (a) step) | gave up after 5000 ms: "the issuer endpoint … does not answer /v1/executor/pr-token (timeout: …); is riftseal-github serve running?", measured (self-test output) |
+| The serve, about 15 s later | "the executor PR App gave no installation token: POST /app/installations/184620505/access_tokens answered HTTP 0", step `executor.refused` at 1795501878 (2026-11-24T06:31:18Z), measured |
+| Permit, token | none issued (the refusal came before either) |
+| The second run on the same serve | passed (a) and (b) (below) |
+
+What it shows, live: the agent's 5 s wait was not longer than the issuer's own GitHub call, so the agent blamed a missing serve
+while serve was working; "HTTP 0" hid why the GitHub call failed. Read from the code: each issuer GitHub call had a 5 s socket
+inactivity timeout (`restClient`) and no deadline for the whole call; on a reused keep-alive socket the inactivity timeout counts
+from the socket's last use (measured on the P3 mock: 4 s after a 1.5 s pause). The 15 s are not explained by the code; the cause of
+the failed call is not in the log.
+
+The fix (live-9): the issuer's installation-token calls of `/v1/executor/pr-token` (the token, and the revocation of a token that is
+not narrowed) have a whole deadline (`GITHUB_CALL_TIMEOUT_MS`, 5000 ms); the agent waits `PR_TOKEN_TIMEOUT_MS` = 2 × 5000 ms + 1000 ms
+(`ISSUER_MARGIN_MS`) for it. A call that got no answer names its cause ("got no answer (timeout)", or the Node error code such as
+ECONNRESET, ENOTFOUND), not "HTTP 0", and the refusal's step stays `executor.refused`. An agent call that times out says that the issuer
+did not answer within the client's deadline; any other failure of the call still asks whether serve is running.
+
+### The second run: the enqueue refused although the check-run API showed the required checks closed
+
+| Item | Value |
+|---|---|
+| PR | #55, head `611c8c0f…` |
+| (c) PR head line | the three required checks closed: issuer neutral, contract-gate success, riftseal success, measured (self-test output) |
+| The enqueue | refused: 'enqueue: Pull request Required status check "CodeRifts / contract-gate" is queued.', measured (self-test output) |
+| The check-run API on the head | one contract-gate run: 138266849316, completed, success, started 06:36:59Z, completed 06:37:02Z, measured |
+| The Permit | jti `51593f741f1836d8d7e82c11242ec93b`, abandoned (the operator counts it as the ninth abandoned Permit of this deployment); about four minutes of its window were left (the operator's account) |
+| The self-test cleanup | PR closed, branch deleted, the Permit named, measured (self-test output) |
+
+What it shows, live: GitHub's merge queue judged a required check as queued that the check-run API showed completed with success;
+there was no second run of that check. Read from the code: the (c) wait reads the check-run API (`GET
+/repos/{owner}/{repo}/commits/{sha}/check-runs`, every page) and the commit statuses (`GET …/commits/{sha}/status`); it does not read the
+pull request's `mergeStateStatus`. The enqueue is judged by the merge queue's own view of the required checks, which the self-test
+cannot read; the run shows that view lagging the check-run API. Whether `mergeStateStatus` would have shown the lag is not measured.
+
+GitHub's documentation (as quoted in the operator's survey of 2026-11-24, not fetched again here) says two things about it. The
+mutation answers with an error when the pull request cannot enter the queue at once: "To add a pull request to the queue only if it
+can be added immediately, without enabling auto-merge, use the enqueuePullRequest GraphQL mutation. If the pull request can't be
+added, the mutation returns an error that explains why."
+(https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue). The
+entry looks at the required checks of the pull request's own head: "Once a pull request has passed all required branch protection
+checks, a user with write access to the repository can add the pull request to the queue."
+(https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
+The "queued" of the refusal is a status of the Checks API ("The check run has been queued.",
+https://docs.github.com/en/pull-requests/reference/status-checks), not the `QUEUED` state of a merge queue entry, which an entry has
+only after it entered the queue.
+
+The fix (live-9): an enqueue refusal that names a required check as not closed yet (queued, pending, expected, in progress, or GitHub's
+"N of M required status checks have not succeeded: K expected" form with K > 0) is transient: the self-test waits for the required
+checks again (the same wait), repeats the enqueue at its poll interval within the Permit's activation window (not_after plus the
+leeway), and writes one line per attempt with GitHub's text; when the window passes, the step FAILs with GitHub's last text, the window
+and what the check-run API showed (each required check's run and its completion).
+
+The fix (live-9b): before each attempt the self-test reads the pull request; a `mergeable` of null is GitHub's background job
+computing it ("After giving the job time to complete, resubmit the request", https://docs.github.com/en/rest/pulls/pulls), so it
+reads again at its poll interval, and the attempt's line says `mergeable` and `mergeable_state`. The mutation carries
+`expectedHeadOid`, the head the (c) PR-head step measured; a refusal for another head is not transient. A commit status of a required
+check's name counts beside the check run ("If a check and a commit status have the same name, both must pass when that name is
+required",
+https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks): a pending one
+keeps the wait, failure or error is a FAIL, also when the ruleset binds the check to an App (a commit status is not bound to an App,
+and the line says so).
+
+### The second run: the chain index migration
+
+| Item | Value |
+|---|---|
+| `executor.prepare_tree` | 0 s, measured (serve step) |
+| `executor.prepare_chain_searched` | 19 s (the walk of a head without an index), measured (serve step) |
+| `executor.prepare_published` | 28 s: 14 earlier elements indexed, chain commit `cc648ff2…`, the commit message's second paragraph names the migration, measured (serve step and the chain commit) |
+| `/v1/executor/prepare` | 47 s; the agent waited it out, measured (self-test output) |
+| The preflight afterwards | "the Permit chain index holds the 14 earlier element(s), checked", measured |
+
+What it shows, live: the first publication since MIP 1.2as U-199 is the migration, and it indexed the 14 earlier elements of the live
+chain; the next search on this head reads the index (six reads for a new Permit on the P3 mock), not a walk. The number of GitHub
+calls of these 47 s is not measured live.

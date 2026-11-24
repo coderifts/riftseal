@@ -311,7 +311,7 @@ test('approver-2 selftest through the approver service: the provision approver s
  * request as a child process. `prApp: false` provisions without the PR App; `after(gw, m)` runs once the provisioning is done;
  * `runs` self-tests in one session; `refuse` is the mock's faults.refuse.
  */
-async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null } = {}) {
+async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null } = {}) {
   const gw = await githubWorld();
   if (prApp) addPrApp(gw);
   const port = await freeTcpPort();
@@ -347,7 +347,8 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
             return hold;
           } };
         }
-        const r = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { signals, onOut, exit: (c) => { exited = c; } });
+        // live-9: `now(gw)` → the self-test's clock (the Permit's activation window is read on it)
+        const r = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { signals, onOut, exit: (c) => { exited = c; }, ...(now ? { now: () => now(gw) } : {}) });
         results.push({ ...r, ms: Date.now() - t0, exited, openPrs: [...gw.mock.repo.pulls.values()].filter((p) => p.state === 'open').map((p) => p.number) });
       }
       calls = gw.mock.log.slice(from);
@@ -557,4 +558,81 @@ test('live-8d selftest cleanup: a PR the PR App identity cannot read (HTTP 401 /
   }
   const r = await run((method) => (method === 'GET' ? { status: 200, body: { state: 'open', merged: false } } : method === 'PATCH' ? { status: 422 } : { status: 204 }), { prNumber: 6, branch: 'c' });
   assert.equal(r.line, 'PR #6 left open (HTTP 422), branch c deleted ok');
+});
+
+const QUEUED = 'Pull request Required status check "CodeRifts / contract-gate" is queued.';
+
+test('live-9 selftest: GitHub refuses the first enqueue with "is queued" (its merge queue lags the check-run API), the second goes through: the self-test waits for the required checks again, repeats, one line per attempt, PASS', async () => {
+  let refusals = 0;
+  const { result } = await prAppThroughApprover({ after: (gw) => { gw.mock.faults = { ...(gw.mock.faults ?? {}), enqueueRefusal: () => (refusals++ === 0 ? QUEUED : null) }; } });
+  assert.equal(result.code, 0, result.out + result.err);
+  const lines = result.out.match(/^enqueue attempt .*$/gm);
+  assert.deepEqual(lines, [`enqueue attempt 1 (mergeable true, mergeable_state clean): refused, GitHub names a required check as not closed yet: ${QUEUED}`, 'enqueue attempt 2 (mergeable true, mergeable_state clean): enqueued']);
+  assert.match(result.out, /^PASS \(c\) merge queue and merge: enqueued on attempt 2; merged as [0-9a-f]{40}/m);
+});
+
+test('live-9 selftest: GitHub refuses every enqueue with "is queued" until the Permit\'s activation window passes: FAIL with GitHub\'s last text, the window and what the check-run API showed; the cleanup runs', async () => {
+  let refusals = 0;
+  const { result, gw } = await prAppThroughApprover({
+    after: (g) => { g.mock.faults = { ...(g.mock.faults ?? {}), enqueueRefusal: () => { refusals += 1; return QUEUED; } }; },
+    // the clock jumps past the window after the second refusal (400 s: past the 5 min window and its leeway, within the PR token)
+    now: (g) => g.now() + (refusals >= 2 ? 400 : 0),
+  });
+  assert.equal(result.code, 1);
+  assert.equal(result.out.match(/^enqueue attempt \d+ \(mergeable true, mergeable_state clean\): refused/gm).length, 2);
+  const fail = /^FAIL \(c\) merge queue and merge: (.*)$/m.exec(result.out)?.[1];
+  assert.ok(fail, result.out);
+  assert.match(fail, new RegExp(`^enqueue: ${QUEUED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(attempt 2, the last\\); the Permit's activation window has passed \\(activation window \\d+ min \\(not after \\S+, the issuer's leeway 30 s\\)\\); the check-run API showed: riftseal success \\(check run \\d+, completed \\S+\\)`));
+  assert.match(result.out, /^cleanup: PR #\d+ closed ok/m);
+  assert.deepEqual([...gw.mock.repo.pulls.values()].filter((p) => p.state === 'open'), []);
+});
+
+test('live-9 the enqueue refusals that are transient: a required check named queued, pending, expected or in progress, and GitHub\'s count form with K > 0 expected; others are not', async () => {
+  const { ENQUEUE_TRANSIENT } = await import('../src/selftest/selftest.js');
+  for (const t of [QUEUED, 'Required status check "x" is pending.', 'Required status check "x" is expected.', 'Required status check "x" is in_progress.', 'Pull request 2 of 3 required status checks have not succeeded: 2 expected']) assert.ok(ENQUEUE_TRANSIENT.test(t), t);
+  for (const t of ['Required status check "x" has failed.', 'Pull request 1 of 3 required status checks have not succeeded: 0 expected', 'Could not resolve to a PullRequest', 'Pull request is not mergeable']) assert.ok(!ENQUEUE_TRANSIENT.test(t), t);
+});
+
+test('live-9b selftest: the PR reads mergeable null twice (GitHub computing it in the background), then true: the attempt waits for it at the poll interval and its line says mergeable and mergeable_state; the enqueue carries the measured head as expectedHeadOid', async () => {
+  let reads = 0;
+  const { result, calls } = await prAppThroughApprover({ after: (g) => {
+    g.mock.faults = { ...(g.mock.faults ?? {}), mergeable: () => (reads++ < 2 ? { mergeable: null, mergeable_state: 'unknown' } : { mergeable: true, mergeable_state: 'clean' }) };
+  } });
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.deepEqual(result.out.match(/^enqueue attempt .*$/gm), ['enqueue attempt 1 (mergeable true, mergeable_state clean): enqueued']);
+  // the PR reads of the attempt: two null, then true, then the one enqueue (the head the mutation carries: the next test)
+  const enqueueAt = calls.findIndex((e) => e.method === 'POST' && e.path === '/graphql');
+  const n = Number(/PR #(\d+)/.exec(result.out)[1]);
+  const prReads = calls.slice(0, enqueueAt).filter((e) => e.method === 'GET' && e.path === `/repos/o/r/pulls/${n}`).length;
+  assert.equal(prReads, 3, `${prReads} PR reads before the enqueue`);
+  assert.ok(reads >= 3);
+});
+
+test('live-9b selftest: GitHub refuses the enqueue for another head than the expectedHeadOid the (c) PR-head step measured: not transient, an immediate FAIL with the text', async () => {
+  const other = 'f'.repeat(40);
+  const { result } = await prAppThroughApprover({ after: (g) => {
+    // the PR's head moves between the (c) PR-head step and the enqueue (the mock's record changed at the PR read)
+    g.mock.faults = { ...(g.mock.faults ?? {}), mergeable: (p) => { p.head = { ...p.head, sha: other }; return null; } };
+  } });
+  assert.equal(result.code, 1);
+  assert.deepEqual(result.out.match(/^enqueue attempt .*$/gm), null, 'no retry line');
+  assert.match(result.out, new RegExp(`^FAIL \\(c\\) merge queue and merge: enqueue: mock: the head of the pull request is ${other}, not the expected head OID [0-9a-f]{40} \\(expected head [0-9a-f]{40}; mergeable true, mergeable_state clean\\)$`, 'm'));
+});
+
+test('live-9b selftest: a commit status of the required name still pending beside the green check run keeps the wait; once it is success the self-test goes on, and the line names both (the status is not bound to an App)', async () => {
+  let statusReads = 0;
+  const { result } = await prAppThroughApprover({ after: (g) => {
+    g.mock.faults = { ...(g.mock.faults ?? {}), statuses: () => [{ context: 'riftseal', state: statusReads++ < 3 ? 'pending' : 'success' }] };
+  } });
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.ok(statusReads > 3, `${statusReads} status reads`);
+  assert.match(result.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, commit status success, not bound to an App$/m);
+});
+
+test('live-9b selftest: a commit status of the required name in failure beside the green check run: FAIL naming the commit status', async () => {
+  const { result } = await prAppThroughApprover({ after: (g) => {
+    g.mock.faults = { ...(g.mock.faults ?? {}), statuses: () => [{ context: 'riftseal', state: 'failure' }] };
+  } });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "riftseal" \(commit status, not bound to an App\) is failure on [0-9a-f]{40}$/m);
 });

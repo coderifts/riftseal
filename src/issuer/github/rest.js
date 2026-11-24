@@ -6,10 +6,20 @@ import { request } from 'node:https';
 
 export const API_VERSION = '2022-11-28';
 
-/** @param o { baseUrl, ca?, timeoutMs, userAgent } */
-export function restClient({ baseUrl, ca = undefined, timeoutMs = 5000, userAgent = 'riftseal-issuer' }) {
+/**
+ * The time a GitHub call may go without an answer: the socket's inactivity timeout of every call, and (live-9) the whole call's
+ * deadline when the caller asks for one (`deadline: true`, the installation token calls of /v1/executor/pr-token).
+ */
+export const GITHUB_CALL_TIMEOUT_MS = 5000;
+
+/**
+ * @param o { baseUrl, ca?, timeoutMs, userAgent }
+ * @returns { call(method, path, { auth, body, query, headers, deadline }) → { status, body, headers, error?, cause? } }: a call that
+ *   got no answer is status 0 with `error` (the message) and, live-9, `cause` (the Node error code, or `timeout`, or the message)
+ */
+export function restClient({ baseUrl, ca = undefined, timeoutMs = GITHUB_CALL_TIMEOUT_MS, userAgent = 'riftseal-issuer' }) {
   const base = new URL(baseUrl);
-  function call(method, path, { auth = null, body = undefined, query = null, headers: extra = {} } = {}) {
+  function call(method, path, { auth = null, body = undefined, query = null, headers: extra = {}, deadline = false } = {}) {
     const url = new URL(path, base);
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, String(v));
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -29,8 +39,12 @@ export function restClient({ baseUrl, ca = undefined, timeoutMs = 5000, userAgen
           resolve({ status: res.statusCode, body: parsed, headers: res.headers });
         });
       });
-      req.on('timeout', () => req.destroy(new Error('timeout')));
-      req.on('error', (e) => resolve({ status: 0, body: null, headers: {}, error: e.message }));
+      const timeout = Object.assign(new Error('timeout'), { code: 'timeout' });
+      req.on('timeout', () => req.destroy(timeout));
+      // live-9: with `deadline` the whole call ends after timeoutMs, however slowly the answer arrives
+      const whole = deadline ? setTimeout(() => req.destroy(timeout), timeoutMs) : null;
+      req.on('close', () => clearTimeout(whole));
+      req.on('error', (e) => resolve({ status: 0, body: null, headers: {}, error: e.message, cause: e.code ?? e.message }));
       if (payload) req.write(payload);
       req.end();
     });
