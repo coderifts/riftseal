@@ -2,6 +2,15 @@
 // profile, journaled in the runtime directory; every step is a subcommand, `run` runs keys, apps, sign, store, approver and env in order and
 // adopts the done ones. Values come from an option, the environment, an earlier answer in the journal, or a question.
 //   keys    [--owner-key <absolute path>]          owner + recovery key, runtime keys, deployment CA, issuer endpoint certificate
+//   apps create                                   installer-1: the five GitHub Apps from the manifest flow (a one-shot page on
+//                                                 127.0.0.1; the operator confirms each on GitHub and installs it), their keys in
+//                                                 .coderifts/keys (0600), the installations measured, the webhook of the check and the
+//                                                 inventory App written (PATCH /app/hook/config); Apps whose IDs are given are adopted
+//   rulesets                                      installer-1: the work repo's and the Permit repo's ruleset written with the inventory
+//                                                 App (a diff first; a ruleset riftseal did not write changes only after "yes"; a
+//                                                 refused write prints the JSON for the operator), then measured
+//   tunnel                                        installer-1: the Cloudflare Tunnel's config.yml (http2) in the runtime directory, the
+//                                                 service install command printed (sudo, the operator's), the public URL probed
 //   apps                                          adopt the four existing GitHub Apps and the executor PR App when its IDs are given
 //                                                 (P4a environment names or questions); changed inputs measure them again
 //   writers                                       measure the other Apps' installations with the owner's token (GH_TOKEN or gh auth
@@ -37,8 +46,11 @@ import { resolve } from 'node:path';
 import { Journal, ProvisionError } from './journal.js';
 import { agentApprove, agentConfig, ownerKeyRemoved, ownerSigner, workdirsOf, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
 import { ownerKeyRotate, KEY_CHANGE_REASONS } from './rotate.js';
+import { appsCreate } from './apps-create.js';
+import { rulesetsStep } from './rulesets.js';
+import { tunnelStep } from './tunnel.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
@@ -73,7 +85,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
   const cmd = words.join(' ');
-  const known = ['keys', 'apps', 'writers', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run'];
+  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
@@ -83,7 +95,10 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, transport, faults, hosts, platform, exec, interactive, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
     const sign = () => signStep(ctx, { credentialsPath: o.credentials, m: o.m ? Number(o.m) : undefined });
     if (cmd === 'keys') await keysStep(ctx);
+    else if (cmd === 'apps create') await appsCreate(ctx);
     else if (cmd === 'apps') await appsStep(ctx);
+    else if (cmd === 'rulesets') await rulesetsStep(ctx);
+    else if (cmd === 'tunnel') await tunnelStep(ctx);
     else if (cmd === 'agent approve') await agentApprove(ctx, { requestPath: o.request, code: o.code, outDir: o.out });
     else if (cmd === 'agent config') agentConfig(ctx, { outDir: o.out });
     else if (cmd === 'owner-key removed') ownerKeyRemoved(ctx);

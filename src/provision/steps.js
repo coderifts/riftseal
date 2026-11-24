@@ -13,7 +13,8 @@ import { checkPayload } from '../verifier/schema.js';
 import { openMandate } from '../issuer/mandate.js';
 import { TYP } from '../issuer/constants.js';
 import { APP_NAMES, LIVE_KEY_DIR, OPTIONAL_APPS, GithubConfigError, appNamesOf, githubConfig, parseListen, publicUrlIssue } from '../issuer/github/config.js';
-import { agentWorkdirs, appClients, configFiles, secretFileIssues } from '../issuer/github/live.js';
+import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from '../issuer/github/live.js';
+import { HOOK_APPS, syncHookConfig } from './hook-config.js';
 import { installationMandate } from '../issuer/github/integration.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
 import { openFileStore } from '../store/soft/file-store.js';
@@ -40,6 +41,9 @@ export const WEBHOOK_TLS = Object.freeze({ key: `${LIVE_KEY_DIR}/github-webhook.
 const M = (e) => new Map(e);
 const hex = (b) => Buffer.from(b).toString('hex');
 const inside = (path, dir) => { const r = relative(resolve(dir), resolve(path)); return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r)); };
+
+/** The public URL GitHub delivers the check App's (and the inventory App's) webhooks to (live-7, U-189). */
+export const PUBLIC_URL = 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL';
 
 /** The P4a configuration values the apps step adopts (the environment names of src/issuer/github/config.js). */
 export const GITHUB_KEYS = Object.freeze([
@@ -92,7 +96,7 @@ export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), ...
 const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] ? ctx.journal.answer(OPERATOR_INPUTS[key]) : undefined);
 
 /** The operator's value without the question: the option, the environment, the journal; the runtime name is refused. */
-function given(ctx, key) {
+export function given(ctx, key) {
   const runtimeName = OPERATOR_INPUTS[key];
   if (runtimeName && ctx.env[runtimeName] !== undefined) {
     throw new ProvisionError('E_OPERATOR_INPUT', `${runtimeName} is the name in the runtime environment file; the provisioning reads ${key} (export ${key} instead; if the environment file is sourced in this shell, unset ${runtimeName})`);
@@ -105,7 +109,7 @@ function given(ctx, key) {
  * an empty answer takes the default. The answer is checked with `valid` (a message on failure) and kept in the journal under the
  * operator's name; nothing secret goes through here.
  */
-async function value(ctx, key, question, valid = () => null, dflt = undefined) {
+export async function value(ctx, key, question, valid = () => null, dflt = undefined) {
   const asked = async () => {
     const a = (await ctx.ask(dflt === undefined ? `${question}: ` : `${question} (Enter: ${dflt}): `)).trim();
     return a || (dflt ?? a);
@@ -121,7 +125,7 @@ const adopt = (ctx, step) => { ctx.out(`${step}: done (${ctx.journal.data.steps[
 /** Tests only: `faults.at(point)` may throw at a named point inside a step (an interrupted run). */
 const crash = (ctx, point) => ctx.faults?.at?.(point);
 const rel = (ctx, p) => relative(ctx.baseDir, p) || '.';
-const put = (path, data, mode) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeAtomic(path, data, mode); };
+export const put = (path, data, mode) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeAtomic(path, data, mode); };
 
 export function workdirsOf(ctx) {
   const v = ctx.options.RIFTSEAL_GITHUB_AGENT_WORKDIRS ?? ctx.env.RIFTSEAL_GITHUB_AGENT_WORKDIRS ?? ctx.journal.answer('RIFTSEAL_GITHUB_AGENT_WORKDIRS');
@@ -137,7 +141,7 @@ export function ownerSigner(ctx) {
 }
 
 /** The owner pin and the measurement of the key files against it (P4a placement + MIP-CONF-768). */
-function measure(ctx, { secrets = [], publics = [], keyFiles = [] }) {
+export function measure(ctx, { secrets = [], publics = [], keyFiles = [] }) {
   const workdirs = workdirsOf(ctx);
   const issues = [
     ...secrets.flatMap((p) => secretFileIssues(p, { baseDir: ctx.baseDir, uid: ctx.uid, workdirs })),
@@ -226,12 +230,42 @@ function appsInputs(ctx) {
   ]);
 }
 
+/**
+ * installer-1: the webhook of the check and the inventory App (PATCH /app/hook/config: the public URL, json, the deployment's
+ * secret) when the public URL is known (the operator's, or an earlier answer); a configuration that is already that is not written.
+ */
+async function hookConfigs(ctx, config, clients) {
+  const url = given(ctx, PUBLIC_URL);
+  if (url === undefined) return;
+  const problem = publicUrlIssue(url);
+  if (problem) throw new ProvisionError('E_OPERATOR_INPUT', `${PUBLIC_URL}: ${problem}`);
+  let secret;
+  try { secret = readWebhookSecret(config, ctx.baseDir); } catch (e) {
+    if (e instanceof GithubConfigError) throw new ProvisionError('E_APPS', e.message);
+    throw e;
+  }
+  for (const name of HOOK_APPS) {
+    const h = await syncHookConfig(clients[name], { name, url, secret, journal: ctx.journal });
+    if (h.error) throw new ProvisionError('E_APPS', `the ${name} App's webhook configuration: ${h.error}`);
+    if (h.written) ctx.out(`apps: the ${name} App's webhook written (${h.changed.join(', ')}): ${url}, json, the deployment's secret\n`);
+  }
+  ctx.journal.remember({ [PUBLIC_URL]: url, hook_config_url: url });
+}
+
 export async function appsStep(ctx) {
   const { journal } = ctx;
   if (journal.done('apps')) {
     const before = journal.result('apps');
     const now = appsInputs(ctx);
-    if (before?.inputs_sha256 === inputsDigest(now)) return adopt(ctx, 'apps');
+    if (before?.inputs_sha256 === inputsDigest(now)) {
+      // installer-1: a public URL other than the one last written to the Apps' webhooks is written, the rest adopted
+      const url = given(ctx, PUBLIC_URL);
+      if (url !== undefined && url !== journal.answer('hook_config_url')) {
+        const config = provisionConfig(journal);
+        await hookConfigs(ctx, config, appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport }));
+      }
+      return adopt(ctx, 'apps');
+    }
     const why = before?.inputs ? changedInputs(before.inputs, now).join(', ') : 'not recorded by the earlier run';
     ctx.out(`apps: inputs changed (${why}); the App installations are measured again\n`);
   }
@@ -257,6 +291,7 @@ export async function appsStep(ctx) {
   }
   const permissions = await permissionIssues(clients, config.scope.org);
   if (permissions.length) throw new ProvisionError('E_APPS', `App installation permissions: ${permissions.join('; ')}`);
+  await hookConfigs(ctx, config, clients);
   const names = appNamesOf(config);
   const inputs = appsInputs(ctx);
   const result = { apps: Object.fromEntries(names.map((n) => [n, { app_id: config.apps[n].appId, installation_id: config.apps[n].installationId }])), repository: `${config.scope.owner}/${config.scope.repo}`, inputs_sha256: inputsDigest(inputs), inputs };
@@ -464,7 +499,7 @@ export function writerBaselineMarker(ctx) {
 }
 
 /** The live configuration from the journal's answers (before the env step, without the public webhook URL). */
-function provisionConfig(journal) {
+export function provisionConfig(journal) {
   const pr = Object.fromEntries(PR_APP_KEYS.map((k) => [k, journal.answer(k)]).filter(([, v]) => v !== undefined));
   return githubConfig({ ...Object.fromEntries(GITHUB_KEYS.map(([k]) => [k, journal.answer(k)])), ...pr, RIFTSEAL_GITHUB_LIVE: '1' }, null, { provisioning: true });
 }
@@ -519,7 +554,17 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   // enrolled after the first signature); otherwise it is adopted
   const fileDigest = credentialsPath ? credentialsDigest(ctx, credentialsPath) : null;
   const resign = journal.done('sign') && fileDigest !== null && fileDigest !== journal.result('sign')?.credentials_sha256;
-  if (journal.done('sign') && !resign) return adopt(ctx, 'sign');
+  if (journal.done('sign') && !resign) {
+    // installer-1: a mandate signed with the approver side's keys for another RP ID is not adopted (its keys cannot approve);
+    // installer-1b: nor one whose record names no RP ID (signed before the RP ID was recorded: it is not known what it is for)
+    const signed = journal.result('sign');
+    if (signed?.credentials === 'credentials file' && signed.rp_id !== currentRpId(ctx)) {
+      throw new ProvisionError('E_CREDENTIALS_RP_ID', signed.rp_id
+        ? `the mandate is signed with credentials registered for ${signed.rp_id}, and the RP ID is now ${currentRpId(ctx)}; a WebAuthn key signs only for the RP ID it was registered for: ${reenrollCommands(ctx).join(', then ')}`
+        : `the journal's record of the signed mandate names no RP ID (signed before the RP ID was recorded), so it is not known that its credentials are for ${currentRpId(ctx)}; ${migrationLine(ctx)}`);
+    }
+    return adopt(ctx, 'sign');
+  }
   if (resign) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
   journal.requireBefore('sign');
   const workloadId = await value(ctx, 'RIFTSEAL_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
@@ -527,12 +572,15 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   let list;
   if (software) {
     list = software.entries;
-    ctx.out(`approver credentials: ${software.marker}\n`);
+    // installer-1b: said, not checked: the software authenticator's key signs for whatever RP ID it is asked for
+    ctx.out(`approver credentials: ${software.marker}; a software key signs for any RP ID, so no RP ID is checked (the RP ID recorded for this signature: ${currentRpId(ctx)})\n`);
   } else {
     const credFile = credentialsPath ?? journal.answer('credentials_path') ?? (await ctx.ask('Credentials file of the approvers and the owner (JSON): ')).trim();
     try { list = JSON.parse(readFileSync(resolve(ctx.baseDir, credFile), 'utf8')); } catch { throw new ProvisionError('E_CREDENTIALS', `${credFile} is not a readable JSON file`); }
     journal.remember({ credentials_path: credFile });
   }
+  // installer-1: the approver side's keys (not the software authenticator's, which signs for any RP ID) are for the current RP ID
+  const rpId = software ? currentRpId(ctx) : credentialsRpIdCheck(ctx, list);
   const now = ctx.now();
   const owner = ownerSigner(ctx);
   const policy = policyPayload({ now });
@@ -561,7 +609,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile
   checkPayload('policy', decode(coseVerify(policyBytes, owner.publicKey, { expectedTyp: TYP.policy }).payload));
   openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile: 'solo' });
-  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version') };
+  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version'), rp_id: rpId };
   ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')})\n`);
   journal.finish('sign', ctx.now(), result);
   return result;
@@ -679,16 +727,64 @@ function openPageLines(ctx, origin) {
   return [`approver: open the page with one of these (${OPEN_NOTE}):`, ...cmds.map((c) => `    ${c}`)];
 }
 
+/** installer-1: the re-enrollment the operator runs after an RP ID change (the approver side, then the mandate signed again). */
+export function reenrollCommands(ctx) {
+  const envRel = rel(ctx, join(ctx.runtimeDir, ENV_FILE));
+  return ['riftseal-provision approver', 'riftseal-provision env', `node bin/riftseal-approver.js serve --env ${envRel} (restarted with the new environment)`, `node bin/riftseal-approver.js enroll --env ${envRel} (each hardware key into a new ${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}, the owner credential added)`, `riftseal-provision run --credentials ${ctx.runtimeRel}/${APPROVER_ENROLL_FILES.credentials}`];
+}
+
+function rpIdChangeLines(ctx, previous, rpId, origin) {
+  return [
+    `approver: the RP ID changes from ${previous} to ${rpId}: the approval origin is now ${origin}, the page certificate is issued again for ${rpId} (its SAN and CN), the hosts lines and the browser trust are measured for ${rpId}, and the environment file carries the new RIFTSEAL_RUNTIME_RP_ID and RIFTSEAL_RUNTIME_APPROVAL_ORIGIN`,
+    `approver: the hardware keys enrolled for ${previous} do not sign for ${rpId} (their assertions carry the hash of the RP ID they were registered for); enroll them again and sign the mandate with the new list:`,
+    ...reenrollCommands(ctx).map((c) => `    ${c}`),
+  ];
+}
+
+/** The RP ID the approver page runs under now (the operator's input, the journal's, else the D2 default). */
+const currentRpId = (ctx) => given(ctx, 'RIFTSEAL_RP_ID') ?? APPROVER_RP_ID;
+
+/**
+ * installer-1b: what the operator does with credentials whose entries name no RP ID (an enrollment before the entries carried it),
+ * once: the keys enrolled at the approver page of the current RP ID get "rp_id" added by hand; any other key is enrolled again.
+ */
+function migrationLine(ctx) {
+  const rpId = currentRpId(ctx);
+  return `once, for each entry without "rp_id": if the key was enrolled at the approver page of ${rpId}, add "rp_id": "${rpId}" to its entry in the credentials file; otherwise enroll it again (${reenrollCommands(ctx).join(', then ')}); then riftseal-provision run --credentials <file> signs with it`;
+}
+
+/**
+ * installer-1: the credentials of the approver side are for the current RP ID: every entry names the RP ID it was registered for
+ * (rp_id). installer-1b: an entry without one is refused by its index with the migration (it inherits no RP ID); one for another
+ * RP ID is refused with the re-enrollment. Both are E_CREDENTIALS_RP_ID.
+ */
+function credentialsRpIdCheck(ctx, list) {
+  const rpId = currentRpId(ctx);
+  const entries = (Array.isArray(list) ? list : []).map((c, i) => [i, c?.rp_id]);
+  const none = entries.filter(([, r]) => typeof r !== 'string' || r === '');
+  const other = entries.filter(([, r]) => typeof r === 'string' && r !== '' && r !== rpId);
+  if (!none.length && !other.length) return rpId;
+  // one refusal: the entries without rp_id first (with the migration), else the ones for another RP ID (with the re-enrollment)
+  throw new ProvisionError('E_CREDENTIALS_RP_ID', none.length
+    ? `credentials ${none.map(([i]) => `[${i}]`).join(', ')} ${none.length === 1 ? 'names' : 'name'} no RP ID ("rp_id", written by the enrollment since installer-1); a WebAuthn key signs only for the RP ID it was registered for, and an entry without it is not taken for ${rpId}: ${migrationLine(ctx)}`
+    : `credentials ${other.map(([i, r]) => `[${i}] (${r})`).join(', ')} ${other.length === 1 ? 'is' : 'are'} registered for another RP ID than ${rpId}; a WebAuthn key signs only for the RP ID it was registered for: enroll the keys again (${reenrollCommands(ctx).join(', then ')})`);
+}
+
 export async function approverStep(ctx) {
   const { journal } = ctx;
   journal.requireBefore('approver');
   const { origin, rpId } = await approvalInputs(ctx);
   // measured every time (each part keeps what is valid), so a rerun re-measures the hosts and the trust instead of adopting
+  // installer-1: a new RP ID (a real DNS name instead of the .invalid one) moves the origin and the page certificate's SAN with it,
+  // and the hardware keys enrolled for the old one do not sign for it
+  const previous = journal.result('approver')?.rp_id ?? null;
+  if (previous && previous !== rpId) ctx.out(rpIdChangeLines(ctx, previous, rpId, origin).join('\n') + '\n');
   journal.begin('approver', ctx.now());
-  const result = await approverParts(ctx, {
+  const parts = await approverParts(ctx, {
     origin, rpId, caKeyPath: join(ctx.baseDir, CA_KEY), put,
     measure: (secrets, publics, keyFiles) => measure(ctx, { secrets, publics, keyFiles }),
   });
+  const result = { ...parts, rp_id: rpId, origin };
   journal.finish('approver', ctx.now(), result);
   const envRel = rel(ctx, join(ctx.runtimeDir, ENV_FILE));
   ctx.out([
@@ -699,8 +795,6 @@ export async function approverStep(ctx) {
   ].join('\n'));
   return result;
 }
-
-const PUBLIC_URL = 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL';
 
 /** The check App's webhook URL from GitHub (GET /app/hook/config, App JWT). @returns { url } | { error } */
 async function appWebhookUrl(ctx) {
@@ -793,12 +887,28 @@ export async function envStep(ctx) {
 // ---- status ----
 
 export const MANUAL_STEPS = Object.freeze([
-  'Tunnel: expose RIFTSEAL_GITHUB_WEBHOOK_LISTEN and set that URL as the webhook URL of the check App (and of the inventory App for the ruleset events); the env step reads it from the check App as RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL, and serve and the preflight probe it',
-  'Apps: this provisioning adopts four existing Apps and, when its IDs are given, the executor PR App (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID); creating them from a manifest is not part of it (P5b)',
+  'Tunnel: cloudflared tunnel login, cloudflared tunnel create <name> and cloudflared tunnel route dns <name> <hostname> are the operator\'s (a Cloudflare account); riftseal-provision tunnel writes the config, prints the service install command (sudo, the operator runs it) and probes the public URL',
+  'Apps: riftseal-provision apps create posts each manifest from a local page; on GitHub you confirm "Create GitHub App" and install it with the repositories it names (GitHub has no endpoint for either); Apps whose IDs you give are adopted',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
   'Selftest: node bin/riftseal-github.js preflight (ten PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
+
+/**
+ * installer-1: the provisioning's steps in the order an operator runs them: keys, apps create (while an App ID is missing), apps,
+ * writers, sign, store, approver, env, rulesets, tunnel. @returns [[name, done]]
+ */
+export function installerSteps(ctx) {
+  const { journal } = ctx;
+  const done = (s) => journal.done(s);
+  const appIds = APP_NAMES.every((n) => given(ctx, `RIFTSEAL_GITHUB_${n.toUpperCase()}_APP_ID`) && given(ctx, `RIFTSEAL_GITHUB_${n.toUpperCase()}_INSTALLATION_ID`));
+  return [
+    ['keys', done('keys')],
+    ...(appIds || done('apps') ? [] : [['apps create', false]]),
+    ...STEPS.filter((s) => s !== 'keys').map((s) => [s, done(s)]),
+    ['rulesets', journal.rulesets() !== null], ['tunnel', journal.tunnel() !== null],
+  ];
+}
 
 /** The kind of the approver credentials, as status and the environment file name it. */
 export function credentialsMarker(journal) {
@@ -879,9 +989,16 @@ export function status(ctx) {
   lines.push(url
     ? `webhook public URL: ${url} (from the check App; serve probes it every RIFTSEAL_GITHUB_PROBE_S seconds, default 300, and polls the PR and group heads every RIFTSEAL_GITHUB_POLL_S seconds, default 300; the preflight's webhook line probes it once)`
     : 'webhook public URL: not recorded yet (riftseal-provision env reads it from the check App\'s webhook configuration)');
-  const next = STEPS.find((s) => !journal.done(s));
+  // installer-1: the rulesets and the tunnel, then every step left in the operator's order
+  const rs = journal.rulesets();
+  lines.push(`rulesets: ${rs ? `${rs.work.name} (id ${rs.work.id}) and ${rs.chain.name} (id ${rs.chain.id}) measured` : 'not measured (riftseal-provision rulesets)'}`);
+  const tn = journal.tunnel();
+  lines.push(`tunnel: ${tn ? `${tn.hostname} → ${tn.service} measured (${tn.config})` : 'not measured (riftseal-provision tunnel)'}`);
+  const left = installerSteps(ctx).filter(([, d]) => !d).map(([n]) => n);
+  lines.push(left.length ? `steps left, in order: ${left.join(', ')}` : 'steps left: none');
+  const next = left[0];
   lines.push(next ? `next step: ${next}` : 'all steps done');
   lines.push('manual steps (outside this provisioning):', ...MANUAL_STEPS.map((x) => `  - ${x}`));
   ctx.out(`${lines.join('\n')}\n`);
-  return { next: next ?? null, states: Object.fromEntries(STEPS.map((s) => [s, journal.state(s)])), agents };
+  return { next: next ?? null, left, states: Object.fromEntries(STEPS.map((s) => [s, journal.state(s)])), agents };
 }

@@ -93,6 +93,20 @@ export class Journal {
     return keys?.owner_key_path ? { path: keys.owner_key_path, fingerprint: keys.owner_fingerprint } : null;
   }
 
+  /** installer-1: the rulesets step's record { work, chain: { id, name, digest, by }, at }, or null. */
+  rulesets() { return this.data.rulesets ?? null; }
+  recordRulesets(entry) {
+    this.data = { ...this.data, rulesets: entry };
+    this.#save();
+  }
+
+  /** installer-1: the tunnel step's record { config, hostname, service, measured_at }, or null. */
+  tunnel() { return this.data.tunnel ?? null; }
+  recordTunnel(entry) {
+    this.data = { ...this.data, tunnel: entry };
+    this.#save();
+  }
+
   agents() { return this.data.agents; }
   addAgent(entry) {
     this.data = { ...this.data, agents: [...this.data.agents.filter((a) => a.spiffe_id !== entry.spiffe_id), entry] };

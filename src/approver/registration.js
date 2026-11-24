@@ -91,6 +91,8 @@ export function verifyRegistration({ response, challenge, origin, rpId, profile,
     return {
       role: 'approver', credential_id_hex: Buffer.from(rawId).toString('hex'), aaguid_hex: Buffer.from(reg.aaguid).toString('hex'),
       public_key_pem: key.export({ type: 'spki', format: 'pem' }), key_class: 'A', attestation_format: 'packed', attestation_type: reg.attestationType,
+      // installer-1: the RP ID the key was registered for (its assertions carry sha256 of it; another RP ID needs a new enrollment)
+      rp_id: rpId,
     };
   } catch (e) {
     if (e instanceof WebAuthnCheckError || e instanceof AttestationError) throw new RegistrationError(e.code, e instanceof WebAuthnCheckError ? e.detail : e.message.replace(/^E_[A-Z_]+: /, ''));

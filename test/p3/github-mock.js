@@ -8,7 +8,7 @@
 // X-Hub-Signature-256. Every call goes
 // to `log`; the tests measure on it. Nothing connects to the real GitHub.
 import { createServer, request } from 'node:https';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { verifyAppJwt } from '../../src/issuer/github/jwt.js';
 import { makeTree, commitOid, blobOid, treeOid } from './git-objects.js';
@@ -33,6 +33,16 @@ const ROUTES = [
   ['GET', /^\/app\/installations\/(\d+)$/, 'jwt', null, 'getInstallation'],
   // live-7: the App's webhook configuration (docs: GET /app/hook/config, JWT; url, content_type, secret, insecure_ssl)
   ['GET', /^\/app\/hook\/config$/, 'jwt', null, 'hookConfig'],
+  // installer-1: the App's webhook configuration written (docs: PATCH /app/hook/config, JWT; url, content_type, secret, insecure_ssl)
+  ['PATCH', /^\/app\/hook\/config$/, 'jwt', null, 'patchHookConfig'],
+  // installer-1: the installations of the calling App (docs: GET /app/installations, JWT; account, permissions, events)
+  ['GET', /^\/app\/installations$/, 'jwt', null, 'appInstallations'],
+  // installer-1: the GitHub App Manifest flow's code exchanged for the App (docs: POST /app-manifests/{code}/conversions, no auth;
+  // id, slug, pem, webhook_secret, client_id, client_secret, permissions, events)
+  ['POST', /^\/app-manifests\/([^/]+)\/conversions$/, 'none', null, 'manifestConversion'],
+  // installer-1: a repository ruleset created and updated (docs: Administration repository permission, write)
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/rulesets$/, 'token', ['administration', 'write'], 'createRuleset'],
+  ['PUT', /^\/repos\/([^/]+)\/([^/]+)\/rulesets\/(\d+)$/, 'token', ['administration', 'write'], 'updateRuleset'],
   // live-7: the open PRs of a repository (the poll fallback, U-189), with an ETag (304 on If-None-Match)
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/pulls$/, 'token', ['pull_requests', 'read'], 'listPulls'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/installation$/, 'jwt', null, 'repoInstallation'],
@@ -217,6 +227,7 @@ export class GithubMock {
   }
 
   #auth(header, kind, entry) {
+    if (kind === 'none') return {};
     if (kind === 'jwt') {
       const jwt = /^Bearer (.+)$/.exec(header ?? '')?.[1];
       if (!jwt) throw new HttpError(401, 'A JSON web token could not be decoded');
@@ -351,9 +362,71 @@ export class GithubMock {
 
   /** live-7: the App's webhook configuration; `hookUrls` (App ID → URL), else the receiver URL of `webhook`; none → 404. */
   hookConfig({ who }) {
-    const url = this.hookUrls?.get(who.app.appId) ?? this.webhook?.url ?? null;
+    const own = this.hooks?.get(who.app.appId);
+    const url = this.hookUrls?.get(who.app.appId) ?? own?.url ?? this.webhook?.url ?? null;
+    if (own) return [200, { content_type: own.content_type, insecure_ssl: own.insecure_ssl, secret: own.secret ? '********' : null, url }];
     if (!url) throw new HttpError(404, 'Not Found');
     return [200, { content_type: 'json', insecure_ssl: '0', secret: '********', url }];
+  }
+
+  /** installer-1: PATCH /app/hook/config: the given fields replace the App's (`hooks`: App ID → { url, content_type, secret, insecure_ssl }). */
+  patchHookConfig({ who, body }) {
+    const id = who.app.appId;
+    const before = this.hooks?.get(id) ?? { url: this.hookUrls?.get(id) ?? null, content_type: 'form', secret: null, insecure_ssl: '0' };
+    const next = { ...before, ...Object.fromEntries(['url', 'content_type', 'secret', 'insecure_ssl'].filter((k) => body?.[k] !== undefined).map((k) => [k, body[k]])) };
+    this.hooks = new Map([...(this.hooks ?? []), [id, next]]);
+    this.hookUrls = new Map([...(this.hookUrls ?? []), [id, next.url]]);
+    return [200, { content_type: next.content_type, insecure_ssl: next.insecure_ssl, secret: next.secret ? '********' : null, url: next.url }];
+  }
+
+  /** installer-1: GET /app/installations: the calling App's installations, with the organization as the account. */
+  appInstallations({ who }) {
+    const own = [...this.installations.values()].filter((i) => i.appId === who.app.appId);
+    return [200, own.map((i) => ({ id: i.id, app_id: i.appId, app_slug: i.slug, account: { login: this.org, type: 'Organization' }, permissions: i.permissions, events: i.events, repository_selection: i.repos ? 'selected' : 'all' }))];
+  }
+
+  /**
+   * installer-1: what github.com does with the manifest form (the "browser" of a test): the App is registered from the manifest as
+   * given and a one-time code names it (the code expires after an hour on GitHub; here after one conversion). @returns the code
+   */
+  registerManifest(manifest, { org = this.org } = {}) {
+    if (org !== this.org) throw new Error(`mock: the manifest is for ${org}, not ${this.org}`);
+    const code = `mc_${randomBytes(10).toString('hex')}`;
+    this.manifests = new Map([...(this.manifests ?? []), [code, structuredClone(manifest)]]);
+    return code;
+  }
+
+  /** installer-1: the conversion: a new App with a fresh RSA key, the manifest's permissions, events and webhook; the code is spent. */
+  manifestConversion({ m }) {
+    const manifest = this.manifests?.get(m[0]);
+    if (!manifest) throw new HttpError(404, 'Not Found');
+    this.manifests.delete(m[0]);
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    this.nextAppId = (this.nextAppId ?? 880000) + 1;
+    const appId = this.nextAppId;
+    const slug = manifest.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    const webhookSecret = manifest.hook_attributes ? randomBytes(20).toString('hex') : null;
+    this.apps.set(String(appId), { name: slug, appId, slug, publicKey, permissions: { ...manifest.default_permissions }, events: [...(manifest.default_events ?? [])], manifest });
+    if (manifest.hook_attributes) this.hooks = new Map([...(this.hooks ?? []), [appId, { url: manifest.hook_attributes.url, content_type: 'form', secret: webhookSecret, insecure_ssl: '0' }]]);
+    const clientSecret = randomBytes(20).toString('hex');
+    const pemText = privateKey.export({ type: 'pkcs1', format: 'pem' });
+    // the answer's secrets are kept for the tests that look for them where they must not be
+    this.converted = [...(this.converted ?? []), { appId, slug, webhookSecret, clientSecret, pem: pemText, publicKey }];
+    return [201, {
+      id: appId, slug, node_id: `A_${appId}`, name: manifest.name, owner: { login: this.org, type: 'Organization' },
+      client_id: `Iv1.${randomBytes(8).toString('hex')}`, client_secret: clientSecret, webhook_secret: webhookSecret,
+      pem: pemText, permissions: { ...manifest.default_permissions }, events: [...(manifest.default_events ?? [])],
+    }];
+  }
+
+  /** installer-1: the operator's click on https://github.com/apps/<slug>/installations/new (the repository selection). @returns the installation ID */
+  installApp(slug, repos) {
+    const app = [...this.apps.values()].find((a) => a.slug === slug);
+    if (!app) throw new Error(`mock: no App ${slug}`);
+    this.nextInstallationId = (this.nextInstallationId ?? 870000) + 1;
+    const id = this.nextInstallationId;
+    this.installations.set(id, { id, appId: app.appId, slug, name: slug, permissions: { ...app.permissions }, events: [...app.events], repos, down: false });
+    return id;
   }
 
   /** live-7: GET /repos/{o}/{r}/pulls: state (default open), base, newest first, paginated, with an ETag. */
@@ -570,6 +643,25 @@ export class GithubMock {
   }
 
   /** `bypass_actors` is visible only with write access to the ruleset (MIP-GIT-19). */
+  /** installer-1: POST /repos/{o}/{r}/rulesets: a repository ruleset written by the calling installation (an Integration actor). */
+  createRuleset({ m, body, who }) {
+    const r = this.#repoOf(m);
+    const id = Math.max(100, ...r.rulesets.keys()) + 1;
+    const ruleset = { id, ...structuredClone(body), source_type: 'Repository', source: r.full_name };
+    this.putRuleset(ruleset, { id: who.inst.appId, type: 'Integration' }, r);
+    return [201, structuredClone(ruleset)];
+  }
+
+  /** installer-1: PUT /repos/{o}/{r}/rulesets/{id}: the given fields replace the ruleset's (a repository ruleset only). */
+  updateRuleset({ m, body, who }) {
+    const r = this.#repoOf(m);
+    const s = r.rulesets.get(Number(m[2]));
+    if (!s || s.source_type !== 'Repository') throw new HttpError(404, 'Not Found');
+    const ruleset = { ...structuredClone(s), ...structuredClone(body), id: s.id, source_type: s.source_type, source: s.source };
+    this.putRuleset(ruleset, { id: who.inst.appId, type: 'Integration' }, r);
+    return [200, structuredClone(ruleset)];
+  }
+
   getRuleset({ m, who }) {
     const s = this.#repoOf(m).rulesets.get(Number(m[2]));
     if (!s) throw new HttpError(404, 'Not Found');

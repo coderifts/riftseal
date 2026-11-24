@@ -166,6 +166,8 @@ test('approver-2 enroll: the creation options (rp.id, the server challenge, excl
     assert.equal(v.status, 200, `${v.text} ${t.logs.join(' | ')}`);
     const file = JSON.parse(readFileSync(credentialsPath, 'utf8'));
     assert.deepEqual(file.map((c) => [c.role, c.key_class, c.attestation_format, c.attestation_type, c.aaguid_hex]), [['approver', 'A', 'packed', 'basic_full', '2a'.repeat(16)]]);
+    // installer-1: the entry names the RP ID it was registered for (the provision sign step refuses one for another RP ID)
+    assert.equal(file[0].rp_id, RP);
     // the provision sign step reads this file as it is (key_class A, packed, the measured type)
     const [entry] = credentialEntries(file, t.w.now());
     assert.deepEqual([entry.get('key_class'), entry.get('attestation_format'), entry.get('attestation_type'), entry.get('role')], ['A', 'packed', 'basic_full', 'approver']);

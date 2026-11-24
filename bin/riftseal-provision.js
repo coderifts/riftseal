@@ -6,6 +6,9 @@ import { createInterface } from 'node:readline';
 import { runProvisionCli } from '../src/provision/cli.js';
 
 const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY === true });
+// installer-1b: Ctrl-C at a question in a terminal (readline reads it, no signal) is the process's SIGINT, so the handlers that
+// close what a step holds open (the apps create page) run, then the default action ends the process
+rl.on('SIGINT', () => process.kill(process.pid, 'SIGINT'));
 const lines = rl[Symbol.asyncIterator]();
 const ask = async (q) => {
   process.stderr.write(q);

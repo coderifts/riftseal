@@ -21,14 +21,17 @@ const UID = process.getuid();
 export const OWNER_TOKEN = 'gho_owner_test_token_for_the_mock';
 export const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
-/** A software WebAuthn credential in the form of the conformance test authenticator (P-256, RFC 6979 signatures). */
-export function credential(role) {
+/**
+ * A software WebAuthn credential in the form of the conformance test authenticator (P-256, RFC 6979 signatures); installer-1b: its
+ * entry names the RP ID it is registered for, as an enrollment entry does (the sign step refuses an entry without it).
+ */
+export function credential(role, rpId = APPROVER_RP) {
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const d = scalarFromJwk(privateKey.export({ format: 'jwk' }));
   const id = randomBytes(16).toString('hex');
   return {
     role, signRaw: (m) => signP256(d, m), webauthn: { credential_id_hex: id },
-    entry: { role, credential_id_hex: id, aaguid_hex: randomBytes(16).toString('hex'), public_key_pem: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) },
+    entry: { role, credential_id_hex: id, aaguid_hex: randomBytes(16).toString('hex'), public_key_pem: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }), rp_id: rpId },
   };
 }
 
@@ -78,7 +81,8 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     put(join(keys, 'github-webhook.cert.pem'), pem('server.cert.pem'), 0o644);
   }
   put(join(baseDir, 'secrets/webhook-secret'), `${WEBHOOK_SECRET}\n`, 0o600);
-  const creds = { approver1: credential('approver'), approver2: credential('approver'), owner: credential('owner') };
+  const rp = approval?.rpId ?? APPROVER_RP;
+  const creds = { approver1: credential('approver', rp), approver2: credential('approver', rp), owner: credential('owner', rp) };
   writeFileSync(join(baseDir, 'credentials.json'), JSON.stringify(Object.values(creds).map((c) => c.entry)));
   // live-7: the check App delivers to the webhook listen address itself (no tunnel in a test); the env step reads it from the App
   const hookPort = await freePort();
@@ -116,7 +120,7 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
 export class Interrupted extends Error {}
 
 /** One run of the provisioning command code; the answers are given by question, an unexpected question fails the test. */
-export async function provision(gw, m, args, { answers = {}, faults = null } = {}) {
+export async function provision(gw, m, args, { answers = {}, faults = null, exec = undefined } = {}) {
   let out = ''; let err = ''; const asked = [];
   const ask = async (q) => {
     asked.push(q);
@@ -128,7 +132,7 @@ export async function provision(gw, m, args, { answers = {}, faults = null } = {
   const injected = faults ? { at: (point) => { if (point === faults.crashAt) throw new Interrupted(point); } } : null;
   let code;
   try {
-    code = await runProvisionCli(args, { baseDir: m.baseDir, env: m.env, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca }, faults: injected, ...(m.seams ?? {}) });
+    code = await runProvisionCli(args, { baseDir: m.baseDir, env: m.env, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') }, faults: injected, ...(m.seams ?? {}), ...(exec ? { exec } : {}) });
   } catch (e) {
     if (!(e instanceof Interrupted)) throw e;
     code = 'interrupted';

@@ -107,7 +107,16 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, ten p
     assert.match(run.out, /keys: done .*adopting/);
     assert.match(run.out, /POLICY\n[\s\S]*translator_digests:[\s\S]*\(translator git\/1\)[\s\S]*MANDATE\n[\s\S]*workloads:\n {6}\[0\]: "spiffe:\/\/riftseal\.test\/github-hook\/[\s\S]*MANDATE HISTORY/);
     assert.doesNotMatch(run.out, /[0-9a-f]{129,}/, 'the objects are shown as text, not as CBOR hex');
-    assert.match(run.out, /all steps done/);
+    // installer-1: run leaves the rulesets and the tunnel; the world's rulesets are the required ones (adopted, nothing written),
+    // and the public URL is the listen address (the tunnel step's probe is answered by its own listener)
+    assert.match(run.out, /^steps left, in order: rulesets, tunnel\nnext step: rulesets$/m);
+    const rs = await provision(gw, m, ['rulesets']);
+    assert.equal(rs.code, 0, rs.err);
+    assert.match(rs.out, /^rulesets: o\/r: the ruleset protect-main-1 \(id 1\) is the one required, adopted, nothing written$/m);
+    assert.equal(gw.mock.calls('POST', /\/rulesets$/).length + gw.mock.calls('PUT', /\/rulesets\/\d+$/).length, 0);
+    const tn = await provision(gw, m, ['tunnel'], { answers: { 'Cloudflare Tunnel name': 'riftseal-hook' } });
+    assert.equal(tn.code, 0, tn.err);
+    assert.match((await provision(gw, m, ['status'])).out, /^steps left: none\nall steps done$/m);
     // the owner key is the provisioning's own, outside the runtime directory; the runtime keys are not the conformance keys
     const ownerPub = createPublicKey(createPrivateKey(readFileSync(m.ownerKey)));
     assert.deepEqual(ownerPub.export({ format: 'jwk' }), createPublicKey(readFileSync(join(m.runtimeDir, RUNTIME_FILES.ownerKey))).export({ format: 'jwk' }));
@@ -479,7 +488,7 @@ test('live-pr-app-1 provision (l10): a done apps step is adopted only with the s
   } finally { m.cleanup(); await gw.close(); }
 });
 
-test('hygiene-1 provision: the writers step is in the step order (keys, apps, writers, sign, store, approver, env): a journal of an earlier version with every other step done shows writers pending and not "all steps done"; run measures and signs it, the rest adopted (fail closed)', async () => {
+test('hygiene-1 provision: the writers step is in the step order (keys, apps, writers, sign, store, approver, env): a journal of an earlier version with every other step done shows writers pending and not "all steps done"; run measures and signs it, the rest adopted (fail closed); installer-1: the rulesets and the tunnel stay in the steps left', async () => {
   const gw = await githubWorld();
   addPrApp(gw);
   const m = await machine(gw);
@@ -501,7 +510,7 @@ test('hygiene-1 provision: the writers step is in the step order (keys, apps, wr
     const again = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(again.code, 0, again.err);
     assert.match(again.out, /^writer baseline \(the owner signs it\): /m);
-    assert.match(again.out, /all steps done/);
+    assert.match(again.out, /^steps left, in order: rulesets, tunnel$/m);
     assert.equal(JSON.parse(readFileSync(path, 'utf8')).steps.writers.state, 'done');
   } finally { m.cleanup(); await gw.close(); }
 });
