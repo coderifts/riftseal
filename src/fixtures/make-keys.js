@@ -21,6 +21,10 @@ export const SPEC = Object.freeze([
   { file: 'rogue.webauthn-p256.json', role: 'WebAuthn credential not listed in the mandate (MIP-CONF-753, -757, -788)', type: 'ec', alg: -7, webauthn: 'approver' },
   // P1-4: for the RFC 3161 anchor
   { file: 'anchor-tsa.esp256.json', role: 'RFC 3161 TSA signing key (direct key pin, MIP-OBJ-28)', type: 'ec', alg: -9 },
+  // schema-4 (MIP 1.2at U-200): the owner key rotation (MIP-DEF-22, MIP-OBJ-46)
+  { file: 'owner-signing-2.ed25519.json', role: 'second owner signing key (the successor of the first key change, MIP-DEF-22)', type: 'ed25519', alg: -19 },
+  { file: 'owner-signing-3.ed25519.json', role: 'third owner signing key (the successor of the second key change, MIP-DEF-22)', type: 'ed25519', alg: -19 },
+  { file: 'owner-recovery.ed25519.json', role: 'owner recovery key (pin recovery_keys; signs a compromise key change, MIP-DEF-22)', type: 'ed25519', alg: -19 },
 ]);
 
 // the generator runs only when invoked directly (src/fixtures/rewrite-key-text-2026-11-15.js imports WARNING and SPEC)

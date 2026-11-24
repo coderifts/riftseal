@@ -9,15 +9,20 @@ import statetable
 # (changes12ar.py, base12ar.md); `12aq` and `12ap` reproduce the Hungarian editions byte for byte.
 # MIP 1.2as: `MIP_LAYER=12as` (default) builds the 1.2ar text in memory and applies the 1.2as changes onto it (changes12as.py);
 # `12ar` reproduces the English 1.2ar byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12as")
+# MIP 1.2at (schema-4): `MIP_LAYER=12at` (default) builds the 1.2as text in memory and applies the 1.2at changes onto it
+# (changes12at.py); `12as` reproduces 1.2as byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12at")
 AQ = None
 AR = None
 AS = None
-if LAYER in ("12ar", "12as"):
+AT = None
+if LAYER in ("12ar", "12as", "12at"):
     import changes12ar as AR
-if LAYER == "12as":
+if LAYER in ("12as", "12at"):
     import changes12as as AS
-if LAYER in ("12aq", "12ar", "12as"):
+if LAYER == "12at":
+    import changes12at as AT
+if LAYER in ("12aq", "12ar", "12as", "12at"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -31,7 +36,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -227,6 +232,8 @@ if AR:
     text, translated = AR.compose(text)
 if AS:
     text = AS.apply(text)
+if AT:
+    text = AT.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -243,5 +250,7 @@ if AR:
     stats = dict(stats, version=AS.VERSION if AS else AR.VERSION, translated_sections=translated)
 if AS:
     stats = AS.adjust_stats(stats)
+if AT:
+    stats = AT.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

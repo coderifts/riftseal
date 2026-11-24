@@ -86,7 +86,7 @@ def test_digest_prefix_vectors():
 # case, its chain elements and every invalid case but the `hook` layer (the hook-config mode-switch rules, test/mip12ap-sealer-hook.test.js)
 VECTORS = sorted(f for f in os.listdir(path("conformance", "vectors"))
                  if f.endswith(".v1.json") and f not in ("digest-prefix.v1.json", "verifier-output.v1.json"))
-VECTOR_CASES = 226  # the JS test/fixtures.test.js VECTOR_CASES
+VECTOR_CASES = 247  # the JS test/fixtures.test.js VECTOR_CASES (schema-4: + the key change vector)
 
 
 def _public(key_file):
@@ -125,7 +125,7 @@ PLAN = _plan()
 
 
 def test_vector_file_list_and_case_count():
-    assert len(VECTORS) == 23
+    assert len(VECTORS) == 24
     assert len(PLAN) == VECTOR_CASES
 
 
@@ -171,9 +171,12 @@ def test_conformance_vector(doc, kind, case):
         assert ex.value.code == e["code"], case["name"]
     else:
         assert e["layer"] == "verifier"
-        bundle = load_bundle_dir(path("conformance", "bundles", "valid-request.v1"))
+        # schema-4 (1.2at U-200): a case may name its own bundle; the key change vector's bytes go into its key-change.0.cose
+        bundle = load_bundle_dir(path("conformance", "bundles", e.get("bundle", "valid-request.v1")))
         if doc["vector"] == "key-status-snapshot":
             bundle["key_status_snapshots"] = [data] + bundle["key_status_snapshots"][1:]
+        elif doc["vector"] == "key-change":
+            bundle["key_changes"] = [data] + bundle["key_changes"][1:]
         else:
             bundle[SLOT[doc["vector"]]] = data
         r = verify_bundle(bundle)

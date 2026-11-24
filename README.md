@@ -329,6 +329,8 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
   receipt can claim protection against them. For example:
   - a compromised or lying issuer (MIP-DIV-20, MIP-DIV-22);
   - compromise of the owner's root keys (MIP-DIV-21);
+  - a compromised owner recovery key: with one owner its holder introduces any owner key with a `compromise` key change, and the
+    verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22, MIP-OBJ-46, MIP-DIV-21);
   - both NTS time sources lying in the same direction (MIP-DIV-13);
   - an executor that controls both its store and the send, backdating `attempted_at` (MIP-DIV-12);
   - the canary timing side channel (MIP-DIV-16);

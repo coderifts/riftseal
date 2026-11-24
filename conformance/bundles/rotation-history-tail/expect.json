@@ -1,0 +1,16 @@
+{
+  "bundle": "rotation-history-tail",
+  "conf": [
+    "MIP-CONF-879"
+  ],
+  "note": "MIP 1.2at U-200: both key changes, but the pin holds only the newest mandate history element: the heads are not on the chain, E_KEY_CHANGE_HEAD (the bundle or the pin carries the history up to the first head)",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_KEY_CHANGE_HEAD"
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/key-change.v1.schema.json",
+  "title": "key-change (JSON projection)",
+  "description": "Generated from the MIP 1.2at 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
+  "type": "object",
+  "properties": {
+    "6": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "previous_change_digest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "contentEncoding": "base64url",
+          "minLength": 43,
+          "maxLength": 43
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "successor_public_key": {
+      "type": "object"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "planned",
+        "compromise"
+      ]
+    },
+    "mandate_history_head": {
+      "type": "string",
+      "contentEncoding": "base64url",
+      "minLength": 43,
+      "maxLength": 43
+    }
+  },
+  "required": [
+    "6",
+    "generation",
+    "previous_change_digest",
+    "successor_public_key",
+    "reason",
+    "mandate_history_head"
+  ],
+  "additionalProperties": false
+}

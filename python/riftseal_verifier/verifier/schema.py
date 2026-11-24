@@ -1,7 +1,7 @@
 """Payload schema per the 2.1 table (MIP-WIRE-15): the field list and the key type are fixed; a missing or extra field,
 a text-keyed standard claim or an integer-keyed MIP field is a schema error."""
 from .constants import is_int, SAFE
-from .schema21 import SCHEMA21
+from .schema21 import SCHEMA21, SCHEMA21_BY_VERSION
 
 
 class SchemaError(ValueError):
@@ -92,4 +92,8 @@ def check_fields(slug, payload, fields):
 
 
 def typ_of(slug):
-    return SCHEMA21[slug]["typ"]
+    # schema-4 (1.2at U-200): the typ of an object of any version (the key change has a row only since 1.2at)
+    for table in SCHEMA21_BY_VERSION.values():
+        if slug in table:
+            return table[slug]["typ"]
+    raise KeyError(slug)

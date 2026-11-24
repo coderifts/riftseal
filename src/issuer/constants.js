@@ -30,4 +30,6 @@ export const TYP = Object.freeze({
   'sampling-record': 'application/vnd.riftseal.sampling-record.v1+cwt',
   'failure-report': 'application/vnd.riftseal.failure-report.v1+cwt',
   'server-statement': 'application/vnd.riftseal.server-statement.v1+cwt',
+  // schema-4 (MIP 1.2at U-200): the owner key change object of MIP-DEF-22
+  'key-change': 'application/vnd.riftseal.key-change.v1+cwt',
 });

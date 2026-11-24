@@ -1,0 +1,17 @@
+{
+  "bundle": "rotation-head-unknown",
+  "conf": [
+    "MIP-CONF-879"
+  ],
+  "note": "MIP 1.2at U-200: a mandate_history_head that names no element of the mandate history",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_KEY_CHANGE_HEAD",
+      "E_KEY_CHANGE_ERA"
+    ]
+  }
+}

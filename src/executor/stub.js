@@ -57,16 +57,19 @@ const pinKey = (coseKey, kid) => ({ kid: hex(kid), cose_key: hex(encode(coseKey)
 /**
  * The verifier bundle (names from src/verifier/bundle.js) from the issuer snapshots and the owner pin material.
  * @param o { receipt, permit, mandateBytes, policyBytes, register, revocation, keyStatus: [], countersignature,
- *   owner: { coseKey, kid }, issuer: { coseKey, kid }, mandateHistory: [COSE], asOf }
+ *   owner: { coseKey, kid } (the root of the owner key chain), issuer: { coseKey, kid }, mandateHistory: [COSE], asOf,
+ *   keyChanges: [COSE] (schema-4, 1.2at U-200: the owner key changes from the root), recovery: { kid, cose_key } (the pinned recovery
+ *   key; with it the pin is of bundle format 1.2at) }
  */
 export function assembleBundle(o) {
   return {
     receipt: o.receipt, permit: o.permit, mandate: o.mandateBytes, policy: o.policyBytes, keyRegister: o.register,
     revocationSnapshot: o.revocation, countersignature: o.countersignature, keyStatusSnapshots: o.keyStatus, serverStatements: [],
-    mandateHistory: [],
+    mandateHistory: [], keyChanges: o.keyChanges ?? [],
     pin: {
       owner_keys: [pinKey(o.owner.coseKey, o.owner.kid)], issuer_keys: [pinKey(o.issuer.coseKey, o.issuer.kid)],
       mandate_history: o.mandateHistory.map(hex), key_status_snapshots: [],
+      ...(o.recovery ? { spec_version: '1.2at', recovery_keys: [o.recovery] } : {}),
     },
     asOf: o.asOf,
   };

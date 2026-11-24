@@ -28,6 +28,8 @@ import { SOFTWARE_MARKER, softwareAuthenticator } from './software-authenticator
 import { checkEnrollRequest, SPIFFE_ID } from './agent.js';
 import { AGENT_CONFIG_FILE, AGENT_CONFIG_FORMAT, LIVE_GITHUB_API } from '../agent/request.js';
 import { credentialEntries, describe, historyPayload, mandateBase, mandateDigestOf, policyDigestOf, policyPayload, signObject } from './objects.js';
+import { pinEntry } from './rotate.js';
+import { RECOVERY_PIN } from '../issuer/github/owner-chain.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
 export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
@@ -121,13 +123,14 @@ const crash = (ctx, point) => ctx.faults?.at?.(point);
 const rel = (ctx, p) => relative(ctx.baseDir, p) || '.';
 const put = (path, data, mode) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeAtomic(path, data, mode); };
 
-function workdirsOf(ctx) {
+export function workdirsOf(ctx) {
   const v = ctx.options.RIFTSEAL_GITHUB_AGENT_WORKDIRS ?? ctx.env.RIFTSEAL_GITHUB_AGENT_WORKDIRS ?? ctx.journal.answer('RIFTSEAL_GITHUB_AGENT_WORKDIRS');
   return v ? agentWorkdirs({ RIFTSEAL_GITHUB_AGENT_WORKDIRS: v }) : [];
 }
 
-function ownerSigner(ctx) {
-  const path = ctx.journal.result('keys')?.owner_key_path;
+export function ownerSigner(ctx) {
+  // schema-4 (1.2at U-200): after an owner key change the journal's current owner key
+  const path = ctx.journal.currentOwnerKey()?.path;
   let key;
   try { key = createPrivateKey(readFileSync(path)); } catch { throw new ProvisionError('E_OWNER_KEY', `the owner signing key ${path} cannot be read (it is needed to sign; bring it back to this path for the step)`); }
   return signerOf(key);
@@ -175,6 +178,8 @@ export async function keysStep(ctx) {
   crash(ctx, 'keys:after-owner');
   const recovery = ed25519();
   put(join(ctx.runtimeDir, RECOVERY_PUBLIC), publicPem(recovery.publicKey), 0o644);
+  // schema-4 (1.2at U-200): the recovery key in the pin form (the bundle pin's recovery_keys); only a key set of this step carries it
+  put(join(ctx.runtimeDir, RECOVERY_PIN), `${JSON.stringify(pinEntry(recovery.publicKey))}\n`, 0o644);
   const issuer = ed25519(); const executor = p256(); const tls = p256(); const ca = p256();
   const at = (p) => join(ctx.baseDir, p);
   put(at(RUNTIME_KEYS.issuer), privatePem(issuer.privateKey), 0o600);
@@ -196,7 +201,7 @@ export async function keysStep(ctx) {
   const result = {
     owner_key_path: ownerPath, owner_fingerprint: fingerprint(owner.publicKey), recovery_fingerprint: fingerprint(recovery.publicKey),
     issuer_fingerprint: fingerprint(issuer.publicKey), executor_fingerprint: fingerprint(executor.publicKey), ca_fingerprint: fingerprint(ca.publicKey), issuer_listen: listen,
-    webhook_tls: generateWebhook ? 'generated (self-signed)' : 'adopted',
+    webhook_tls: generateWebhook ? 'generated (self-signed)' : 'adopted', recovery_pinned: true,
   };
   ctx.out(`owner signing key: ${ownerPath} (0600), fingerprint ${result.owner_fingerprint}\n`);
   ctx.out(`recovery key fingerprint ${result.recovery_fingerprint}; its private key, shown once and written nowhere (write it down offline):\n`);
@@ -835,10 +840,11 @@ function approverStatus(ctx) {
  */
 export function ownerKeyRemoved(ctx) {
   const { journal } = ctx;
-  const keys = journal.result('keys');
-  if (!journal.done('keys') || !keys?.owner_key_path) throw new ProvisionError('E_STEP_ORDER', 'owner-key removed needs keys done first (the journal names the owner signing key file)');
-  if (existsSync(keys.owner_key_path)) throw new ProvisionError('E_OWNER_KEY_PRESENT', OWNER_KEY_PRESENT(keys.owner_key_path));
-  const entry = { path: keys.owner_key_path, fingerprint: keys.owner_fingerprint, removed_at: ctx.now() };
+  // schema-4 (1.2at U-200): the current owner key (after an owner key change, the new key file)
+  const keys = journal.currentOwnerKey();
+  if (!journal.done('keys') || !keys) throw new ProvisionError('E_STEP_ORDER', 'owner-key removed needs keys done first (the journal names the owner signing key file)');
+  if (existsSync(keys.path)) throw new ProvisionError('E_OWNER_KEY_PRESENT', OWNER_KEY_PRESENT(keys.path));
+  const entry = { path: keys.path, fingerprint: keys.fingerprint, removed_at: ctx.now() };
   journal.recordOwnerKeyRemoved(entry);
   ctx.out(`owner signing key: not on this machine (${entry.path} is gone), fingerprint ${entry.fingerprint}; recorded (MIP-DIV-21)\n`);
   return entry;
@@ -846,12 +852,12 @@ export function ownerKeyRemoved(ctx) {
 
 /** The status line of the owner signing key. */
 function ownerKeyStatus(ctx) {
-  const keys = ctx.journal.result('keys');
-  if (!keys?.owner_key_path) return 'owner signing key: not generated yet (keys)';
-  if (existsSync(keys.owner_key_path)) return `owner signing key: ${OWNER_KEY_PRESENT(keys.owner_key_path)}`;
+  const keys = ctx.journal.currentOwnerKey();
+  if (!keys) return 'owner signing key: not generated yet (keys)';
+  if (existsSync(keys.path)) return `owner signing key: ${OWNER_KEY_PRESENT(keys.path)}`;
   const r = ctx.journal.ownerKeyRemoved();
-  return r ? `owner signing key: removed from this machine (${new Date(r.removed_at * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')}, fingerprint ${r.fingerprint})`
-    : `owner signing key: ${keys.owner_key_path} is gone, but its removal is not recorded: riftseal-provision owner-key removed`;
+  return r && r.path === keys.path ? `owner signing key: removed from this machine (${new Date(r.removed_at * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')}, fingerprint ${r.fingerprint})`
+    : `owner signing key: ${keys.path} is gone, but its removal is not recorded: riftseal-provision owner-key removed`;
 }
 
 export function status(ctx) {

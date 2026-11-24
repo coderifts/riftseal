@@ -3,12 +3,12 @@
 // bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
-import { MIP_AR_FILE, MIP_AS_FILE } from './mip-pin.js';
-import { CURRENT_SPEC_VERSION, LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../spec-version.js';
+import { MIP_AR_FILE, MIP_AS_FILE, MIP_AT_FILE } from './mip-pin.js';
+import { LATEST_SPEC_VERSION, LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../spec-version.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
 const ROOT = new URL('../../', import.meta.url);
-export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'effect-package', 'action-binding', 'broker-transform'];
+export const SCHEMA_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'key-change', 'effect-package', 'action-binding', 'broker-transform'];
 export const NEXT_SCHEMA_OBJECTS = ['seal-request', 'hook-config', 'adapter-passport'];
 // schema-2 (MIP 1.2as U-197): the six 2.1 objects of the 4.1 table that had no schema file (named since 1.2ai, never generated); not
 // in the verifier's ten-object CWT table (VERIFIER_OBJECTS), so the verifier payload schema does not change
@@ -19,9 +19,11 @@ export const TABLE41_SCHEMA_OBJECTS = ['activation-evidence', 'failure-report', 
 // file, so the provenance label is the actual source); the schemas/ files are the current version's. schema-3 (1.2as U-198): the
 // 1.2as table is the 1.2ar table with the four receipt rows of D8 and the optional failure report fields (test/schema-mirror.test.js
 // measures the difference), and schemas/ follows 1.2as.
-export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE, '1.2as': MIP_AS_FILE });
+// schema-4 (MIP 1.2at U-200): 1.2at adds the key change row of MIP-DEF-22 (the other rows are the 1.2as ones); schemas/ follows the
+// newest table version, 1.2at, while the producers keep writing the other objects as 1.2as (an object carries its own table version)
+export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE, '1.2as': MIP_AS_FILE, '1.2at': MIP_AT_FILE });
 const sourceOf = (v) => `MIP ${v} 2.1`;
-const SOURCE = sourceOf(CURRENT_SPEC_VERSION);
+const SOURCE = sourceOf(LATEST_SPEC_VERSION);
 const ANY_MAP = '{ * (tstr / int) => any }';
 const BIG = '18446744073709551615';
 
@@ -116,7 +118,7 @@ export function jsonSchemaFor(slug, fields, source) {
 }
 
 // The verifier's payload schema (src/verifier/schema21.js): the 2.1 field rows of the 10 CWT-claims COSE objects in machine form.
-export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history'];
+export const VERIFIER_OBJECTS = ['permit', 'receipt', 'countersignature', 'mandate', 'policy', 'revocation-snapshot', 'key-register', 'key-status-snapshot', 'server-statement', 'mandate-history', 'key-change'];
 
 function withoutEnum(t) {
   return Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'enum').map(([k, v]) => [k, k === 'of' && v ? withoutEnum(v) : v]));
@@ -131,7 +133,8 @@ function schemaModule(tables) {
   ];
   for (const v of SPEC_VERSIONS) {
     lines.push(`  '${v}': Object.freeze({`);
-    for (const slug of VERIFIER_OBJECTS) {
+    // schema-4: an object without a row in a version (the key change before 1.2at) is not in that version's table
+    for (const slug of VERIFIER_OBJECTS.filter((s) => Object.hasOwn(tables[v], s))) {
       const { typ, fields } = tables[v][slug];
       lines.push(`    '${slug}': { typ: '${typ}', fields: [`);
       // the verifier checks closed enums in its own rules (MIP-OBJ-34, MIP-OBJ-41): the payload schema does not carry the enum
@@ -141,13 +144,15 @@ function schemaModule(tables) {
     lines.push('  }),');
   }
   lines.push('});', `/** The table of an object without a spec version (${LEGACY_SPEC_VERSION}); the typ of every object is the same in every version. */`,
-    `export const SCHEMA21 = SCHEMA21_BY_VERSION['${LEGACY_SPEC_VERSION}'];`, '');
+    `export const SCHEMA21 = SCHEMA21_BY_VERSION['${LEGACY_SPEC_VERSION}'];`,
+    '/** schema-4 (1.2at U-200): every object of any version (the key change has a row only since 1.2at), by slug: its typ and newest rows. */',
+    'export const SCHEMA21_ANY = Object.freeze(Object.assign({}, ...Object.values(SCHEMA21_BY_VERSION)));', '');
   return lines.join('\n');
 }
 
 export function generateSchemas() {
   const tables = Object.fromEntries(SPEC_VERSIONS.map((v) => [v, readTable21(TABLE_SOURCES[v])]));
-  const t21 = tables[CURRENT_SPEC_VERSION];
+  const t21 = tables[LATEST_SPEC_VERSION];
   const files = { 'src/verifier/schema21.js': schemaModule(tables) };
   for (const slug of [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS, ...TABLE41_SCHEMA_OBJECTS]) {
     const { fields } = t21[slug];

@@ -24,7 +24,10 @@ export const BUNDLE_LISTS = Object.freeze({
   keyStatusSnapshots: 'key-status-snapshot',
   serverStatements: 'server-statement',
   mandateHistory: 'mandate-history',
+  keyChanges: 'key-change', // schema-4 (1.2at U-200): the owner key change objects, key-change.<generation>.cose (MIP-OBJ-46)
 });
+/** The file extension of a repeatable input (the key change is a COSE file, as the writer baseline; the others are .cbor). */
+export const BUNDLE_LIST_EXT = Object.freeze({ keyChanges: 'cose' });
 
 const bytes = (p) => new Uint8Array(readFileSync(p));
 const json = (p) => JSON.parse(readFileSync(p, 'utf8'));
@@ -39,7 +42,7 @@ export function loadBundleDir(dir) {
   }
   const names = readdirSync(dir);
   for (const [k, prefix] of Object.entries(BUNDLE_LISTS)) {
-    const re = new RegExp(`^${prefix}\\.(\\d+)\\.cbor$`);
+    const re = new RegExp(`^${prefix}\\.(\\d+)\\.${BUNDLE_LIST_EXT[k] ?? 'cbor'}$`);
     b[k] = names.map((n) => [n, re.exec(n)]).filter(([, m]) => m).sort((x, y) => Number(x[1][1]) - Number(y[1][1])).map(([n]) => bytes(join(dir, n)));
   }
   return b;

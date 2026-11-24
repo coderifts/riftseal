@@ -22,7 +22,7 @@ const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 // file runs its valid re-encoding (its invalid cases are the sealer's), a `hook`-layer case is the hook's (test/mip12ap-sealer-hook.test.js)
 const VECTORS = readdirSync(new URL('conformance/vectors/', ROOT)).filter((f) => f.endsWith('.v1.json') && !['digest-prefix.v1.json', 'verifier-output.v1.json'].includes(f)).sort();
 /** The vector cases this file runs (the Python test runs the same count, python/tests/test_vectors.py VECTOR_CASES). */
-const VECTOR_CASES = 226;
+const VECTOR_CASES = 247; // schema-4 (1.2at U-200): + the key change vector (its valid case and 20 invalid ones)
 let planned = 0;
 const pub = (file) => {
   const { jwk } = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
@@ -36,10 +36,14 @@ const SLOT = {
   permit: 'permit', receipt: 'receipt', countersignature: 'countersignature',
 };
 
-/** The valid-request.v1 bundle with the given bytes in place of the `slug` object. */
-function bundleWith(slug, b) {
-  const bundle = loadBundleDir(VALID_BUNDLE);
+/**
+ * The valid-request.v1 bundle with the given bytes in place of the `slug` object; schema-4 (1.2at U-200): a case may name its own
+ * bundle (`expect.bundle`), the key change vector's rotation-planned-1 with the bytes as its key-change.0.cose.
+ */
+function bundleWith(slug, b, expect = {}) {
+  const bundle = loadBundleDir(expect.bundle ? new URL(`conformance/bundles/${expect.bundle}/`, ROOT).pathname : VALID_BUNDLE);
   if (slug === 'key-status-snapshot') bundle.keyStatusSnapshots = [b, ...bundle.keyStatusSnapshots.slice(1)];
+  else if (slug === 'key-change') bundle.keyChanges = [b, ...bundle.keyChanges.slice(1)];
   else bundle[SLOT[slug]] = b;
   return bundle;
 }
@@ -52,8 +56,8 @@ function codeOf(fn) {
   return null;
 }
 
-test('the vector set: 23 golden files for the objects of section 2 (schema-2: with seal-request, hook-config and the six 4.1 objects; schema-3: the server statement, the mandate history chain element and the anchor), the Python file list', () => {
-  assert.equal(VECTORS.length, 23);
+test('the vector set: 24 golden files for the objects of section 2 (schema-2: with seal-request, hook-config and the six 4.1 objects; schema-3: the server statement, the mandate history chain element and the anchor; schema-4: the key change), the Python file list', () => {
+  assert.equal(VECTORS.length, 24);
 });
 
 for (const file of VECTORS) {
@@ -107,7 +111,7 @@ for (const file of VECTORS) {
     planned += 1;
     if (c.expect.layer === 'verifier') {
       test(title, () => {
-        const r = verifyBundle(bundleWith(doc.vector, bytes(c.hex)));
+        const r = verifyBundle(bundleWith(doc.vector, bytes(c.hex), c.expect));
         assert.ok(r.detail.reasons.some((x) => x.object === c.expect.object && x.code === c.expect.code), JSON.stringify(r.detail.reasons));
         assert.equal(r.exitCode, c.expect.exit);
       });

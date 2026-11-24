@@ -8,7 +8,9 @@ SPEC_VERSION_LABEL = "spec_version"
 CRIT_LABEL = 2
 LEGACY_SPEC_VERSION = "1.2ar"
 CURRENT_SPEC_VERSION = "1.2as"  # schema-3 (1.2as U-198)
-SPEC_VERSIONS = ("1.2ar", "1.2as")
+SPEC_VERSIONS = ("1.2ar", "1.2as", "1.2at")  # schema-4 (1.2at U-200): the key change row of MIP-DEF-22
+LATEST_SPEC_VERSION = "1.2at"
+KEY_CHANGE_TYP = "application/vnd.riftseal.key-change.v1+cwt"
 E_SPEC_VERSION_UNSUPPORTED = "E_SPEC_VERSION_UNSUPPORTED"
 TABLE_TYPS = (
     "application/vnd.riftseal.permit.v1+cwt",
@@ -21,6 +23,7 @@ TABLE_TYPS = (
     "application/vnd.riftseal.key-status-snapshot.v1+cwt",
     "application/vnd.riftseal.server-statement.v1+cwt",
     "application/vnd.riftseal.mandate-history.v1+cwt",
+    KEY_CHANGE_TYP,
 )
 
 

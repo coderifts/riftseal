@@ -1,0 +1,17 @@
+{
+  "bundle": "rotation-compromise-no-recovery",
+  "conf": [
+    "MIP-CONF-878"
+  ],
+  "note": "MIP 1.2at U-200: a compromise key change in a bundle whose pin names no recovery key",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_KEY_CHANGE_RECOVERY_MISSING",
+      "E_MANDATE_SIGNER"
+    ]
+  }
+}

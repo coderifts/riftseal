@@ -1,0 +1,10 @@
+; key-change.v1.cddl: generated from the MIP 1.2at 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+
+key-change = {
+  6: uint,  ; iat (2.1: uint)
+  "generation": uint,  ; generation (2.1: uint)
+  "previous_change_digest": (bstr .size 32 / null),  ; previous_change_digest (2.1: bstr, 32 / null)
+  "successor_public_key": { * (tstr / int) => any },  ; successor_public_key (2.1: map)
+  "reason": ("planned" / "compromise"),  ; reason (2.1: tstr ∈ {`planned`, `compromise`})
+  "mandate_history_head": bstr .size 32,  ; mandate_history_head (2.1: bstr, 32)
+}

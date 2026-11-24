@@ -1,0 +1,6 @@
+{
+  "bundle": "rotation-recovery-equals-owner",
+  "exit_code": 2,
+  "output_jcs": "{\"as_of\":{\"source\":\"anchored\",\"value\":1794355400},\"countersign\":\"pending\",\"inputs\":[],\"key_status_evaluation\":\"not_evaluated\",\"log_completeness\":\"unproven\",\"mandate_status_evaluation\":\"not_evaluated\",\"mip_version\":null,\"proves\":\"none\",\"proves_ceiling\":\"none_unjudgeable\",\"receipt_verdict\":\"MALFORMED\",\"signers\":{\"countersigner\":null,\"executor\":\"MALFORMED\",\"issuer\":\"MALFORMED\"},\"verifier_version\":\"riftseal-verify/0.1.0\"}",
+  "owner_chain_reasons": []
+}

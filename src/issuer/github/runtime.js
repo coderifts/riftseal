@@ -56,6 +56,7 @@ import { OBSERVE_FILE } from '../../executor/github-hook/observer.js';
 import { SignCountBook, SIGN_COUNT_FILE } from '../sign-counts.js';
 import { approverConfig, approverConfigured, ApproverConfigError } from '../../approver/config.js';
 import { executorRoutes } from './executor-api.js';
+import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin } from './owner-chain.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -263,7 +264,14 @@ export default async function runtime({ config, clients, env = process.env, base
   const keyFiles = [...Object.values(RUNTIME_KEYS), ...appNamesOf(config).map((n) => config.apps[n].keyPath), config.webhook.tlsKeyPath];
   const ownerIssues = ownerKeyIssues({ ownerPem: readFileSync(join(rc.dir, RUNTIME_FILES.ownerKey)), ownerKey, keyFiles, baseDir, scanDirs: [rc.dir] });
   if (ownerIssues.length) throw new GithubConfigError(`owner signing key (MIP-DIV-21): ${ownerIssues.join('; ')}`);
-  const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) };
+  // schema-4 (1.2at U-200, MIP-OBJ-46): after an owner key change the bundle pin's owner key is the chain root and the bundle carries the
+  // key changes; the recovery key a keys step of 1.2at pinned goes into the pin (bundle format 1.2at)
+  const rootKey = existsSync(join(rc.dir, OWNER_ROOT_PUBLIC)) ? createPublicKey(readFileSync(join(rc.dir, OWNER_ROOT_PUBLIC))) : ownerKey;
+  const ownerPin = { kid: thumbprint(coseKeyFromKeyObject(rootKey)), coseKey: coseKeyFromKeyObject(rootKey) };
+  let ownerChain;
+  try { ownerChain = { keyChanges: readKeyChanges(rc.dir), recovery: readRecoveryPin(rc.dir) }; } catch (e) { throw new GithubConfigError(`owner key changes: ${e.message}`); }
+  // schema-4b: the history up to the first head (the elements a key change kept), before the current one
+  const historyArchive = readHistoryArchive(rc.dir);
   // MIP 1.2as U-188: the owner-signed writer baseline of the inventory (none: every selected installation counts as a writer; an
   // invalid one stops the start)
   let writerBaseline;
@@ -405,7 +413,7 @@ export default async function runtime({ config, clients, env = process.env, base
     const cs = integ ? await integ.countersignVerified(bytes) : { countersignature: null, issuerVerified: false, paired: false };
     const bundle = assembleBundle({
       receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss],
-      countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [historyBytes], asOf: { value: now(), source: 'nts' },
+      countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [...historyArchive, historyBytes], asOf: { value: now(), source: 'nts' }, ...ownerChain,
     });
     const v = verifyBundle(bundle);
     const sha = createHash('sha256').update(bytes).digest('hex');

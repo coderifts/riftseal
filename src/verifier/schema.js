@@ -1,6 +1,6 @@
 // Payload schema per the 2.1 table (MIP-WIRE-15): the field list and the key type are fixed; a missing or extra field,
 // a text-keyed standard claim or an integer-keyed MIP field is a schema error; the type is the 2.1 CBOR type column.
-import { SCHEMA21 } from './schema21.js';
+import { SCHEMA21, SCHEMA21_ANY } from './schema21.js';
 
 export class SchemaError extends Error {
   constructor(path, message) {
@@ -92,7 +92,10 @@ export function checkPayload(slug, payload) {
   checkFields(slug, payload, s.fields);
 }
 
-export const TYP = Object.freeze(Object.fromEntries(Object.entries(SCHEMA21).map(([slug, s]) => [slug, s.typ])));
+export const TYP = Object.freeze(Object.fromEntries(Object.entries(SCHEMA21_ANY).map(([slug, s]) => [slug, s.typ])));
 
-/** The field rows and typ of every checked object: the ten CWT claims objects of 2.1 (including the server statement and the mandate history). */
-export const SCHEMA_OF = SCHEMA21;
+/**
+ * The typ (and the newest rows) of every checked object: the ten CWT claims objects of 2.1 (including the server statement and the
+ * mandate history), and since 1.2at U-200 the key change; the rows a payload is checked with come from its own table version.
+ */
+export const SCHEMA_OF = SCHEMA21_ANY;

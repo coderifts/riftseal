@@ -360,7 +360,10 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
     const sha = /receipt sha256 ([0-9a-f]{64})/.exec(results[0].out)?.[1];
     const dir = sha && readdirSync(join(m.runtimeDir, 'receipts')).find((n) => n.endsWith(sha));
     const claims = dir ? decode(decode(new Uint8Array(readFileSync(join(m.runtimeDir, 'receipts', dir, 'receipt.cose'))))[2]).get('claims') : null;
-    return { result: results[0], results, serve, approverErr, origin, calls, inventory, gw, claims };
+    // schema-4: the runtime's own verifier output of each receipt (its bundle: the pin and the owner key chain of the runtime directory)
+    const receiptDirs = existsSync(join(m.runtimeDir, 'receipts')) ? readdirSync(join(m.runtimeDir, 'receipts')).sort() : [];
+    const verifierOutputs = receiptDirs.map((n) => JSON.parse(readFileSync(join(m.runtimeDir, 'receipts', n, 'verifier-output.json'), 'utf8')));
+    return { result: results[0], results, serve, approverErr, origin, calls, inventory, gw, claims, verifierOutputs };
   } finally {
     m.cleanup();
     rmSync(stateDir, { recursive: true, force: true });
@@ -635,4 +638,22 @@ test('live-9b selftest: a commit status of the required name in failure beside t
   } });
   assert.equal(result.code, 1);
   assert.match(result.out, /^FAIL \(c\) PR, the hosted check on the PR head: the required check "riftseal" \(commit status, not bound to an App\) is failure on [0-9a-f]{40}$/m);
+});
+
+test('MIP-CONF-871 schema-4 (1.2at U-200) a planned owner key change before serve: the self-test runs through (the issuer opens the owner objects with the new key), and the runtime\'s receipt bundle verifies with the chain from the root (its pin with recovery_keys, bundle format 1.2at)', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'rs-owner-next-'));
+  try {
+    const { result, verifierOutputs } = await prAppThroughApprover({ after: async (gw, m) => {
+      const rotated = await provision(gw, m, ['owner-key', 'rotate', '--reason', 'planned', '--out', out]);
+      assert.equal(rotated.code, 0, rotated.err);
+      assert.ok(existsSync(join(m.runtimeDir, 'key-change.0.cose')) && existsSync(join(m.runtimeDir, 'recovery-pin.json')));
+    } });
+    assert.equal(result.code, 0, result.out + result.err);
+    assert.match(result.out, /^PASS \(d\) receipt verified: /m);
+    assert.ok(verifierOutputs.length >= 1);
+    for (const o of verifierOutputs) {
+      assert.deepEqual([o.signers.executor, o.signers.issuer], ['SIGNATURE_VALID', 'SIGNATURE_VALID'], JSON.stringify(o));
+      assert.ok(o.inputs.some((i) => i.typ === 'application/vnd.riftseal.key-change.v1+cwt'), 'the key change is an input of the runtime bundle');
+    }
+  } finally { rmSync(out, { recursive: true, force: true }); }
 });

@@ -18,12 +18,31 @@ def test_bundle_set_matches_expected_outputs():
     assert len(BUNDLES) >= 143
 
 
+# schema-4b (1.2at U-200): the owner key chain reasons (src/fixtures/expected-outputs.js isOwnerChainReason): the key change and the
+# mandate history objects, and the mandate's signer reason
+OWNER_CHAIN_OBJECTS = ("key-change", "mandate-history")
+
+
+def _owner_chain(x):
+    return x["object"] in OWNER_CHAIN_OBJECTS or (x["object"] == "mandate" and x["code"] in ("E_MANDATE_SIGNER", "E_MANDATE_MISSING"))
+
+
 @pytest.mark.parametrize("name", BUNDLES)
 def test_bundle_parity(name):
     exp = load_json("conformance", "expected-outputs", f"{name}.json")
     r = verify_bundle(load_bundle_dir(path("conformance", "bundles", name)))
     assert r["exit_code"] == exp["exit_code"]
     assert r["json"] == exp["output_jcs"]
+    # schema-4b: on a bundle of the owner key chain the parity covers the reasons of the chain objects too: object, code and text,
+    # in order (elsewhere it stays the exit code and the JCS output)
+    if "owner_chain_reasons" in exp:
+        got = [{"object": x["object"], "code": x["code"], "message": x["message"]} for x in r["reasons"] if _owner_chain(x)]
+        assert got == exp["owner_chain_reasons"]
+
+
+def test_the_owner_chain_bundles_carry_their_reasons():
+    with_reasons = [n for n in BUNDLES if "owner_chain_reasons" in load_json("conformance", "expected-outputs", f"{n}.json")]
+    assert with_reasons == [n for n in BUNDLES if n.startswith("rotation-")]
 
 
 def test_verifier_output_golden():

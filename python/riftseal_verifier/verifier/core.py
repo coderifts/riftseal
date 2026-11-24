@@ -17,6 +17,8 @@ from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row
 from .failure_report import failure_report_field
 from .consume_leaf import consume_leaf_issues
 from .writer_baseline import writer_baseline_issues
+from .key_change import key_chain, bind_history
+from ..digest import digest
 
 
 def _as_of(a):
@@ -43,13 +45,32 @@ def _pin_version_issue(st, pin):
     return True
 
 
+def _recovery_keys(pin, owners):
+    """schema-4 (1.2at U-200): the pin field `recovery_keys` of the bundle format 1.2at (one entry; the JS recoveryKeys); schema-4b: in
+    the bundle format 1.2at `owner_keys` holds exactly one key, and the recovery key is not that key."""
+    if pin.get(SPEC_VERSION_LABEL) != "1.2at":
+        return []
+    if len(owners) != 1:
+        raise ValueError(f"pin: owner_keys holds exactly one key, the root of the owner key chain, not {len(owners)} (bundle format 1.2at, MIP-OBJ-46)")
+    if "recovery_keys" not in pin:
+        return []
+    keys = pinned_keys(pin["recovery_keys"], "recovery_keys")
+    if len(keys) != 1:
+        raise ValueError(f"pin: recovery_keys holds exactly one key, not {len(keys)} (MIP-OBJ-46)")
+    if any(o.kid == keys[0].kid for o in owners):
+        raise ValueError("pin: the recovery key is the owner key of owner_keys (MIP-DEF-22, MIP-OBJ-46)")
+    return keys
+
+
 def _pin(st, pin):
     if _pin_version_issue(st, pin):
         return None
     try:
         pin = pin or {}
+        owners = pinned_keys(pin.get("owner_keys"), "owner_keys")
         return {
-            "owners": pinned_keys(pin.get("owner_keys"), "owner_keys"),
+            "owners": owners,
+            "recovery": _recovery_keys(pin, owners),
             "issuers": pinned_keys(pin.get("issuer_keys"), "issuer_keys"),
             "mandate_history": [bytes.fromhex(h) for h in pin.get("mandate_history", [])],
             "key_status_snapshots": [bytes.fromhex(h) for h in pin.get("key_status_snapshots", [])],
@@ -93,17 +114,31 @@ def _history(p):
 
 def _open_all(st, b, pin):
     o = {}
-    o["policy"] = open_signed(st, "policy", b["policy"], pin["owners"], unknown_code="E_POLICY_SIGNER") if b.get("policy") is not None else None
+    # schema-4 (1.2at U-200, MIP-OBJ-46): the owner key change chain from the pinned owner key (the JS openAll)
+    o["key_chain"] = key_chain(st, b.get("key_changes", []), pin["owners"], pin["recovery"], pin["issuers"])
+    o["policy"] = open_signed(st, "policy", b["policy"], o["key_chain"]["end"], unknown_code="E_POLICY_SIGNER") if b.get("policy") is not None else None
     o["register"] = open_signed(st, "key-register", b["key_register"], pin["issuers"]) if b.get("key_register") is not None else None
     o["reg_keys"] = _register_keys(st, o["register"])
     o["snapshots"] = (_chain(st, pin["key_status_snapshots"], "key-status-snapshot", pin["issuers"], True, _kss)
                       + _chain(st, b.get("key_status_snapshots", []), "key-status-snapshot", pin["issuers"], False, _kss))
-    o["history"] = (_chain(st, pin["mandate_history"], "mandate-history", pin["owners"], True, _history)
-                    + _chain(st, b.get("mandate_history", []), "mandate-history", pin["owners"], False, _history))
+    o["history"] = (_chain(st, pin["mandate_history"], "mandate-history", o["key_chain"]["all"], True, _history)
+                    + _chain(st, b.get("mandate_history", []), "mandate-history", o["key_chain"]["all"], False, _history))
+    bound_issues, keys_of = bind_history(o["history"], o["key_chain"]["eras"])
+    # MIP-OBJ-44: a successor key that is a registered issuer-operator key (the pinned ones are refused in the chain itself)
+    registered = any(k.kid == r.kid for era in o["key_chain"]["eras"][1:] for k in era["keys"] for r in o["reg_keys"])
+    # schema-4b: the issues keep their object and message (the JS reasons), not only the code
+    o["key_chain_issues"] = (list(o["key_chain"]["issues"])
+                             + ([{"object": "key-change", "code": "E_KEY_CHANGE_SUCCESSOR", "message": "a successor_public_key is a registered issuer-operator key (MIP-OBJ-44, MIP-OBJ-46)"}] if registered else [])
+                             + list(bound_issues))
     o["revocation"] = open_signed(st, "revocation-snapshot", b["revocation_snapshot"], pin["issuers"]) if b.get("revocation_snapshot") is not None else None
     o["receipt"] = open_signed(st, "receipt", b["receipt"], o["reg_keys"], unknown_code="E_EXECUTOR_UNKNOWN")
     o["permit"] = open_signed(st, "permit", b["permit"], pin["issuers"], unknown_code="E_ISSUER_UNKNOWN") if b.get("permit") is not None else None
-    o["mandate"] = open_signed(st, "mandate", b["mandate"], pin["owners"], unknown_code="E_MANDATE_SIGNER") if b.get("mandate") is not None else None
+    o["mandate"] = open_signed(st, "mandate", b["mandate"], o["key_chain"]["all"], unknown_code="E_MANDATE_SIGNER") if b.get("mandate") is not None else None
+    # MIP-OBJ-46: the mandate opens with the key of its own history element (without one, the current owner key)
+    m = o["mandate"]
+    if m is not None and m.ok and find_by_kid(keys_of(digest("mandate-digest", m.payload_bytes).hex()), m.kid) is None:
+        m.ok = False
+        m.out_of_place = True
     o["countersignature"] = open_signed(st, "countersignature", b["countersignature"], pin["issuers"]) if b.get("countersignature") is not None else None
     return o
 
@@ -202,10 +237,14 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
     if not _usable(o["permit"]):
         return ["E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING"]
     permit = o["permit"].payload
-    out = rules.permit_binding(permit, receipt, o["receipt"].kid)
+    # schema-4 (1.2at U-200): the owner key change chain and the mandate history bound to it (MIP-OBJ-46)
+    out = list(o["key_chain_issues"]) + rules.permit_binding(permit, receipt, o["receipt"].kid)
     out += rules.revocation(permit, o["revocation"].payload if o["revocation"] is not None and o["revocation"].ok else None)
     if o["mandate"] is None or not o["mandate"].ok:
-        return out + ["E_MANDATE_SIGNER" if o["mandate"] is not None else "E_MANDATE_MISSING"]
+        # schema-4b: the object and the text of the JS reason (src/verifier/index.js permitContentIssues)
+        message = ("the mandate is signed with an owner key that is not the key of its place in the owner key change chain (MIP-OBJ-46)"
+                   if getattr(o["mandate"], "out_of_place", False) else "no mandate validly signed with the pinned owner key (MIP-DEF-21)")
+        return out + [{"object": "mandate", "code": "E_MANDATE_SIGNER" if o["mandate"] is not None else "E_MANDATE_MISSING", "message": message}]
     mandate = o["mandate"].payload
     # MIP 1.2ao OBJ-44: the mandate may not be signed by an issuer-operator key (pinned issuer or registered key)
     if any(k.kid == o["mandate"].kid for k in list(issuer_keys) + list(o["reg_keys"])):
@@ -267,7 +306,7 @@ def _evaluate(st, b, pin):
             "policy": policy_content, "trusted_transition": trusted}
     r_issues = rules.receipt_issues(receipt, permit, rctx) + (consume_leaf_issues(st, b["consume_leaf"], receipt, next((a for a in anchors if a["kind"] == "log"), None)) if b.get("consume_leaf") is not None else [])
     if b.get("writer_baseline") is not None:
-        r_issues += writer_baseline_issues(st, b["writer_baseline"], receipt, pin["owners"])
+        r_issues += writer_baseline_issues(st, b["writer_baseline"], receipt, o["key_chain"]["end"])
     if r_issues:
         st.reasons.extend({"object": "receipt", "code": c, "message": ""} for c in r_issues)
         return {"verdict": MALFORMED, "receipt": receipt}
@@ -276,7 +315,11 @@ def _evaluate(st, b, pin):
     permit_valid = not p_issues
     pol_issues = rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None else ["E_POLICY_MISSING"]
     for c in p_issues + pol_issues:
-        st.reason("permit/policy", c)
+        # schema-4b: an issue with its own object and message (the owner key chain, the mandate signer) is kept as such
+        if isinstance(c, dict):
+            st.reasons.append(c)
+        else:
+            st.reason("permit/policy", c)
 
     cs_payload = o["countersignature"].payload if _usable(o["countersignature"]) else None
     named = cs_payload["key_status_snapshot_id"] if cs_payload is not None else receipt["key_status_snapshot_id"]

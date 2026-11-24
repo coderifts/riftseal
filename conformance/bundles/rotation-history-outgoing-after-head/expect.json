@@ -1,0 +1,16 @@
+{
+  "bundle": "rotation-history-outgoing-after-head",
+  "conf": [
+    "MIP-CONF-879"
+  ],
+  "note": "MIP 1.2at U-200: a presented history element after the head, signed with the outgoing key and dated before the as_of (what a stolen key could add): refused by its place in the chain",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_KEY_CHANGE_ERA"
+    ]
+  }
+}

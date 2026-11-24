@@ -18,6 +18,10 @@ export const KEY_FILES = {
   rogueOwner: 'rogue-owner.ed25519.json',
   rogueWebauthn: 'rogue.webauthn-p256.json',
   anchorTsa: 'anchor-tsa.esp256.json',
+  // schema-4 (MIP 1.2at U-200): the owner key rotation
+  owner2: 'owner-signing-2.ed25519.json',
+  owner3: 'owner-signing-3.ed25519.json',
+  recovery: 'owner-recovery.ed25519.json',
 };
 
 function load(name) {

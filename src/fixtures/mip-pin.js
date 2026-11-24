@@ -19,3 +19,8 @@ export const MIP_AR_SHA256 = 'ca40ca18314b2b5964d5e4a1835c5df1fe2ae0f36e59444e1d
 // the reproduction target of MIP_LAYER=12ar and the English side of test/mip-12ar-equivalence.test.js (frozen on 1.2aq ↔ 1.2ar).
 export const MIP_AS_FILE = 'spec/mip/riftseal-mip-v1.2as.md';
 export const MIP_AS_SHA256 = 'f8cc5057be83e91b4b31376aa2acf849c07a9961a9cd8a0e05df738d830ed73b';
+// MIP 1.2at (schema-4): the owner key rotation (changes12at.py over 1.2as), the default layer of the generator. The schemas, the
+// verifier 2.1 schema (its table version 1.2at), the CONF coverage, the known CONF id module, the consume vector and the P11 meta test
+// read it; the 1.2as pin above stays the reproduction target of MIP_LAYER=12as and the source of the 1.2as table.
+export const MIP_AT_FILE = 'spec/mip/riftseal-mip-v1.2at.md';
+export const MIP_AT_SHA256 = '6fa8b7cf2aa6bfdbe9f3cb108d57e6ffb4fb6d81547c39ea7cd46d5d3dff1780';

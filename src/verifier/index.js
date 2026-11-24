@@ -7,6 +7,8 @@ import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP, MIP_VERSIONS } fr
 import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
 import { createState, reason, openSigned, recordInputTyp } from './inputs.js';
 import { writerBaselineIssues } from './writer-baseline.js';
+import { keyChain, bindHistory } from './key-change.js';
+import { digest } from '../digest.js';
 import { newestOfChain, isAncestorOrSelf, keyState, verdictRow, accepting } from './status.js';
 import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
@@ -45,11 +47,28 @@ function pinVersionIssue(st, pin) {
   return true;
 }
 
+/**
+ * schema-4 (1.2at U-200): the recovery key of the owner key change chain, the pin field `recovery_keys` of the bundle format 1.2at
+ * (one {kid, cose_key} entry; an earlier format does not read it). schema-4b: in the bundle format 1.2at `owner_keys` is the chain's
+ * root with exactly one key, and the recovery key is not that key. @returns the pinned entries (none without the field)
+ */
+function recoveryKeys(pin, owners) {
+  if (pin?.[SPEC_VERSION_LABEL] !== '1.2at') return [];
+  if (owners.length !== 1) throw new Error(`pin: owner_keys holds exactly one key, the root of the owner key chain, not ${owners.length} (bundle format 1.2at, MIP-OBJ-46)`);
+  if (pin.recovery_keys === undefined) return [];
+  const keys = pinnedKeys(pin.recovery_keys, 'recovery_keys');
+  if (keys.length !== 1) throw new Error(`pin: recovery_keys holds exactly one key, not ${keys.length} (MIP-OBJ-46)`);
+  if (owners.some((o) => sameBytes(o.kid, keys[0].kid))) throw new Error('pin: the recovery key is the owner key of owner_keys (MIP-DEF-22, MIP-OBJ-46)');
+  return keys;
+}
+
 function loadPin(st, pin) {
   if (pinVersionIssue(st, pin)) return null;
   try {
+    const owners = pinnedKeys(pin?.owner_keys, 'owner_keys');
     return {
-      owners: pinnedKeys(pin?.owner_keys, 'owner_keys'),
+      owners,
+      recovery: recoveryKeys(pin, owners),
       issuers: pinnedKeys(pin?.issuer_keys, 'issuer_keys'),
       mandateHistory: (pin?.mandate_history ?? []).map(fromHex),
       keyStatusSnapshots: (pin?.key_status_snapshots ?? []).map(fromHex),
@@ -110,7 +129,10 @@ const unjudgeable = (verdict, receiptPayload) => ({ verdict, receiptPayload });
 /** Opens the signed inputs; receipt errors lead to the "unjudgeable" branch. */
 function openAll(st, b, pin) {
   const o = {};
-  o.policy = b.policy ? openSigned(st, 'policy', b.policy, pin.owners, { unknownCode: 'E_POLICY_SIGNER' }) : null;
+  // schema-4 (1.2at U-200, MIP-OBJ-46): the owner key change chain from the pinned owner key; without a key change its only key set
+  // is the pin's, and every owner object opens as before
+  o.keyChain = keyChain(st, b.keyChanges ?? [], { owners: pin.owners, recovery: pin.recovery, issuerKeys: pin.issuers });
+  o.policy = b.policy ? openSigned(st, 'policy', b.policy, o.keyChain.end, { unknownCode: 'E_POLICY_SIGNER' }) : null;
   o.register = b.keyRegister ? openSigned(st, 'key-register', b.keyRegister, pin.issuers) : null;
   o.regKeys = registerKeys(st, o.register);
   o.snapshots = [
@@ -118,13 +140,19 @@ function openAll(st, b, pin) {
     ...chainElements(st, b.keyStatusSnapshots ?? [], 'key-status-snapshot', pin.issuers, false, kssElement),
   ];
   o.history = [
-    ...chainElements(st, pin.mandateHistory, 'mandate-history', pin.owners, true, historyElement),
-    ...chainElements(st, b.mandateHistory ?? [], 'mandate-history', pin.owners, false, historyElement),
+    ...chainElements(st, pin.mandateHistory, 'mandate-history', o.keyChain.all, true, historyElement),
+    ...chainElements(st, b.mandateHistory ?? [], 'mandate-history', o.keyChain.all, false, historyElement),
   ];
+  const bound = bindHistory(o.history, o.keyChain.eras);
+  // MIP-OBJ-44: a successor key that is a registered issuer-operator key (the pinned ones are refused in the chain itself)
+  const registered = o.keyChain.eras.slice(1).some((x) => x.keys.some((k) => o.regKeys.some((r) => sameBytes(r.kid, k.kid))));
+  o.keyChainIssues = [...o.keyChain.issues, ...(registered ? [{ object: 'key-change', code: 'E_KEY_CHANGE_SUCCESSOR', message: 'a successor_public_key is a registered issuer-operator key (MIP-OBJ-44, MIP-OBJ-46)' }] : []), ...bound.issues];
   o.revocation = b.revocationSnapshot ? openSigned(st, 'revocation-snapshot', b.revocationSnapshot, pin.issuers) : null;
   o.receipt = openSigned(st, 'receipt', b.receipt, o.regKeys, { unknownCode: 'E_EXECUTOR_UNKNOWN' });
   o.permit = b.permit ? openSigned(st, 'permit', b.permit, pin.issuers, { unknownCode: 'E_ISSUER_UNKNOWN' }) : null;
-  o.mandate = b.mandate ? openSigned(st, 'mandate', b.mandate, pin.owners, { unknownCode: 'E_MANDATE_SIGNER' }) : null;
+  o.mandate = b.mandate ? openSigned(st, 'mandate', b.mandate, o.keyChain.all, { unknownCode: 'E_MANDATE_SIGNER' }) : null;
+  // MIP-OBJ-46: the mandate opens with the key of its own history element (without one, the current owner key)
+  if (o.mandate?.ok && !findByKid(bound.keysOf(hex(digest('mandate-digest', o.mandate.payloadBytes))), o.mandate.kid)) o.mandate = { ...o.mandate, ok: false, outOfPlace: true };
   o.countersignature = b.countersignature ? openSigned(st, 'countersignature', b.countersignature, pin.issuers) : null;
   return o;
 }
@@ -196,10 +224,12 @@ function trustedTransition(st, b, o, receipt) {
 function permitContentIssues(o, ctx) {
   const permit = o.permit?.payload && !o.permit.structural ? o.permit.payload : null;
   if (!permit) return [{ object: 'permit', code: o.permit ? 'E_PERMIT_STRUCTURE' : 'E_PERMIT_MISSING', message: 'no judgeable Permit' }];
-  const out = [...permitBindingIssues(permit, ctx.receipt, o.receipt.kid)];
+  // schema-4 (1.2at U-200): the owner key change chain and the mandate history bound to it (MIP-OBJ-46)
+  const out = [...o.keyChainIssues, ...permitBindingIssues(permit, ctx.receipt, o.receipt.kid)];
   out.push(...revocationIssues(permit, o.revocation?.ok ? o.revocation.payload : null));
   if (!o.mandate?.ok) {
-    out.push({ object: 'mandate', code: o.mandate ? 'E_MANDATE_SIGNER' : 'E_MANDATE_MISSING', message: 'no mandate validly signed with the pinned owner key (MIP-DEF-21)' });
+    const message = o.mandate?.outOfPlace ? 'the mandate is signed with an owner key that is not the key of its place in the owner key change chain (MIP-OBJ-46)' : 'no mandate validly signed with the pinned owner key (MIP-DEF-21)';
+    out.push({ object: 'mandate', code: o.mandate ? 'E_MANDATE_SIGNER' : 'E_MANDATE_MISSING', message });
     return out;
   }
   const mandate = o.mandate.payload;
@@ -252,7 +282,7 @@ function evaluate(st, b, pin) {
   const policyContent = o.policy?.payload && !o.policy.structural ? o.policy.payload : null;
   const rctx = { anchored: Boolean(anchor), countersignaturePresent: Boolean(o.countersignature), policy: policyContent, trustedTransition: trusted };
   const rIssues = [...receiptIssues(receipt, permit, rctx), ...(b.consumeLeaf ? consumeLeafIssues(st, b.consumeLeaf, receipt, anchors.find((x) => x.kind === 'log') ?? null) : []),
-    ...(b.writerBaseline ? writerBaselineIssues(st, b.writerBaseline, receipt, pin.owners) : [])];
+    ...(b.writerBaseline ? writerBaselineIssues(st, b.writerBaseline, receipt, o.keyChain.end) : [])];
   if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
 
   const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers, ownerKeys: pin.owners });

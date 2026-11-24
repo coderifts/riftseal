@@ -1,0 +1,27 @@
+{
+  "bundle": "rotation-digest-break",
+  "exit_code": 1,
+  "output_jcs": "{\"as_of\":{\"source\":\"anchored\",\"value\":1794355400},\"countersign\":\"pending\",\"inputs\":[{\"digest\":\"_5LiRIScirqIgZdp5TT6wv26Y2GMP9dIYAXhd7sJQEw\",\"typ\":\"application/vnd.riftseal.anchor.v1+cbor\"},{\"digest\":\"WxMYhUHpYEGZx1R2Pn4k5lHrATDJIKbaZHRra9vKgnU\",\"typ\":\"application/vnd.riftseal.countersignature.v1+cwt\"},{\"digest\":\"WgTuarC4GHK_SjdsmfIDbQPchtD-2hYtvUTYjKgbJt0\",\"typ\":\"application/vnd.riftseal.key-change.v1+cwt\"},{\"digest\":\"l90ptDBSIamWk0zSJaVFnUfaHuMYbUny00sEV6tPWMA\",\"typ\":\"application/vnd.riftseal.key-change.v1+cwt\"},{\"digest\":\"c7-EdxRMhMxtxC7W5owRcRc61NPZ9u5OexdPgCEgDkk\",\"typ\":\"application/vnd.riftseal.key-register.v1+cwt\"},{\"digest\":\"Iuvr0x1BzutcTgbcOfHY2aVAoEfZ2mXLBi6G4yQkCGQ\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"JpiVAYI9unvIIH2zessGZ0CoI3pUUHRBxvztqK_8-8o\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"GPar9DZKAUzyi7pjvnsYTJUcFRGpSYY8rgVoPPkGBxI\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"Z8WqDR9hRuIl8gb_5Bd0mtvRXDvygMJS2T4ul4mPrjg\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"rP_D0PGMDfvbkiwFCOEoweWrB2YJO-xuqDL7A4O5t24\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"bfesHuqKBlB591NkOC_RV3xRC0EKc1tuoyBfYMTCyyw\",\"typ\":\"application/vnd.riftseal.mandate.v1+cwt\"},{\"digest\":\"vn71RUJwN9pb09vFAGKL_Ip2O4JhBhe9cm1UwEvUTg0\",\"typ\":\"application/vnd.riftseal.permit.v1+cwt\"},{\"digest\":\"9chg918kzYhZ2MRup160NAMWcHIT8mmGDffpapkzHww\",\"typ\":\"application/vnd.riftseal.policy.v1+cwt\"},{\"digest\":\"-lUVjO1bFiOOI6Myq0m-u_Zp_aq8l8KbyFbZURcurak\",\"typ\":\"application/vnd.riftseal.receipt.v1+cwt\"},{\"digest\":\"y1rRrL-4QLnQt6DG5nA7vujM-qAZbESuju6tsUltuz0\",\"typ\":\"application/vnd.riftseal.revocation-snapshot.v1+cwt\"}],\"key_status_evaluation\":\"not_evaluated\",\"log_completeness\":\"unproven\",\"mandate_status_evaluation\":\"not_evaluated\",\"mip_version\":\"riftseal-mip/1.0\",\"proves\":\"none\",\"proves_ceiling\":\"none_invalid_receipt\",\"receipt_verdict\":\"SIGNATURE_OR_PERMIT_INVALID\",\"signers\":{\"countersigner\":\"SIGNATURE_OR_PERMIT_INVALID\",\"executor\":\"SIGNATURE_OR_PERMIT_INVALID\",\"issuer\":\"SIGNATURE_OR_PERMIT_INVALID\"},\"verifier_version\":\"riftseal-verify/0.1.0\"}",
+  "owner_chain_reasons": [
+    {
+      "object": "mandate-history",
+      "code": "E_SIGNER_UNKNOWN",
+      "message": "the signer kid is not among the pinned / registered keys"
+    },
+    {
+      "object": "mandate",
+      "code": "E_MANDATE_SIGNER",
+      "message": "the signer kid is not among the pinned / registered keys"
+    },
+    {
+      "object": "key-change",
+      "code": "E_KEY_CHANGE_DIGEST",
+      "message": "key change 1: previous_change_digest is not the 2.2 input digest of key change 0 (MIP-OBJ-46)"
+    },
+    {
+      "object": "mandate",
+      "code": "E_MANDATE_SIGNER",
+      "message": "no mandate validly signed with the pinned owner key (MIP-DEF-21)"
+    }
+  ]
+}

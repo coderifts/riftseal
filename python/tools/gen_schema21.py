@@ -13,14 +13,16 @@ import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # schema-1: the table version → its MIP file; schema-3 (1.2as U-198): 1.2as adds the four receipt rows of D8
+# schema-4 (1.2at U-200): 1.2at adds the key change row of MIP-DEF-22
 TABLE_SOURCES = {"1.2ar": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md"),
-                 "1.2as": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2as.md")}
+                 "1.2as": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2as.md"),
+                 "1.2at": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2at.md")}
 LEGACY_SPEC_VERSION = "1.2ar"
 MIP = TABLE_SOURCES[LEGACY_SPEC_VERSION]
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")
 OUT_CONSUME = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "consume_record21.py")
 OBJECTS = ("permit", "receipt", "countersignature", "mandate", "policy", "revocation-snapshot", "key-register",
-           "key-status-snapshot", "server-statement", "mandate-history")
+           "key-status-snapshot", "server-statement", "mandate-history", "key-change")
 
 HEAD = re.compile(r"^\*\*(.+?)\*\* — `typ` `application/vnd\.riftseal\.([a-z-]+)\.v1\+cwt` — ")
 ROW = re.compile(r"^\| `([^`]+)` \| (.+?) \| (.+?) \| (.*) \|$")
@@ -98,7 +100,8 @@ def read_tables():
 
 
 def render(tables):
-    data = {v: {slug: t[slug] for slug in OBJECTS} for v, t in tables.items()}
+    # schema-4: an object without a row in a version (the key change before 1.2at) is not in that version's table
+    data = {v: {slug: t[slug] for slug in OBJECTS if slug in t} for v, t in tables.items()}
     sources = "; ".join(f"{v} from the MIP {v} 2.1 field table (spec/mip/{os.path.basename(p)})" for v, p in TABLE_SOURCES.items())
     return ("# GENERATED FILE (python/tools/gen_schema21.py): the 2.1 field tables for the verifier payload check, one closed table per spec\n"
             f"# version (MIP 1.2as U-196): {sources}.\n"

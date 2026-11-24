@@ -302,7 +302,8 @@ export function ownerKeyCheck(env, baseDir) {
   const path = join(resolve(baseDir, env.RIFTSEAL_RUNTIME_DIR), JOURNAL_FILE);
   let journal;
   try { journal = JSON.parse(readFileSync(path, 'utf8')); } catch { return fail('owner-key', `no provisioning journal at ${path}: the removal of the owner signing key is not recorded (riftseal-provision owner-key removed, MIP-DIV-21)`); }
-  const keyPath = journal?.steps?.keys?.result?.owner_key_path;
+  // schema-4 (1.2at U-200): after an owner key change the current owner key is the last key change's new key file
+  const keyPath = (Array.isArray(journal?.owner_key_rotations) ? journal.owner_key_rotations.at(-1)?.owner_key_path : undefined) ?? journal?.steps?.keys?.result?.owner_key_path;
   if (typeof keyPath !== 'string') return fail('owner-key', 'the provisioning journal names no owner signing key file (riftseal-provision keys)');
   if (existsSync(keyPath)) return fail('owner-key', OWNER_KEY_PRESENT(keyPath));
   const r = journal.owner_key_removed;

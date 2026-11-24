@@ -17,6 +17,7 @@ class EnvelopeError(ValueError):
     def __init__(self, code, message, signature=False, unsupported=False):
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.message = message  # schema-4: the text without the code (the JS EnvelopeError message)
         self.signature = signature
         self.unsupported = unsupported  # the spec version is unknown (UNKNOWN_PROFILE_VERSION, not MALFORMED)
 
@@ -26,6 +27,9 @@ def fields_for(slug, spec_version):
     v = LEGACY_SPEC_VERSION if spec_version is None else spec_version
     if v not in SCHEMA21_BY_VERSION:
         raise EnvelopeError(E_SPEC_VERSION_UNSUPPORTED, unsupported_message(f"the {slug} protected header", spec_version), unsupported=True)
+    # schema-4 (1.2at U-200): an object whose row is not in that version's table (the key change before 1.2at) is a schema error
+    if slug not in SCHEMA21_BY_VERSION[v]:
+        raise EnvelopeError("E_SCHEMA", f"the 2.1 table of version {v} has no {slug} row (the {slug} object carries spec version 1.2at or later)")
     return SCHEMA21_BY_VERSION[v][slug]["fields"]
 
 

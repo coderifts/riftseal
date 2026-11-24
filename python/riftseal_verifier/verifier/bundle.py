@@ -12,7 +12,9 @@ FILES = {
     "writer_baseline": "writer-baseline.cose",  # schema-3 (1.2as U-198): optional owner-signed writer baseline
     "pin": "pin.json", "as_of": "as-of.json",
 }
-LISTS = {"key_status_snapshots": "key-status-snapshot", "server_statements": "server-statement", "mandate_history": "mandate-history"}
+LISTS = {"key_status_snapshots": "key-status-snapshot", "server_statements": "server-statement", "mandate_history": "mandate-history",
+         "key_changes": "key-change"}  # schema-4 (1.2at U-200): the owner key change objects, key-change.<generation>.cose
+LIST_EXT = {"key_changes": "cose"}
 
 
 def _read(path):
@@ -33,7 +35,7 @@ def load_bundle_dir(directory):
             b[k] = _json(p) if name.endswith(".json") else _read(p)
     names = os.listdir(directory)
     for k, prefix in LISTS.items():
-        rx = re.compile(rf"^{re.escape(prefix)}\.(\d+)\.cbor$")
+        rx = re.compile(rf"^{re.escape(prefix)}\.(\d+)\.{LIST_EXT.get(k, 'cbor')}$")
         hits = sorted(((int(m.group(1)), n) for n in names for m in [rx.match(n)] if m))
         b[k] = [_read(os.path.join(directory, n)) for _, n in hits]
     return b

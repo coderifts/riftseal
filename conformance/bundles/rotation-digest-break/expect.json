@@ -1,0 +1,17 @@
+{
+  "bundle": "rotation-digest-break",
+  "conf": [
+    "MIP-CONF-877"
+  ],
+  "note": "MIP 1.2at U-200: generation 1 whose previous_change_digest is not the input digest of generation 0",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_KEY_CHANGE_DIGEST",
+      "E_MANDATE_SIGNER"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "bundle": "rotation-recovery-equals-owner",
+  "conf": [
+    "MIP-CONF-878"
+  ],
+  "note": "MIP 1.2at U-200: a pin whose recovery key is its owner key (a stolen owner key would sign a compromise key change): E_PIN",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PIN"
+    ]
+  }
+}

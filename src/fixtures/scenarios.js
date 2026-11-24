@@ -432,6 +432,67 @@ export function scenarios() {
     'MIP 1.2as U-198: an enforce receipt whose new_tip_oid and observed_tip_oid name different tips (MIP-OBJ-41)');
   add('receipt-1.2as-baseline-absent', ['MIP-CONF-869'], v12as(enforceGit, { post: undefined }), ok('request', { ceiling: 'request_row' }),
     'MIP 1.2as U-198: without the writer-baseline element the receipt is judged as before (the digest is the executor statement alone)');
+
+  // schema-4 (MIP 1.2at U-200, MIP-DEF-22, MIP-OBJ-46): the owner key change chain, bundle format 1.2at. The mandate history has one
+  // element per key; a key change's mandate_history_head names the last element of the outgoing key, and the policy (the same
+  // payload) and the newest mandate are signed with the end of the chain
+  const V1 = fixed('rotation/mandate-v1', 32); const V2 = fixed('rotation/mandate-v2', 32);
+  const DAY = 86400;
+  const v1Own = { version: 1, validFrom: T0 - 3 * DAY, digest: V1, signer: 'owner' };
+  const rotated = (signer, own, keyChanges, more = {}) => ({
+    pinSpec: '1.2at', keyChanges, mandate: set([['mandate_version', own.length]]), mandateSigner: signer, policySigner: signer,
+    history: { own }, ...more,
+  });
+  const planned1 = (more = {}, change = {}) => rotated('owner2', [v1Own, { version: 2, validFrom: T0 - DAY, digest: 'self', previous: V1, signer: 'owner2' }],
+    [{ generation: 0, signer: 'owner', successor: 'owner2', reason: 'planned', head: V1, ...change }], more);
+  add('rotation-planned-1', ['MIP-CONF-871'], planned1(), ok('request'),
+    'MIP 1.2at U-200: one planned key change signed with the pinned owner key; the policy (same payload), the new mandate version and its history element signed with the successor key');
+  add('rotation-planned-old-receipt', ['MIP-CONF-871'], {
+    pinSpec: '1.2at', policySigner: 'owner2',
+    keyChanges: [{ generation: 0, signer: 'owner', successor: 'owner2', reason: 'planned', head: 'self' }],
+    history: { own: [{ version: 1, validFrom: T0 - DAY, digest: 'self', signer: 'owner' }, { version: 2, validFrom: T0 + 1000, digest: V2, previous: 'self', signer: 'owner2' }] },
+  }, ok('request'), 'MIP 1.2at U-200: a receipt of the earlier mandate (signed with the pinned key, the head of the key change); the newer element of the successor key is valid only after the as_of');
+  add('rotation-planned-2', ['MIP-CONF-872'], rotated('owner3', [v1Own, { version: 2, validFrom: T0 - 2 * DAY, digest: V2, previous: V1, signer: 'owner2' }, { version: 3, validFrom: T0 - DAY, digest: 'self', previous: V2, signer: 'owner3' }],
+    [{ generation: 0, signer: 'owner', successor: 'owner2', head: V1 }, { generation: 1, signer: 'owner2', successor: 'owner3', head: V2 }]), ok('request'),
+  'MIP 1.2at U-200: two planned key changes, the second bound to the first by its 2.2 input digest; the mandate of the third key');
+  add('rotation-compromise', ['MIP-CONF-873'], planned1({ pinRecovery: 'recovery' }, { signer: 'recovery', reason: 'compromise' }), ok('request'),
+    'MIP 1.2at U-200: a compromise key change signed with the pinned recovery key alone (pin recovery_keys)');
+  // the negatives (MIP-OBJ-46)
+  add('rotation-generation-skipped', ['MIP-CONF-874'], rotated('owner3', [v1Own, { version: 2, validFrom: T0 - 2 * DAY, digest: V2, previous: V1, signer: 'owner2' }, { version: 3, validFrom: T0 - DAY, digest: 'self', previous: V2, signer: 'owner3' }],
+    [{ generation: 0, signer: 'owner', successor: 'owner2', head: V1 }, { generation: 2, signer: 'owner2', successor: 'owner3', head: V2 }]), permitInvalid('E_KEY_CHANGE_GENERATION', 'E_MANDATE_SIGNER'),
+  'MIP 1.2at U-200: generation 0, then 2: the chain ends at generation 0, and the mandate of the third key does not open');
+  add('rotation-planned-foreign-signer', ['MIP-CONF-875'], planned1({}, { signer: 'rogueOwner' }), permitInvalid('E_KEY_CHANGE_SIGNER', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: a planned key change signed with a key that is neither the pinned owner key nor the recovery key');
+  add('rotation-compromise-old-owner', ['MIP-CONF-876'], planned1({ pinRecovery: 'recovery' }, { reason: 'compromise' }), permitInvalid('E_KEY_CHANGE_REASON_SIGNER', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: a compromise key change signed with the outgoing (stolen) owner key, not the recovery key');
+  add('rotation-planned-recovery-signer', ['MIP-CONF-876'], planned1({ pinRecovery: 'recovery' }, { signer: 'recovery' }), permitInvalid('E_KEY_CHANGE_REASON_SIGNER', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: a planned key change signed with the recovery key');
+  add('rotation-digest-break', ['MIP-CONF-877'], rotated('owner3', [v1Own, { version: 2, validFrom: T0 - 2 * DAY, digest: V2, previous: V1, signer: 'owner2' }, { version: 3, validFrom: T0 - DAY, digest: 'self', previous: V2, signer: 'owner3' }],
+    [{ generation: 0, signer: 'owner', successor: 'owner2', head: V1 }, { generation: 1, signer: 'owner2', successor: 'owner3', head: V2, previous: fixed('rotation/other-change', 32) }]), permitInvalid('E_KEY_CHANGE_DIGEST', 'E_MANDATE_SIGNER'),
+  'MIP 1.2at U-200: generation 1 whose previous_change_digest is not the input digest of generation 0');
+  add('rotation-generation-0-digest', ['MIP-CONF-877'], planned1({}, { previous: fixed('rotation/before-the-first', 32) }), permitInvalid('E_KEY_CHANGE_DIGEST', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: generation 0 with a non-null previous_change_digest');
+  add('rotation-compromise-no-recovery', ['MIP-CONF-878'], planned1({}, { signer: 'recovery', reason: 'compromise' }), permitInvalid('E_KEY_CHANGE_RECOVERY_MISSING', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: a compromise key change in a bundle whose pin names no recovery key');
+  add('rotation-history-outgoing-after-head', ['MIP-CONF-879'], planned1({ history: { own: [v1Own, { version: 2, validFrom: T0 - DAY, digest: 'self', previous: V1, signer: 'owner2' }],
+    presented: [{ version: 3, validFrom: T0 - 3600, digest: fixed('rotation/forged-v3', 32), previous: 'self', signer: 'owner' }] } }), permitInvalid('E_KEY_CHANGE_ERA'),
+  'MIP 1.2at U-200: a presented history element after the head, signed with the outgoing key and dated before the as_of (what a stolen key could add): refused by its place in the chain');
+  add('rotation-head-unknown', ['MIP-CONF-879'], planned1({}, { head: fixed('rotation/no-such-element', 32) }), permitInvalid('E_KEY_CHANGE_HEAD', 'E_KEY_CHANGE_ERA'),
+    'MIP 1.2at U-200: a mandate_history_head that names no element of the mandate history');
+  add('rotation-new-key-without-change', ['MIP-CONF-880'], rotated('owner2', [v1Own, { version: 2, validFrom: T0 - DAY, digest: 'self', previous: V1, signer: 'owner2' }], []), permitInvalid('E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: the mandate, the policy and the history element of another owner key, without a key change: E_MANDATE_SIGNER as before');
+  add('rotation-key-change-without-spec-version', ['MIP-CONF-881'], planned1({}, { spec: null }), permitInvalid('E_SCHEMA', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: a key change without the spec version (the 1.2ar table has no key change row): a schema error, the chain ends before it');
+  add('rotation-key-change-reason-not-in-enum', ['MIP-CONF-881'], planned1({}, { reason: 'routine' }), permitInvalid('E_SCHEMA', 'E_MANDATE_SIGNER'),
+    'MIP 1.2at U-200: a key change whose reason is outside its enum');
+  // schema-4b (1.2at U-200): the pin of the bundle format 1.2at: one owner key (the chain's root), a recovery key that is not it
+  add('rotation-pin-two-owner-keys', ['MIP-CONF-880'], planned1({ pinOwners: ['owner', 'owner2'] }), malformed('E_PIN'),
+    'MIP 1.2at U-200: a pin of the bundle format 1.2at with two owner keys (the second the successor): E_PIN, owner_keys is the root with one key');
+  add('rotation-recovery-equals-owner', ['MIP-CONF-878'], planned1({ pinRecovery: 'owner' }, { signer: 'owner', reason: 'compromise' }), malformed('E_PIN'),
+    'MIP 1.2at U-200: a pin whose recovery key is its owner key (a stolen owner key would sign a compromise key change): E_PIN');
+  add('rotation-history-tail', ['MIP-CONF-879'], rotated('owner3', [{ version: 3, validFrom: T0 - DAY, digest: 'self', previous: V2, signer: 'owner3' }],
+    [{ generation: 0, signer: 'owner', successor: 'owner2', head: V1 }, { generation: 1, signer: 'owner2', successor: 'owner3', head: V2 }]), permitInvalid('E_KEY_CHANGE_HEAD'),
+  'MIP 1.2at U-200: both key changes, but the pin holds only the newest mandate history element: the heads are not on the chain, E_KEY_CHANGE_HEAD (the bundle or the pin carries the history up to the first head)');
   return S;
 }
 

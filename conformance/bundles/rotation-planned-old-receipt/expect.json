@@ -1,0 +1,16 @@
+{
+  "bundle": "rotation-planned-old-receipt",
+  "conf": [
+    "MIP-CONF-871"
+  ],
+  "note": "MIP 1.2at U-200: a receipt of the earlier mandate (signed with the pinned key, the head of the key change); the newer element of the successor key is valid only after the as_of",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

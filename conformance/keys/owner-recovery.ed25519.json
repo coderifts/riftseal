@@ -1,0 +1,12 @@
+{
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "owner recovery key (pin recovery_keys; signs a compromise key change, MIP-DEF-22)",
+  "alg": -19,
+  "jwk": {
+    "crv": "Ed25519",
+    "d": "JizlhBeiFB2zOym2vPAtMYBvCcIzs4ZWROG3tkS4Rks",
+    "x": "tG4YfPs5LOs_HrZKQGByO9XWiKsgvAbdCPu31DjC0qA",
+    "kty": "OKP"
+  },
+  "kid_hex": "68d80b0941ba72e76ff988e276c4a2ee8c9e27889441670692c3c162fe075e0f"
+}

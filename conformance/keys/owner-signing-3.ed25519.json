@@ -1,0 +1,12 @@
+{
+  "warning": "TEST ONLY: test key for the MIP fixtures; not for production use, the private part is public.",
+  "role": "third owner signing key (the successor of the second key change, MIP-DEF-22)",
+  "alg": -19,
+  "jwk": {
+    "crv": "Ed25519",
+    "d": "Wi7pMUpvUmNpEQ1x_n5iU-xikkMRBOAklHYRWIfS86M",
+    "x": "uYaHox8eUwMGC_Y9q8qOITnvktHaVbxncdQLB_LFLmM",
+    "kty": "OKP"
+  },
+  "kid_hex": "1cf86fd27ac2d7476afc5d1f929b11e7df7abc2e9700948475e3b14aed31b4f2"
+}

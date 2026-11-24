@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS, TABLE41_SCHEMA_OBJECTS, TABLE_SOURCES } from '../src/fixtures/schemas.js';
 import { SCHEMA21, SCHEMA21_BY_VERSION } from '../src/verifier/schema21.js';
 import { LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../src/spec-version.js';
-import { MIP_AR_FILE, MIP_AS_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_AR_FILE, MIP_AS_FILE, MIP_AT_FILE } from '../src/fixtures/mip-pin.js';
 import { readdirSync, existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
@@ -16,11 +16,12 @@ import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter passport (the adapter declaration, not signed)': 'adapter-passport' };
-// MIP 1.2as: the source of the schemas is the 2.1 field table of the current English edition (U-163: closed enums, optional fields)
+// MIP 1.2as: the source of the schemas is the 2.1 field table of the current English edition (U-163: closed enums, optional fields);
+// schema-4 (1.2at U-200): the 1.2at table, with the key change row
 const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS, ...TABLE41_SCHEMA_OBJECTS];
 
 function table21() {
-  const text = read(MIP_AS_FILE);
+  const text = read(MIP_AT_FILE);
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;
@@ -110,7 +111,7 @@ test('MIP-CONF-795: the schemas/ files equal the current generator output', () =
 
 /** The 4.1 table rows of the current MIP: the object name and the file paths of its schema and golden cells (backticked paths). */
 function table41Rows() {
-  const text = read(MIP_AS_FILE);
+  const text = read(MIP_AT_FILE);
   const sec = text.slice(text.indexOf('### 4.1'), text.indexOf('## 5.'));
   return sec.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Object') && !l.startsWith('|---')).map((l) => {
     const cells = l.split('|').slice(1, -1).map((c) => c.trim());
@@ -121,7 +122,7 @@ function table41Rows() {
 
 test('MIP-CONF-795 (1.2as U-197, U-198): every schema file and golden file a 4.1 row names exists under that name; the head assertion row names no CDDL file and points to the 2.2 prefix and the TPMS_ATTEST structure; the configuration change row is marked as not emitted', () => {
   const rows = table41Rows();
-  assert.equal(rows.length, 23);
+  assert.equal(rows.length, 24); // schema-4 (1.2at U-200): + the owner key change
   // schema-3 (1.2as U-198): the three golden files of the schema-2 remainder (server statement, mandate history, anchor) are written
   const missing = rows.flatMap((r) => [...r.schemas, ...r.golden].filter((p) => !existsSync(new URL(p, ROOT))));
   assert.deepEqual(missing, []);
@@ -152,7 +153,7 @@ test('MIP-CONF-192: the JSON Schema does not match the JSON projection of the CD
   const pairs = generatedPairs();
   assert.deepEqual(pairs.filter((p) => !p.generated).map((p) => p.f), ['anchor.v1.cddl', 'verifier-output.v1.cddl']);
   const generated = pairs.filter((p) => p.generated);
-  assert.equal(generated.length, 23, 'the pairs generated from 2.1 (1.2aq: the adapter passport too; 1.2as U-197: the six 4.1 objects without a schema file)');
+  assert.equal(generated.length, 24, 'the pairs generated from 2.1 (1.2aq: the adapter passport too; 1.2as U-197: the six 4.1 objects without a schema file; 1.2at U-200: the key change)');
   // the projection independent of the generator (integer key → decimal text, bstr → base64url, .size n → ⌈4n/3⌉) matches for every pair
   const diffs = generated.filter((p) => !isDeepStrictEqual(normalize(projectCddl(p.cddl)), structural(p.json))).map((p) => p.f);
   assert.deepEqual(diffs, []);
@@ -188,15 +189,27 @@ test('MIP 1.2as U-196, U-198 (MIP-CONF-867, MIP-CONF-869): the 2.1 field tables 
   assert.deepEqual(optional, ['| `package_digest`', '| `parents`', '| `expected_tree_sha256`', '| `observed_tree_sha256`', '| `check_run_id`']);
   const back = as.filter((l) => !isAdded(l)).map((l) => (/not mandatory/.test(l) ? l.replace(', optional | ', ' | ') : l));
   assert.deepEqual(back, ar, 'without the U-198 rows the 1.2as 2.1 table is the 1.2ar table');
+  // schema-4 (1.2at U-200): the 1.2at 2.1 rows are the 1.2as rows with exactly the key change block (its heading, the header and its
+  // six rows) before the sampling record; the 5.1 output table is byte-identical
+  assert.equal(block(read(MIP_AT_FILE), '\n### 5.1 ', '\n## 6. '), out51, '5.1 unchanged in 1.2at');
+  const at = rows(read(MIP_AT_FILE));
+  const kc = at.indexOf(at.find((l) => l.startsWith('**Owner key change** — `typ` `application/vnd.riftseal.key-change.v1+cwt`')));
+  assert.ok(kc > 0);
+  assert.deepEqual(at.slice(kc + 3, kc + 9).map((l) => l.split(' | ')[0]), ['| `iat`', '| `generation`', '| `previous_change_digest`', '| `successor_public_key`', '| `reason`', '| `mandate_history_head`']);
+  assert.ok(at[kc + 9].startsWith('**Sampling post-verification record**'));
+  assert.deepEqual([...at.slice(0, kc), ...at.slice(kc + 9)], as, 'without the key change block the 1.2at 2.1 table is the 1.2as table');
   // the versions of the tables and their sources
-  assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as']);
+  assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as', '1.2at']);
   assert.deepEqual(Object.keys(TABLE_SOURCES), SPEC_VERSIONS);
   assert.equal(TABLE_SOURCES['1.2ar'], MIP_AR_FILE);
   assert.equal(TABLE_SOURCES['1.2as'], MIP_AS_FILE);
+  assert.equal(TABLE_SOURCES['1.2at'], MIP_AT_FILE);
   assert.deepEqual(Object.keys(SCHEMA21_BY_VERSION), SPEC_VERSIONS);
   assert.equal(SCHEMA21, SCHEMA21_BY_VERSION[LEGACY_SPEC_VERSION]);
   assert.equal(SCHEMA21_BY_VERSION['1.2ar'].receipt.fields.length + 4, SCHEMA21_BY_VERSION['1.2as'].receipt.fields.length);
   const files = generateSchemas();
-  assert.match(files['src/verifier/schema21.js'], /^\/\/ version \(MIP 1\.2as U-196\): 1\.2ar from the MIP 1\.2ar 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2ar\.md\); 1\.2as from the MIP 1\.2as 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2as\.md\)\.$/m);
-  assert.match(files["schemas/receipt.v1.cddl"], /^; receipt\.v1\.cddl: generated from the MIP 1\.2as 2\.1 field table/m);
+  assert.match(files['src/verifier/schema21.js'], /^\/\/ version \(MIP 1\.2as U-196\): 1\.2ar from the MIP 1\.2ar 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2ar\.md\); 1\.2as from the MIP 1\.2as 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2as\.md\); 1\.2at from the MIP 1\.2at 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2at\.md\)\.$/m);
+  // schemas/ follows the newest table version: the first line of every generated pair names MIP 1.2at 2.1
+  assert.match(files['schemas/receipt.v1.cddl'], /^; receipt\.v1\.cddl: generated from the MIP 1\.2at 2\.1 field table/m);
+  assert.match(files['schemas/key-change.v1.cddl'], /^; key-change\.v1\.cddl: generated from the MIP 1\.2at 2\.1 field table/m);
 });

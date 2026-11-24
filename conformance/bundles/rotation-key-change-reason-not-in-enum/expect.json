@@ -1,0 +1,17 @@
+{
+  "bundle": "rotation-key-change-reason-not-in-enum",
+  "conf": [
+    "MIP-CONF-881"
+  ],
+  "note": "MIP 1.2at U-200: a key change whose reason is outside its enum",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_SCHEMA",
+      "E_MANDATE_SIGNER"
+    ]
+  }
+}

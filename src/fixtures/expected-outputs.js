@@ -6,13 +6,23 @@ import { verifyBundle } from '../verifier/index.js';
 import { loadBundleDir } from '../verifier/bundle.js';
 
 const ROOT = new URL('../../', import.meta.url);
+/**
+ * schema-4b (1.2at U-200): the owner key chain reasons, which the Python parity test compares with object and text: every reason of the
+ * key change and of the mandate history objects, and the mandate's signer reason (E_MANDATE_SIGNER, E_MANDATE_MISSING).
+ */
+export const OWNER_CHAIN_OBJECTS = Object.freeze(['key-change', 'mandate-history']);
+export const isOwnerChainReason = (x) => OWNER_CHAIN_OBJECTS.includes(x.object) || (x.object === 'mandate' && ['E_MANDATE_SIGNER', 'E_MANDATE_MISSING'].includes(x.code));
 
 export function generateExpectedOutputs() {
   const out = {};
   const dir = new URL('conformance/bundles/', ROOT);
   for (const name of readdirSync(dir).sort()) {
-    const r = verifyBundle(loadBundleDir(new URL(`${name}/`, dir).pathname));
-    out[`conformance/expected-outputs/${name}.json`] = JSON.stringify({ bundle: name, exit_code: r.exitCode, output_jcs: r.json }, null, 2) + '\n';
+    const b = loadBundleDir(new URL(`${name}/`, dir).pathname);
+    const r = verifyBundle(b);
+    // schema-4b: a bundle of the owner key chain (a key change, or the bundle format 1.2at) also carries the reasons of the chain objects
+    const chain = b.keyChanges.length > 0 || b.pin?.spec_version === '1.2at';
+    const reasons = chain ? { owner_chain_reasons: r.detail.reasons.filter(isOwnerChainReason) } : {};
+    out[`conformance/expected-outputs/${name}.json`] = JSON.stringify({ bundle: name, exit_code: r.exitCode, output_jcs: r.json, ...reasons }, null, 2) + '\n';
   }
   return out;
 }

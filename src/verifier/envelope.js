@@ -46,6 +46,8 @@ export function peek(bytes) {
 export function fieldsFor(slug, specVersion) {
   const v = specVersion ?? LEGACY_SPEC_VERSION;
   if (!Object.hasOwn(SCHEMA21_BY_VERSION, v)) throw new EnvelopeError(E_SPEC_VERSION_UNSUPPORTED, unsupportedMessage(`the ${slug} protected header`, specVersion), { unsupported: true });
+  // schema-4 (1.2at U-200): an object whose row is not in that version's table (the key change before 1.2at) is a schema error
+  if (!Object.hasOwn(SCHEMA21_BY_VERSION[v], slug)) throw new EnvelopeError('E_SCHEMA', `the 2.1 table of version ${v} has no ${slug} row (the ${slug} object carries spec version 1.2at or later)`);
   return SCHEMA21_BY_VERSION[v][slug].fields;
 }
 

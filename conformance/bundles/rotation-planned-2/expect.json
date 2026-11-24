@@ -1,0 +1,16 @@
+{
+  "bundle": "rotation-planned-2",
+  "conf": [
+    "MIP-CONF-872"
+  ],
+  "note": "MIP 1.2at U-200: two planned key changes, the second bound to the first by its 2.2 input digest; the mandate of the third key",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

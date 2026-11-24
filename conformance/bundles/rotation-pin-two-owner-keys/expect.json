@@ -1,0 +1,15 @@
+{
+  "bundle": "rotation-pin-two-owner-keys",
+  "conf": [
+    "MIP-CONF-880"
+  ],
+  "note": "MIP 1.2at U-200: a pin of the bundle format 1.2at with two owner keys (the second the successor): E_PIN, owner_keys is the root with one key",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PIN"
+    ]
+  }
+}

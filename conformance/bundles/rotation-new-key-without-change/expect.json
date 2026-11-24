@@ -1,0 +1,16 @@
+{
+  "bundle": "rotation-new-key-without-change",
+  "conf": [
+    "MIP-CONF-880"
+  ],
+  "note": "MIP 1.2at U-200: the mandate, the policy and the history element of another owner key, without a key change: E_MANDATE_SIGNER as before",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_MANDATE_SIGNER"
+    ]
+  }
+}

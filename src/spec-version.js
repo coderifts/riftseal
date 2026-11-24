@@ -13,11 +13,18 @@ export const CRIT_LABEL = 2;
 export const LEGACY_SPEC_VERSION = '1.2ar';
 /** The table version a producer writes now (schema-3, 1.2as U-198: the four receipt fields of D8 and the optional failure report fields). */
 export const CURRENT_SPEC_VERSION = '1.2as';
-/** The table versions this implementation knows (the verifiers hold one closed table per version). */
-export const SPEC_VERSIONS = Object.freeze(['1.2ar', '1.2as']);
+/**
+ * The table versions this implementation knows (the verifiers hold one closed table per version). schema-4 (1.2at U-200): 1.2at adds
+ * the key change row of MIP-DEF-22; its other rows are those of 1.2as.
+ */
+export const SPEC_VERSIONS = Object.freeze(['1.2ar', '1.2as', '1.2at']);
+/** schema-4 (1.2at U-200): the newest table version (the schemas/ files mirror it). */
+export const LATEST_SPEC_VERSION = '1.2at';
+/** schema-4 (1.2at U-200): the owner key change object of MIP-DEF-22, a 2.1 object since table version 1.2at. */
+export const KEY_CHANGE_TYP = 'application/vnd.riftseal.key-change.v1+cwt';
 export const E_SPEC_VERSION_UNSUPPORTED = 'E_SPEC_VERSION_UNSUPPORTED';
 
-/** The `typ` of the ten 2.1 CWT objects: the only objects that carry the field. */
+/** The `typ` of the 2.1 CWT objects (ten, and since 1.2at the key change): the only objects that carry the field. */
 export const TABLE_TYPS = Object.freeze([
   'application/vnd.riftseal.permit.v1+cwt',
   'application/vnd.riftseal.receipt.v1+cwt',
@@ -29,10 +36,17 @@ export const TABLE_TYPS = Object.freeze([
   'application/vnd.riftseal.key-status-snapshot.v1+cwt',
   'application/vnd.riftseal.server-statement.v1+cwt',
   'application/vnd.riftseal.mandate-history.v1+cwt',
+  KEY_CHANGE_TYP,
 ]);
 
-/** The spec version a producer writes for `typ` by default: the current one on a 2.1 object, none elsewhere. */
-export const defaultSpecVersion = (typ) => (TABLE_TYPS.includes(typ) ? CURRENT_SPEC_VERSION : null);
+/**
+ * schema-4 (1.2at U-200): an object carries its own table version: the version in which its row last changed. The key change object
+ * is written as 1.2at (its row is new there); every other 2.1 object stays at 1.2as, whose rows 1.2at does not change.
+ */
+const OWN_VERSION = Object.freeze({ [KEY_CHANGE_TYP]: '1.2at' });
+
+/** The spec version a producer writes for `typ` by default: the object's own table version on a 2.1 object, none elsewhere. */
+export const defaultSpecVersion = (typ) => (TABLE_TYPS.includes(typ) ? OWN_VERSION[typ] ?? CURRENT_SPEC_VERSION : null);
 
 /** The unsupported-version message (the same text in both verifiers). */
 export const unsupportedMessage = (where, v) => `unsupported spec version ${JSON.stringify(v)} in ${where}: this verifier knows ${SPEC_VERSIONS.join(', ')} (and objects without the field, read as ${LEGACY_SPEC_VERSION})`;

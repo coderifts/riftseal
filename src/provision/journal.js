@@ -78,6 +78,21 @@ export class Journal {
     this.#save();
   }
 
+  /** schema-4 (1.2at U-200): the owner key changes of `owner-key rotate`, in generation order. */
+  ownerKeyRotations() { return this.data.owner_key_rotations ?? []; }
+  recordOwnerKeyRotation(entry) {
+    this.data = { ...this.data, owner_key_rotations: [...this.ownerKeyRotations(), entry] };
+    this.#save();
+  }
+
+  /** The current owner signing key { path, fingerprint }: the last key change's, else the keys step's (null before it). */
+  currentOwnerKey() {
+    const last = this.ownerKeyRotations().at(-1);
+    if (last) return { path: last.owner_key_path, fingerprint: last.owner_fingerprint };
+    const keys = this.result('keys');
+    return keys?.owner_key_path ? { path: keys.owner_key_path, fingerprint: keys.owner_fingerprint } : null;
+  }
+
   agents() { return this.data.agents; }
   addAgent(entry) {
     this.data = { ...this.data, agents: [...this.data.agents.filter((a) => a.spiffe_id !== entry.spiffe_id), entry] };

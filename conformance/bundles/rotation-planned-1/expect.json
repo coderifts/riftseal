@@ -1,0 +1,16 @@
+{
+  "bundle": "rotation-planned-1",
+  "conf": [
+    "MIP-CONF-871"
+  ],
+  "note": "MIP 1.2at U-200: one planned key change signed with the pinned owner key; the policy (same payload), the new mandate version and its history element signed with the successor key",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request"
+  }
+}

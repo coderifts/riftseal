@@ -73,6 +73,28 @@ function historyElements(keys, list, d, spec = null) {
   ]), new Map(), spec));
 }
 
+/**
+ * schema-4 (MIP 1.2at U-200, MIP-OBJ-46): the owner key change objects, key-change.<file ?? generation>.cose, each signed by
+ * `signer` (a key name) with the spec version 1.2at (`spec`: another one, or null for none). `previous` defaults to the 2.2 `input`
+ * digest of the element before it (null on the first); `head` is 'self' (the bundle mandate's digest) or 32 bytes; `payload` mutates.
+ */
+function keyChangeFiles(keys, list, d) {
+  const files = {};
+  let before = null;
+  list.forEach((k, i) => {
+    const payload = M([
+      [6, k.iat ?? T0 - 7200 + i], ['generation', k.generation ?? i],
+      ['previous_change_digest', k.previous !== undefined ? k.previous : before ? digest('input', before) : null],
+      ['successor_public_key', keys[k.successor].coseKey], ['reason', k.reason ?? 'planned'],
+      ['mandate_history_head', k.head === 'self' ? d.mandate : k.head],
+    ]);
+    const bytes = signObject(keys[k.signer], 'key-change', (k.payload ?? id)(payload), new Map(), k.spec === undefined ? '1.2at' : k.spec);
+    files[`key-change.${k.file ?? k.generation ?? i}.cose`] = bytes;
+    before = bytes;
+  });
+  return files;
+}
+
 /** The full bundle: { files: { name: bytes | JSON }, asOf, digests }. */
 export function buildBundle(keys, o = {}) {
   const d = {};
@@ -127,6 +149,7 @@ export function buildBundle(keys, o = {}) {
     files[`server-statement.${i + 1}.cbor`] = signObject(keys[s.signer ?? 'def18'], 'server-statement', p, new Map(), specOf('server-statement'));
   });
   const ownHistory = historyElements(keys, hist.own ?? [{ version: 1, validFrom: mandate.get(5), digest: 'self' }], d, specOf('mandate-history'));
+  Object.assign(files, keyChangeFiles(keys, o.keyChanges ?? [], d));
   const ownKss = (kss.own ?? []).map((s) => signObject(keys[s.signer ?? 'issuer'], 'key-status-snapshot', kssPayload(keys, s), new Map(), specOf('key-status-snapshot')));
   const pinKey = (k) => ({ kid: hex(k.kid), cose_key: hex(encode(k.coseKey)) });
   files['pin.json'] = {
@@ -135,6 +158,8 @@ export function buildBundle(keys, o = {}) {
     mandate_history: ownHistory.map(hex),
     key_status_snapshots: ownKss.map(hex),
     ...(o.pinSpec !== undefined ? { spec_version: o.pinSpec } : {}),
+    // schema-4 (1.2at U-200): the recovery key of the owner key change chain (bundle format 1.2at)
+    ...(o.pinRecovery ? { recovery_keys: [pinKey(keys[o.pinRecovery])] } : {}),
   };
   if (o.logConsistency && anchor) {
     // MIP-VER-20: the verifier's previously anchored root (2 leaves) and the consistency proof up to the current root (4 leaves)

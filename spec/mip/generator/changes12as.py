@@ -8,6 +8,7 @@
 # new MIP-XLT-15 (MAY), the new tests MIP-CONF-857, MIP-CONF-858, MIP-CONF-859, MIP-CONF-860 (U-186), MIP-CONF-861 (U-188), MIP-CONF-862 (U-190), MIP-CONF-863 (U-193), MIP-CONF-864 (U-189), MIP-CONF-865 (U-194), MIP-CONF-866 (U-195), MIP-CONF-867 (U-196), MIP-CONF-868 (U-197), MIP-CONF-869 (U-198) and MIP-CONF-870 (U-199), the new code
 # E_TRANSLATOR_UNMEASURED and the retired test MIP-CONF-212 (U-181). MIP_LAYER=12ar keeps
 # reproducing 1.2ar byte for byte.
+import json
 import os
 import re
 
@@ -769,14 +770,25 @@ def apply(ar_text):
     return text
 
 
-def live_annex(text):
-    """Annex 18 regenerated from the live grep of src/ (the 1.2ar text carries the frozen 1.2ar annex)."""
+# schema-4 (1.2at): the published 1.2as annex comes from a frozen snapshot of the grep (the src/ error codes as of commit b784c6d,
+# frozen/error-codes-1.2as.json), so a new or moved code in src/ changes only the 1.2at annex and the 1.2as reproduction stays
+# byte-identical; the live grep feeds the 1.2at annex (changes12at.py) and test/p11-mip-meta.test.js.
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2as.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2as snapshot, in the same form as error_codes()."""
+    return {c: (first, n) for c, (first, n) in json.load(open(path, encoding="utf-8")).items()}
+
+
+def live_annex(text, codes=None):
+    """Annex 18 from the grep of src/ (the 1.2ar text carries the frozen 1.2ar annex); 1.2as: its frozen snapshot, 1.2at passes the live grep."""
     lines = text.split("\n")
     start = next(i for i, l in enumerate(lines) if l.startswith("## 18. "))
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     tail = lines[end:]
     main = "\n".join(lines[:start] + tail)
-    annex = AR.annex_lines(main, codes=AQ.error_codes())
+    annex = AR.annex_lines(main, codes=frozen_error_codes() if codes is None else codes)
     return "\n".join(lines[:start] + annex + tail)
 
 

@@ -14,6 +14,10 @@
 //   owner-key removed                             hygiene-1 (MIP-DIV-21): measures that the owner signing key file is no longer on this
 //                                                 machine and records it in the journal (path, fingerprint, time); the preflight's
 //                                                 owner-key line fails until then
+//   owner-key rotate --reason planned|compromise --out <dir>   schema-4 (MIP 1.2at U-200): a new owner signing key in <dir>, the key
+//                                                 change object (planned: signed with the current owner key; compromise: with the
+//                                                 recovery key, its seed asked for or RIFTSEAL_RECOVERY_SEED), and the owner objects
+//                                                 signed again with the new key (the policy payload unchanged, the mandate's next version)
 //   credentials --software-authenticator [--state <path>]   two approvers and the owner credential from the software authenticator
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials
 //   sign    [--credentials <file>] [--m <n>]      policy, mandate, mandate history: shown in full, signed after an explicit "yes";
@@ -31,14 +35,15 @@
 // Exit: 0 done, 1 a provisioning check failed (ProvisionError), 2 usage.
 import { resolve } from 'node:path';
 import { Journal, ProvisionError } from './journal.js';
-import { agentApprove, agentConfig, ownerKeyRemoved, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
+import { agentApprove, agentConfig, ownerKeyRemoved, ownerSigner, workdirsOf, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
+import { ownerKeyRotate, KEY_CHANGE_REASONS } from './rotate.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps | writers | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
 
-const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path' };
+const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason' };
 const FLAGS = { '--software-authenticator': 'softwareAuthenticator' };
 
 function parse(args) {
@@ -68,10 +73,11 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
   const cmd = words.join(' ');
-  const known = ['keys', 'apps', 'writers', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'status', 'run'];
+  const known = ['keys', 'apps', 'writers', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
+  if (cmd === 'owner-key rotate' && (!KEY_CHANGE_REASONS.includes(o.reason) || !o.out)) { err(`owner-key rotate needs --reason ${KEY_CHANGE_REASONS.join('|')} and --out\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
     const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, transport, faults, hosts, platform, exec, interactive, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
@@ -81,6 +87,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'agent approve') await agentApprove(ctx, { requestPath: o.request, code: o.code, outDir: o.out });
     else if (cmd === 'agent config') agentConfig(ctx, { outDir: o.out });
     else if (cmd === 'owner-key removed') ownerKeyRemoved(ctx);
+    else if (cmd === 'owner-key rotate') await ownerKeyRotate(ctx, { reason: o.reason, outDir: o.out, currentSigner: () => ownerSigner(ctx), workdirs: workdirsOf(ctx) });
     else if (cmd === 'credentials') await credentialsStep(ctx);
     else if (cmd === 'writers') await writersStep(ctx);
     else if (cmd === 'sign') await sign();
