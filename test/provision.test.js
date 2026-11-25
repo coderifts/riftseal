@@ -105,7 +105,7 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, eleve
     const run = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(run.code, 0, run.err);
     assert.match(run.out, /keys: done .*adopting/);
-    assert.match(run.out, /POLICY\n[\s\S]*translator_digests:[\s\S]*\(translator git\/1\)[\s\S]*MANDATE\n[\s\S]*workloads:\n {6}\[0\]: "spiffe:\/\/riftseal\.test\/github-hook\/[\s\S]*MANDATE HISTORY/);
+    assert.match(run.out, /POLICY\n[\s\S]*translator_digests:[\s\S]*\(translator git\/2\)[\s\S]*MANDATE\n[\s\S]*workloads:\n {6}\[0\]: "spiffe:\/\/riftseal\.test\/github-hook\/[\s\S]*MANDATE HISTORY/);
     assert.doesNotMatch(run.out, /[0-9a-f]{129,}/, 'the objects are shown as text, not as CBOR hex');
     // installer-1: run leaves the rulesets and the tunnel; the world's rulesets are the required ones (adopted, nothing written),
     // and the public URL is the listen address (the tunnel step's probe is answered by its own listener)

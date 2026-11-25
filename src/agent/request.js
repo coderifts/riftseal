@@ -23,7 +23,8 @@ import { issuerClient } from '../executor/client.js';
 import { sealPackage, gitBinding } from '../executor/package.js';
 import { permitRequest } from '../executor/stub.js';
 import { trailerBlock } from '../executor/github-hook/trailers.js';
-import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
+import { changedPaths, fetchTree, fetchTreeListing, treeSha256 } from '../executor/github-hook/tree.js';
+import { pathScopeRefusal } from '../issuer/path-scope.js';
 import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { approverAgentClient } from '../approver/client.js';
 import { REQUEST_TTL_S } from '../approver/service.js';
@@ -299,6 +300,18 @@ export async function prepareCall(o, a, issuer, say, body, { jti, notAfter, now,
   } finally { clearInterval(tick); state.prepare = null; }
 }
 
+/**
+ * path-scope-1b (MIP-PROTO-48): the agent's early check of the changed paths against the deployment's mandate, before the
+ * approvals: the issuer's own check (pathScopeRefusal: the scope's syntax first, then the coverage), with its code and its text.
+ * @returns the scope list @throws AgentError `E_MANDATE_SCOPE: <the issuer's hint>`
+ */
+export function checkMandatePaths(mandateBytes, changes) {
+  const visible = decode(decode(mandateBytes)[2]).get('scope')?.get('visible_paths');
+  const refusal = pathScopeRefusal(visible, changes);
+  if (refusal) throw new AgentError(`E_MANDATE_SCOPE: ${refusal}`);
+  return visible;
+}
+
 async function requestWith(o, a, state) {
   const say = (t) => o.out(`${t}\n`);
   // installer-2: the endpoint certificate's SAN is checked against the address agent.json names (with the deployment CA it holds)
@@ -365,6 +378,14 @@ async function requestWith(o, a, state) {
   const remote = treeSha256(await fetchTree(gh, { owner, repo }, treeOid));
   if (Buffer.compare(Buffer.from(remote), Buffer.from(local)) !== 0) throw new AgentError(`GitHub's tree ${treeOid} does not give the directory's tree_sha256 (${hex(local)})`);
   say(`tree: ${treeOid} on ${parent} (${entries.length} files, tree_sha256 ${hex(local)})`);
+  // path-scope-1 (MIP-PROTO-48): the changed paths the approvers see (git translator version 2) and the issuer computes itself from
+  // the same two listings; the mandate's path scope is checked here first, so a change outside it stops before the approvals
+  let changes;
+  try { changes = changedPaths(await fetchTreeListing(gh, { owner, repo }, baseTree), rows.map((r) => ({ path: r.path, mode: r.mode, oid: r.sha }))); } catch (e) {
+    throw new AgentError(`the changed paths cannot be listed (${e.message})`);
+  }
+  const visible = checkMandatePaths(dep.get('mandate'), changes);
+  say(`changed paths: ${changes.length} (inside the mandate's scope.visible_paths ${visible.join(', ')})`);
 
   // 3. the package, the approvals, the Permit
   const stamp = `${now()}-${randomBytes(3).toString('hex')}`;
@@ -374,7 +395,7 @@ async function requestWith(o, a, state) {
     policyDigest: digest('policy-digest', decode(policy)[2]), mandateDigest: digest('mandate-digest', decode(mandate)[2]), workloadId: a.workloadId, executorId: 'riftseal-agent',
     expiresAt: now() + 3600, commitments: [{ path: ['base_versions', ref], value: parent }], translators: [GIT],
   });
-  const material = { kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: parent, tree_sha256: hex(local) } };
+  const material = { kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: parent, tree_sha256: hex(local), changes } };
   const ap = dep.get('approver');
   const approverApi = approverAgentClient({ port: ap.get('agent_port'), rpId: ap.get('rp_id'), ca: ap.get('ca'), key: a.key, cert: a.cert });
   let put;

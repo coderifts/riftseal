@@ -16,6 +16,7 @@ import { targetScopeIssue } from './activation.js';
 import { repoUrlHash } from '../git-hook/scope.js';
 import { checkDisplay } from './display.js';
 import { soloDescriptorFor } from './solo.js';
+import { WHOLE_TREE, pathScopeIssue, pathScopeRefusal } from './path-scope.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -72,6 +73,30 @@ function checkTargetScope(iss, req) {
     const host = String(ts.get('host'));
     if (!(scope.get('hosts') ?? []).map((h) => String(h).toLowerCase()).includes(host.toLowerCase())) deny('the host is outside the mandate scope.hosts');
   }
+}
+
+/**
+ * path-scope-1 (MIP 1.2at U-202, MIP-PROTO-48): on a git target every path the requested tree changes against its parent falls under
+ * an element of the mandate's scope.visible_paths, else E_MANDATE_SCOPE (`field_path: package.bindings[<i>]`), without a Permit or
+ * lease. The changed paths come from the issuer's own read of both trees (`iss.config.xlt.pathChanges`, the hosted runtime); where
+ * the issuer reads no tree, only the whole-tree scope `/` is issued (fail closed). The receipt does not carry this check.
+ */
+function checkPathScope(iss, req) {
+  const ts = req.get('target_scope');
+  if (!(ts instanceof Map) || !(ts.has('repository_id') || ts.has('repo_url_hash'))) return null;
+  const list = iss.mandate.payload.get('scope').get('visible_paths');
+  const idx = req.get('binding_index');
+  const deny = (hint) => { throw new Rejection('E_MANDATE_SCOPE', { fieldPath: `package.bindings[${idx}]`, hint }); };
+  const problem = pathScopeIssue(list);
+  if (problem) deny(pathScopeRefusal(list, []));
+  // the one-shot read is taken even for the whole tree, so it does not stay behind
+  const read = iss.config.xlt?.pathChanges?.(digest('package-hash', encode(req.get('package'))), idx) ?? null;
+  // path-scope-1b: with the whole tree the issuance goes on without the read; its failure is named in the refusal that follows
+  if (list.length === 1 && list[0] === WHOLE_TREE) return read?.error ?? null;
+  if (!read || read.error) deny(`the changed paths of the requested tree are not known to the issuer${read?.error ? ` (${read.error})` : ' (it reads no tree for this target)'}; without them only the whole-tree scope \`/\` is issued (MIP-PROTO-48)`);
+  const refusal = pathScopeRefusal(list, read.list);
+  if (refusal) deny(refusal);
+  return null;
 }
 
 function checkPackage(iss, req) {
@@ -240,6 +265,18 @@ export function requestPermit(iss, body, ctx) {
   if (tsIssue) throw new BadRequest(`Permit request: ${tsIssue}`);
   checkScope(iss, req, ctx);
   checkTargetScope(iss, req);
+  // path-scope-1b: a tree read that failed under the whole-tree scope is named in whichever refusal decides without it
+  const readError = checkPathScope(iss, req);
+  try { return issueAfterScope(iss, req, ctx); } catch (e) {
+    if (readError && e instanceof Rejection && !e.hint.includes(readError)) {
+      throw new Rejection(e.code, { fieldPath: e.fieldPath, hint: `${e.hint}; the issuer's tree read for the path scope failed: ${readError}`, retryable: e.retryable, nextAction: e.nextAction, extra: e.extra });
+    }
+    throw e;
+  }
+}
+
+/** The issuance after the scope checks (path-scope-1b: split out so a failed tree read is named in its refusals). */
+function issueAfterScope(iss, req, ctx) {
   if (isExpired(iss.mandate.payload, iss.now())) throw new Rejection('E_EXPIRED', { fieldPath: 'mandate', hint: 'no Permit can be issued under an expired mandate (MIP-DEF-21)' });
   const d = checkPackage(iss, req);
   const display = checkDisplay(iss, req, d); // P5b (MIP-XLT-10)

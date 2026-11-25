@@ -55,7 +55,8 @@ export const MATERIALS = Object.freeze({
       sentences: [{ text: 'The value of a becomes 2.', hunk: 'h1' }, { text: 'The run script becomes executable.', hunk: 'h2' }],
     },
   },
-  git: { kind: 'git', form: 'chain', body: { repository_id: 42, ref: 'refs/heads/main', parent_oid: 'a'.repeat(40), tree_sha256: 'b'.repeat(64) } },
+  // path-scope-1: the git translator version 2 lists the changed paths of the material (MIP-PROTO-48)
+  git: { kind: 'git', form: 'chain', body: { repository_id: 42, ref: 'refs/heads/main', parent_oid: 'a'.repeat(40), tree_sha256: 'b'.repeat(64), changes: [{ path: 'src/a.js', change: 'modified' }, { path: 'README.md', change: 'mode' }, { path: 'src/new.js', change: 'added' }, { path: 'old.txt', change: 'removed' }] } },
   dependency: { kind: 'dependency', form: 'diff', body: { manifest: 'package.json', changes: [{ name: 'left-pad', from: null, to: '1.3.0', registry: 'npm' }, { name: 'lodash', from: '4.17.21', to: '5.0.0', registry: 'npm' }, { name: 'request', from: '2.88.2', to: null, registry: 'npm' }] } },
   sql: { kind: 'sql', form: 'request', body: { statement: 'DELETE FROM public.accounts', params: [] } },
 });

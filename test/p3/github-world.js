@@ -20,7 +20,7 @@ import { HostedCheck } from '../../src/executor/github-hook/hosted-check.js';
 import { createWebhookServer } from '../../src/executor/github-hook/webhook.js';
 import { trailerBlock } from '../../src/executor/github-hook/trailers.js';
 import { publishPermit, permitDigest, CHAIN_REF } from '../../src/executor/github-hook/permit-chain.js';
-import { treeSha256 } from '../../src/executor/github-hook/tree.js';
+import { changedPaths, treeSha256 } from '../../src/executor/github-hook/tree.js';
 import { hostedReceiptPayload } from '../../src/executor/github-hook/receipt.js';
 import { anchorReceipt } from '../../src/issuer/anchor-tsa.js';
 import { signObject } from '../../src/fixtures/bundle-build.js';
@@ -85,7 +85,8 @@ export async function githubWorld(o = {}) {
   const rest = restClient({ baseUrl: mock.baseUrl, ca: mock.ca });
   const gh = Object.fromEntries(Object.entries(apps).map(([n, a]) => [n, new GithubApp({ name: n, slug: a.slug, appId: a.appId, installationId: a.installationId, privateKey: a.privateKey, rest, now: w.now })]));
   // the initial state of the repo: one commit on main, the ruleset of the protected branch (written by the owner)
-  const root = mock.addCommit({ files: [{ path: 'README.md', content: 'riftseal\n' }], message: 'init' });
+  // path-scope-1: `rootFiles` the protected ref's first tree (default: README.md)
+  const root = mock.addCommit({ files: o.rootFiles ?? [{ path: 'README.md', content: 'riftseal\n' }], message: 'init' });
   mock.setRef('refs/heads/main', root);
   mock.putRuleset(protectedRuleset({ checkAppId: apps.check.appId }), { id: 1, type: 'User' });
   const chainRepo = mock.addRepo(CHAIN.repo, CHAIN.repositoryId);
@@ -94,6 +95,8 @@ export async function githubWorld(o = {}) {
   // the installation mandate: the owner is the repo admin, the hook SPIFFE ID is in scope.workloads
   const base = new Map(w.iss.mandate.payload);
   base.set('mandate_version', base.get('mandate_version') + 1);
+  // path-scope-1 (MIP-PROTO-48): `visiblePaths` the mandate's path scope (default: the whole tree `/` of the test world)
+  if (o.visiblePaths) base.set('scope', new Map([...base.get('scope'), ['visible_paths', [...o.visiblePaths]]]));
   // MIP 1.2ao (MIP-GIT-27): the executor requests the Permit on its own SPIFFE ID; scope.workloads holds the executor and the check
   const mandate = await installationMandate(gh.issuer, { scope: SCOPE, adminLogin: 'owner-admin', workloads: [SPIFFE, HOOK_SPIFFE], base });
   const mandateBytes = signAs(w.K.owner, 'mandate', mandate);
@@ -209,7 +212,10 @@ export function preparePr(gw, { files = FILES, number = 1, parent = gw.mock.ref(
   // P4e (U-180): the agent pushes the candidate tree to the work repo before the request and names it (a pointer for the issuer's fetch)
   gw.mock.addTree(files);
   // P4d: the canonical material of the git binding (the action_digest preimage, MIP-GIT-9), for the approver's rendering
-  const material = { kind: 'git', body: { repository_id: SCOPE.repositoryId, ref: SCOPE.ref, parent_oid: parent, tree_sha256: hex(treeSha256(treeEntries(files))) } };
+  // path-scope-1: the changed paths of the git translator version 2, as the issuer computes them (parent tree against this tree)
+  const parentTree = gw.mock.repo.trees.get(gw.mock.repo.commits.get(parent)?.tree) ?? [];
+  const changes = changedPaths(parentTree.map((e) => ({ path: e.path, mode: e.mode, oid: e.sha })), makeTree(files).entries.map((e) => ({ path: e.path, mode: e.mode, oid: e.sha })));
+  const material = { kind: 'git', body: { repository_id: SCOPE.repositoryId, ref: SCOPE.ref, parent_oid: parent, tree_sha256: hex(treeSha256(treeEntries(files))), changes } };
   const req = permitRequest({ pkg: sealed.pkg, aud: iss.config.aud, executorKid: gw.K.executor.kid, targetScope: gw.targetScope, approvals: approvals(gw, sealed.digest), displayDigest: DISPLAY, taskId: `task-${randomBytes(4).toString('hex')}`, gitTreeOid: raw(treeOid) });
   return { files, number, parent, proofOverride, workloadId, publish, treeOid, sealed, req, material };
 }

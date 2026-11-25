@@ -73,7 +73,7 @@ function attestationOf(c, i) {
 }
 
 /** The base of the installation mandate; installationMandate (src/issuer/github/integration.js) sets repo, branch and workloads. */
-export function mandateBase({ now, policyDigest, credentials, m, mandateId }) {
+export function mandateBase({ now, policyDigest, credentials, m, mandateId, visiblePaths }) {
   const approvers = credentials.filter((c) => c.get('role') === 'approver').length;
   if (!credentials.some((c) => c.get('role') === 'owner')) throw new ProvisionError('E_CREDENTIALS', 'the credentials list holds the owner credential (role owner, MIP-OBJ-27)');
   const mm = m ?? approvers;
@@ -84,7 +84,8 @@ export function mandateBase({ now, policyDigest, credentials, m, mandateId }) {
     ['scope', M([
       ['repo', ''], ['branch', ''], ['hosts', ['api.github.com']], ['budget', M([['requests', 10]])],
       ['package_size_limit', 1048576], ['resource_budget', M([['cpu_seconds', 600]])], ['task_ttl', DAY],
-      ['visible_paths', ['src/']], ['auto_permit_allowlist', []], ['workloads', []],
+      // path-scope-1 (MIP-PROTO-48): the operator's path scope (RIFTSEAL_VISIBLE_PATHS), no default
+      ['visible_paths', [...visiblePaths]], ['auto_permit_allowlist', []], ['workloads', []],
     ])],
     ['ci_execution', false],
     ['credentials', credentials], ['m_of_n', M([['m', mm], ['n', approvers]])],

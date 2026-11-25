@@ -16,7 +16,8 @@ import { digest } from '../digest.js';
 import { canonicalBytes } from '../jcs.js';
 import { renderFileDiff } from './file-diff.js';
 import { renderHttpApi } from './http-api.js';
-import { renderGit, renderDependency, renderSql } from './others.js';
+import { renderDependency, renderSql } from './others.js';
+import { renderGit } from './git.js';
 
 export class XltError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'XltError'; this.code = code; }
@@ -30,7 +31,9 @@ const src = (f) => createHash('sha256').update(readFileSync(new URL(f, import.me
 /** The built-in translators: { kind, version, type (F class), forms (the binding forms), render, source (the module) }. */
 export const BUILTINS = Object.freeze([
   { kind: 'file-diff', version: '1', type: 'F1', forms: ['diff'], render: renderFileDiff, source: './file-diff.js' },
-  { kind: 'git', version: '1', type: 'F1', forms: ['chain', 'request'], render: renderGit, source: './others.js' },
+  // path-scope-1 (1.2at U-202): version 2 lists the changed paths after the two lines of version 1 (its own module, so the digests
+  // of the dependency and SQL translators in others.js stay)
+  { kind: 'git', version: '2', type: 'F1', forms: ['chain', 'request'], render: renderGit, source: './git.js' },
   { kind: 'dependency', version: '1', type: 'F1', forms: ['diff'], render: renderDependency, source: './others.js' },
   { kind: 'http-api', version: '1', type: 'F2', forms: ['request'], render: renderHttpApi, source: './http-api.js' },
   { kind: 'sql', version: '1', type: 'F1', forms: ['request', 'diff'], render: renderSql, source: './others.js' },

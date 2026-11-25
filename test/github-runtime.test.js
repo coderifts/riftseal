@@ -20,6 +20,7 @@ import { APP_NAMES } from '../src/issuer/github/config.js';
 import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/github/runtime.js';
 import { ownerKeyRemovedJournal } from './p5/provisioned.js';
 import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
+import { MODES } from './p3/git-objects.js';
 import { issuerClient } from '../src/executor/client.js';
 import { runApproveCli } from '../src/approver/cli.js';
 import { approverRequest } from '../src/approver/approval.js';
@@ -630,7 +631,9 @@ test('P4d approver: the approver tool renders the binding through the owner-pinn
       const { recs, shown } = await approveAll(prep);
       assert.ok(recs.every((r) => r.code === 0), recs.map((r) => r.err).join(' '));
       assert.match(shown.text, /git: repository 424242, refs\/heads\/main/, 'the shown text is the rendering of the sealed binding');
-      assert.equal(shown.translator, 'git/1');
+      assert.equal(shown.translator, 'git/2');
+      // path-scope-1: the git translator version 2 lists the changed paths after the two lines
+      assert.match(shown.text, /^ {2}changed paths: 1\n {2}added: app\.js$/m);
       assert.notEqual(shown.display_digest, Buffer.from(DISPLAY).toString('hex'), 'not the fixture constant');
       shownDigest = shown.display_digest;
       prep.req.set('approvals', recs.map((r) => decode(new Uint8Array(Buffer.from(r.json.record, 'hex')))));
@@ -777,4 +780,106 @@ test('live-7c serve: every issued Permit (permit.issued) runs the probe of the p
     assert.match(run.err, /runtime: webhook: E_WEBHOOK_UNREACHABLE: answered 530; the poll runs every 60 s until the public URL answers again \(the first one now\)/);
     assert.equal(run.err.includes('the runtime offers no permit-issued hook'), false, 'the repository runtime offers onPermitIssued');
   } finally { d?.cleanup(); await gw.close(); }
+});
+
+/** path-scope-1: a Permit request of these files on the runtime issuer: { status, code, field_path, hint, permits (the new jtis) }. */
+async function pathRequest(gw, d, svc, number, files) {
+  const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+  const { prep } = await approvedPrep(gw, d, shim, number, { files });
+  const before = svc.integ.iss.permits.size;
+  const r = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+  return { status: r.status, code: r.body?.get?.('code') ?? null, fieldPath: r.body?.get?.('field_path') ?? null, hint: r.body?.get?.('hint') ?? '', permits: svc.integ.iss.permits.size - before };
+}
+
+const LINK = { path: 'link', mode: MODES.symlink, target: 'README.md' };
+const ROOT_FILES = [{ path: 'README.md', content: 'riftseal\n' }, LINK];
+
+test('MIP-CONF-890 the path scope of the mandate (MIP-PROTO-48): with scope.visible_paths [app.js, docs/] the changes inside it get the Permit; an added path, a removed path, a mode change, one side of a rename and a changed symlink target outside it are E_MANDATE_SCOPE at package.bindings[0], without a Permit and a lease; an exact path is not a prefix; a truncated tree listing gives no Permit', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY, visiblePaths: ['app.js', 'docs/'], rootFiles: ROOT_FILES });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const out = {};
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const at = (n, files) => pathRequest(gw, d, svc, n, files);
+      out.inside = await at(61, [...ROOT_FILES, { path: 'app.js', content: 'x\n' }, { path: 'docs/a.md', content: 'a\n' }]);
+      out.added = await at(62, [...ROOT_FILES, { path: 'app.js', content: 'x\n' }, { path: 'tools/x.sh', content: 'x\n' }]);
+      out.removed = await at(63, [LINK, { path: 'app.js', content: 'x\n' }]);
+      out.mode = await at(64, [{ path: 'README.md', content: 'riftseal\n', mode: MODES.exec }, LINK]);
+      out.rename = await at(65, [LINK, { path: 'docs/README.md', content: 'riftseal\n' }]);
+      out.symlink = await at(66, [{ path: 'README.md', content: 'riftseal\n' }, { ...LINK, target: 'app.js' }]);
+      out.exactNotPrefix = await at(67, [...ROOT_FILES, { path: 'app.js/x', content: 'x\n' }]);
+      // a parent tree too large for one recursive listing (GitHub's truncated: true): no Permit, the reason named
+      gw.mock.truncatedTrees = new Set([gw.mock.repo.commits.get(gw.mock.ref('refs/heads/main')).tree]);
+      out.truncated = await at(68, [...ROOT_FILES, { path: 'app.js', content: 'x\n' }]);
+      gw.mock.truncatedTrees = new Set();
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.deepEqual([out.inside.status, out.inside.permits], [200, 1], out.inside.hint);
+    const refused = { added: 'tools/x.sh (added)', removed: 'README.md (removed)', mode: 'README.md (mode)', rename: 'README.md (removed)', symlink: 'link (modified)', exactNotPrefix: 'app.js/x (added)' };
+    for (const [k, named] of Object.entries(refused)) {
+      assert.deepEqual([out[k].status, out[k].code, out[k].fieldPath, out[k].permits], [422, 'E_MANDATE_SCOPE', 'package.bindings[0]', 0], `${k}: ${out[k].hint}`);
+      assert.match(out[k].hint, new RegExp(`^1 changed path outside the mandate scope\\.visible_paths \\(app\\.js, docs/\\): ${named.replace(/[.()/]/g, '\\$&')} \\(MIP-PROTO-48\\)$`), k);
+    }
+    assert.deepEqual([out.truncated.status, out.truncated.code, out.truncated.fieldPath, out.truncated.permits], [422, 'E_MANDATE_SCOPE', 'package.bindings[0]', 0]);
+    assert.match(out.truncated.hint, /^the changed paths of the requested tree are not known to the issuer \(the issuer's read of the parent tree of [0-9a-f]{40} through the check App failed: the tree [0-9a-f]{40} cannot be listed completely \(HTTP 200, truncated\)\); without them only the whole-tree scope `\/` is issued \(MIP-PROTO-48\)$/);
+    // no lease for a refused request: the leases the issuer holds are the inside request's only
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step).filter((x) => x.startsWith('permit.'));
+    assert.deepEqual(steps, ['permit.issued', ...Array(7).fill('permit.rejected.E_MANDATE_SCOPE')]);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('MIP-CONF-890 the whole tree `/` admits every changed path, also outside any directory (MIP-PROTO-48)', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY, visiblePaths: ['/'], rootFiles: ROOT_FILES });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    let r = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      r = await pathRequest(gw, d, svc, 71, [{ path: 'tools/x.sh', content: 'x\n', mode: MODES.exec }, { ...LINK, target: 'x' }]);
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.deepEqual([r.status, r.permits], [200, 1], r.hint);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('MIP-CONF-890 path-scope-1b: under the whole tree `/` the issuance goes on without the tree read, and a failed read (a truncated parent tree) is named in the refusal that decides without it: the missing material (E_NO_TRANSLATOR), and an earlier refusal (a wrong aud, E_AUDIENCE_MISMATCH) carries the read failure too', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY, visiblePaths: ['/'] });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const out = {};
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      gw.mock.truncatedTrees = new Set([gw.mock.repo.commits.get(gw.mock.ref('refs/heads/main')).tree]);
+      out.material = await pathRequest(gw, d, svc, 81, [{ path: 'README.md', content: 'riftseal\n' }, { path: 'x.js', content: 'x\n' }]);
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 82, { files: [{ path: 'README.md', content: 'riftseal\n' }, { path: 'y.js', content: 'y\n' }] });
+      prep.req.set('aud', 'not-the-aud');
+      const r = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      out.aud = { code: r.body?.get?.('code'), hint: r.body?.get?.('hint') ?? '' };
+      gw.mock.truncatedTrees = new Set();
+    });
+    assert.equal(run.code, 0, run.err);
+    const read = /the issuer's read of the parent tree of [0-9a-f]{40} through the check App failed: the tree [0-9a-f]{40} cannot be listed completely \(HTTP 200, truncated\)/;
+    assert.deepEqual([out.material.status, out.material.code, out.material.permits], [422, 'E_NO_TRANSLATOR', 0]);
+    assert.match(out.material.hint, read);
+    assert.equal(out.material.hint.match(/cannot be listed completely/g).length, 1, 'named once');
+    assert.equal(out.aud.code, 'E_AUDIENCE_MISMATCH');
+    assert.match(out.aud.hint, new RegExp(`^unknown aud; the issuer's tree read for the path scope failed: ${read.source}$`));
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
 });

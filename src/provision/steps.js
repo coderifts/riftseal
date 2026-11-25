@@ -30,6 +30,8 @@ import { checkEnrollRequest, SPIFFE_ID } from './agent.js';
 import { AGENT_CONFIG_FILE, AGENT_CONFIG_FORMAT, LIVE_GITHUB_API } from '../agent/request.js';
 import { credentialEntries, describe, historyPayload, mandateBase, mandateDigestOf, policyDigestOf, policyPayload, signObject } from './objects.js';
 import { pinEntry } from './rotate.js';
+import { BUILTINS, translatorDigest } from '../xlt/registry.js';
+import { parseVisiblePaths, SYNTAX, WHOLE_TREE } from '../issuer/path-scope.js';
 import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
 import { RECOVERY_PIN } from '../issuer/github/owner-chain.js';
 
@@ -91,7 +93,7 @@ function prAppAnswers(ctx) {
 }
 
 /** Every name the operator gives a value under (the environment or the question), as the usage lists them. */
-export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), ...PR_APP_KEYS, 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', 'RIFTSEAL_ISSUER_SAN', ...Object.keys(OPERATOR_INPUTS)]);
+export const OPERATOR_NAMES = Object.freeze([...GITHUB_KEYS.map(([k]) => k), ...PR_APP_KEYS, 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL', 'RIFTSEAL_ISSUER_LISTEN', 'RIFTSEAL_ISSUER_SAN', 'RIFTSEAL_VISIBLE_PATHS', ...Object.keys(OPERATOR_INPUTS)]);
 
 /** The journal's answer for an operator input (under its name, or under the runtime name of an earlier version). */
 const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] ? ctx.journal.answer(OPERATOR_INPUTS[key]) : undefined);
@@ -554,12 +556,40 @@ function previousMandateVersion(ctx) {
   try { return decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('mandate_version'); } catch { return 1; }
 }
 
+/** path-scope-1: whether the signed mandate in the runtime directory pins exactly this code's translator digests. */
+function sameTranslators(ctx) {
+  let pinned;
+  try { pinned = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('translator_digests'); } catch { return true; }
+  const want = BUILTINS.map((t) => hex(translatorDigest(t))).sort().join(',');
+  return Array.isArray(pinned) && pinned.map((d) => hex(d)).sort().join(',') === want;
+}
+
+/** path-scope-1: whether the new path scope covers a path the old one does not (a widening, MIP-PROTO-36). */
+function widensPaths(old, next) {
+  if (old.length === 1 && old[0] === WHOLE_TREE) return false;
+  return next.some((e) => e === WHOLE_TREE || !old.some((p) => (p.endsWith('/') ? e.startsWith(p) : p === e)));
+}
+
 export async function signStep(ctx, { credentialsPath, m } = {}) {
   const { journal } = ctx;
   // approver-3: a done sign step is signed again when the given credentials file is not the one signed (the hardware keys
   // enrolled after the first signature); otherwise it is adopted
   const fileDigest = credentialsPath ? credentialsDigest(ctx, credentialsPath) : null;
-  const resign = journal.done('sign') && fileDigest !== null && fileDigest !== journal.result('sign')?.credentials_sha256;
+  // path-scope-1 (MIP-PROTO-48): a path scope other than the one signed signs the mandate again, with the next mandate_version (a
+  // signature before path-scope-1 carried `src/`, the value the code wrote then)
+  // path-scope-1b: without the operator's value or answer, the list the journal recorded at the last signature is the value (no
+  // question); without any of them the question below (no default: no answer is E_OPERATOR_INPUT)
+  const recordedPaths = journal.result('sign')?.visible_paths;
+  if (given(ctx, 'RIFTSEAL_VISIBLE_PATHS') === undefined && Array.isArray(recordedPaths) && recordedPaths.length) journal.remember({ RIFTSEAL_VISIBLE_PATHS: recordedPaths.join(', ') });
+  const pathsGiven = given(ctx, 'RIFTSEAL_VISIBLE_PATHS');
+  const pathsNow = pathsGiven === undefined ? null : parseVisiblePaths(pathsGiven);
+  if (pathsNow?.error) throw new ProvisionError('E_OPERATOR_INPUT', `RIFTSEAL_VISIBLE_PATHS: ${pathsNow.error}`);
+  const signedPaths = journal.done('sign') ? journal.result('sign')?.visible_paths ?? ['src/'] : null;
+  const pathsChanged = journal.done('sign') && pathsNow !== null && pathsNow.list.join('\n') !== signedPaths.join('\n');
+  // path-scope-1: a translator whose digest the signed mandate does not pin (git/2) signs the policy and the mandate again, with the
+  // next mandate_version (the running serve renders only with pinned translators)
+  const translatorsChanged = journal.done('sign') && !sameTranslators(ctx);
+  const resign = journal.done('sign') && ((fileDigest !== null && fileDigest !== journal.result('sign')?.credentials_sha256) || pathsChanged || translatorsChanged);
   if (journal.done('sign') && !resign) {
     // installer-1: a mandate signed with the approver side's keys for another RP ID is not adopted (its keys cannot approve);
     // installer-1b: nor one whose record names no RP ID (signed before the RP ID was recorded: it is not known what it is for)
@@ -571,9 +601,16 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
     }
     return adopt(ctx, 'sign');
   }
-  if (resign) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
+  if (translatorsChanged) ctx.out(`sign: the signed mandate pins other translator digests than this code's translators (${BUILTINS.map((t) => `${t.kind}/${t.version}`).join(', ')}); the policy and the mandate are signed again with the next mandate_version\n`);
+  if (resign && !pathsChanged && !translatorsChanged) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
+  if (pathsChanged) {
+    const wider = widensPaths(signedPaths, pathsNow.list);
+    ctx.out(`sign: the path scope changes from ${signedPaths.join(', ')} to ${pathsNow.list.join(', ')} (${wider ? 'a widening: MIP-PROTO-36, the new owner signature and the next mandate_version; the issuer raises the mandate_epoch when it loads it' : 'a narrowing: the next mandate_version'}); the mandate is signed again\n`);
+  }
   journal.requireBefore('sign');
   const workloadId = await value(ctx, 'RIFTSEAL_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
+  // path-scope-1: no default; an empty answer is E_OPERATOR_INPUT with the syntax
+  const visiblePaths = parseVisiblePaths(await value(ctx, 'RIFTSEAL_VISIBLE_PATHS', `Paths of the tree a Permit may change (RIFTSEAL_VISIBLE_PATHS; ${SYNTAX})`, (v) => parseVisiblePaths(v).error ?? null)).list;
   const software = !credentialsPath && journal.done('credentials') ? journal.result('credentials') : null;
   let list;
   if (software) {
@@ -593,7 +630,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const config = provisionConfig(journal);
   const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
   const agents = journal.agents().map((a) => a.spiffe_id);
-  const base = mandateBase({ now, policyDigest: policyDigestOf(policy), credentials: credentialEntries(list, now), m, mandateId: `solo-${config.scope.owner}-${config.scope.repo}` });
+  const base = mandateBase({ now, policyDigest: policyDigestOf(policy), credentials: credentialEntries(list, now), m, visiblePaths, mandateId: `solo-${config.scope.owner}-${config.scope.repo}` });
   if (resign) base.set('mandate_version', previousMandateVersion(ctx) + 1);
   let mandate;
   try { mandate = await installationMandate(clients.issuer, { scope: config.scope, adminLogin: config.scope.ownerLogin, workloads: [workloadId, ...agents.filter((a) => a !== workloadId)], base }); } catch (e) {
@@ -615,8 +652,8 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile
   checkPayload('policy', decode(coseVerify(policyBytes, owner.publicKey, { expectedTyp: TYP.policy }).payload));
   openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile: 'solo' });
-  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version'), rp_id: rpId };
-  ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')})\n`);
+  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version'), rp_id: rpId, visible_paths: visiblePaths };
+  ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')}; scope.visible_paths: ${visiblePaths.join(', ')}; mandate_version ${result.mandate_version})\n`);
   journal.finish('sign', ctx.now(), result);
   return result;
 }

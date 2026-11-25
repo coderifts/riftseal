@@ -52,7 +52,7 @@ import { assembleBundle } from '../../executor/stub.js';
 import { hostedReceiptPayload } from '../../executor/github-hook/receipt.js';
 import { verifyBundle } from '../../verifier/index.js';
 import { pinnedRegistry } from '../../xlt/pinned.js';
-import { fetchTree, treeSha256 } from '../../executor/github-hook/tree.js';
+import { changedPaths, commitTreeOid, fetchTree, fetchTreeListing, treeSha256 } from '../../executor/github-hook/tree.js';
 import { OBSERVE_FILE } from '../../executor/github-hook/observer.js';
 import { SignCountBook, SIGN_COUNT_FILE } from '../sign-counts.js';
 import { approverConfig, approverConfigured, ApproverConfigError } from '../../approver/config.js';
@@ -214,6 +214,8 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
   // live-pr-app-1: why a request has no material (the read that failed, with its HTTP status), one-shot like the material; the
   // refusal's hint and the issuer log carry it, so a missing material is named instead of only "no renderable canonical material"
   const failed = new Map();
+  // path-scope-1 (MIP-PROTO-48): the changed paths of this request (the parent tree against the requested tree), one-shot, or why not
+  const paths = new Map();
   const { owner, repo, ref, repositoryId } = config.scope;
   const fail = (k, reason) => { if (k) failed.set(k, reason); log(`Permit request: no canonical material for the binding: ${reason} (MIP-XLT-10)`); };
   return {
@@ -227,6 +229,13 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
     },
     /** hygiene-1: the tree_sha256 computed at the issuance for this package, binding and tree OID, or null. */
     cachedTree: (packageDigest, bindingIndex, treeOidHex) => trees.get(packageDigest, bindingIndex, treeOidHex),
+    /** path-scope-1, one-shot: { list: [{ path, change }] } or { error } for this request; null when the prefetch did not run. */
+    pathChanges: (packageDigest, bindingIndex) => {
+      const k = `${hex(packageDigest)}:${bindingIndex}`;
+      const r = paths.get(k) ?? null;
+      paths.delete(k);
+      return r;
+    },
     /** One-shot: why the material of this request is missing, or null. */
     missing: (packageDigest, bindingIndex) => {
       const k = `${hex(packageDigest)}:${bindingIndex}`;
@@ -240,19 +249,31 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       try { packageDigest = digest('package-hash', encode(body.get('package'))); } catch { return; }
       const k = `${hex(packageDigest)}:${body.get('binding_index')}`;
       const tree = body.get('git_tree_oid');
-      if (!(tree instanceof Uint8Array) || tree.length !== 20) { fail(k, 'the request carries no git_tree_oid of 20 bytes'); return; }
+      // path-scope-1b: the path scope's read failure is the material's (one text, named once)
+      const both = (why) => { fail(k, why); paths.set(k, { error: why }); };
+      if (!(tree instanceof Uint8Array) || tree.length !== 20) { both('the request carries no git_tree_oid of 20 bytes'); return; }
       const refPath = `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`;
       const head = await clients.check.call('GET', refPath);
-      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') { fail(k, `the issuer's read of GET ${refPath} through the check App answered HTTP ${head.status}`); return; }
+      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') { both(`the issuer's read of GET ${refPath} through the check App answered HTTP ${head.status}`); return; }
       let entries;
       try { entries = await fetchTree(clients.check, { owner, repo }, hex(tree)); } catch (e) {
-        fail(k, `the issuer's read of the tree ${hex(tree)} through the check App failed: ${e.message}`);
+        both(`the issuer's read of the tree ${hex(tree)} through the check App failed: ${e.message}`);
         return;
       }
       const sha = treeSha256(entries);
       trees.put(packageDigest, body.get('binding_index'), hex(tree), sha);
+      // path-scope-1 (MIP-PROTO-48): the parent commit's tree, listed without blob contents, against the requested tree
+      let changes;
+      try {
+        const parentTree = await commitTreeOid(clients.check, { owner, repo }, head.body.object.sha);
+        changes = changedPaths(await fetchTreeListing(clients.check, { owner, repo }, parentTree), entries.map((e) => ({ path: e.path, mode: e.mode, oid: e.object })));
+      } catch (e) {
+        both(`the issuer's read of the parent tree of ${head.body.object.sha} through the check App failed: ${e.message}`);
+        return;
+      }
+      paths.set(k, { list: changes });
       fetched.set(k, {
-        kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: head.body.object.sha, tree_sha256: hex(sha) },
+        kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: head.body.object.sha, tree_sha256: hex(sha), changes },
       });
     },
   };

@@ -94,6 +94,8 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     RIFTSEAL_GITHUB_AGENT_WORKDIRS: agentWork, RIFTSEAL_WORKLOAD_ID: HOOK_SPIFFE, RIFTSEAL_ISSUER_LISTEN: `127.0.0.1:${await freePort()}`,
     // installer-2: no extra names for the issuer certificate (a loopback deployment, the question's default)
     RIFTSEAL_ISSUER_SAN: '',
+    // path-scope-1 (MIP-PROTO-48): the whole tree; a test narrows it
+    RIFTSEAL_VISIBLE_PATHS: '/',
     // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports; approver-3b:
     // the operator's names (the environment file carries the RIFTSEAL_RUNTIME_ ones)
     RIFTSEAL_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort()}`, RIFTSEAL_RP_ID: approval?.rpId ?? APPROVER_RP,

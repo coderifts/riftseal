@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { confCoverage, confCoverageMarkdown, namedIds, COMPONENTS } from '../src/fixtures/conf-coverage.js';
 
-test('docs/reports/conf-coverage.md is the current generator output; the 783 rows (MIP 1.2at) add up per component', () => {
+test('docs/reports/conf-coverage.md is the current generator output; the 784 rows (MIP 1.2at) add up per component', () => {
   assert.equal(readFileSync(new URL('../docs/reports/conf-coverage.md', import.meta.url), 'utf8'), confCoverageMarkdown());
   const c = confCoverage();
-  assert.equal(c.total, 783);
-  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 783);
+  assert.equal(c.total, 784);
+  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 784);
   assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].covered, 0), c.covered);
 });
 

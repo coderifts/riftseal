@@ -59,6 +59,11 @@ export function scopeMandate({ repo, branch, hosts } = {}, then = (m) => m) {
   };
 }
 
+/** The mandate with the whole-tree path scope (`scope.visible_paths: ['/']`, MIP-PROTO-48). */
+export function wholeTree(m) {
+  return new Map([...m, ['scope', new Map([...m.get('scope'), ['visible_paths', ['/']]])]]);
+}
+
 export function makeWorld(o = {}) {
   const K = keys();
   const clock = { t: o.t ?? T0 };
@@ -73,7 +78,9 @@ export function makeWorld(o = {}) {
   }
   const policyBytes = signAs(K.owner, 'policy', policy);
   iss.loadPolicy(policyBytes);
-  const mandate = (o.mandate ?? ((m) => m))(mandatePayload(K, iss.policy.digest, { validFrom: T0 - 86400, exp: T0 + 30 * 86400 }));
+  // path-scope-1 (MIP-PROTO-48): the test world issues git targets without a tree read, so its mandate's path scope is the whole
+  // tree `/` (the fixture mandate of the goldens, src/fixtures/build.js, keeps `src/`); a test narrows it with its own transform
+  const mandate = (o.mandate ?? ((m) => m))(wholeTree(mandatePayload(K, iss.policy.digest, { validFrom: T0 - 86400, exp: T0 + 30 * 86400 })));
   const mandateBytes = signAs(K.owner, 'mandate', mandate);
   iss.installMandate(mandateBytes);
   const w = { K, clock, now, iss, policyBytes, mandateBytes, controller: new Controller({ now, leaseSeconds: o.leaseSeconds ?? 3600, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) }) };

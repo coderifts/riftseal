@@ -313,13 +313,15 @@ test('approver-2 selftest through the approver service: the provision approver s
  * request as a child process. `prApp: false` provisions without the PR App; `after(gw, m)` runs once the provisioning is done;
  * `runs` self-tests in one session; `refuse` is the mock's faults.refuse.
  */
-async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null } = {}) {
+async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null, visiblePaths = null } = {}) {
   const gw = await githubWorld();
   if (prApp) addPrApp(gw);
   const port = await freeTcpPort();
   const RP = 'approve.riftseal.invalid';
   const origin = `https://${RP}:${port}`;
   const m = await machine(gw, { webhook: false, approval: { origin, rpId: RP } });
+  // path-scope-1: the mandate's path scope (default: the whole tree `/` of the test machine)
+  if (visiblePaths) m.env.RIFTSEAL_VISIBLE_PATHS = visiblePaths;
   const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
   const statePath = join(stateDir, 'software-authenticator.json');
   try {
@@ -679,4 +681,16 @@ test('MIP-CONF-888 receipt-ref-2 (MIP-GIT-30) selftest (d): the receipt bundle i
   } finally {
     if (before === undefined) delete process.env.RIFTSEAL_PYTHON; else process.env.RIFTSEAL_PYTHON = before;
   }
+});
+
+test('path-scope-1 (MIP-PROTO-48) selftest: the canary file goes inside the mandate\'s path scope (docs/riftseal-selftest.txt under docs/), every step PASS; a scope of exact paths only has no place for it, the canary stays at the root, outside, and the run stops with the named reason before any approval, nothing pushed to the protected ref', async () => {
+  const inside = await prAppThroughApprover({ visiblePaths: 'docs/' });
+  assert.equal(inside.result.code, 0, inside.result.out);
+  assert.match(inside.result.out, /a canary file docs\/riftseal-selftest\.txt \(inside the mandate's path scope\)/);
+  assert.doesNotMatch(inside.result.out, /^FAIL /m);
+  const outside = await prAppThroughApprover({ visiblePaths: 'README.md' });
+  assert.equal(outside.result.code, 1);
+  assert.match(outside.result.out, /a canary file riftseal-selftest\.txt \(outside the mandate's path scope README\.md: the agent and the issuer refuse it\)/);
+  assert.match(outside.result.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): .*E_MANDATE_SCOPE: 1 changed path outside the mandate scope\.visible_paths \(README\.md\): riftseal-selftest\.txt \(added\) \(MIP-PROTO-48\)$/m);
+  assert.equal(outside.calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls').length, 0, 'no PR opened');
 });

@@ -32,6 +32,7 @@ import { RECEIPT_REF, receiptPath } from '../executor/github-hook/receipt-ref.js
 import { loadBundleFile, BUNDLE_FILE_NAME } from '../verifier/bundle-file.js';
 import { pythonVerify } from './python-verifier.js';
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
+import { covered } from '../issuer/path-scope.js';
 import { CHECK_NAME } from '../executor/github-hook/hosted-check.js';
 import { rulesetsFor, requiredChecksOf } from '../issuer/github/preflight.js';
 import { verifyBundle } from '../verifier/index.js';
@@ -383,6 +384,24 @@ async function approveAsBrowser(d, { cfg, ca }, id) {
  * agent-auth-3: the canary directory: the protected ref's tree (read with the self-test's PR App token) and the canary file, as the
  * agent's working copy would hold it. A submodule cannot be a file in a directory: refused by name.
  */
+/**
+ * path-scope-1 (MIP-PROTO-48): the canary file's path inside the mandate's path scope: at the root for the whole tree `/`, else in
+ * the first directory prefix; a scope of exact paths only has no place for it, so it stays at the root, outside the scope, and the
+ * agent (and the issuer) refuse it by name.
+ */
+export function canaryPath(visiblePaths) {
+  const list = Array.isArray(visiblePaths) ? visiblePaths : [];
+  if (list.length === 1 && list[0] === '/') return CANARY_FILE;
+  const dir = list.find((p) => typeof p === 'string' && p.endsWith('/'));
+  return dir ? `${dir}${CANARY_FILE}` : CANARY_FILE;
+}
+
+/** The canary's path and whether the mandate's path scope covers it (the run's opening line). */
+const canaryLine = (visible) => {
+  const p = canaryPath(visible);
+  return Array.isArray(visible) && covered(p, visible) ? `${p} (inside the mandate's path scope)` : `${p} (outside the mandate's path scope ${Array.isArray(visible) ? visible.join(', ') : '—'}: the agent and the issuer refuse it)`;
+};
+
 async function canaryDirectory(d, stamp) {
   const { owner, repo, ref } = d.config.scope;
   const base = `/repos/${owner}/${repo}`;
@@ -397,9 +416,11 @@ async function canaryDirectory(d, stamp) {
     else writeFileSync(join(dir, e.path), e.content, { mode: e.mode === '100755' ? 0o755 : 0o644 });
   }
   const canary = Buffer.from(`riftseal selftest ${stamp}\n`);
-  writeFileSync(join(dir, CANARY_FILE), canary);
-  const expected = treeSha256([...entries.filter((e) => e.path !== CANARY_FILE), { path: CANARY_FILE, mode: '100644', content: new Uint8Array(canary) }]);
-  return { dir, head, expected };
+  const path = canaryPath(d.mandate.payload.get('scope')?.get('visible_paths'));
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), canary);
+  const expected = treeSha256([...entries.filter((e) => e.path !== path), { path, mode: '100644', content: new Uint8Array(canary) }]);
+  return { dir, head, expected, path };
 }
 
 /**
@@ -549,7 +570,7 @@ export async function runSelftest(o) {
   const d = deployment(o);
   const { owner, repo, ref } = d.config.scope;
   const base = `/repos/${owner}/${repo}`;
-  o.out(`The self-test performs a real merge into ${owner}/${repo} ${ref}: a canary file ${CANARY_FILE}, a PR and a merge queue entry, approved by the ${SOFTWARE_MARKER}.\n`);
+  o.out(`The self-test performs a real merge into ${owner}/${repo} ${ref}: a canary file ${canaryLine(d.mandate.payload.get('scope')?.get('visible_paths'))}, a PR and a merge queue entry, approved by the ${SOFTWARE_MARKER}.\n`);
   if (!o.yes && (await o.ask('Type "yes" to run it: ')).trim() !== 'yes') { o.out('not run: the answer was not "yes"\n'); return { rows, exitCode: 1 }; }
   const stamp = `${o.now()}-${randomBytes(3).toString('hex')}`;
   const ctx = {};

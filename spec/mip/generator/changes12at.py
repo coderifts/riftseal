@@ -181,6 +181,45 @@ U_201 = ("MIP-GIT-30, MIP-VER-31, 4.1, 5.1, U-190 (receipt-ref-2, Peter's decisi
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-201", "decision (wording, test)", U_201)]
 
+# path-scope-1 (U-202): the path scope of the mandate, scope.visible_paths given a normative meaning
+PROTO_48 = ("| MIP-PROTO-48 | MUST | The path scope of the mandate (1.2at U-202): the elements of `scope.visible_paths` (MIP-DEF-21) name "
+            "the paths of the tree that a Permit may change. An element that ends in `/` is a directory prefix and covers every path that "
+            "begins with it; any other element is an exact path; the comparison is byte for byte on the paths of the MIP-GIT-9 tree "
+            "encoding, without a glob; the single element `/` is the whole tree and stands alone. On a git target (MIP-OBJ-40) the issuer "
+            "reads the parent tree itself, the tree of the current head of the protected ref (`refs/heads/<scope.branch>`), which the "
+            "binding's `parent_oid` names: a binding whose `parent_oid` is another commit gets no Permit (its material does not match the "
+            "sealed `action_digest`, E_DIGEST_MISMATCH, MIP-XLT-10); it reads the requested tree as well, and takes their symmetric "
+            "difference: a path that is in only one of the two trees (added, removed), or in both with another content, "
+            "mode, symlink target or submodule pointer, is changed; a rename changes both of its paths. Every changed path falls under an "
+            "element of `scope.visible_paths`, else the issuer rejects the Permit request with E_MANDATE_SCOPE (`field_path: "
+            "package.bindings[<binding_index>]`), without a Permit and without a lease. A tree that the issuer cannot list completely (a "
+            "truncated listing), and a git target for which the issuer reads no tree, give no Permit unless the scope is the whole tree `/` "
+            "(fail closed). The receipt does not carry the path check, and the verifier does not repeat it: the guarantee is the issuer's "
+            "issuance rule together with the tree binding of the hosted check (MIP-GIT-9, MIP-GIT-11). | 1.2at U-202; MIP-DEF-21; "
+            "MIP-PROTO-46 |")
+PATH_CONF = ("| MIP-CONF-890 | negative | On a git target the requested tree changes a path outside the mandate's `scope.visible_paths` "
+             "(an added path, a removed path, a mode change, one side of a rename, a changed symlink target); E_MANDATE_SCOPE (`field_path: "
+             "package.bindings[0]`), without a Permit and a lease. A change inside the scope gets the Permit; the single element `/` admits "
+             "every path; the directory prefix `src/` covers `src/a.js` and not `src`, the exact path `README.md` only itself; a truncated "
+             "tree listing, and a git target for which the issuer reads no tree, give no Permit under a scope other than `/`. | T1 | 1.2at "
+             "U-202 |")
+U_202 = ("MIP-PROTO-48, MIP-DEF-21, MIP-XLT-12 (path-scope-1): the path scope of the mandate. `scope.visible_paths` was a field "
+         "without a stated meaning (\"visible paths\", per the internal rationale, which is not part of the MIP); it gets one: the paths of "
+         "the tree a Permit may change, with the syntax and the issuance rule of the new MIP-PROTO-48, which takes the place of the "
+         "internal rationale reference for this field in MIP-DEF-21. The field, its type and the 2.1 table, its description included, are "
+         "unchanged (no new table version, no new object). The receipt does not carry the path check, no claim expresses it, and the verifier does not repeat it "
+         "(the bundle holds no tree); the guarantee is the issuer's issuance rule together with the tree binding of the hosted check "
+         "(MIP-GIT-9, MIP-GIT-11): a tree checked at issuance cannot widen at the merge. On the hosted path the issuer reads both trees "
+         "through the check App (the parent commit's tree listed without blob contents); the issuer of the self-hosted path reads no "
+         "tree, so only the whole-tree scope `/` is issued there. The git translator becomes version 2: after its two lines it lists the "
+         "changed paths with their kind (added, removed, modified, mode), sorted by path, at most 50, then the count of the rest; its "
+         "translator digest changes, so a mandate and a policy that pin version 1 are signed again (the owner's `translator_digests`). "
+         "New rule MIP-PROTO-48; new test MIP-CONF-890; no new code (E_MANDATE_SCOPE); code: src/issuer/path-scope.js, "
+         "src/issuer/permit.js, src/issuer/github/runtime.js, src/executor/github-hook/tree.js, src/xlt/git.js, src/agent/request.js, "
+         "src/provision/steps.js (RIFTSEAL_VISIBLE_PATHS).")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-202", "decision (wording, test)", U_202)]
+
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release",
@@ -243,6 +282,17 @@ EDITS = [
      "| MIP-GIT-29 | MUST | MIP-CONF-520, MIP-CONF-543, MIP-CONF-544, MIP-CONF-558, MIP-CONF-572, MIP-CONF-573, MIP-CONF-589, MIP-CONF-607, MIP-CONF-609, MIP-CONF-610, MIP-CONF-628, MIP-CONF-813 | app | atomic_on_write | T4, T23, T45 | issuer |\n| MIP-GIT-30 | MUST | " + ", ".join(REF_CONF[:6]) + " | app | — | T24 | integration |"),
     ("| T24 | lying projection of a hosted issuer | ", "append:" + ", ".join(REF_CONF[:6])),
     ("| T34 | preimage mismatch in the dual digest, parser differential | ", "append:MIP-CONF-888, MIP-CONF-889"),
+    # path-scope-1 (U-202): MIP-PROTO-48, MIP-DEF-21, the test, the trace and T-matrix rows, the summary (the 2.1 table is unchanged)
+    ("\n\n## 4. SEAL — pre-seal rules", "\n" + PROTO_48 + "\n\n## 4. SEAL — pre-seal rules"),
+    ("`ci_execution`, visible paths, the by-name allowlist",
+     "`ci_execution`, the path scope `visible_paths` (its meaning: MIP-PROTO-48, in place of the internal rationale for this field), the by-name allowlist"),
+    (REF_LINES, REF_LINES + "\n" + PATH_CONF),
+    ("| MIP-PROTO-47 | MUST | — (deployment obligation, 1.2aq U-145) | — | — | — | consumption point |",
+     "| MIP-PROTO-47 | MUST | — (deployment obligation, 1.2aq U-145) | — | — | — | consumption point |\n| MIP-PROTO-48 | MUST | MIP-CONF-890 | — | — | T1 | issuer |"),
+    ("| T1 | compromised model, write outside the mandate | ", "append:MIP-CONF-890"),
+    ("new tests MIP-CONF-882…MIP-CONF-889; the other rules",
+     "new tests MIP-CONF-882…MIP-CONF-889, and U-202, the path scope of the mandate, with the new rule MIP-PROTO-48, the new test "
+     "MIP-CONF-890 and the git translator version 2; the other rules"),
 ]
 
 
@@ -270,11 +320,11 @@ def apply(as_text):
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), all MUST, and nineteen tests."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty tests."""
     kw = dict(stats["keywords"])
-    kw["MUST"] = kw.get("MUST", 0) + 3
+    kw["MUST"] = kw.get("MUST", 0) + 4
     area = dict(stats["per_area"])
-    for a in ("OBJ", "GIT", "VER"):
+    for a in ("OBJ", "GIT", "VER", "PROTO"):
         area[a] = area.get(a, 0) + 1
-    return dict(stats, rules=stats["rules"] + 3, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF),
-                must_total=stats["must_total"] + 3, version=VERSION)
+    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 1,
+                must_total=stats["must_total"] + 4, version=VERSION)

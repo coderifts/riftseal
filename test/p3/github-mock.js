@@ -544,7 +544,8 @@ export class GithubMock {
   getTree({ m }) {
     const t = this.#repoOf(m).trees.get(m[2]);
     if (!t) throw new HttpError(404, 'Not Found');
-    return [200, { sha: m[2], truncated: false, tree: t.map((e) => ({ path: e.path, mode: e.mode, type: e.type, sha: e.sha, ...(e.content ? { size: e.content.length } : {}) })) }];
+    // path-scope-1: a test may mark a tree as too large for one recursive listing (`truncatedTrees`, GitHub's `truncated: true`)
+    return [200, { sha: m[2], truncated: this.truncatedTrees?.has(m[2]) ?? false, tree: t.map((e) => ({ path: e.path, mode: e.mode, type: e.type, sha: e.sha, ...(e.content ? { size: e.content.length } : {}) })) }];
   }
 
   /** receipt-ref-1: a file of the tree at `ref` (a commit OID or a ref); the trees are flat, so the path is one entry. 404 otherwise. */

@@ -27,16 +27,54 @@ export function treeEncoding(entries) {
 export const treeSha256 = (entries) => digest('tree', treeEncoding(entries));
 
 /** The tree from the REST API (recursive list, without directory entries) and the blob bytes. */
+/**
+ * path-scope-1 (MIP-PROTO-48): the tree's entries without blob contents (the recursive list: path, mode, the object OID: the blob
+ * of a file or of a symlink target, the commit of a submodule). A truncated list is a TreeError (fail closed).
+ * @returns [{ path, mode, oid (hex) }]
+ */
+export async function fetchTreeListing(app, { owner, repo }, treeOid) {
+  const t = await app.call('GET', `/repos/${owner}/${repo}/git/trees/${treeOid}`, { query: { recursive: 1 } });
+  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree ${treeOid} cannot be listed completely (HTTP ${t.status}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
+  return t.body.tree.filter((x) => x.type !== 'tree').map((e) => ({ path: e.path, mode: e.mode, oid: e.sha }));
+}
+
+/** The tree OID of a commit (GET git/commits). */
+export async function commitTreeOid(app, { owner, repo }, commitOid) {
+  const c = await app.call('GET', `/repos/${owner}/${repo}/git/commits/${commitOid}`);
+  if (c.status !== 200 || typeof c.body?.tree?.sha !== 'string') throw new TreeError(`the commit ${commitOid} cannot be read (HTTP ${c.status})`);
+  return c.body.tree.sha;
+}
+
+/**
+ * path-scope-1 (MIP-PROTO-48): the symmetric difference of two listings: a path in only one of them (`added`, `removed`), or in
+ * both with another object (`modified`: the content, the symlink target, the submodule pointer) or another mode only (`mode`); a
+ * rename is a removed and an added path. Sorted by the path's bytes. @returns [{ path, change }]
+ */
+export function changedPaths(parent, next) {
+  const a = new Map(parent.map((e) => [e.path, e])); const b = new Map(next.map((e) => [e.path, e]));
+  const out = [];
+  for (const [path, e] of a) {
+    const n = b.get(path);
+    if (!n) out.push({ path, change: 'removed' });
+    else if (n.oid !== e.oid) out.push({ path, change: 'modified' });
+    else if (String(n.mode) !== String(e.mode)) out.push({ path, change: 'mode' });
+  }
+  for (const path of b.keys()) if (!a.has(path)) out.push({ path, change: 'added' });
+  return out.sort((x, y) => Buffer.compare(Buffer.from(x.path), Buffer.from(y.path)));
+}
+
 export async function fetchTree(app, { owner, repo }, treeOid) {
   const t = await app.call('GET', `/repos/${owner}/${repo}/git/trees/${treeOid}`, { query: { recursive: 1 } });
-  if (t.status !== 200 || t.body.truncated) throw new TreeError(`the tree cannot be read completely (HTTP ${t.status})`);
+  // path-scope-1b: as strict as the listing: a missing `truncated` flag is not a complete tree either
+  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree cannot be read completely (HTTP ${t.status}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
   const out = [];
   for (const e of t.body.tree.filter((x) => x.type !== 'tree')) {
-    if (e.mode === '160000') { out.push({ path: e.path, mode: e.mode, oid: new Uint8Array(Buffer.from(e.sha, 'hex')) }); continue; }
+    // path-scope-1: `object` is the entry's git OID (hex) for the listing (changedPaths); the tree encoding does not read it
+    if (e.mode === '160000') { out.push({ path: e.path, mode: e.mode, oid: new Uint8Array(Buffer.from(e.sha, 'hex')), object: e.sha }); continue; }
     const b = await app.call('GET', `/repos/${owner}/${repo}/git/blobs/${e.sha}`);
     if (b.status !== 200) throw new TreeError(`blob ${e.sha}: HTTP ${b.status}`);
     const bytes = Buffer.from(b.body.content, 'base64');
-    out.push(e.mode === '120000' ? { path: e.path, mode: e.mode, target: bytes.toString('utf8') } : { path: e.path, mode: e.mode, content: new Uint8Array(bytes) });
+    out.push(e.mode === '120000' ? { path: e.path, mode: e.mode, target: bytes.toString('utf8'), object: e.sha } : { path: e.path, mode: e.mode, content: new Uint8Array(bytes), object: e.sha });
   }
   return out;
 }

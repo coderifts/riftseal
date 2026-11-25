@@ -146,6 +146,25 @@ line checks that the environment's address is the journal's and that the certifi
 endpoint's certificate when it presents one, the file only when the connection is refused, and a failure when something accepts
 the connection and presents no certificate, when the connection fails before it is accepted, or when the probe times out.
 
+The path scope (path-scope-1, MIP-PROTO-48): the sign step asks `RIFTSEAL_VISIBLE_PATHS`, the paths of the tree a Permit may change,
+comma-separated, without a default (no answer is `E_OPERATOR_INPUT` with the syntax): an element that ends in `/` is a directory
+prefix (`src/` covers `src/a.js`, not `src`), any other element an exact path (`README.md` covers only itself), byte for byte, no
+glob, and the single element `/` is the whole tree (it stands alone). The journal records the list; without the variable the
+recorded list is used, without a question; a narrowing or a widening signs the mandate again with the next `mandate_version` (a
+widening is a new owner signature, MIP-PROTO-36), and the closing line names the signed scope. At the Permit request the issuer
+reads the tree of the protected ref's head (the binding's parent) and the requested tree through the check App, and refuses a
+changed path outside the scope (added, removed, modified, a mode change, either side of a rename) with `E_MANDATE_SCOPE`, without a
+Permit; a tree it cannot read or list completely gives no Permit (under a narrower scope the path check refuses it, under `/` the
+missing material does, and the refusal names the failed read). On the self-hosted path the issuer reads no tree,
+so only `/` gives a Permit there. The receipt does not carry the path check and the verifier does not repeat it: the guarantee is
+the issuer's issuance rule with the hosted check's tree binding. The approver sees the changed paths: the git translator version
+2 lists them after its two lines (sorted, their kind, at most 50, then the count of the rest). Its translator digest is not the
+one an earlier mandate pins, so the sign step signs the policy and the mandate again by itself when the mandate on disk pins other
+translator digests than the code's, with the next `mandate_version` (until then a serve of this code gives no Permit:
+`E_NO_TRANSLATOR`). The agent checks the changed paths against the deployment's mandate before the approvals, with the issuer's
+own check and text. The self-test's canary file goes under the first directory prefix of the scope (at the root under `/`); with
+exact paths only it stays at the root, outside the scope, and the agent refuses it by name before any approval.
+
 Manual blocks, counted on the list of the 2026-11-22 process review (18 blocks from an empty organization to the first receipt):
 18 before, 16 after. The two ruleset blocks are gone (written and measured by `rulesets`, a manual form only after a 403). The five
 App blocks stay as five blocks, each reduced to two confirmations on GitHub (create, install with the named repositories): no
@@ -160,7 +179,8 @@ preflight with the first change are as before.
 `bin/riftseal-selftest.js` (`src/selftest/`) runs next to a provisioned `bin/riftseal-github.js serve` and `riftseal-approver serve`
 and performs a real merge in the work repository. Its PR part is the agent's own command: `riftseal-agent request` as a child
 process with the agent directory only (no App key, no executor or issuer key, no GitHub token; agent-auth-3), the self-test
-playing the approvers' browser; then the self-test itself enqueues, waits, verifies and replays: a canary tree, the approvals,
+playing the approvers' browser; then the self-test itself enqueues, waits, verifies and replays: a canary tree (its canary file
+inside the mandate's path scope, see the path scope above), the approvals,
 the Permit over mutual TLS, the PR and the merge queue,
 the verification of the receipt and the refusal of a replay, one PASS / FAIL line per step (`node --test test/selftest.test.js` runs
 it against the mock GitHub). The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
@@ -240,7 +260,8 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   Linux `xdg-open https://approve.riftseal.invalid:8444`; a `.invalid` name typed by hand into the address bar may be taken as a
   search, measured in Chrome), and the way in for the hardware keys:
   `riftseal-approver enroll`, then `riftseal-provision run --credentials <file>`, which signs the mandate again when the credentials
-  file is not the one signed before (the next `mandate_version`). Until two hardware keys are in the signed mandate,
+  file is not the one signed before (the next `mandate_version`; also when the path scope or the pinned translators changed, see
+  the path scope above). Until two hardware keys are in the signed mandate,
   `riftseal-provision status` says that the solo approver is still the software authenticator, not a hardware key.
 - The operator's inputs and the environment file have two names for the same value. The operator gives `RIFTSEAL_<NAME>` (an
   environment variable, else the question; `riftseal-provision` without arguments lists them): the GitHub names
