@@ -90,7 +90,7 @@ def _register_keys(st, reg):
         if e is not None and e.kid == k.get("kid"):
             out.append(e)
         else:
-            st.reason("key-register", "E_REGISTER_KID")
+            st.reason("key-register", "E_REGISTER_KID", "the entry kid is not the RFC 9679 thumbprint of the key")
     return out
 
 
@@ -156,7 +156,7 @@ def _anchors(st, b, o):
         try:
             found.append(fn())
         except AnchorError as e:
-            st.reason(obj, e.code, str(e))
+            st.reason(obj, e.code, e.message)
 
     if b.get("anchor") is not None:
         st.record(ANCHOR_TYP, b["anchor"])
@@ -200,7 +200,7 @@ def _trusted_transition(st, b, o, receipt):
         if bound and p["transition_observed"] is True:
             ok = True
         else:
-            st.reason("server-statement", "E_SERVER_STATEMENT")
+            st.reason("server-statement", "E_SERVER_STATEMENT", "the DEF-18 statement is not for this binding, or does not assert a transition")
     return ok
 
 
@@ -224,18 +224,18 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
 
     if mode == "nts":
         if newest is None or T - newest["iat"] > ttl:
-            st.reason("key-status-snapshot", "E_SNAPSHOT_STALE")
+            st.reason("key-status-snapshot", "E_SNAPSHOT_STALE", "with an nts as_of there is no snapshot fresher than the Permit TTL (MIP-VER-19, MIP-PROTO-21)")
             return "evaluated", lambda kid: None
         return "evaluated", merge
     if newest is None or not is_ancestor_or_self(by_id, newest, named):
-        st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND")
+        st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", "the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)")
         return "not_evaluated", lambda kid: "not_evaluated"
     return "evaluated", merge
 
 
 def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
     if not _usable(o["permit"]):
-        return ["E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING"]
+        return [{"object": "permit", "code": "E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING", "message": "no judgeable Permit"}]
     permit = o["permit"].payload
     # schema-4 (1.2at U-200): the owner key change chain and the mandate history bound to it (MIP-OBJ-46)
     out = list(o["key_chain_issues"]) + rules.permit_binding(permit, receipt, o["receipt"].kid)
@@ -248,15 +248,15 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
     mandate = o["mandate"].payload
     # MIP 1.2ao OBJ-44: the mandate may not be signed by an issuer-operator key (pinned issuer or registered key)
     if any(k.kid == o["mandate"].kid for k in list(issuer_keys) + list(o["reg_keys"])):
-        return out + ["E_MANDATE_ISSUER_SIGNED"]
+        return out + [{"object": "mandate", "code": "E_MANDATE_ISSUER_SIGNED", "message": "the mandate was signed by an issuer-operator key (MIP-OBJ-44)"}]
     # P5a K-9 (MIP-OBJ-44): a mandate history chain element may not be signed by an issuer-operator key either
     if any(h["kid"] == k.kid for h in o["history"] for k in list(issuer_keys) + list(o["reg_keys"])):
-        return out + ["E_MANDATE_ISSUER_SIGNED"]
+        return out + [{"object": "mandate-history", "code": "E_MANDATE_ISSUER_SIGNED", "message": "a mandate history chain element was signed by an issuer-operator key (MIP-OBJ-44)"}]
     # MIP 1.2ap U-51 (MIP-OBJ-44): an issuer key entry in the owner pin without a signed object is not acceptable
     issuer_kids = [k.kid for k in list(issuer_keys) + list(o["reg_keys"])]
     signed = lambda kid: kid == o["mandate"].kid or any(h["kid"] == kid for h in o["history"])
     if any(k.kid in issuer_kids and not signed(k.kid) for k in owner_keys):
-        return out + ["E_PIN_UNSIGNED_KEY"]
+        return out + [{"object": "pin", "code": "E_PIN_UNSIGNED_KEY", "message": "issuer key entry without a signed object in the owner pin (MIP-OBJ-44)"}]
     out += rules.mandate_static(mandate, o["mandate"].payload_bytes, permit, policy)
     if mode != "none":
         out += rules.mandate_at(mandate, permit, o["history"], T)
@@ -278,14 +278,14 @@ def _evaluate(st, b, pin):
     permit = o["permit"].payload if _usable(o["permit"]) else None
     v = rules.version_issue(receipt, "receipt", st.mip_versions) or (rules.version_issue(permit, "permit", st.mip_versions) if permit is not None else None)
     if v:
-        st.reason("receipt", v)
+        st.reasons.append(v)
         return {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": receipt}
     policy = o["policy"].payload if o["policy"] is not None and o["policy"].ok else None
     anchors = _anchors(st, b, o)
     anchor = _choose_anchor(anchors, st.as_of)
     log_value, log_issue = log_completeness(next((a for a in anchors if a["kind"] == "log"), None), b.get("log_consistency"), pin["log_checkpoints"])
     if log_issue:
-        st.reason("log-consistency", log_issue)
+        st.reasons.append(log_issue)
     as_of = st.as_of
     if as_of["source"] == "self_asserted":
         mode, T = "none", as_of["value"]
@@ -294,7 +294,7 @@ def _evaluate(st, b, pin):
     elif anchor is not None and anchor["time"] == as_of["value"]:
         mode, T = "anchored", anchor["time"]
     else:
-        st.reason("as_of", "E_ASOF_ANCHOR")
+        st.reason("as_of", "E_ASOF_ANCHOR", "anchored as_of without a valid anchor of the same time")
         mode, T = "none", as_of["value"]
     trusted = _trusted_transition(st, b, o, receipt)
     # schema-1 (U-196): the server statements are opened here, after _open_all; a 2.1 object with an unknown spec version among them
@@ -308,18 +308,15 @@ def _evaluate(st, b, pin):
     if b.get("writer_baseline") is not None:
         r_issues += writer_baseline_issues(st, b["writer_baseline"], receipt, o["key_chain"]["end"])
     if r_issues:
-        st.reasons.extend({"object": "receipt", "code": c, "message": ""} for c in r_issues)
+        st.reasons.extend(r_issues)
         return {"verdict": MALFORMED, "receipt": receipt}
 
     p_issues = _permit_content(o, receipt, policy, mode, T, pin["issuers"], pin["owners"])
     permit_valid = not p_issues
-    pol_issues = rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None else ["E_POLICY_MISSING"]
-    for c in p_issues + pol_issues:
-        # schema-4b: an issue with its own object and message (the owner key chain, the mandate signer) is kept as such
-        if isinstance(c, dict):
-            st.reasons.append(c)
-        else:
-            st.reason("permit/policy", c)
+    pol_issues = (rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None
+                  else [{"object": "policy", "code": "E_POLICY_MISSING", "message": "no policy valid under the owner pin"}])
+    # sweep-1: every issue carries its own object and the JS text (src/verifier/index.js evaluate)
+    st.reasons.extend(p_issues + pol_issues)
 
     cs_payload = o["countersignature"].payload if _usable(o["countersignature"]) else None
     named = cs_payload["key_status_snapshot_id"] if cs_payload is not None else receipt["key_status_snapshot_id"]
@@ -331,18 +328,17 @@ def _evaluate(st, b, pin):
 
     anchor_time = anchor["time"] if anchor is not None else None
     w_issues = rules.writer_epoch(receipt, o["revocation"].payload if o["revocation"] is not None and o["revocation"].ok else None)
+    st.reasons.extend(w_issues)
     executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues)
     issuer = (verdict_row(state_of(o["permit"]), permit[6], anchor_time, o["permit"].sig_valid and permit_valid)
               if permit is not None else SIGNATURE_OR_PERMIT_INVALID)
     # MIP 1.2ao VER-29 precedence: an own proves above the row ceiling is MALFORMED only with an accepting executor verdict
-    if accepting(executor) and rules.overclaim(receipt, rctx):
-        st.reason("receipt", "E_PROVES_CEILING")
+    over = rules.overclaim(receipt, rctx) if accepting(executor) else None
+    if over:
+        st.reasons.append(over)
         return {"verdict": MALFORMED, "receipt": receipt}
     cs_status, countersigner, cs_issues = countersign_status(o["countersignature"], state_of_kid, receipt, o["receipt"].payload_bytes, anchor, policy, as_of["value"])
-    for c in w_issues:
-        st.reason("receipt", c)
-    for c in cs_issues:
-        st.reason("countersignature", c)
+    st.reasons.extend(cs_issues)
     mandate_eval = "not_evaluated" if mode == "none" else "evaluated"
     proves, ceiling = rules.effective_proves({
         "executor": executor, "issuer": issuer, "countersign": cs_status, "policy_accepted": policy is not None and not pol_issues,
@@ -392,14 +388,14 @@ def verify_bundle(bundle, mip_versions=MIP_VERSIONS):
     """Verifies a bundle. Result: dict exit_code, output (dict or None), json (JCS text or None), reasons."""
     as_of = _as_of(bundle.get("as_of"))
     if as_of is None:
-        return {"exit_code": EXIT_NO_AS_OF, "output": None, "json": None, "reasons": [{"object": "as_of", "code": "E_NO_AS_OF"}]}
+        return {"exit_code": EXIT_NO_AS_OF, "output": None, "json": None, "reasons": [{"object": "as_of", "code": "E_NO_AS_OF", "message": "as_of is missing"}]}
     st = State(as_of, tuple(mip_versions))
     pin = _pin(st, bundle.get("pin"))
     if st.unsupported_spec:
         r = {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": None}
     elif pin is None or bundle.get("receipt") is None:
         if bundle.get("receipt") is None:
-            st.reason("receipt", "E_RECEIPT_MISSING")
+            st.reason("receipt", "E_RECEIPT_MISSING", "no receipt")
         r = {"verdict": MALFORMED, "receipt": None}
     else:
         r = _evaluate(st, bundle, pin)

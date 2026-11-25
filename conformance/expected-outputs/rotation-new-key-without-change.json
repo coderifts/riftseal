@@ -2,7 +2,12 @@
   "bundle": "rotation-new-key-without-change",
   "exit_code": 1,
   "output_jcs": "{\"as_of\":{\"source\":\"anchored\",\"value\":1794355400},\"countersign\":\"pending\",\"inputs\":[{\"digest\":\"gju7nTMdjpnUMtZN4SkuDi50P5-1CIMzLlR4z6RnMD4\",\"typ\":\"application/vnd.riftseal.anchor.v1+cbor\"},{\"digest\":\"_kJiuFhvA6KDCgxX9UFI7e01ML56uO47sVB8mpBeWt4\",\"typ\":\"application/vnd.riftseal.countersignature.v1+cwt\"},{\"digest\":\"c7-EdxRMhMxtxC7W5owRcRc61NPZ9u5OexdPgCEgDkk\",\"typ\":\"application/vnd.riftseal.key-register.v1+cwt\"},{\"digest\":\"Iuvr0x1BzutcTgbcOfHY2aVAoEfZ2mXLBi6G4yQkCGQ\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"JpiVAYI9unvIIH2zessGZ0CoI3pUUHRBxvztqK_8-8o\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"HawHtzOsZ5b4Cdu0M5coIaBsrGy59CoeMSGr88UM0j4\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"Z8WqDR9hRuIl8gb_5Bd0mtvRXDvygMJS2T4ul4mPrjg\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"5o28oq2_KlQf7xnQEJgJdSqIX3N6SpgKgxeqhWJ3Jvs\",\"typ\":\"application/vnd.riftseal.mandate.v1+cwt\"},{\"digest\":\"bCTcEomSZx3oIFnsP4H5wgSsluWJVC1dGD5Hzb8JB0o\",\"typ\":\"application/vnd.riftseal.permit.v1+cwt\"},{\"digest\":\"6WivjFiqfiyY8VRwCbfLgYd9M-pkQBeCY_OQZDFma1s\",\"typ\":\"application/vnd.riftseal.policy.v1+cwt\"},{\"digest\":\"azjpwejS1iayz2hTL4XBL2NB5wf3CgYwRA24hZH9Yr8\",\"typ\":\"application/vnd.riftseal.receipt.v1+cwt\"},{\"digest\":\"y1rRrL-4QLnQt6DG5nA7vujM-qAZbESuju6tsUltuz0\",\"typ\":\"application/vnd.riftseal.revocation-snapshot.v1+cwt\"}],\"key_status_evaluation\":\"not_evaluated\",\"log_completeness\":\"unproven\",\"mandate_status_evaluation\":\"not_evaluated\",\"mip_version\":\"riftseal-mip/1.0\",\"proves\":\"none\",\"proves_ceiling\":\"none_invalid_receipt\",\"receipt_verdict\":\"SIGNATURE_OR_PERMIT_INVALID\",\"signers\":{\"countersigner\":\"SIGNATURE_OR_PERMIT_INVALID\",\"executor\":\"SIGNATURE_OR_PERMIT_INVALID\",\"issuer\":\"SIGNATURE_OR_PERMIT_INVALID\"},\"verifier_version\":\"riftseal-verify/0.1.0\"}",
-  "owner_chain_reasons": [
+  "reasons": [
+    {
+      "object": "policy",
+      "code": "E_POLICY_SIGNER",
+      "message": "the signer kid is not among the pinned / registered keys"
+    },
     {
       "object": "mandate-history",
       "code": "E_SIGNER_UNKNOWN",
@@ -14,9 +19,39 @@
       "message": "the signer kid is not among the pinned / registered keys"
     },
     {
+      "object": "anchor",
+      "code": "E_ANCHOR_SOURCE",
+      "message": "the anchor was not issued by a log on the policy anchor_sources list"
+    },
+    {
+      "object": "as_of",
+      "code": "E_ASOF_ANCHOR",
+      "message": "anchored as_of without a valid anchor of the same time"
+    },
+    {
       "object": "mandate",
       "code": "E_MANDATE_SIGNER",
       "message": "no mandate validly signed with the pinned owner key (MIP-DEF-21)"
+    },
+    {
+      "object": "policy",
+      "code": "E_POLICY_MISSING",
+      "message": "no policy valid under the owner pin"
+    },
+    {
+      "object": "countersignature",
+      "code": "E_COUNTERSIGN_ANCHOR",
+      "message": "anchored countersignature without a valid anchor (MIP-OBJ-21)"
+    },
+    {
+      "object": "countersignature",
+      "code": "E_COUNTERSIGN_LATE",
+      "message": "the countersignature time is past the deadline (MIP-VER-10)"
+    },
+    {
+      "object": "countersignature",
+      "code": "E_COUNTERSIGN_SIGNER",
+      "message": "the countersigner row verdict is SIGNATURE_OR_PERMIT_INVALID (MIP-VER-10)"
     }
   ]
 }

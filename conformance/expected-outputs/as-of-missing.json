@@ -1,5 +1,12 @@
 {
   "bundle": "as-of-missing",
   "exit_code": 3,
-  "output_jcs": null
+  "output_jcs": null,
+  "reasons": [
+    {
+      "object": "as_of",
+      "code": "E_NO_AS_OF",
+      "message": "as_of is missing"
+    }
+  ]
 }

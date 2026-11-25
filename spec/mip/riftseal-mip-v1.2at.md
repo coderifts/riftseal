@@ -2418,7 +2418,7 @@ The items of this release; the class is wording, decision, field or test.
 
 ## 18. Annex: error codes by area (not normative)
 
-The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 460 codes, 24 areas (MIP-CONF-9).
+The error codes of the reference implementation `src/` (without `src/fixtures/`), from the generator's grep (a code is an `E_…` identifier between quotes): by area (the directory of the code's first occurrence), sorted by code, with the file of the first occurrence (in bytewise lexicographic order of the files; without a line number, so only a new or removed code, or a moved file, requires regeneration) and the number of occurrences. The “MIP” column: `normative` if the code appears in the rule or table text of the MIP, otherwise `—`. The issuer endpoint returns only the codes of the closed list of MIP-PROTO-8; the other codes are internal or detail codes (the `hint`, the `detail` of the audit record, the reason list of the verifier). The codes of the encoding layer (`src/cbor`, `src/cose`, `src/der`, `src/jcs`) are implementation internals (1.2aq U-152). In total 462 codes, 24 areas (MIP-CONF-9).
 
 **src/adapter** (9)
 
@@ -2639,7 +2639,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_POLICY_SIGNATURE` | `src/git-hook/service.js` | 1 | — |
 | `E_TARGET_SCOPE` | `src/git-hook/scope.js` | 1 | — |
 
-**src/issuer** (110)
+**src/issuer** (112)
 
 | Code | First file | Occurrences | MIP |
 |---|---|---|---|
@@ -2722,6 +2722,8 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_REATTESTATION_IDS` | `src/issuer/tpm-registration.js` | 1 | — |
 | `E_REATTESTATION_REQUIRED` | `src/issuer/github/runtime.js` | 5 | — |
 | `E_RECEIPT` | `src/issuer/github/integration.js` | 1 | — |
+| `E_RECEIPT_DIR_DAMAGED` | `src/issuer/github/runtime.js` | 1 | — |
+| `E_RECEIPT_DUPLICATE` | `src/issuer/github/runtime.js` | 1 | — |
 | `E_RECORD_FORMAT` | `src/issuer/webauthn.js` | 2 | — |
 | `E_RELEASE_IN_VETO` | `src/issuer/lease-queue.js` | 1 | — |
 | `E_REPLAY` | `src/issuer/rejection.js` | 4 | normative |

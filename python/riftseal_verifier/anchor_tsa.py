@@ -97,7 +97,7 @@ def verify_tsa_token(token: bytes, receipt_signature_field: bytes, anchor_source
         e_content, kid, digest_alg, signed_attrs, sig_alg, sig_params, signature = _parse_token(token)
         hash_alg, hashed, gen_time = _tst_info(e_content)
     except der.DerError as e:
-        raise AnchorError("E_ANCHOR_FORMAT", f"DER: {e}") from None
+        raise AnchorError("E_ANCHOR_FORMAT", f"DER: {e.message}") from None
     if hash_alg != OID_SHA256 or hashed != anchor_leaf_data(receipt_signature_field):
         _fail("E_TSA_IMPRINT", "the messageImprint is not SHA-256 over the receipt signature field (MIP-OBJ-28)")
     src = None
@@ -117,7 +117,7 @@ def verify_tsa_token(token: bytes, receipt_signature_field: bytes, anchor_source
         md = attrs.get(OID_MESSAGE_DIGEST)
         md_value = der.octets(md) if md is not None else None
     except der.DerError as e:
-        raise AnchorError("E_ANCHOR_FORMAT", f"DER: {e}") from None
+        raise AnchorError("E_ANCHOR_FORMAT", f"DER: {e.message}") from None
     key = src[1].key
     is_ed = sig_alg == OID_ED25519
     if is_ed:

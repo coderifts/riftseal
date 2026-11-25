@@ -1,6 +1,6 @@
 """Payload schema per the 2.1 table (MIP-WIRE-15): the field list and the key type are fixed; a missing or extra field,
 a text-keyed standard claim or an integer-keyed MIP field is a schema error."""
-from .constants import is_int, SAFE
+from .constants import is_int, SAFE, js
 from .schema21 import SCHEMA21, SCHEMA21_BY_VERSION
 
 
@@ -76,12 +76,12 @@ def _check_map(path, m, flds, fields):
     expected = {_key(f["key"]): f for f in flds}
     for k in m:
         if k not in expected or isinstance(k, str) != isinstance(_key(expected[k]["key"]), str):
-            raise SchemaError(f"{path}: field or key type not in 2.1: {k!r}")
+            raise SchemaError(f"{path}: field or key type not in 2.1: {js(k)}")
     for k, f in expected.items():
         if k not in m:
             if f["type"].get("optional"):
                 continue  # MIP 1.2aq: an optional field may be absent (marked optional in the 2.1 table)
-            raise SchemaError(f"{path}: missing field: {f['path']}")
+            raise SchemaError(f"{path}: missing field: {f['path']} ({js(k)})")
         _check_type(f"{path}.{f['path'].split('.')[-1].replace('[]', '')}", f["type"], m[k], fields, f["path"])
 
 

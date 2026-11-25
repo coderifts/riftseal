@@ -29,6 +29,7 @@ import { decode } from '../../cbor.js';
 import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
 import { OBSERVE_FILE, findHeadOf, lastRecords, readObservations, writeObservations } from './observer-state.js';
 import { RECEIPT_REF } from './receipt-ref.js';
+import { httpOf } from '../../issuer/github/rest.js';
 
 /** receipt-ref-2: the summary line while the receipt bundle is not on the receipt ref (fixed). */
 export const RECEIPT_REF_MISSING = `Receipt bundle: not published on ${RECEIPT_REF} yet; the runtime retries the publication and its log names every attempt.`;
@@ -160,7 +161,8 @@ export class TransitionObserver {
    * receipt-ref-2b: the summary is patched at the decision and again on every later step of a still pending entry (the receipt, its
    * bundle on the receipt ref) whose text differs from the last one patched (`summary_text` of the entry); an entry that reaches its end
    * is closed (deleted) with that last PATCH, so nothing patches it afterwards. (receipt-ref-2's `summary_patched` flag is removed: it
-   * was never set, since the entry was already closed when the final PATCH ran.)
+   * was never set, since the entry was already closed when the final PATCH ran.) An entry written before receipt-ref-2b has no
+   * `summary_text`: the next poll patches it once (the text differs from none) and writes the field (sweep-1).
    */
   async #display(e, r) {
     if (!e.check_run_id) return;
@@ -180,7 +182,7 @@ export class TransitionObserver {
     const open = this.pending.get(e.jti);
     if (open && open.summary_text === summary) return; // a pending entry whose summary has not changed: no PATCH
     const p = await this.app.call('PATCH', `/repos/${this.scope.owner}/${this.scope.repo}/check-runs/${e.check_run_id}`, { body: { output: { title: 'RiftSeal: consuming check', summary } } });
-    if (p.status !== 200) this.log(`transition: the check run ${e.check_run_id} summary was not updated (HTTP ${p.status}); the receipt and the store are unaffected`);
+    if (p.status !== 200) this.log(`transition: the check run ${e.check_run_id} summary was not updated (${httpOf(p)}); the receipt and the store are unaffected`);
     else if (this.pending.has(e.jti)) this.#put({ ...this.pending.get(e.jti), summary_text: summary });
   }
 
@@ -333,6 +335,9 @@ export class TransitionObserver {
         // receipt-ref-2: a retry that gets further patches the summary again (until it is final)
         if (e.phase === RECEIPT_PENDING && e.permit) await this.#display(e, await this.#receipt(e));
         else if (e.phase === REF_PENDING && this.publishReceipt) await this.#display(e, await this.#publishRef(e));
+        // sweep-1 (5): an entry written before receipt-ref-2b has no summary_text; when no retry above patches it, it is patched once
+        // with its state and the field is written, after which the usual rule holds (a PATCH only when the text changes)
+        else if (e.phase !== OBSERVING && e.check_run_id && !('summary_text' in e)) await this.#display(e, this.results.get(e.jti) ?? this.#committedResult(e, { receiptDigest: e.receipt_digest, receiptPending: e.phase === RECEIPT_PENDING }));
       }
     });
   }

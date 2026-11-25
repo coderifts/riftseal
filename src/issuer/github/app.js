@@ -37,8 +37,9 @@ export class GithubApp {
    * checks them; nothing is dropped here). @returns { token, expiresAt, repositories (as given, or undefined), repositorySelection } | { error }
    */
   async repositoryToken({ repositoryIds }) {
-    // live-9: the call has a whole deadline (GITHUB_CALL_TIMEOUT_MS), so the agent's wait for /v1/executor/pr-token can exceed it
-    const r = await this.appCall('POST', `/app/installations/${this.installationId}/access_tokens`, { body: { repository_ids: repositoryIds }, deadline: true });
+    // live-9, sweep-1: the call has the client's whole deadline (GITHUB_CALL_TIMEOUT_MS), so the agent's wait for
+    // /v1/executor/pr-token can exceed it
+    const r = await this.appCall('POST', `/app/installations/${this.installationId}/access_tokens`, { body: { repository_ids: repositoryIds } });
     const path = `POST /app/installations/${this.installationId}/access_tokens`;
     // live-9 (measured 2026-11-24: "answered HTTP 0"): a call without an answer names its cause, not a status
     if (r.status === 0) return { error: `${path} got no answer (${r.cause ?? r.error ?? 'no cause given'})` };

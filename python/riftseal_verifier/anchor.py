@@ -19,6 +19,7 @@ class AnchorError(ValueError):
     def __init__(self, code, message):
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.message = message  # sweep-1: the text without the code (the JS AnchorError message)
 
 
 def _is(v, n):

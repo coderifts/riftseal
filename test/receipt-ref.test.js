@@ -139,6 +139,36 @@ test('MIP-CONF-886 a failed first publication: the summary says the bundle is no
   });
 });
 
+test('sweep-1 an observations entry written before receipt-ref-2b (no summary_text): the next poll patches the summary once and writes the field, then the usual rule (no PATCH while the text is the same); also for an entry no retry reaches (receipt_pending without its ingredients)', async () => {
+  const publishReceipt = async () => { throw new ChainError('injected: the receipt ref cannot be read (HTTP 502)'); };
+  await withGw({ observe: { publishReceipt } }, async (gw) => {
+    const { head: h } = await settledRun(gw);
+    const patches = () => gw.mock.calls('PATCH', /\/check-runs\/\d+$/).length;
+    const obs = gw.hook.observer;
+    const e = obs.byHead(h);
+    assert.equal(e.phase, 'ref_pending');
+    assert.equal(typeof e.summary_text, 'string', 'a 2b entry carries the field');
+    // the same entry in the old shape (as observations.json held it before 2b)
+    const { summary_text: _gone, ...old } = e;
+    obs.pending.set(old.jti, old);
+    const before = patches();
+    await obs.poll();
+    assert.equal(patches(), before + 1, 'one PATCH for the old entry');
+    assert.equal(obs.byHead(h).summary_text, summaryOf(gw, h).output.summary, 'the field is written with the patched text');
+    await obs.poll();
+    assert.equal(patches(), before + 1, 'then the usual rule: the same text, no PATCH');
+    // an old receipt_pending entry without the receipt ingredients: no retry runs, the poll still patches it once
+    const { summary_text: _g2, permit: _p, bundle: _b, receipt_digest: _d, ref_attempts: _r, ...bare } = obs.byHead(h);
+    obs.pending.set(bare.jti, { ...bare, phase: 'receipt_pending' });
+    obs.results.delete(bare.jti);
+    await obs.poll();
+    assert.equal(patches(), before + 2, 'one PATCH for the entry no retry reaches');
+    assert.ok(obs.byHead(h).summary_text.split('\n').includes('Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.'));
+    await obs.poll();
+    assert.equal(patches(), before + 2, 'then no PATCH while the text is the same');
+  });
+});
+
 test('MIP-CONF-887 the work repo may not carry a branch with the receipt ref\'s name (MIP-GIT-8, U-187): workRepoReservedRefs names it', async () => {
   await withGw({}, async (gw) => {
     gw.mock.setRef(RECEIPT_REF, gw.mock.ref('refs/heads/main'));

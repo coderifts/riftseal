@@ -89,7 +89,7 @@ def test_the_leaf_check_returns_the_schema_code_before_the_proofs():
         def record(self, typ, data):
             pass
     leaf = load_bundle_dir(path("conformance", "bundles", "consume-leaf-record-extra-key"))["consume_leaf"]
-    assert consume_leaf_issues(St(), leaf, {}, None) == ["E_CONSUME_LEAF_SCHEMA"]
+    assert [x["code"] for x in consume_leaf_issues(St(), leaf, {}, None)] == ["E_CONSUME_LEAF_SCHEMA"]
 
 
 def _base(type_):

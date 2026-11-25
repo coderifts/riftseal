@@ -30,7 +30,7 @@
 // (Permits, bindings, registers) lives in the process: after a restart a Permit issued before it cannot be activated (the issuer
 // does not know it), which rejects, it does not pass; the consume records and binding uniqueness persist in the store.
 import { createHash, createPublicKey, createPrivateKey, sign as cryptoSign } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 import { encode, decode } from '../../cbor.js';
@@ -58,8 +58,9 @@ import { SignCountBook, SIGN_COUNT_FILE } from '../sign-counts.js';
 import { approverConfig, approverConfigured, ApproverConfigError } from '../../approver/config.js';
 import { executorRoutes } from './executor-api.js';
 import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin } from './owner-chain.js';
-import { bundleFileBytes, bundleFiles, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
+import { bundleFileBytes, bundleFiles, loadBundleFile, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
 import { publishReceiptBundle } from '../../executor/github-hook/receipt-ref.js';
+import { httpOf } from './rest.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -169,6 +170,60 @@ function readKey(baseDir, path) {
 }
 
 /** The receipt chain of the consumption point from the receipt directory: { seq, previousCoreDigest } of the next receipt. */
+/**
+ * sweep-1 (3): the receipt directory this runtime wrote before for the Permit's jti, taken over by the retry: its permit.cose is the
+ * Permit's bytes, its bundle.cbor carries its receipt.cose, and its stored verifier-output.json is the verifier's current output. More
+ * than one directory for the jti, or one with other Permit bytes, is E_RECEIPT_DUPLICATE (a jti has one receipt). sweep-1b: a receipt
+ * directory that cannot be read (its permit.cose, so its jti is unknown; or, for this jti, a missing or undecodable file, a bundle
+ * that does not carry its receipt, a stored output that is not the verifier's) is E_RECEIPT_DIR_DAMAGED: fail-closed, the directory
+ * stays where it is, no second receipt is written, and the decision is the operator's. @returns { name, result } | null
+ */
+export function earlierReceipt(receiptDir, permit) {
+  const jti = hex(permit.payload.get(7));
+  if (!existsSync(receiptDir)) return null;
+  const damaged = (name, why) => new RuntimeError(E_RECEIPT_DIR_DAMAGED, `the receipt directory ${join(receiptDir, name)} ${why}; it stays where it is and no second receipt is written for jti ${jti}: repair it or move it out of ${receiptDir} by hand (a decision of the operator)`);
+  const mine = readdirSync(receiptDir).filter((n) => /^[0-9]{8}-[0-9a-f]{64}$/.test(n)).filter((n) => {
+    let of;
+    try { of = hex(decode(decode(new Uint8Array(readFileSync(join(receiptDir, n, 'permit.cose'))))[2]).get(7)); } catch (e) {
+      throw damaged(n, `has no readable permit.cose (${e.code ?? e.message}), so its jti is unknown and it may be this jti's receipt`);
+    }
+    return of === jti;
+  }).sort();
+  if (mine.length === 0) return null;
+  if (mine.length > 1) throw new RuntimeError(E_RECEIPT_DUPLICATE, `${mine.length} receipt directories for jti ${jti} (${mine.join(', ')}): a jti has one receipt; keep the one its receipt ref names and move the others out of ${receiptDir}`);
+  const dir = join(receiptDir, mine[0]);
+  const read = (f) => new Uint8Array(readFileSync(join(dir, f)));
+  if (Buffer.compare(Buffer.from(read('permit.cose')), Buffer.from(permit.bytes)) !== 0) throw new RuntimeError(E_RECEIPT_DUPLICATE, `the receipt directory ${mine[0]} names jti ${jti} with other Permit bytes: a jti has one receipt`);
+  let bytes; let bundleBytes; let bundle; let stored; let countersignature;
+  try {
+    bytes = read('receipt.cose');
+    bundleBytes = read(BUNDLE_FILE_NAME);
+    bundle = loadBundleFile(bundleBytes);
+    stored = readFileSync(join(dir, 'verifier-output.json'), 'utf8');
+    countersignature = existsSync(join(dir, 'countersignature.cose')) ? read('countersignature.cose') : null;
+  } catch (e) {
+    throw damaged(mine[0], `is damaged (${e.code === 'ENOENT' ? `missing ${e.path?.split('/').pop()}` : e.message})`);
+  }
+  if (Buffer.compare(Buffer.from(bundle.receipt ?? []), Buffer.from(bytes)) !== 0) throw damaged(mine[0], `is damaged (its ${BUNDLE_FILE_NAME} does not carry its receipt.cose)`);
+  const v = verifyBundle(bundle);
+  // sweep-1b: the stored verifier output is the one written with the receipt; the takeover needs it to be the verifier's current
+  // output, byte for byte (a stored exit code 9 beside a current 0 is not taken over silently)
+  if (stored !== `${JSON.stringify(v.output)}\n`) throw damaged(mine[0], `is damaged (its verifier-output.json is not the verifier's current output of its ${BUNDLE_FILE_NAME}; the verifier now gives exit ${v.exitCode})`);
+  let marked; let payload;
+  try {
+    marked = countersignature ? (decode(decode(countersignature)[2]).get('issuer_verified') ?? []).includes('new_tip_oid') : false;
+    payload = decode(decode(bytes)[2]);
+  } catch (e) {
+    throw damaged(mine[0], `is damaged (${e.message})`);
+  }
+  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output }, path: dir, bundleBytes, takenOver: true } };
+}
+
+/** sweep-1 (3): two receipt directories for one jti, or one with other Permit bytes. */
+export const E_RECEIPT_DUPLICATE = 'E_RECEIPT_DUPLICATE';
+/** sweep-1b: a receipt directory that cannot be read or whose files disagree: fail-closed, the operator decides by hand. */
+export const E_RECEIPT_DIR_DAMAGED = 'E_RECEIPT_DIR_DAMAGED';
+
 function receiptChain(receiptDir) {
   const done = existsSync(receiptDir) ? readdirSync(receiptDir).filter((n) => /^[0-9]{8}-[0-9a-f]{64}$/.test(n)).sort() : [];
   if (!done.length) return { seq: 0, previousCoreDigest: null };
@@ -254,7 +309,7 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       if (!(tree instanceof Uint8Array) || tree.length !== 20) { both('the request carries no git_tree_oid of 20 bytes'); return; }
       const refPath = `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`;
       const head = await clients.check.call('GET', refPath);
-      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') { both(`the issuer's read of GET ${refPath} through the check App answered HTTP ${head.status}`); return; }
+      if (head.status !== 200 || typeof head.body?.object?.sha !== 'string') { both(`the issuer's read of GET ${refPath} through the check App ${head.status ? 'answered ' : 'got '}${httpOf(head)}`); return; }
       let entries;
       try { entries = await fetchTree(clients.check, { owner, repo }, hex(tree)); } catch (e) {
         both(`the issuer's read of the tree ${hex(tree)} through the check App failed: ${e.message}`);
@@ -284,7 +339,7 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
  *   step (a short identifier for the harness-shaped log) }
  * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), close(), issuerAddress, store, enforcement, storeFresh }
  */
-export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {} }) {
+export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null }) {
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
   const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
@@ -425,6 +480,13 @@ export default async function runtime({ config, clients, env = process.env, base
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
   const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
+    // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
+    // written again: one receipt directory per jti; the publication alone is the step that is repeated
+    const earlier = earlierReceipt(rc.receiptDir, permit);
+    if (earlier) {
+      log(`receipt ${earlier.name}: taken over (written before for jti ${hex(permit.payload.get(7))}, the same Permit bytes); no second receipt`);
+      return earlier.result;
+    }
     // display_digest: the rendering the approvers signed ([decision, package_digest, display_digest], matched by the issuer against
     // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then
     const approval = (permit.payload.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')));
@@ -453,14 +515,20 @@ export default async function runtime({ config, clients, env = process.env, base
     const bundleBytes = bundleFileBytes(bundleFiles(bundle));
     const sha = createHash('sha256').update(bytes).digest('hex');
     const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
-    mkdirSync(out, { mode: 0o700 });
-    writeFileSync(join(out, 'receipt.cose'), bytes, { mode: 0o600 });
-    writeFileSync(join(out, 'permit.cose'), permit.bytes, { mode: 0o600 });
-    if (cs.countersignature) writeFileSync(join(out, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
-    writeFileSync(join(out, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
-    writeFileSync(join(out, BUNDLE_FILE_NAME), bundleBytes, { mode: 0o600 });
+    // sweep-1 (3): the directory is written under a temporary name and renamed: the receipt directory is complete or absent
+    const tmp = `${out}.tmp-${process.pid}`;
+    rmSync(tmp, { recursive: true, force: true });
+    mkdirSync(tmp, { mode: 0o700 });
+    writeFileSync(join(tmp, 'receipt.cose'), bytes, { mode: 0o600 });
+    writeFileSync(join(tmp, 'permit.cose'), permit.bytes, { mode: 0o600 });
+    if (cs.countersignature) writeFileSync(join(tmp, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
+    writeFileSync(join(tmp, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
+    writeFileSync(join(tmp, BUNDLE_FILE_NAME), bundleBytes, { mode: 0o600 });
     // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
-    if (observation) writeFileSync(join(out, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
+    if (observation) writeFileSync(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
+    renameSync(tmp, out);
+    // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
+    faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
     return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output }, path: out, bundleBytes };
   };

@@ -13,6 +13,7 @@ class DerError(ValueError):
     def __init__(self, code, message):
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.message = message  # sweep-1: the text without the code (the JS DerError message)
 
 
 class Node:
@@ -91,10 +92,10 @@ def parse(data):
 
 def expect(n, tag, cls="universal", constructed=None):
     if n is None or n.cls != cls or n.tag != tag:
-        raise DerError("E_DER_UNEXPECTED", f"expected {cls} {tag}")
+        raise DerError("E_DER_UNEXPECTED", f"expected {cls} {tag}, got {f'{n.cls} {n.tag}' if n is not None else 'nothing'}")
     c = constructed if constructed is not None else (cls == "universal" and tag in (SEQUENCE, SET))
     if n.constructed != c:
-        raise DerError("E_DER_UNEXPECTED", f"{cls} {tag}: wrong form")
+        raise DerError("E_DER_UNEXPECTED", f"{cls} {tag}: {'constructed' if c else 'primitive'} form required")
     return n
 
 

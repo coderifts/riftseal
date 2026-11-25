@@ -4,6 +4,7 @@
 // encoding: the hosted check reads the tree from the REST API (git/trees, git/blobs) and recomputes it; the git OID is only a CAS locator.
 import { encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
+import { httpOf } from '../../issuer/github/rest.js';
 
 export const GIT_MODES = Object.freeze({ 100644: 33188, 100755: 33261, 120000: 40960, 160000: 57344 });
 const KIND = { 33188: 'blob', 33261: 'blob', 40960: 'symlink', 57344: 'submodule' };
@@ -34,14 +35,14 @@ export const treeSha256 = (entries) => digest('tree', treeEncoding(entries));
  */
 export async function fetchTreeListing(app, { owner, repo }, treeOid) {
   const t = await app.call('GET', `/repos/${owner}/${repo}/git/trees/${treeOid}`, { query: { recursive: 1 } });
-  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree ${treeOid} cannot be listed completely (HTTP ${t.status}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
+  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree ${treeOid} cannot be listed completely (${httpOf(t)}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
   return t.body.tree.filter((x) => x.type !== 'tree').map((e) => ({ path: e.path, mode: e.mode, oid: e.sha }));
 }
 
 /** The tree OID of a commit (GET git/commits). */
 export async function commitTreeOid(app, { owner, repo }, commitOid) {
   const c = await app.call('GET', `/repos/${owner}/${repo}/git/commits/${commitOid}`);
-  if (c.status !== 200 || typeof c.body?.tree?.sha !== 'string') throw new TreeError(`the commit ${commitOid} cannot be read (HTTP ${c.status})`);
+  if (c.status !== 200 || typeof c.body?.tree?.sha !== 'string') throw new TreeError(`the commit ${commitOid} cannot be read (${httpOf(c)})`);
   return c.body.tree.sha;
 }
 
@@ -66,13 +67,13 @@ export function changedPaths(parent, next) {
 export async function fetchTree(app, { owner, repo }, treeOid) {
   const t = await app.call('GET', `/repos/${owner}/${repo}/git/trees/${treeOid}`, { query: { recursive: 1 } });
   // path-scope-1b: as strict as the listing: a missing `truncated` flag is not a complete tree either
-  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree cannot be read completely (HTTP ${t.status}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
+  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree cannot be read completely (${httpOf(t)}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
   const out = [];
   for (const e of t.body.tree.filter((x) => x.type !== 'tree')) {
     // path-scope-1: `object` is the entry's git OID (hex) for the listing (changedPaths); the tree encoding does not read it
     if (e.mode === '160000') { out.push({ path: e.path, mode: e.mode, oid: new Uint8Array(Buffer.from(e.sha, 'hex')), object: e.sha }); continue; }
     const b = await app.call('GET', `/repos/${owner}/${repo}/git/blobs/${e.sha}`);
-    if (b.status !== 200) throw new TreeError(`blob ${e.sha}: HTTP ${b.status}`);
+    if (b.status !== 200) throw new TreeError(`blob ${e.sha}: ${httpOf(b)}`);
     const bytes = Buffer.from(b.body.content, 'base64');
     out.push(e.mode === '120000' ? { path: e.path, mode: e.mode, target: bytes.toString('utf8'), object: e.sha } : { path: e.path, mode: e.mode, content: new Uint8Array(bytes), object: e.sha });
   }

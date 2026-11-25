@@ -178,12 +178,14 @@ test('live-7 probe: the runtime\'s 401 with the echo passes; 530, another status
     assert.equal((await probeWebhook({ url: otherUrl, secret: WEBHOOK_SECRET, ca: CA })).code, 'E_WEBHOOK_FOREIGN', 'a receiver with another secret is not this deployment');
     const none = await probeWebhook({ url: dead, secret: WEBHOOK_SECRET, ca: CA });
     assert.deepEqual([none.ok, none.status, none.code], [false, null, 'E_WEBHOOK_UNREACHABLE']);
-    assert.equal(none.detail, `no answer from ${dead} (ECONNREFUSED)`);
-    assert.deepEqual(await probeWebhook({ url: silent.url, secret: WEBHOOK_SECRET, ca: CA, timeoutMs: 200 }), { ok: false, status: null, code: 'E_WEBHOOK_UNREACHABLE', detail: `no answer from ${silent.url} (timeout after 0.2 s)` });
+    // sweep-1b: the whole message of the refused connection, as rest.js gives it
+    assert.equal(none.detail, `no answer from ${dead} (connect ECONNREFUSED 127.0.0.1:${new URL(dead).port})`);
+    assert.deepEqual(await probeWebhook({ url: silent.url, secret: WEBHOOK_SECRET, ca: CA, timeoutMs: 200 }), { ok: false, status: null, code: 'E_WEBHOOK_UNREACHABLE', detail: `no answer from ${silent.url} (timeout: the webhook probe of ${silent.url} got no complete answer within 200 ms (the whole call, from the connection to the end of the answer))` });
     // the TLS of the public URL is verified (the system CAs, not the test CA)
     const untrusted = await probeWebhook({ url: runtimeUrl, secret: WEBHOOK_SECRET });
     assert.deepEqual([untrusted.ok, untrusted.status, untrusted.code], [false, null, 'E_WEBHOOK_UNREACHABLE']);
-    assert.match(untrusted.detail, /\((UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_GET_ISSUER_CERT_LOCALLY)\)$/);
+    // sweep-1b: the code and the whole message of the verification error
+    assert.match(untrusted.detail, /\((UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_GET_ISSUER_CERT_LOCALLY): [a-z][^()]*(\([^)]*\))?[^()]*\)$/);
     // the self-test (no secret): the status only
     assert.equal((await probeWebhook({ url: plain401.url, secret: null, ca: CA })).ok, true);
     assert.equal((await probeWebhook({ url: cf.url, secret: null, ca: CA })).status, 530);

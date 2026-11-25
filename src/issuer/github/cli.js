@@ -18,10 +18,10 @@ export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js s
 /**
  * @param args the arguments after the script name
  * @param o { env, baseDir, now, uid, out (text), err (text), stop: Promise (serve stops when it resolves), transport (tests only:
- *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only) }
+ *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only), faults (tests only: { at(point) }, the failure points the runtime passes) }
  * @returns the exit code
  */
-export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined }) {
+export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined, faults = null }) {
   const [cmd, ...rest] = args;
   if (cmd === 'preflight' && rest.length === 0) {
     const r = await preflight({ env, baseDir, uid, now, transport, platform, exec });
@@ -40,7 +40,7 @@ export async function runCli(args, { env, baseDir, now, uid, out, err, stop, tra
     if (typeof mod.default !== 'function') { err('the runtime module has no default export function\n'); return 2; }
     const log = (line) => out(`${line}\n`);
     // runtime notes are free text (store state, receipt digests): stderr; stdout carries only harness-log lines
-    runtime = await mod.default({ config, clients, env, baseDir, now, uid, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
+    runtime = await mod.default({ config, clients, env, baseDir, now, uid, faults, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
     svc = await startHostedService({ config, clients, runtime, tls, secret, now, log, probe: { ca: transport?.webhookCa } });
   } catch (e) {
     await runtime?.close?.(); // the issuer endpoint the runtime opened does not outlive a failed start

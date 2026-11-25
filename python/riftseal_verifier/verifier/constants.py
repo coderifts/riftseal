@@ -66,3 +66,26 @@ def is_int(v):
 
 def is_safe_uint(v):
     return is_int(v) and 0 <= v <= SAFE
+
+
+# sweep-1: the reason texts of the JS verifier show values as a JS template literal does
+MISSING = object()
+
+
+def js(v=MISSING):
+    """A value as a JS template literal shows it (`${v}`): null, true/false, a bstr as its comma-joined bytes, a missing key as undefined."""
+    if v is MISSING:
+        return "undefined"
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, bytes):
+        return ",".join(str(b) for b in v)
+    if isinstance(v, list):
+        return ",".join("" if x is None else js(x) for x in v)
+    if isinstance(v, dict):
+        return "[object Map]"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)

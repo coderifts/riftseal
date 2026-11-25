@@ -15,7 +15,8 @@ export function issuerClient({ host = '127.0.0.1', port, tls, timeoutMs = 5000, 
   // an IP address is not a TLS server name: without one, the certificate is checked against the host address itself
   const sni = isIP(servername) ? {} : { servername };
   /**
-   * `timeoutMs` per call overrides the client's (the self-test gives the Permit request the time the issuer's GitHub fetch takes);
+   * `timeoutMs` per call overrides the client's (the agent gives /v1/executor/prepare its limit, the PR token PR_TOKEN_TIMEOUT_MS and
+   * the Permit request PERMIT_TIMEOUT_S; the self-test gives none, its calls have the client's);
    * `signal` (an AbortSignal, live-8c) ends a call that is still open (the agent's SIGINT during /v1/executor/prepare).
    */
   function call(method, path, body, { raw = null, contentType = CONTENT_TYPE, timeoutMs: limit = timeoutMs, signal = undefined } = {}) {

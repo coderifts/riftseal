@@ -3,6 +3,7 @@ MIP-OBJ-21/22 and MIP-VER-10 countersignature, MIP-VER-20 log completeness."""
 from ..cbor import encode, decode, CborError
 from ..digest import digest
 from ..merkle import verify_consistency
+from .constants import js
 from .constants import (
     UNKNOWN_KEY_STATUS, REVOKED_KEY, KEY_RETIRED_AFTER_SIGNING, RETIRED_KEY_VALID_AT_ISSUE, RETIRED_KEY_UNANCHORED,
     SIGNATURE_VALID, SIGNATURE_OR_PERMIT_INVALID, ACCEPTING, RFC3161_CTT, is_int, SAFE, PROJECTION_FIELDS,
@@ -81,38 +82,48 @@ def verdict_row(state, sign_time, anchor_time, sound):
 
 # ---- countersignature ----
 
+def _cs(code, message):
+    return {"object": "countersignature", "code": code, "message": message}
+
+
 def _countersign_content(cs, receipt_payload_bytes, anchor, receipt):
+    # sweep-1: the object and the text of the JS reasons (src/verifier/countersign.js)
     issues = []
+    add = lambda code, message: issues.append(_cs(code, message))
     p = cs.payload
     if p["receipt_core_digest"] != digest("receipt-core", receipt_payload_bytes):
-        issues.append("E_COUNTERSIGN_DIGEST")
+        add("E_COUNTERSIGN_DIGEST", "the countersignature covers a different receipt-core digest (MIP-OBJ-21)")
     mode = p["countersign_time"]
     u = cs.unprotected if isinstance(cs.unprotected, dict) else {}
+    header = "the anchor header (vdp or 3161-ctt) of the anchored countersignature is not that of the receipt anchor (MIP-OBJ-21)"
     if mode == "anchored":
         if anchor is None:
-            issues.append("E_COUNTERSIGN_ANCHOR")
+            add("E_COUNTERSIGN_ANCHOR", "anchored countersignature without a valid anchor (MIP-OBJ-21)")
         elif anchor["kind"] == "tsa":
             if u.get(RFC3161_CTT) != anchor["token"]:
-                issues.append("E_COUNTERSIGN_ANCHOR")
+                add("E_COUNTERSIGN_ANCHOR", header)
         elif VDP not in u or encode(u[VDP]) != encode(anchor["vdp"]):
-            issues.append("E_COUNTERSIGN_ANCHOR")
+            add("E_COUNTERSIGN_ANCHOR", header)
     elif mode == "self_asserted":
         if anchor is not None:
-            issues.append("E_COUNTERSIGN_TIME")
+            add("E_COUNTERSIGN_TIME", "the countersignature of an anchored receipt is self_asserted (MIP-OBJ-21)")
         if u:
-            issues.append("E_COUNTERSIGN_ANCHOR")
+            add("E_COUNTERSIGN_ANCHOR", "a self_asserted countersignature carries an anchor (MIP-OBJ-21)")
     else:
-        issues.append("E_COUNTERSIGN_TIME")
+        add("E_COUNTERSIGN_TIME", f"countersign_time ∉ {{anchored, self_asserted}} ({js(mode)})")
     # MIP 1.2ao VER-23: issuer_verified field paths may only be non-null projection fields of the receipt projection version
-    allowed = PROJECTION_FIELDS.get(receipt.get("projection_version"), ())
+    version = receipt.get("projection_version")
+    allowed = PROJECTION_FIELDS.get(version, ())
     for path in p["issuer_verified"]:
-        if path not in allowed or receipt.get(path) is None:
-            issues.append("E_ISSUER_VERIFIED_FIELD")
+        if path not in allowed:
+            add("E_ISSUER_VERIFIED_FIELD", f"issuer_verified: {js(path)} is not a field of projection version {js(version)} (MIP-VER-23)")
+        elif receipt.get(path) is None:
+            add("E_ISSUER_VERIFIED_FIELD", f"issuer_verified: {js(path)} is null in the receipt (MIP-GIT-25)")
     return issues
 
 
 def countersign_status(cs, state_of, receipt, receipt_payload_bytes, anchor, policy, check_time):
-    """(status, the countersigner row verdict or None, reason codes)."""
+    """(status, the countersigner row verdict or None, reasons)."""
     deadline = receipt[6] + policy["countersign_deadline"] if policy is not None else None
     late = "pending" if deadline is None or check_time <= deadline else "lapsed"
     if cs is None:
@@ -120,16 +131,16 @@ def countersign_status(cs, state_of, receipt, receipt_payload_bytes, anchor, pol
     state = None if cs.unknown_signer or cs.kid is None else state_of(cs.kid)
     if cs.structural or cs.payload is None:
         verdict = UNKNOWN_KEY_STATUS if state is None else verdict_row(state, 0, None, False)
-        return late, verdict, ["E_COUNTERSIGN_INVALID"]
+        return late, verdict, [_cs("E_COUNTERSIGN_INVALID", "malformed countersignature object (MIP-VER-10)")]
     p = cs.payload
     issues = _countersign_content(cs, receipt_payload_bytes, anchor, receipt)
     cs_anchor = anchor["time"] if p["countersign_time"] == "anchored" and anchor is not None else None
     verdict = verdict_row(state, p[6], cs_anchor, cs.sig_valid and not issues)
     at = (anchor["time"] if anchor is not None else None) if p["countersign_time"] == "anchored" else p[6]
     if deadline is None or at is None or at > deadline:
-        issues.append("E_COUNTERSIGN_LATE")
+        issues.append(_cs("E_COUNTERSIGN_LATE", "the countersignature time is past the deadline (MIP-VER-10)"))
     if not accepting(verdict):
-        issues.append("E_COUNTERSIGN_SIGNER")
+        issues.append(_cs("E_COUNTERSIGN_SIGNER", f"the countersigner row verdict is {verdict} (MIP-VER-10)"))
     return ("valid" if not issues else late), verdict, issues
 
 
@@ -139,17 +150,20 @@ _LOG_KEYS = {"consistency_path", "log", "previous_root", "previous_tree_size"}
 
 
 def log_completeness(log_anchor, consistency_bytes, checkpoints):
-    """('proven' | 'unproven', reason code or None)."""
+    """('proven' | 'unproven', the reason or None; sweep-1: the JS texts, src/verifier/log.js)."""
+    bad = lambda message: ("unproven", {"object": "log-consistency", "code": "E_LOG_CONSISTENCY", "message": message})
     if consistency_bytes is None:
         return "unproven", None
     if log_anchor is None:
-        return "unproven", "E_LOG_CONSISTENCY"
+        return bad("consistency proof without a valid RFC 9942 anchor")
     try:
         c = decode(consistency_bytes)
-    except CborError:
-        return "unproven", "E_LOG_CONSISTENCY"
-    if not isinstance(c, dict) or set(c) != _LOG_KEYS or c["log"] != log_anchor["source"]:
-        return "unproven", "E_LOG_CONSISTENCY"
+    except CborError as e:
+        return bad(f"CBOR: {e}")
+    if not isinstance(c, dict) or set(c) != _LOG_KEYS:
+        return bad("the log-consistency fields are: log, previous_tree_size, previous_root, consistency_path")
+    if c["log"] != log_anchor["source"]:
+        return bad("the consistency proof is for a different log than the anchor")
     def _hex(h):
         try:
             return bytes.fromhex(h) if isinstance(h, str) else None
@@ -162,6 +176,6 @@ def log_completeness(log_anchor, consistency_bytes, checkpoints):
         for k in checkpoints or []
     )
     if not pinned:
-        return "unproven", "E_LOG_CONSISTENCY"
+        return bad("the previous root is not on the log_checkpoints list of the verifier pin material")
     ok = verify_consistency(c["previous_tree_size"], log_anchor["tree_size"], c["previous_root"], log_anchor["root"], c["consistency_path"])
-    return ("proven", None) if ok else ("unproven", "E_LOG_CONSISTENCY")
+    return ("proven", None) if ok else bad("invalid consistency proof (RFC 9162 §2.1.4.2)")

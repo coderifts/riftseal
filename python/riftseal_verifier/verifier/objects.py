@@ -45,7 +45,7 @@ class State:
         self.reasons.append({"object": obj, "code": code, "message": message})
 
     def envelope_reason(self, obj, e):
-        self.reason(obj, e.code, str(e))
+        self.reason(obj, e.code, e.message)  # sweep-1: the text without the code, as the JS EnvelopeError message
         if getattr(e, "unsupported", False):
             self.unsupported_spec = True
 

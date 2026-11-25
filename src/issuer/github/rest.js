@@ -7,19 +7,33 @@ import { request } from 'node:https';
 export const API_VERSION = '2022-11-28';
 
 /**
- * The time a GitHub call may go without an answer: the socket's inactivity timeout of every call, and (live-9) the whole call's
- * deadline when the caller asks for one (`deadline: true`, the installation token calls of /v1/executor/pr-token).
+ * The whole deadline of every GitHub call (sweep-1): from the connection to the end of the answer, one timer per call, so neither a
+ * slow trickle of bytes nor a reused keep-alive socket changes it (live-9 had it only on the /v1/executor/pr-token calls; every
+ * other call stood on the socket's inactivity timeout). The callers' own waits are computed from it.
  */
 export const GITHUB_CALL_TIMEOUT_MS = 5000;
 
 /**
- * @param o { baseUrl, ca?, timeoutMs, userAgent }
- * @returns { call(method, path, { auth, body, query, headers, deadline }) → { status, body, headers, error?, cause? } }: a call that
- *   got no answer is status 0 with `error` (the message) and, live-9, `cause` (the Node error code, or `timeout`, or the message)
+ * sweep-1: the whole deadline on a request (node:http / node:https): after `ms` the request is destroyed with an error whose code is
+ * `timeout` and whose message names the call and the deadline; the timer ends with the request. @returns the request
  */
+export function wholeDeadline(req, ms, what) {
+  const timer = setTimeout(() => req.destroy(Object.assign(new Error(`timeout: ${what} got no complete answer within ${ms} ms (the whole call, from the connection to the end of the answer)`), { code: 'timeout' })), ms);
+  req.on('close', () => clearTimeout(timer));
+  return req;
+}
+
+/**
+ * @param o { baseUrl, ca?, timeoutMs, userAgent }
+ * @returns { call(method, path, { auth, body, query, headers }) → { status, body, headers, error?, cause? } }: a call that got no
+ *   answer is status 0 with `error` (the message) and, live-9, `cause` (the Node error code, or `timeout`, or the message)
+ */
+/** sweep-1: the answer of a call for a message: `HTTP <status>`, or without an answer `no answer (<the error: the deadline named>)`. */
+export const httpOf = (r) => (r?.status ? `HTTP ${r.status}` : `no answer (${r?.error ?? r?.cause ?? 'no cause given'})`);
+
 export function restClient({ baseUrl, ca = undefined, timeoutMs = GITHUB_CALL_TIMEOUT_MS, userAgent = 'riftseal-issuer' }) {
   const base = new URL(baseUrl);
-  function call(method, path, { auth = null, body = undefined, query = null, headers: extra = {}, deadline = false } = {}) {
+  function call(method, path, { auth = null, body = undefined, query = null, headers: extra = {} } = {}) {
     const url = new URL(path, base);
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, String(v));
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -29,7 +43,7 @@ export function restClient({ baseUrl, ca = undefined, timeoutMs = GITHUB_CALL_TI
     if (auth) headers.authorization = auth;
     if (payload) Object.assign(headers, { 'content-type': 'application/json', 'content-length': payload.length });
     return new Promise((resolve) => {
-      const req = request({ host: url.hostname, port: url.port || 443, path: `${url.pathname}${url.search}`, method, headers, ca, servername: url.hostname === '127.0.0.1' ? 'localhost' : url.hostname, timeout: timeoutMs }, (res) => {
+      const req = request({ host: url.hostname, port: url.port || 443, path: `${url.pathname}${url.search}`, method, headers, ca, servername: url.hostname === '127.0.0.1' ? 'localhost' : url.hostname }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => {
@@ -39,11 +53,8 @@ export function restClient({ baseUrl, ca = undefined, timeoutMs = GITHUB_CALL_TI
           resolve({ status: res.statusCode, body: parsed, headers: res.headers });
         });
       });
-      const timeout = Object.assign(new Error('timeout'), { code: 'timeout' });
-      req.on('timeout', () => req.destroy(timeout));
-      // live-9: with `deadline` the whole call ends after timeoutMs, however slowly the answer arrives
-      const whole = deadline ? setTimeout(() => req.destroy(timeout), timeoutMs) : null;
-      req.on('close', () => clearTimeout(whole));
+      // sweep-1: every call has the whole deadline (the response's body included)
+      wholeDeadline(req, timeoutMs, `the GitHub call ${method} ${url.pathname}`);
       req.on('error', (e) => resolve({ status: 0, body: null, headers: {}, error: e.message, cause: e.code ?? e.message }));
       if (payload) req.write(payload);
       req.end();

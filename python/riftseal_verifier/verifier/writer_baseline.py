@@ -8,7 +8,7 @@ WRITER_BASELINE_TYP = "application/vnd.riftseal.writer-baseline.v1+cwt"
 
 
 def writer_baseline_issues(st, data, receipt, owners):
-    """The list of schema error codes (empty: the element matches the receipt)."""
+    """The list of schema errors, {object, code, message} as the JS gives them (empty: the element matches the receipt)."""
     st.record(WRITER_BASELINE_TYP, data)
     opened = None
     for entry in owners:
@@ -18,7 +18,7 @@ def writer_baseline_issues(st, data, receipt, owners):
         except CoseError:
             continue
     if opened is None:
-        return ["E_WRITER_BASELINE_SIGNATURE"]
+        return [{"object": "writer-baseline", "code": "E_WRITER_BASELINE_SIGNATURE", "message": "the writer-baseline element is not signed by a pinned owner key (MIP-GIT-18)"}]
     if receipt.get("writer_baseline_digest") != digest("input", opened["payload"]):
-        return ["E_WRITER_BASELINE_DIGEST"]
+        return [{"object": "writer-baseline", "code": "E_WRITER_BASELINE_DIGEST", "message": "the receipt writer_baseline_digest is not the 2.2 input digest of the writer-baseline element payload (MIP-GIT-18, MIP-OBJ-23)"}]
     return []

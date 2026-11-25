@@ -85,13 +85,13 @@ async function deployment(gw) {
 }
 
 /** One run of the command code; `serve` stops when `session(svc)` returns. @returns { code, out, err } */
-async function cli(gw, d, args, session = async () => {}) {
+async function cli(gw, d, args, session = async () => {}, faults = null) {
   let out = ''; let err = '';
   let release; const stop = new Promise((r) => { release = r; });
   let sessionError = null;
   const code = await runCli(args, {
     env: d.env, baseDir: d.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') },
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') }, faults,
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());
@@ -277,6 +277,65 @@ async function pendingActivation(gw, d, number) {
   gw.mock.faults = null;
   return { head, jti };
 }
+
+test('sweep-1 receipt retry after the disk write: a failure between the receipt directory and the publication leaves receipt_pending; the retry takes the written directory over by jti (the same Permit bytes), writes no second receipt and publishes the same receipt; a second directory for the jti is E_RECEIPT_DUPLICATE, named', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    d.env.RIFTSEAL_GITHUB_OBSERVE_POLL_S = '600';
+    d.env.RIFTSEAL_GITHUB_OBSERVE_WINDOW_S = '600';
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const { head, jti } = await pendingActivation(gw, d, 64);
+    gw.mock.setRef('refs/heads/main', head);
+    let crashes = 0;
+    const faults = { at: (point) => { if (point === 'receipt:after-write' && crashes++ === 0) throw new Error('the injected failure after the disk write'); } };
+    const results = [];
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      await svc.hook.observer.poll(); // COMMITTED; the receipt directory is written, the failure comes before the publication
+      results.push(svc.hook.observer.resultOfHead(head));
+      const written = readdirSync(d.receiptDir);
+      assert.equal(written.length, 1, 'the directory was written before the failure');
+      // a second directory for the same jti (a copy): the retry refuses, both named
+      const copy = `00000099-${written[0].slice(9)}`;
+      mkdirSync(join(d.receiptDir, copy));
+      for (const f of readdirSync(join(d.receiptDir, written[0]))) copyFileSync(join(d.receiptDir, written[0], f), join(d.receiptDir, copy, f));
+      await svc.hook.observer.poll();
+      results.push(svc.hook.observer.resultOfHead(head));
+      rmSync(join(d.receiptDir, copy), { recursive: true });
+      // sweep-1b: a stored verifier output that is not the verifier's current one (a planted exit 9): E_RECEIPT_DIR_DAMAGED, the
+      // directory stays and no second receipt is written
+      const outFile = join(d.receiptDir, written[0], 'verifier-output.json');
+      const stored = readFileSync(outFile);
+      writeFileSync(outFile, '{"exit_code":9}\n');
+      await svc.hook.observer.poll();
+      results.push(svc.hook.observer.resultOfHead(head));
+      assert.deepEqual(readdirSync(d.receiptDir), written, 'no second receipt beside the damaged directory');
+      writeFileSync(outFile, stored);
+      await svc.hook.observer.poll(); // the retry: the directory taken over, only the publication repeated
+      results.push(svc.hook.observer.resultOfHead(head));
+    }, faults);
+    assert.equal(run.code, 0, run.err);
+    const [first, dup, damaged, last] = results;
+    assert.equal(damaged.receiptPending, true);
+    assert.match(damaged.receiptError, /^E_RECEIPT_DIR_DAMAGED: the receipt directory \S+ is damaged \(its verifier-output\.json is not the verifier's current output of its bundle\.cbor; the verifier now gives exit 0\); it stays where it is/);
+    assert.deepEqual([first.state, first.receiptPending, first.receiptError], ['COMMITTED', true, 'the injected failure after the disk write']);
+    const dirs = readdirSync(d.receiptDir);
+    assert.equal(dirs.length, 1, 'one receipt directory for the jti');
+    assert.equal(dup.receiptPending, true);
+    assert.equal(dup.receiptError, `E_RECEIPT_DUPLICATE: 2 receipt directories for jti ${jti} (${dirs[0]}, 00000099-${dirs[0].slice(9)}): a jti has one receipt; keep the one its receipt ref names and move the others out of ${d.receiptDir}`);
+    assert.deepEqual([last.state, last.receiptPending, last.receiptDigest], ['COMMITTED', false, dirs[0].slice(9)], 'the receipt of the directory written before the failure');
+    assert.ok(last.receiptRef?.commit, 'published on the receipt ref');
+    assert.match(run.err, new RegExp(`receipt ${dirs[0]}: taken over \\(written before for jti ${jti}, the same Permit bytes\\); no second receipt`));
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step).filter((x) => /^transition\.receipt/.test(x));
+    assert.deepEqual(steps, ['transition.receipt_pending', 'transition.receipt_pending', 'transition.receipt_pending', 'transition.receipt_written', 'transition.receipt_published']);
+    assert.equal(crashes, 1, 'the failure point is passed once; the takeover returns before the write');
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
 
 test('live-5 serve restart with an unreadable observations.json: the step service.observation_file_unreadable and the log; the store\'s ATTEMPTED record is observed through the ref, the merge gives COMMITTED with receipt_pending (the ingredients are missing), no receipt', async () => {
   const gw = await githubWorld({ policy: PINNED_POLICY });

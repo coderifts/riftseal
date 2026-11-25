@@ -15,6 +15,7 @@ import { loadBundleFile, bundleFileBytes, bundleFiles, BundleFileError } from '.
 import { verifyBundle } from '../src/verifier/index.js';
 import { generateBundleFiles, BUNDLE_FILE_GOLDEN } from '../src/fixtures/bundle-files.js';
 import { pythonVerify } from '../src/selftest/python-verifier.js';
+import { reasonsOf } from '../src/fixtures/expected-outputs.js';
 
 const ROOT = new URL('../', import.meta.url);
 const BUNDLES = readdirSync(new URL('conformance/bundles/', ROOT)).sort();
@@ -30,6 +31,10 @@ test('MIP-CONF-888 every directory bundle in the one-file form: the same bundle 
     assert.deepEqual(one, dir, name);
     assert.equal(verifyBundle(one).json, verifyBundle(dir).json, name);
     assert.equal(verifyBundle(loadBundleFile(bundleFileBytes(bundleFiles(dir)))).json, verifyBundle(dir).json, `${name} (from the object)`);
+    // sweep-1: the one-file form gives the expected output with every reason (object, code, text), as the directory
+    const exp = JSON.parse(readFileSync(new URL(`conformance/expected-outputs/${name}.json`, ROOT), 'utf8'));
+    const r = verifyBundle(one);
+    assert.deepEqual([r.exitCode, r.json, reasonsOf(r)], [exp.exit_code, exp.output_jcs, exp.reasons], `${name} (the reasons)`);
   }
 });
 

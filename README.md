@@ -412,16 +412,32 @@ the step prints the JSON and the settings page, and measures what was saved. The
 names (a pattern such as `coderifts/*` is not evaluated) and fails while the receipt ref is missing; it also fails when the work
 repository carries a branch with either name.
 
+### Objects a refused publication leaves
+
+Both refs are updated with `force: false`; a concurrent update refuses the fast-forward (HTTP 422) and the element is rebuilt on the
+new head, at most five times (`PUBLISH_RETRIES`). Each refused attempt leaves the objects it created in the Permit repository,
+reachable from no ref. The GitHub API deletes no object, so the runtime does not try; they stay until GitHub's own maintenance, which
+the API neither exposes nor triggers. The numbers below hold when every refused attempt saw a new head that carries the index (the
+code reads the ref again before each attempt); while the ref stands still the same bytes are one object, so fewer remain, and a head
+without the index (its migration) or no head at all changes the blob count. After five such attempts: on the chain ref 5 commits, 10 trees (the root and
+`index/`; the `index/` tree is 60 bytes per earlier element) and 10 blobs (`previous`, 40 bytes, and the head's index entry, 99 bytes,
+per attempt), plus `permit.cose` and `package.cbor` once (the same bytes on every attempt are one object); on the receipt ref
+5 commits and 10 trees (the root and `receipts/`, 60 bytes per published receipt), plus `receipts/<jti>/` and the bundle once. A
+retry cannot reuse a refused commit with the new head as parent: a commit's OID is the hash of its content, which names its parents
+and its tree, the API creates a new commit for every `parents` (`POST /repos/{owner}/{repo}/git/commits`) and changes no stored
+commit, and the tree differs as well (it is built on the new head's tree, and `previous` and the index name the new head).
+
 ## Numbers
 
 | | |
 |---|---|
-| MIP rules | 313 |
-| MIP conformance tests (CONF) | 753 |
-| CONF tests measured by this repository | 746 (`docs/reports/conf-coverage.md`) |
-| Verifier bundles | 158 |
-| JS tests | 1051 |
-| Python tests | 300 |
+| MIP rules | 317 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 784 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 780 (`docs/reports/conf-coverage.md`) |
+| Verifier bundles | 196 (`conformance/bundles/`) |
+| Bundle files | 4 (`conformance/bundle-files/`) |
+| JS tests | 1505 (`npm test`, the run of 2026-11-25, sweep-1b; a run count, not generated) |
+| Python tests | 852 (`pytest python/tests`, the run of 2026-11-25; a run count, not generated) |
 
 ## What it does NOT prove
 

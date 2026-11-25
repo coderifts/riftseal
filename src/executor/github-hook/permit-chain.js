@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { decode, encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
+import { httpOf } from '../../issuer/github/rest.js';
 
 /** The single definition of the chain ref (the inventory, the preflight and the self-hosted hook import it). */
 export const CHAIN_REF = 'refs/heads/coderifts/permits';
@@ -31,11 +32,11 @@ export const RESERVED_BRANCHES = Object.freeze([CHAIN_REF, RECEIPT_BRANCH]);
 export async function workRepoReservedRefs(app, repo) {
   const base = `/repos/${repo.owner}/${repo.repo}/git`;
   const ns = await app.call('GET', `${base}/matching-refs/coderifts`);
-  if (ns.status !== 200) return { ok: false, error: `GET matching-refs/coderifts HTTP ${ns.status}` };
+  if (ns.status !== 200) return { ok: false, error: `GET matching-refs/coderifts ${httpOf(ns)}` };
   const held = [];
   for (const ref of RESERVED_BRANCHES) {
     const branch = await app.call('GET', `${base}/ref/${ref.replace(/^refs\//, '')}`);
-    if (branch.status !== 200 && branch.status !== 404) return { ok: false, error: `GET ref/${ref.replace(/^refs\//, '')} HTTP ${branch.status}` };
+    if (branch.status !== 200 && branch.status !== 404) return { ok: false, error: `GET ref/${ref.replace(/^refs\//, '')} ${httpOf(branch)}` };
     if (branch.status === 200) held.push(ref);
   }
   return { ok: true, refs: [...ns.body.map((x) => x.ref), ...held].sort() };
@@ -91,7 +92,7 @@ export async function publishPermit(app, repo, o) {
 async function publishOnce(app, repo, { permitBytes, packagePayload }) {
   const base = `/repos/${repo.owner}/${repo.repo}`;
   const cur = await app.call('GET', refPath(repo));
-  if (![200, 404].includes(cur.status)) throw new ChainError(`the chain ref cannot be read (HTTP ${cur.status})`);
+  if (![200, 404].includes(cur.status)) throw new ChainError(`the chain ref cannot be read (${httpOf(cur)})`);
   const previous = cur.status === 200 ? cur.body.object.sha : null;
   // receipt-ref-1: the element is built on the head's tree (base_tree: the index carries over), and the index gains the head element;
   // a head without an index (a chain published before U-199) has the whole chain indexed in this commit, once
@@ -118,29 +119,29 @@ async function publishOnce(app, repo, { permitBytes, packagePayload }) {
   const tree = [];
   for (const [path, bytes] of files) {
     const b = await app.call('POST', `${base}/git/blobs`, { body: { content: bytes.toString('base64'), encoding: 'base64' } });
-    if (b.status !== 201) throw new ChainError(`blob ${path}: HTTP ${b.status}`);
+    if (b.status !== 201) throw new ChainError(`blob ${path}: ${httpOf(b)}`);
     tree.push({ path, mode: '100644', type: 'blob', sha: b.body.sha });
   }
   const t = await app.call('POST', `${base}/git/trees`, { body: baseTree ? { base_tree: baseTree, tree } : { tree } });
-  if (t.status !== 201) throw new ChainError(`tree: HTTP ${t.status}`);
+  if (t.status !== 201) throw new ChainError(`tree: ${httpOf(t)}`);
   const pd = hex(permitDigest(permitBytes));
   const message = `permit ${pd}${migrated ? `\n\nindex: the ${migrated} earlier element(s) of the chain indexed by jti (the migration of a chain published before 1.2as U-199)` : ''}`;
   const c = await app.call('POST', `${base}/git/commits`, { body: { message, tree: t.body.sha, parents: previous ? [previous] : [] } });
-  if (c.status !== 201) throw new ChainError(`commit: HTTP ${c.status}`);
+  if (c.status !== 201) throw new ChainError(`commit: ${httpOf(c)}`);
   const r = previous
     ? await app.call('PATCH', `${base}/git/refs/${CHAIN_REF.replace(/^refs\//, '')}`, { body: { sha: c.body.sha, force: false } })
     : await app.call('POST', `${base}/git/refs`, { body: { ref: CHAIN_REF, sha: c.body.sha } });
   // live-8d: a refused ref update leaves this attempt's objects in the repository without a ref (a 422 is retried, see publishPermit)
-  if (![200, 201].includes(r.status)) throw Object.assign(new ChainError(`chain ref update: HTTP ${r.status}${r.status === 422 ? '' : `: the chain ref did not move; this attempt created its blobs (the three files and its index entries), its tree and its commit ${c.body.sha} in the repository, without a ref`}`), { status: r.status });
+  if (![200, 201].includes(r.status)) throw Object.assign(new ChainError(`chain ref update: ${httpOf(r)}${r.status === 422 ? '' : `: the chain ref did not move; this attempt created its blobs (the three files and its index entries), its tree and its commit ${c.body.sha} in the repository, without a ref`}`), { status: r.status });
   return { oid: c.body.sha, previous, permitDigest: pd, indexed: entries.length, migrated };
 }
 
 async function element(app, repo, oid) {
   const base = `/repos/${repo.owner}/${repo.repo}`;
   const c = await app.call('GET', `${base}/git/commits/${oid}`);
-  if (c.status !== 200) throw new ChainError(`the chain element (${oid}) cannot be read (HTTP ${c.status})`);
+  if (c.status !== 200) throw new ChainError(`the chain element (${oid}) cannot be read (${httpOf(c)})`);
   const t = await app.call('GET', `${base}/git/trees/${c.body.tree.sha}`);
-  if (t.status !== 200) throw new ChainError(`the chain element tree cannot be read (HTTP ${t.status})`);
+  if (t.status !== 200) throw new ChainError(`the chain element tree cannot be read (${httpOf(t)})`);
   // receipt-ref-1: the three files, and (since U-199) the index directory of the earlier elements
   const names = t.body.tree.filter((e) => !isIndexEntry(e)).map((e) => e.path).sort();
   if (names.join(',') !== [CHAIN_FILES.package, CHAIN_FILES.permit, CHAIN_FILES.previous].sort().join(',')) throw new ChainError(`the chain element (${oid}) does not carry the three files`);
@@ -148,7 +149,7 @@ async function element(app, repo, oid) {
   const blob = async (name) => {
     const e = t.body.tree.find((x) => x.path === name);
     const b = await app.call('GET', `${base}/git/blobs/${e.sha}`);
-    if (b.status !== 200) throw new ChainError(`blob ${name}: HTTP ${b.status}`);
+    if (b.status !== 200) throw new ChainError(`blob ${name}: ${httpOf(b)}`);
     return Buffer.from(b.body.content, 'base64');
   };
   const previous = (await blob(CHAIN_FILES.previous)).toString('utf8') || null;
@@ -165,7 +166,7 @@ async function indexOf(app, repo, e) {
   const dir = e.entries.find((x) => x.path === INDEX_DIR && x.type === 'tree');
   if (dir) {
     const t = await app.call('GET', `/repos/${repo.owner}/${repo.repo}/git/trees/${dir.sha}`);
-    if (t.status !== 200) throw new ChainError(`the index tree of the head cannot be read (HTTP ${t.status})`);
+    if (t.status !== 200) throw new ChainError(`the index tree of the head cannot be read (${httpOf(t)})`);
     if (t.body.truncated) throw new ChainError('the index tree of the head was listed truncated');
     return new Map(t.body.tree.map((x) => [x.path, x.sha]));
   }
@@ -251,7 +252,7 @@ async function hit(app, repo, e, permitBytes, depth, via) {
 async function fromIndex(app, repo, headOid, jtiHex, match) {
   const r = await app.call('GET', `/repos/${repo.owner}/${repo.repo}/contents/${indexPath(jtiHex)}`, { query: { ref: headOid } });
   if (r.status === 404) return null;
-  if (r.status !== 200 || typeof r.body?.content !== 'string') throw new ChainError(`the index entry ${indexPath(jtiHex)} cannot be read (HTTP ${r.status})`);
+  if (r.status !== 200 || typeof r.body?.content !== 'string') throw new ChainError(`the index entry ${indexPath(jtiHex)} cannot be read (${httpOf(r)})`);
   let entry;
   try { entry = decode(new Uint8Array(Buffer.from(r.body.content, 'base64'))); } catch { entry = null; }
   const oid = entry instanceof Map ? entry.get('element') : null; const pd = entry instanceof Map ? entry.get('permit_digest') : null;
@@ -264,7 +265,7 @@ async function fromIndex(app, repo, headOid, jtiHex, match) {
   if (hex(permitDigest(permitBytes)) !== hex(pd)) throw new ChainError(`the index entry ${indexPath(jtiHex)} names permit_digest ${hex(pd)}, but element ${oid} carries ${hex(permitDigest(permitBytes))}`);
   if (!match(permitBytes)) throw new ChainError(`the index entry ${indexPath(jtiHex)} names element ${oid}, whose Permit is not the one searched (another permit_digest for the same jti)`);
   const cmp = await app.call('GET', `/repos/${repo.owner}/${repo.repo}/compare/${oid}...${headOid}`, { query: { per_page: 1 } });
-  if (cmp.status !== 200 || !['ahead', 'identical'].includes(cmp.body?.status)) throw new ChainError(`the index entry ${indexPath(jtiHex)} names element ${oid}, which is not on the chain (compare ${cmp.status === 200 ? cmp.body?.status : `HTTP ${cmp.status}`})`);
+  if (cmp.status !== 200 || !['ahead', 'identical'].includes(cmp.body?.status)) throw new ChainError(`the index entry ${indexPath(jtiHex)} names element ${oid}, which is not on the chain (compare ${cmp.status === 200 ? cmp.body?.status : `${httpOf(cmp)}`})`);
   return hit(app, repo, e, permitBytes, null, 'index');
 }
 
@@ -277,7 +278,7 @@ async function fromIndex(app, repo, headOid, jtiHex, match) {
 export async function findPermitBy(app, repo, match, { max = CHAIN_WALK_MAX, strict = false, jti = null } = {}) {
   const head = await app.call('GET', refPath(repo));
   if (head.status === 404) return null;
-  if (head.status !== 200) throw new ChainError(`the chain ref cannot be read (HTTP ${head.status})`);
+  if (head.status !== 200) throw new ChainError(`the chain ref cannot be read (${httpOf(head)})`);
   let oid = head.body.object.sha;
   for (let depth = 0; oid && depth < max; depth += 1) {
     const e = await element(app, repo, oid);

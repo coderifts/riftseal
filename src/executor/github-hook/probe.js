@@ -8,6 +8,7 @@
 // is never an oracle for an HMAC with the webhook secret itself, the key of GitHub's X-Hub-Signature-256.
 import { request } from 'node:https';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { wholeDeadline } from '../../issuer/github/rest.js';
 
 export const PROBE_HEADER = 'x-riftseal-probe';
 export const PROBE_ECHO = 'x-riftseal-probe-echo';
@@ -35,12 +36,15 @@ function post(url, token, { ca, timeoutMs }) {
     try { u = new URL(url); } catch { resolve({ error: 'not a URL' }); return; }
     const body = Buffer.from('{}');
     const req = request({
-      host: u.hostname, port: u.port || 443, path: `${u.pathname}${u.search}`, method: 'POST', ca, timeout: timeoutMs,
+      host: u.hostname, port: u.port || 443, path: `${u.pathname}${u.search}`, method: 'POST', ca,
       servername: u.hostname === '127.0.0.1' ? 'localhost' : u.hostname,
       headers: { 'content-type': 'application/json', 'content-length': body.length, 'user-agent': 'riftseal-webhook-probe', [PROBE_HEADER]: token },
     }, (res) => { res.resume(); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers })); });
-    req.on('timeout', () => req.destroy(new Error(`timeout after ${timeoutMs / 1000} s`)));
-    req.on('error', (e) => resolve({ error: e.code ?? e.message }));
+    // sweep-1: the whole deadline of the probe (the connection to the end of the answer), as on every GitHub call
+    wholeDeadline(req, timeoutMs, `the webhook probe of ${url}`);
+    // sweep-1b: the whole message (connect ECONNREFUSED 127.0.0.1:1), as rest.js gives it, not only the code; a code the message
+    // does not name (a TLS verification error) leads it
+    req.on('error', (e) => resolve({ error: e.code && !e.message.includes(e.code) ? `${e.code}: ${e.message}` : e.message }));
     req.end(body);
   });
 }
