@@ -17,9 +17,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # live-6: a Node 20 job hung for 6 hours after the last TPM test; npm test carries --test-timeout and --test-force-exit, this is the
-    # outer bound
-    timeout-minutes: 45
+    # live-6: a Node 20 job hung for 6 hours after the last TPM test (the unbounded swtpm stop, fixed in 278b983); npm test carries
+    # --test-timeout, this is the outer bound (ci-hang-1: no --test-force-exit, it dropped results on Node 20). ci-hang-1: twice the longest green run, rounded up (test (24) 412 s, run 45490339382; test (20) 352 s)
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
@@ -58,7 +58,8 @@ jobs:
     # approver-2: the approver page in a real Chromium with the CDP WebAuthn virtual authenticator (test-e2e/); the Chromium download is
     # not part of npm test. It runs on every push and pull request (the light matrix too), Node 24 only.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # ci-hang-1b: the longest green e2e run in November 47 s (twice, rounded up: 2 min); 5 min leaves room for the runner-side setup
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,7 +73,8 @@ jobs:
   python:
     # MIP-VER-25: byte-identical output of the Python reference verifier (python/) on every bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # ci-hang-1b: the longest green python run in November 25 s (twice, rounded up: 1 min); 5 min leaves room for the runner-side setup
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:

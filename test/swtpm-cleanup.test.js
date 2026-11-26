@@ -1,6 +1,7 @@
 // Covers: no CONF row; live-6 (the Node 20 CI job that hung for 6 hours after the last TPM test, an swtpm child alive): the swtpm
 // stop is bounded (SIGTERM, SIGKILL after the grace period, stdio closed, unref) and every test file that can start swtpm stops
-// its children in an after hook (swtpmCleanup); npm test carries --test-timeout and --test-force-exit.
+// its children in an after hook (swtpmCleanup); npm test carries --test-timeout. ci-hang-1: npm test does not carry --test-force-exit
+// (on Node 20 it ended a file before all of its results were reported: a failing test could go unreported).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -27,8 +28,23 @@ test('live-6: every test file that can start swtpm (tpmWorld, tpmBackend, startS
   assert.deepEqual(using.filter((f) => !/^swtpmCleanup\(\);/m.test(readFileSync(new URL(f, import.meta.url), 'utf8'))), []);
 });
 
-test('live-6: npm test runs node --test with a per-test timeout and a forced exit', () => {
+/** ci-hang-1b: the bound of a CI job timeout, in minutes (at least the runner-side setup, at most a quarter of an hour). */
+const TIMEOUT_MIN = 5;
+const TIMEOUT_MAX = 15;
+const outOfBound = (values) => values.filter((n) => !(n >= TIMEOUT_MIN && n <= TIMEOUT_MAX));
+
+test(`live-6, ci-hang-1, ci-hang-1b: npm test (with a per-test timeout) and npm run test:e2e run node --test without --test-force-exit; every CI job has a timeout of ${TIMEOUT_MIN} to ${TIMEOUT_MAX} minutes`, () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.match(pkg.scripts.test, /^node --test --test-timeout=\d+ --test-force-exit test\/\*\.test\.js$/);
-  assert.match(readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'), /- run: npm test\n/);
+  assert.match(pkg.scripts.test, /^node --test --test-timeout=\d+ test\/\*\.test\.js$/);
+  // ci-hang-1b: the e2e script without it too (measured on Node 24: it exits and reports the same count without the switch)
+  assert.match(pkg.scripts['test:e2e'], /^node --test --test-timeout=\d+ test-e2e\/\*\.e2e\.test\.js$/);
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.match(ci, /- run: npm test\n/);
+  const section = ci.slice(ci.indexOf('\njobs:\n'));
+  const jobs = [...section.matchAll(/^ {2}([a-z0-9-]+):\n/gm)].map((m) => m[1]);
+  const bounded = [...section.matchAll(/^ {4}timeout-minutes: (\d+)$/gm)].map((m) => Number(m[1]));
+  assert.deepEqual([jobs, bounded.length], [['test', 'e2e', 'python'], 3]);
+  assert.deepEqual(outOfBound(bounded), [], `every job timeout-minutes is at least ${TIMEOUT_MIN} and at most ${TIMEOUT_MAX} (test, e2e, python: ${bounded.join(', ')})`);
+  // the bound bites: the timeouts before ci-hang-1 (45, 20, 15) fail on 45 and 20
+  assert.deepEqual(outOfBound([45, 20, 15]), [45, 20]);
 });

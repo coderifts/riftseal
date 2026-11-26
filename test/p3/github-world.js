@@ -4,6 +4,8 @@
 // (inventory, reconciliation), the hosted check with the soft or the TPM store, the webhook receiver, and the executor (agent) steps:
 // Permit (on the executor SPIFFE ID, the lease domain is the PR, MIP 1.2ao), the PR head commit with the trailers, the merge group.
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { encode } from '../../src/cbor.js';
 import { decode } from '../../src/cbor.js';
 import { verify as coseVerify } from '../../src/cose.js';
@@ -170,6 +172,18 @@ export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, obser
   const { bundle, cs } = await hostedBundle(gw, permit, bytes, { kss, anchored: tpm });
   const v = verifyBundle(bundle);
   return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output } };
+}
+
+/**
+ * ci-hang-1: the world's owner objects in a runtime directory as the runtime reads them (owner-public.pem, mandate.cose, the
+ * mandate history element of the world's mandate), for a hand-built deployment whose preflight judges the mandate history line.
+ */
+export function writeOwnerObjects(gw, runtimeDir) {
+  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  const m = gw.iss.mandate.payload;
+  writeFileSync(join(runtimeDir, 'owner-public.pem'), gw.K.owner.publicKey.export({ type: 'spki', format: 'pem' }));
+  writeFileSync(join(runtimeDir, 'mandate.cose'), gw.mandateBytes);
+  writeFileSync(join(runtimeDir, 'mandate-history.cose'), signObject(gw.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', m.get('mandate_version')], ['mandate_digest', gw.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]])));
 }
 
 /** The verifier bundle of the hosted receipt: the countersignature with the issuer's own fetch, the mandate history, the snapshots. */

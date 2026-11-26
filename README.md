@@ -41,8 +41,13 @@ npm run fixtures                                                    # regenerate
 
 CI (`.github/workflows/ci.yml`): a push to `main` and a pull request run Node 24 and Python 3.12; a tag push and a weekly
 schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). `npm test` runs `node --test` with `--test-timeout=600000`
-(10 minutes per test) and `--test-force-exit`, so a test file whose process does not exit (a child left over) ends instead of
-hanging the job.
+(10 minutes per test); every job has a timeout (test 14 minutes, twice its longest green run; e2e and python 5 minutes, room for
+the runner-side setup). The test script does not use `--test-force-exit`, because on Node 20 the switch cuts the reported result
+short: `test/verifier.test.js` reports between 193 and 208 of its 208 tests with `fail 0` and exit 0 (fewer than 208 in nine of
+ten measured runs), and the exit does not need the switch, since the run exits without it. The `test:e2e` script does not use
+it either: on Node 24 it exited and reported the same count (1 test) in three runs with the switch and three without (ci-hang-1b).
+The swtpm children have a bounded stop and every file that starts one stops them in an after hook, so a test file whose process
+does not exit ends the job at its timeout, not silently.
 
 `npm run fixtures` is deterministic: two runs are byte-identical, and `git diff` after it must be empty. The DB adapter tests
 need PostgreSQL 16 (they start their own `postgres:16-alpine` container through Docker, or use `RIFTSEAL_PG_URL`); the TPM store
@@ -340,6 +345,12 @@ Install list for the self-test and the hosted service:
   in the journal (the path, the fingerprint and the time, never the key). `riftseal-provision status` names the same. serve and the
   self-test do not depend on it; a later step that signs needs the key back at its path, and the line fails meanwhile. The writers
   step is in the step order before sign (`keys, apps, writers, sign, store, approver, env`): sign needs the signed writer baseline.
+- The mandate history under the pin (ci-hang-1): when the sign step signs the mandate again (other credentials, another path scope,
+  another translator digest), the new history element chains to the current one and the current one is archived, as the owner key
+  rotation does, so the history stays one chain after an owner key change too (before, a sign after `owner-key rotate` started the
+  history again and the next receipt did not verify: `E_MANDATE_NOT_CURRENT`). The preflight's twelfth line (`mandate-history`)
+  judges the runtime directory's owner chain as the verifier judges a receipt bundle's (the history bound to the key change chain,
+  the mandate current now) and names the reason when it is not.
 - The writer count at consumption (MIP-GIT-23, U-194): a writer outside the executor that appears after the Permit was issued is
   counted again when the merge group is consumed. In `observe` the consuming check refuses the consumption by name
   (`E_INVENTORY_WRITERS`); with an attesting store the consumption goes on and the receipt keeps `ENFORCE_ACTIVE`; either way the
@@ -436,7 +447,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 780 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 196 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1505 (`npm test`, the run of 2026-11-25, sweep-1b; a run count, not generated) |
+| JS tests | 1506 (`npm test`, the run of 2026-11-26, ci-hang-1, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 852 (`pytest python/tests`, the run of 2026-11-25; a run count, not generated) |
 
 ## What it does NOT prove

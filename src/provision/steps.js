@@ -33,7 +33,7 @@ import { pinEntry } from './rotate.js';
 import { BUILTINS, translatorDigest } from '../xlt/registry.js';
 import { parseVisiblePaths, SYNTAX, WHOLE_TREE } from '../issuer/path-scope.js';
 import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
-import { RECOVERY_PIN } from '../issuer/github/owner-chain.js';
+import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
 export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
@@ -556,6 +556,13 @@ function previousMandateVersion(ctx) {
   try { return decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('mandate_version'); } catch { return 1; }
 }
 
+/** ci-hang-1: the current mandate history element of the runtime directory { bytes, digest (its mandate_digest) }, or null. */
+function currentHistoryHead(ctx) {
+  let bytes;
+  try { bytes = new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandateHistory))); } catch { return null; }
+  return { bytes, digest: decode(decode(bytes)[2]).get('mandate_digest') };
+}
+
 /** path-scope-1: whether the signed mandate in the runtime directory pins exactly this code's translator digests. */
 function sameTranslators(ctx) {
   let pinned;
@@ -637,12 +644,18 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
     if (e?.name === 'GithubError') throw new ProvisionError('E_MANDATE', e.message);
     throw e;
   }
+  // ci-hang-1: signed again, the new history element chains to the current one (previous_mandate_digest: its mandate_digest), and the
+  // current element is archived (the rotate's form, src/provision/rotate.js): the history stays one chain under the pin, after an owner
+  // key change too (the key change's mandate_history_head stays on it); a first signature starts the history (previous null)
+  const head = resign ? currentHistoryHead(ctx) : null;
   const history = historyPayload(mandate, mandateDigestOf(mandate));
-  ctx.out(['The owner signs these three objects (MIP 2.1). Read them in full:', '', 'POLICY', ...describe(policy), '', 'MANDATE', ...describe(mandate), '', 'MANDATE HISTORY (first element)', ...describe(history), ''].join('\n') + '\n');
+  if (head) history.set('previous_mandate_digest', head.digest);
+  ctx.out(['The owner signs these three objects (MIP 2.1). Read them in full:', '', 'POLICY', ...describe(policy), '', 'MANDATE', ...describe(mandate), '', `MANDATE HISTORY (${head ? 'the next element, chained to the current one' : 'first element'})`, ...describe(history), ''].join('\n') + '\n');
   if (!agents.length) ctx.out('note: no agent is approved; only the hosted check is in scope.workloads, so no agent can request a Permit with this mandate\n');
   const yes = (await ctx.ask('Type "yes" to sign the policy, the mandate and the mandate history with the owner signing key: ')).trim();
   if (yes !== 'yes') throw new ProvisionError('E_NOT_CONFIRMED', 'not signed: the answer was not "yes"');
   journal.begin('sign', now);
+  if (head) put(join(ctx.runtimeDir, historyArchiveFile(readHistoryArchive(ctx.runtimeDir).length)), head.bytes, 0o644);
   const policyBytes = signObject(owner, 'policy', policy);
   put(join(ctx.runtimeDir, RUNTIME_FILES.policy), policyBytes, 0o644);
   crash(ctx, 'sign:after-policy');
@@ -945,7 +958,7 @@ export const MANUAL_STEPS = Object.freeze([
   'Apps: riftseal-provision apps create posts each manifest from a local page; on GitHub you confirm "Create GitHub App" and install it with the repositories it names (GitHub has no endpoint for either); Apps whose IDs you give are adopted',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (eleven PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
+  'Selftest: node bin/riftseal-github.js preflight (twelve PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
 ]);
 
 /**

@@ -364,6 +364,7 @@ test('agent-auth-3 riftseal-agent request interrupted by SIGTERM while it waits 
 test('MIP-CONF-866 /v1/executor/prepare: a Permit chain that cannot be read (its ref 500) or whose walk reaches CHAIN_WALK_MAX is a refusal, not "not on the chain": nothing is published', async () => {
   const { permitTrailers: trailersOf } = await import('../src/executor/github-hook/trailers.js');
   const { findPermit, CHAIN_REF, CHAIN_WALK_MAX } = await import('../src/executor/github-hook/permit-chain.js');
+  const { PREPARE_TIMEOUT_S } = await import('../src/agent/request.js');
   const { SCOPE } = await import('./p3/github-world.js');
   const { encode } = await import('../src/cbor.js');
   const r = await deployment({}, async ({ gw, m, statePath }) => {
@@ -376,7 +377,9 @@ test('MIP-CONF-866 /v1/executor/prepare: a Permit chain that cannot be read (its
     const found = await findPermit(gw.gh.check, SCOPE.chain, trailersOf(commit.message).permitDigest);
     const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
     const c = agentIssuer(m.agentHome);
-    const prepare = () => c.call('POST', '/v1/executor/prepare', M([['mip_version', 'riftseal-mip/1.0'], ['permit', found.permitBytes], ['package', found.packagePayload], ['parent_oid', raw(commit.parents[0])], ['tree_oid', raw(commit.tree)]]));
+    // ci-hang-1: the agent's own limit of the prepare call (src/agent/request.js), not the client's 5000 ms default: the walk to
+    // CHAIN_WALK_MAX takes about 3 s alone and passed 5 s on a loaded full run (Node 20, measured)
+    const prepare = () => c.call('POST', '/v1/executor/prepare', M([['mip_version', 'riftseal-mip/1.0'], ['permit', found.permitBytes], ['package', found.packagePayload], ['parent_oid', raw(commit.parents[0])], ['tree_oid', raw(commit.tree)]]), { timeoutMs: PREPARE_TIMEOUT_S * 1000 });
     const chain = gw.mock.repos.get('o/r-permits');
     const out = {};
     // the chain ref answers 500 to the executor's publishing App

@@ -2940,7 +2940,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_MANDATE_NOT_CURRENT` | `src/verifier/mandate.js` | 1 | — |
 | `E_MANDATE_NOT_YET` | `src/verifier/mandate.js` | 1 | — |
 | `E_MANDATE_POLICY` | `src/verifier/mandate.js` | 1 | — |
-| `E_MANDATE_SIGNER` | `src/verifier/index.js` | 2 | normative |
+| `E_MANDATE_SIGNER` | `src/verifier/index.js` | 4 | normative |
 | `E_MERGE_GROUP_SIZE` | `src/verifier/receipt.js` | 1 | — |
 | `E_NO_AS_OF` | `src/verifier/index.js` | 1 | — |
 | `E_PERMIT_ENUM` | `src/verifier/permit.js` | 1 | — |

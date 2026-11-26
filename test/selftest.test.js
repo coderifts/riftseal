@@ -662,6 +662,42 @@ test('MIP-CONF-871 schema-4 (1.2at U-200) a planned owner key change before serv
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 
+test('ci-hang-1 rotate → sign → selftest: after an owner key change the sign step chains the mandate history to the current element (archived), the preflight\'s mandate-history line passes and the receipt verifies (d); the history the sign step wrote before (a new first element, previous null) fails that line by name', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'rs-owner-next-'));
+  const lines = {};
+  try {
+    const { result, verifierOutputs } = await prAppThroughApprover({ after: async (gw, m) => {
+      const rotated = await provision(gw, m, ['owner-key', 'rotate', '--reason', 'planned', '--out', out]);
+      assert.equal(rotated.code, 0, rotated.err);
+      const historyPath = join(m.runtimeDir, 'mandate-history.cose');
+      const rotation = readFileSync(historyPath);
+      // the history as the sign step wrote it before ci-hang-1: a first element (previous null) for the mandate, with the new key
+      const { signObject } = await import('../src/provision/objects.js');
+      const { signerOf } = await import('../src/issuer/github/runtime.js');
+      const { createPrivateKey } = await import('node:crypto');
+      const head = decode(decode(new Uint8Array(rotation))[2]);
+      const first = new Map([...head].map(([k, v]) => [k, k === 'previous_mandate_digest' ? null : v]));
+      writeFileSync(historyPath, signObject(signerOf(createPrivateKey(readFileSync(join(out, 'owner-signing.key.pem')))), 'mandate-history', first));
+      lines.broken = (await runner(gw, m, ['preflight'], envFile(m))).out.split('\n').find((l) => / mandate-history: /.test(l));
+      writeFileSync(historyPath, rotation);
+      // the sign step after the key change (a narrower path scope: the mandate is signed again)
+      m.env.RIFTSEAL_VISIBLE_PATHS = 'docs/';
+      const signed = await provision(gw, m, ['sign'], { answers: { 'Type "yes"': 'yes' } });
+      assert.equal(signed.code, 0, signed.err);
+      assert.match(signed.out, /^MANDATE HISTORY \(the next element, chained to the current one\)$/m);
+      const now = decode(decode(new Uint8Array(readFileSync(historyPath)))[2]);
+      assert.deepEqual(Buffer.from(now.get('previous_mandate_digest')), Buffer.from(head.get('mandate_digest')), 'chained to the rotation\'s element');
+      assert.deepEqual(readFileSync(join(m.runtimeDir, 'mandate-history-archive.1.cose')), rotation, 'the rotation\'s element archived after the first one');
+      lines.chained = (await runner(gw, m, ['preflight'], envFile(m))).out.split('\n').find((l) => / mandate-history: /.test(l));
+    } });
+    assert.match(lines.broken, /^FAIL mandate-history: E_MANDATE_NOT_CURRENT: the Permit mandate is not current at the receipt as_of per the mandate history \(MIP-DEF-21, MIP-VER-7\) \(2 history element\(s\), 1 key change\(s\)\): a receipt written now would not verify; riftseal-provision sign signs the mandate and its history again$/);
+    assert.equal(lines.chained, 'PASS mandate-history: the mandate is current under the pin\'s owner chain (3 history element(s), 1 key change(s); MIP-DEF-21, MIP-OBJ-46)');
+    assert.equal(result.code, 0, result.out + result.err);
+    assert.match(result.out, /^PASS \(d\) receipt verified: /m);
+    for (const o of verifierOutputs) assert.deepEqual([o.signers.executor, o.signers.issuer], ['SIGNATURE_VALID', 'SIGNATURE_VALID'], JSON.stringify(o));
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
 test('MIP-CONF-888 receipt-ref-2 (MIP-GIT-30) selftest (d): the receipt bundle is read from the receipt ref of the Permit repository (GET contents receipts/<jti>/bundle.cbor, the check App), verified with both verifiers (the Python one when an interpreter with its dependency is there); the receipt directory is the second measurement', async () => {
   const { execFileSync } = await import('node:child_process');
   const python = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean).find((p) => { try { execFileSync(p, ['-c', 'import cryptography'], { stdio: 'ignore' }); return true; } catch { return false; } });

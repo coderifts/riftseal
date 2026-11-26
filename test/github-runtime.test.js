@@ -457,7 +457,7 @@ test('P4b runtime: a missing or misplaced runtime file is a configuration error 
     d = await deployment(gw);
     const pf = await cli(gw, d, ['preflight']);
     assert.equal(pf.code, 0, pf.out);
-    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 11); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth; installer-2: issuer-endpoint the eleventh
+    assert.equal(pf.out.trim().split('\n').filter((l) => l.startsWith('PASS ')).length, 12); // live-7: the webhook line is the eighth; agent-auth-2a: pr-app the ninth; hygiene-1: owner-key the tenth; installer-2: issuer-endpoint the eleventh; ci-hang-1: mandate-history the twelfth
     unlinkSync(join(d.dir, RUNTIME_FILES.mandateHistory));
     let r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(r.code, 2);

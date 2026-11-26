@@ -1,4 +1,4 @@
-// The preflight of the hosted path (bin/riftseal-github.js preflight): ten checks that must all pass before the hosted check is run
+// The preflight of the hosted path (bin/riftseal-github.js preflight): twelve checks that must all pass before the hosted check is run
 // against a real GitHub installation. 1 config: the live configuration parses and every file it names is in place (secret files
 // mode 0600, owned by this process's user, outside the agent and executor working directories); 2 permissions: per App an
 // installation token, and the token's `permissions` equal REQUIRED_PERMISSIONS exactly (a missing and an extra permission both fail;
@@ -13,7 +13,9 @@
 // 7 approver: the approver service's configuration, page certificate and trust (approver-2, approver-3); 8 webhook: the check App
 // delivers to the configured public URL, and a probe of it reaches this deployment's runtime (live-7, MIP 1.2as U-189); 9 pr-app:
 // the executor's PR App is configured (agent-auth-3) and is no bypass actor (agent-auth-2a, MIP-GIT-8); 10 owner-key: the owner
-// signing key is not on this machine and its removal is recorded in the provisioning journal (hygiene-1, MIP-DIV-21). A pass
+// signing key is not on this machine and its removal is recorded in the provisioning journal (hygiene-1, MIP-DIV-21);
+// 11 issuer-endpoint: the environment's listen address is the journal's and the certificate names every recorded name (installer-2);
+// 12 mandate-history: the runtime directory's owner chain judged as the verifier judges a receipt bundle's (ci-hang-1). A pass
 // also counts the open pull requests on the protected branch with no riftseal check run yet (live-7d); a count that cannot be
 // read stays a pass.
 // A check that cannot run because an earlier one failed fails too.
@@ -34,8 +36,12 @@ import { JOURNAL_FILE } from '../../provision/journal.js';
 import { certSan, issuerSan, sanText } from '../../provision/issuer-endpoint.js';
 import { connect as tlsConnect } from 'node:tls';
 import { E_ISSUER_LISTEN, ISSUER_TLS_PUBLIC } from './runtime.js';
+import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin } from './owner-chain.js';
+import { ownerChainReasons } from '../../verifier/index.js';
+import { coseKeyFromKeyObject, thumbprint } from '../../thumbprint.js';
+import { encode } from '../../cbor.js';
 
-export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app', 'owner-key', 'issuer-endpoint']);
+export const PREFLIGHT_CHECKS = Object.freeze(['config', 'permissions', 'installation-repositories', 'inventory', 'work-ruleset', 'chain-ruleset', 'approver', 'webhook', 'pr-app', 'owner-key', 'issuer-endpoint', 'mandate-history']);
 
 /** hygiene-1 (MIP-DIV-21): the line while the owner signing key file is on this machine (the provision command says the same). */
 export const OWNER_KEY_PRESENT = (path) => `the owner signing key is still on this machine at ${path}: move it to an external medium (MIP-DIV-21) and record it with riftseal-provision owner-key removed`;
@@ -324,6 +330,7 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
   lines.push(await prAppCheck(clients, config, inventory.inv));
   lines.push(ownerKeyCheck(env, baseDir));
   lines.push(await issuerEndpointCheck(env, baseDir));
+  lines.push(mandateHistoryCheck(env, baseDir, now));
   return { ok: lines.every((l) => l.ok), lines };
 }
 
@@ -414,6 +421,34 @@ export function ownerKeyCheck(env, baseDir) {
   const r = journal.owner_key_removed;
   if (!r || r.path !== keyPath) return fail('owner-key', `the owner signing key is not at ${keyPath}, but its removal is not recorded: riftseal-provision owner-key removed (MIP-DIV-21)`);
   return pass('owner-key', `the owner signing key is not on this machine (removed ${new Date(r.removed_at * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')}, fingerprint ${r.fingerprint}; MIP-DIV-21)`);
+}
+
+/**
+ * 12 mandate-history (ci-hang-1): the owner chain of the runtime directory as the runtime puts it into every receipt bundle (the pin's
+ * owner key, the chain root; the key changes; the recovery key; the archived and the current mandate history element; the mandate),
+ * judged with the verifier's own rules at the current time: the history continuous and bound to the key change chain by position,
+ * the mandate signed with the key of its place and current per the history (MIP-DEF-21, MIP-OBJ-46). A failure here is a receipt
+ * that would not verify (E_MANDATE_NOT_CURRENT, E_KEY_CHANGE_HEAD, …), named before serve writes one.
+ */
+export function mandateHistoryCheck(env, baseDir, now) {
+  if (!env.RIFTSEAL_RUNTIME_DIR) return fail('mandate-history', 'the environment names no runtime directory (RIFTSEAL_RUNTIME_DIR)');
+  const dir = resolve(baseDir, env.RIFTSEAL_RUNTIME_DIR);
+  let input;
+  try {
+    const at = (f) => join(dir, f);
+    const root = createPublicKey(readFileSync(existsSync(at(OWNER_ROOT_PUBLIC)) ? at(OWNER_ROOT_PUBLIC) : at(RUNTIME_FILES.ownerKey)));
+    const cose = coseKeyFromKeyObject(root);
+    const recovery = readRecoveryPin(dir);
+    const pin = { owner_keys: [{ kid: Buffer.from(thumbprint(cose)).toString('hex'), cose_key: Buffer.from(encode(cose)).toString('hex') }], issuer_keys: [], ...(recovery ? { spec_version: '1.2at', recovery_keys: [recovery] } : {}) };
+    const read = (f) => new Uint8Array(readFileSync(at(f)));
+    input = { pin, keyChanges: readKeyChanges(dir), mandateHistory: [...readHistoryArchive(dir), read(RUNTIME_FILES.mandateHistory)], mandate: read(RUNTIME_FILES.mandate) };
+  } catch (e) {
+    return fail('mandate-history', `the owner objects of ${env.RIFTSEAL_RUNTIME_DIR} cannot be read (${e.code === 'ENOENT' ? `missing ${e.path?.split('/').pop()}` : e.message}): riftseal-provision sign`);
+  }
+  const reasons = ownerChainReasons({ ...input, T: now() });
+  const where = `${input.mandateHistory.length} history element(s), ${input.keyChanges.length} key change(s)`;
+  if (reasons.length) return fail('mandate-history', `${reasons.map((r) => `${r.code}: ${r.message}`).join('; ')} (${where}): a receipt written now would not verify; riftseal-provision sign signs the mandate and its history again`);
+  return pass('mandate-history', `the mandate is current under the pin's owner chain (${where}; MIP-DEF-21, MIP-OBJ-46)`);
 }
 
 /**

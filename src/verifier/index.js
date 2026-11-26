@@ -157,6 +157,30 @@ function openAll(st, b, pin) {
   return o;
 }
 
+/**
+ * ci-hang-1: the owner chain of a pin and its current mandate at time T, judged as the verifier judges a bundle's (the preflight's
+ * mandate-history line): the key change chain from the pinned owner key, the mandate history opened with its keys and bound by
+ * position (MIP-OBJ-46), the mandate opened with the key of its place, and the mandate current at T per the history (MIP-DEF-21).
+ * @param o { pin (pin.json form), keyChanges [bytes], mandateHistory [bytes], mandate (bytes), T } @returns the reasons (empty: none)
+ */
+export function ownerChainReasons({ pin, keyChanges = [], mandateHistory = [], mandate, T }) {
+  const st = createState({ value: T, source: 'nts' });
+  const p = loadPin(st, pin);
+  if (!p) return st.reasons;
+  const chain = keyChain(st, keyChanges, { owners: p.owners, recovery: p.recovery, issuerKeys: p.issuers });
+  const history = chainElements(st, mandateHistory, 'mandate-history', chain.all, true, historyElement);
+  const bound = bindHistory(history, chain.eras);
+  const m = openSigned(st, 'mandate', mandate, chain.all, { unknownCode: 'E_MANDATE_SIGNER' });
+  const out = [...st.reasons, ...chain.issues, ...bound.issues];
+  if (!m.ok) return out;
+  const mandateDigest = digest('mandate-digest', m.payloadBytes);
+  if (!findByKid(bound.keysOf(hex(mandateDigest)), m.kid)) {
+    out.push({ object: 'mandate', code: 'E_MANDATE_SIGNER', message: 'the mandate is signed with an owner key that is not the key of its place in the owner key change chain (MIP-OBJ-46)' });
+  }
+  out.push(...checkMandateAt({ mandate: m.payload, permit: new Map([['mandate_digest', mandateDigest]]), history, T }));
+  return out;
+}
+
 const kssElement = (p) => ({ id: p.get('snapshot_id'), previous: p.get('previous_snapshot_id'), iat: p.get(6), payload: p });
 const historyElement = (p) => ({
   id: hex(p.get('mandate_digest')), previous: p.get('previous_mandate_digest') === null ? null : hex(p.get('previous_mandate_digest')),
