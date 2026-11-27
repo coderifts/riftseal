@@ -2,16 +2,15 @@
 // RiftSeal offline verifier CLI (MIP 1.2ao section 5, 5.1 output). It does not use the network (MIP-VER-19).
 import { parseArgs } from 'node:util';
 import { writeFileSync } from 'node:fs';
-import { verifyBundle } from '../src/verifier/index.js';
-import { loadBundleDir, loadBundlePaths } from '../src/verifier/bundle.js';
-import { loadBundleFile } from '../src/verifier/bundle-file.js';
+import { loadBundlePaths } from '../src/verifier/bundle.js';
+import { loadWithPin, pinLine, judgeWithPin, PIN_USAGE_NONE, PIN_USAGE_BOTH, PIN_USAGE_NOT_BUNDLE } from '../src/verifier/pin-source.js';
 import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
 
 const HELP = `riftseal-verify: offline RiftSeal receipt verifier (MIP 1.2ao, MIP-VER-29)
 
 Usage:
-  riftseal-verify --bundle <dir> [--as-of <unix>:<source>] [--out <file>]
-  riftseal-verify --bundle-file <bundle.cbor> [--as-of <unix>:<source>] [--out <file>]
+  riftseal-verify --bundle <dir> (--pin <pin.json> | --trust-bundle-pin) [--as-of <unix>:<source>] [--out <file>]
+  riftseal-verify --bundle-file <bundle.cbor> (--pin <pin.json> | --trust-bundle-pin) [--as-of <unix>:<source>] [--out <file>]
   riftseal-verify --receipt <f> --permit <f> --mandate <f> --policy <f> --key-register <f>
                   --key-status-snapshot <f> [...] --revocation-snapshot <f> --pin <pin.json>
                   [--countersignature <f>] [--anchor <f>] [--log-consistency <f>] [--server-statement <f> ...]
@@ -28,8 +27,12 @@ Options:
   --countersignature, --anchor, --log-consistency <file>   one input object each (COSE_Sign1, RFC 9942 anchor,
                                  or the VER-20 consistency proof; the RFC 3161 token is in header 270 of the receipt)
   --key-status-snapshot, --server-statement, --mandate-history <file>   repeatable
-  --pin <pin.json>               the verifier pin material: owner_keys, issuer_keys, mandate_history,
-                                 key_status_snapshots, log_checkpoints
+  --pin <pin.json>               the verifier pin material: owner_keys, issuer_keys, recovery_keys, mandate_history,
+                                 key_status_snapshots, log_checkpoints, spec_version (MIP-DEF-21, 1.2at U-203). With --bundle
+                                 or --bundle-file every field of this file decides and the bundle's pin.json is not read for
+                                 the verdict; one stderr line names the pin source and compares the bundle pin's trust-root keys
+  --trust-bundle-pin             with --bundle or --bundle-file: judge with the bundle's own pin.json. A VALID is then
+                                 self-consistency, not authenticity; log_completeness and freshness rest on that pin
   --as-of <unix>:<source>        the as_of {value, source}; source: ${AS_OF_SOURCES.join(' | ')}
                                  (overrides the as-of.json of the bundle)
   --out <file>                   write the JCS output here (otherwise to standard output)
@@ -47,7 +50,7 @@ const OPTIONS = {
   help: { type: 'boolean' }, bundle: { type: 'string' }, 'bundle-file': { type: 'string' }, 'as-of': { type: 'string' }, out: { type: 'string' },
   receipt: { type: 'string' }, permit: { type: 'string' }, mandate: { type: 'string' }, policy: { type: 'string' },
   'key-register': { type: 'string' }, 'revocation-snapshot': { type: 'string' }, countersignature: { type: 'string' },
-  anchor: { type: 'string' }, 'log-consistency': { type: 'string' }, pin: { type: 'string' },
+  anchor: { type: 'string' }, 'log-consistency': { type: 'string' }, pin: { type: 'string' }, 'trust-bundle-pin': { type: 'boolean' },
   'key-status-snapshot': { type: 'string', multiple: true }, 'server-statement': { type: 'string', multiple: true },
   'mandate-history': { type: 'string', multiple: true },
 };
@@ -67,20 +70,30 @@ function main() {
   let args;
   try { args = parseArgs({ options: OPTIONS, allowPositionals: false }).values; } catch (e) { fail(`${e.message} (see --help)`); }
   if (args.help) { process.stdout.write(HELP); return; }
-  let bundle;
+  // recovery-pin-1b (U-203): a bundle verdict names its pin explicitly, one per run; the absence of both stops, it does not allow
+  const bundleMode = Boolean(args['bundle-file'] || args.bundle);
+  if (args['trust-bundle-pin'] && !bundleMode) fail(`${PIN_USAGE_NOT_BUNDLE} (see --help)`);
+  if (bundleMode && args.pin !== undefined && args['trust-bundle-pin']) fail(`${PIN_USAGE_BOTH} (see --help)`);
+  if (bundleMode && args.pin === undefined && !args['trust-bundle-pin']) fail(`${PIN_USAGE_NONE} (see --help)`);
+  let bundle; let source = null;
   try {
-    bundle = args['bundle-file'] ? loadBundleFile(args['bundle-file']) : args.bundle ? loadBundleDir(args.bundle) : loadBundlePaths({
-      receipt: args.receipt, permit: args.permit, mandate: args.mandate, policy: args.policy, keyRegister: args['key-register'],
-      revocationSnapshot: args['revocation-snapshot'], countersignature: args.countersignature, anchor: args.anchor, logConsistency: args['log-consistency'], pin: args.pin,
-      keyStatusSnapshots: args['key-status-snapshot'] ?? [], serverStatements: args['server-statement'] ?? [], mandateHistory: args['mandate-history'] ?? [],
-    });
+    if (bundleMode) {
+      ({ bundle, source } = loadWithPin({ dir: args['bundle-file'] ? undefined : args.bundle, file: args['bundle-file'], pinPath: args.pin, trustBundlePin: Boolean(args['trust-bundle-pin']) }));
+    } else {
+      bundle = loadBundlePaths({
+        receipt: args.receipt, permit: args.permit, mandate: args.mandate, policy: args.policy, keyRegister: args['key-register'],
+        revocationSnapshot: args['revocation-snapshot'], countersignature: args.countersignature, anchor: args.anchor, logConsistency: args['log-consistency'], pin: args.pin,
+        keyStatusSnapshots: args['key-status-snapshot'] ?? [], serverStatements: args['server-statement'] ?? [], mandateHistory: args['mandate-history'] ?? [],
+      });
+    }
   } catch (e) { fail(`cannot read the input: ${e.message}`); }
   if (args['as-of'] !== undefined) {
     const a = parseAsOf(args['as-of']);
     if (!a) fail('the form of --as-of is <unix>:<nts|anchored|self_asserted>');
     bundle.asOf = a;
   }
-  const r = verifyBundle(bundle);
+  if (source) process.stderr.write(`riftseal-verify: ${pinLine(source)}\n`);
+  const r = judgeWithPin(bundle, source);
   if (r.exitCode === EXIT.NO_AS_OF) {
     process.stderr.write('riftseal-verify: as_of is missing (exit 3)\n');
     process.exit(EXIT.NO_AS_OF);

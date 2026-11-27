@@ -220,6 +220,44 @@ U_202 = ("MIP-PROTO-48, MIP-DEF-21, MIP-XLT-12 (path-scope-1): the path scope of
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-202", "decision (wording, test)", U_202)]
 
+# recovery-pin-1b (U-203): the verifier pin of a bundle verdict is configured, not the bundle's; the replacement of the recovery key
+PIN_CONF = ("| MIP-CONF-891 | negative | A bundle whose `pin.json` carries another owner root and another recovery key than the verifier's "
+            "configured pin: judged with the configured pin (`--pin`) INVALID (exit 1), the reasons are the configured pin's codes, each "
+            "ending with the sentence that the bundle carries a pin whose trust-root keys differ from the configured pin and both sides' "
+            "kids, and the standard error line says `other`; with `--trust-bundle-pin` VALID; a configured pin with the same content as "
+            "the bundle's VALID, the line says `same` (also with another member order and whitespace); neither switch is a usage error "
+            "(exit 2, no output); the 5.1 output is unchanged; the same bytes from both reference verifiers. | T20 | 1.2at U-203 |")
+VER_19_TRACE = ("| MIP-VER-19 | MUST | MIP-CONF-115, MIP-CONF-213, MIP-CONF-616, MIP-CONF-617, MIP-CONF-626, MIP-CONF-638, MIP-CONF-643, "
+                "MIP-CONF-764, MIP-CONF-765, MIP-CONF-769, MIP-CONF-770, MIP-CONF-778, MIP-CONF-780, MIP-CONF-784, MIP-CONF-785, "
+                "MIP-CONF-786, MIP-CONF-808, MIP-CONF-809")
+DIV_21_U203 = (" Replacing the recovery key is a new pin, and against a leaked one only a verifier configured with the new pin stops the "
+               "holder (1.2at U-203).")
+U_203 = ("MIP-DEF-21, MIP-VER-19, MIP-DIV-21, MIP-OBJ-46 (recovery-pin-1b): the verifier pin of a bundle verdict and the replacement of "
+         "the recovery key. Replacing the recovery key is not a key change object: the recovery key is constant for the owner key change "
+         "chain (MIP-OBJ-46), and its replacement is a new pin. A pin without `recovery_keys` cannot make a `compromise` key change "
+         "(E_KEY_CHANGE_RECOVERY_MISSING); its path is likewise a new pin. The verifier pin of MIP-DEF-21 is a value configured "
+         "independently of the bundle: in bundle mode the reference verifiers judge with the given pin (`--pin`, every field of which "
+         "decides: `spec_version`, `owner_keys`, `issuer_keys`, `recovery_keys`, `mandate_history`, `key_status_snapshots`, "
+         "`log_checkpoints`) and do not read the bundle's `pin.json` for the verdict; they trust the bundle's own pin only on an explicit "
+         "switch (`--trust-bundle-pin`), and with neither the run is a usage error (exit 2). A bundle valid under its own pin is "
+         "self-consistent, not genuine. The 5.1 output does not carry the pin source and is unchanged; the CLI names it in one line on "
+         "standard error: the sha256 of the configured pin file and of the bundle's `pin.json`, and whether their trust roots "
+         "(`spec_version`, `owner_keys`, `issuer_keys`, `recovery_keys`, compared by kid and key material, not by the JSON text) are the "
+         "same, other (a key field differs) or other in `spec_version` only, or, under the switch, that `log_completeness` and freshness rest on the bundle's own pin; an INVALID verdict "
+         "against a bundle pin with other trust-root keys ends each reason with a sentence that names both sides' kids. No signed object "
+         "binds the pin: the receipt, the Permit and the other 2.1 objects carry no fingerprint or content of it, so the comparison is "
+         "between the two pin files. The holder of a leaked recovery key can introduce an owner key at every verifier whose "
+         "configured pin holds that key; a new pin stops it only at the verifiers configured with the new pin; verification under the old "
+         "pin cuts both ways: it attests genuine old receipts and forged ones with the same fidelity. Whether the holder also obtains a "
+         "Permit depends on the issuer, which the verifier does not see; the issuer reads its owner objects from its runtime directory. "
+         "Offline, from one bundle, an in-band replacement is possible only two ways: a successor written into the pin before the leak "
+         "(pre-rotation), or the issuer's countersignature as a witness, which would make the issuer the arbiter of owner authority, "
+         "against MIP-OBJ-44; neither is part of this release. New test MIP-CONF-891; no new rule, field or code; code: "
+         "src/verifier/pin-source.js, bin/riftseal-verify.js, python/riftseal_verifier/verifier/pin_source.py, "
+         "python/riftseal_verifier/cli.py, src/selftest/selftest.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-203", "decision (wording, test)", U_203)]
+
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release",
@@ -252,7 +290,7 @@ EDITS = [
      "(on the model of MIP-SOLO-2, in every profile). Since 1.2at U-200 the owner signing key can be replaced (MIP-DEF-22, "
      "MIP-OBJ-46); with one owner there is no protection against a compromised recovery key: its holder introduces any owner key with "
      "a `compromise` key change, and the verifier accepts it, since the pinned recovery key is the root of that step; the receipt "
-     "cannot claim the contrary. " + LIMIT),
+     "cannot claim the contrary. " + LIMIT + DIV_21_U203),
     # MIP-DEF-21 / MIP-DEF-22: out of the deferral
     ("the rotation of the key is deferred (MIP-DEF-22)", "the rotation of the key is the key change chain (MIP-DEF-22, MIP-OBJ-46, 1.2at U-200)"),
     (DEF_22_OLD, ""),
@@ -293,6 +331,14 @@ EDITS = [
     ("new tests MIP-CONF-882…MIP-CONF-889; the other rules",
      "new tests MIP-CONF-882…MIP-CONF-889, and U-202, the path scope of the mandate, with the new rule MIP-PROTO-48, the new test "
      "MIP-CONF-890 and the git translator version 2; the other rules"),
+    # recovery-pin-1b (U-203): the test, the trace and T-matrix rows, the summary (no rule, field or code changes)
+    (PATH_CONF, PATH_CONF + "\n" + PIN_CONF),
+    (VER_19_TRACE + " | — | — | T1, T3, T16, T17, T19, T20, T24 | verifier |",
+     VER_19_TRACE + ", MIP-CONF-891 | — | — | T1, T3, T16, T17, T19, T20, T24 | verifier |"),
+    ("| T20 | mandate widening without a signature | ", "append:MIP-CONF-891"),
+    ("MIP-CONF-890 and the git translator version 2; the other rules",
+     "MIP-CONF-890 and the git translator version 2, and U-203, the verifier pin of a bundle verdict (configured, not the bundle's), "
+     "with the new test MIP-CONF-891; the other rules"),
 ]
 
 
@@ -320,11 +366,11 @@ def apply(as_text):
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty tests."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty-one tests (U-203: one)."""
     kw = dict(stats["keywords"])
     kw["MUST"] = kw.get("MUST", 0) + 4
     area = dict(stats["per_area"])
     for a in ("OBJ", "GIT", "VER", "PROTO"):
         area[a] = area.get(a, 0) + 1
-    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 1,
+    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 2,
                 must_total=stats["must_total"] + 4, version=VERSION)

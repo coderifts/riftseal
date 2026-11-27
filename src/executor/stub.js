@@ -66,12 +66,21 @@ export function assembleBundle(o) {
     receipt: o.receipt, permit: o.permit, mandate: o.mandateBytes, policy: o.policyBytes, keyRegister: o.register,
     revocationSnapshot: o.revocation, countersignature: o.countersignature, keyStatusSnapshots: o.keyStatus, serverStatements: [],
     mandateHistory: [], keyChanges: o.keyChanges ?? [],
-    pin: {
-      owner_keys: [pinKey(o.owner.coseKey, o.owner.kid)], issuer_keys: [pinKey(o.issuer.coseKey, o.issuer.kid)],
-      mandate_history: o.mandateHistory.map(hex), key_status_snapshots: [],
-      ...(o.recovery ? { spec_version: '1.2at', recovery_keys: [o.recovery] } : {}),
-    },
+    pin: deploymentPin(o),
     asOf: o.asOf,
+  };
+}
+
+/**
+ * The deployment's pin (pin.json form) from its owner chain root, issuer key, mandate history and recovery key: the bundle's pin.json,
+ * and (recovery-pin-1b, U-203) the pin the self-test configures for its own receipts (--pin), built from the runtime directory itself.
+ * @param o { owner: { coseKey, kid }, issuer: { coseKey, kid }, mandateHistory: [COSE], recovery: { kid, cose_key } | null }
+ */
+export function deploymentPin(o) {
+  return {
+    owner_keys: [pinKey(o.owner.coseKey, o.owner.kid)], issuer_keys: [pinKey(o.issuer.coseKey, o.issuer.kid)],
+    mandate_history: o.mandateHistory.map(hex), key_status_snapshots: [],
+    ...(o.recovery ? { spec_version: '1.2at', recovery_keys: [o.recovery] } : {}),
   };
 }
 

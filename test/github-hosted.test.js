@@ -44,7 +44,7 @@ const checkRunOnce = (gw, id, receiptDigest) => {
   const run = gw.mock.repo.checkRuns.get(id);
   assert.deepEqual([run.conclusion, run.output.title], ['success', 'RiftSeal: consuming check']);
   assert.ok(run.output.summary.startsWith('Record: COMMITTED (TRANSITION_OBSERVED), transition observed by '), run.output.summary);
-  assert.ok(run.output.summary.includes(`\nReceipt sha256 ${receiptDigest}. Verify it offline: riftseal-verify --bundle `), run.output.summary);
+  assert.ok(run.output.summary.includes(`\nReceipt sha256 ${receiptDigest}. Verify it offline: riftseal-verify --pin <your pin.json> --bundle `), run.output.summary);
   assert.ok(run.output.summary.endsWith('\nThe receipt is the evidence; this summary is a display only, since any App with checks: write can change it.'));
 };
 

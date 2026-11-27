@@ -14,7 +14,7 @@
     "lint": "eslint src/ test/ test-e2e/ bin/ --max-warnings 0",
     "test": "node --test --test-timeout=600000 test/*.test.js",
     "test:e2e": "node --test --test-timeout=600000 test-e2e/*.e2e.test.js",
-    "fixtures": "node src/fixtures/generate.js && node src/fixtures/schemas.js && node src/fixtures/bundles.js && node src/fixtures/expected-outputs.js && node src/fixtures/bundle-files.js && node src/fixtures/coverage.js && node src/fixtures/issuer-conf.js && node src/fixtures/broker-conf.js && node src/fixtures/render-vectors.js && node src/fixtures/conf-coverage.js && node src/fixtures/known-conf-ids.js && node src/fixtures/consume-vector.js && node src/fixtures/vectors-12ap.js && node src/fixtures/vectors-12at.js && node src/fixtures/readme-numbers.js"
+    "fixtures": "node src/fixtures/generate.js && node src/fixtures/schemas.js && node src/fixtures/bundles.js && node src/fixtures/expected-outputs.js && node src/fixtures/bundle-files.js && node src/fixtures/pin-source.js && node src/fixtures/coverage.js && node src/fixtures/issuer-conf.js && node src/fixtures/broker-conf.js && node src/fixtures/render-vectors.js && node src/fixtures/conf-coverage.js && node src/fixtures/known-conf-ids.js && node src/fixtures/consume-vector.js && node src/fixtures/vectors-12ap.js && node src/fixtures/vectors-12at.js && node src/fixtures/readme-numbers.js"
   },
   "license": "Apache-2.0",
   "devDependencies": {

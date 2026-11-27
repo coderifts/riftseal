@@ -3,9 +3,10 @@
 import argparse
 import sys
 
-from .verifier.bundle import load_bundle_dir, load_bundle_file, load_bundle_paths
+from .verifier.bundle import load_bundle_paths
 from .verifier.constants import AS_OF_SOURCES, EXIT_NO_AS_OF, EXIT_UNJUDGEABLE
-from .verifier.core import verify_bundle
+from .verifier.pin_source import (PIN_USAGE_BOTH, PIN_USAGE_NONE, PIN_USAGE_NOT_BUNDLE, judge_with_pin, load_with_pin,
+                                   pin_line)
 
 EPILOG = """Exit codes (5.1):
   0  VALID          no signer verdict is a rejection (SIGNATURE_VALID, RETIRED_KEY_VALID_AT_ISSUE)
@@ -30,6 +31,8 @@ def _parser():
     for name in ("receipt", "permit", "mandate", "policy", "key-register", "revocation-snapshot", "countersignature",
                  "anchor", "log-consistency", "pin"):
         p.add_argument(f"--{name}", help="one input object each")
+    p.add_argument("--trust-bundle-pin", action="store_true",
+                   help="with --bundle or --bundle-file: judge with the bundle's own pin.json (self-consistency, not authenticity)")
     for name in ("key-status-snapshot", "server-statement", "mandate-history"):
         p.add_argument(f"--{name}", action="append", default=None, help="repeatable")
     p.add_argument("--as-of", help=f"<unix>:<{'|'.join(AS_OF_SOURCES)}>")
@@ -44,13 +47,25 @@ def _as_of(s):
     return {"value": int(value), "source": source}
 
 
+def _usage(message):
+    sys.stderr.write(f"riftseal-verify: {message} (see --help)\n")
+    return EXIT_UNJUDGEABLE
+
+
 def main(argv=None):
     args = _parser().parse_args(argv)
+    # recovery-pin-1b (U-203): a bundle verdict names its pin explicitly, one per run; the absence of both stops, it does not allow
+    bundle_mode = bool(args.bundle_file or args.bundle)
+    if args.trust_bundle_pin and not bundle_mode:
+        return _usage(PIN_USAGE_NOT_BUNDLE)
+    if bundle_mode and args.pin is not None and args.trust_bundle_pin:
+        return _usage(PIN_USAGE_BOTH)
+    if bundle_mode and args.pin is None and not args.trust_bundle_pin:
+        return _usage(PIN_USAGE_NONE)
+    source = None
     try:
-        if args.bundle_file:
-            bundle = load_bundle_file(args.bundle_file)
-        elif args.bundle:
-            bundle = load_bundle_dir(args.bundle)
+        if bundle_mode:
+            bundle, source = load_with_pin(None if args.bundle_file else args.bundle, args.bundle_file, args.pin, args.trust_bundle_pin)
         else:
             bundle = load_bundle_paths({
                 "receipt": args.receipt, "permit": args.permit, "mandate": args.mandate, "policy": args.policy,
@@ -68,7 +83,9 @@ def main(argv=None):
             sys.stderr.write("riftseal-verify: the form of --as-of is <unix>:<nts|anchored|self_asserted>\n")
             return EXIT_UNJUDGEABLE
         bundle["as_of"] = a
-    r = verify_bundle(bundle)
+    if source is not None:
+        sys.stderr.write(f"riftseal-verify: {pin_line(source)}\n")
+    r = judge_with_pin(bundle, source)
     if r["exit_code"] == EXIT_NO_AS_OF:
         sys.stderr.write("riftseal-verify: as_of is missing (exit 3)\n")
         return EXIT_NO_AS_OF

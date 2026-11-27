@@ -21,14 +21,36 @@ adapters, both verifiers, the conformance bundles and vectors, the schemas and t
 
 ```
 git clone https://github.com/coderifts/riftseal && cd riftseal
-node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1                                   # JS, Node 20+
-python -m pip install -e python/ && riftseal-verify --bundle conformance/bundles/valid.v1           # Python 3.10+
+node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1 --trust-bundle-pin                # JS, Node 20+
+python -m pip install -e python/ && riftseal-verify --bundle conformance/bundles/valid.v1 --trust-bundle-pin   # Python 3.10+
 ```
+
+The conformance bundles are published test material, so these commands judge them with their own `pin.json`; for a real
+receipt the `--pin` is your pin.
 
 Both print the section 5.1 output as JCS (RFC 8785) to standard output (or to `--out <file>`) and exit with 0 (VALID),
 1 (INVALID), 2 (MALFORMED or UNKNOWN_PROFILE_VERSION, also a usage error) or 3 (`as_of` missing). The JS verifier has no
 runtime dependency; the Python verifier depends only on `cryptography`. Neither makes a network call or fetches a key: the
 inputs and the pin material (`pin.json`) are the whole world it judges. `--help` lists the options for loose input files.
+
+A bundle verdict names its pin, one per run (MIP-DEF-21, MIP 1.2at U-203). With `--pin <pin.json>` every field of that file
+decides (`spec_version`, `owner_keys`, `issuer_keys`, `recovery_keys`, `mandate_history`, `key_status_snapshots`,
+`log_checkpoints`) and the bundle's own `pin.json` is not read for the verdict. Only `--trust-bundle-pin` judges with the
+bundle's `pin.json`; with neither switch the run is a usage error (exit 2). The 5.1 output does not carry the pin source; one
+line on standard error does:
+
+```
+riftseal-verify: pin: configured, sha256 <the --pin file>; bundle pin sha256 <the bundle's pin.json>; compared: same trust-root keys
+riftseal-verify: pin: bundle, trusted by --trust-bundle-pin, bundle pin sha256 <…>; log_completeness and freshness rest on the bundle's own pin
+```
+
+The comparison covers the trust root, `spec_version`, `owner_keys`, `issuer_keys` and `recovery_keys`, by kid and key material,
+not by the JSON text. It says `other trust-root keys` when a key field differs, `other spec_version only` when the keys are the
+same and only `spec_version` differs or is absent on one side, and `bundle pin: none` when the bundle has no `pin.json`. When a
+`--pin` verdict is INVALID and a key field differs, every reason ends with a sentence naming both sides' kids. No signed object
+binds the pin, so the comparison is between the two pin files. A VALID under the bundle's own pin means the bundle is
+self-consistent, not that it is genuine: whoever made the bundle also made that pin. And a run configured with an old pin sees
+old receipts as valid, genuine ones and, after a leak of a key that pin trusts, forged ones alike.
 
 ## Run the conformance suite
 
@@ -446,12 +468,12 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | | |
 |---|---|
 | MIP rules | 317 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 784 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 780 (`docs/reports/conf-coverage.md`) |
+| MIP conformance tests (CONF) | 785 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 781 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 196 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1506 (`npm test`, the run of 2026-11-26, ci-hang-1, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 852 (`pytest python/tests`, the run of 2026-11-25; a run count, not generated) |
+| JS tests | 1515 (`npm test`, the run of 2026-11-27, recovery-pin-1b, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 856 (`pytest python/tests`, the run of 2026-11-27; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -477,7 +499,14 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
   - a compromised or lying issuer (MIP-DIV-20, MIP-DIV-22);
   - compromise of the owner's root keys (MIP-DIV-21);
   - a compromised owner recovery key: with one owner its holder introduces any owner key with a `compromise` key change, and the
-    verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22, MIP-OBJ-46, MIP-DIV-21);
+    verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22, MIP-OBJ-46, MIP-DIV-21). Replacing
+    the recovery key is not a key change but a new pin, and a pin without `recovery_keys` has the same path. A new pin stops the
+    holder only at the verifiers configured with it; every verifier whose configured pin still holds the leaked key accepts the
+    holder's owner key, and verification under that old pin attests genuine old receipts and forged ones with the same fidelity.
+    Whether the holder also gets a Permit depends on the issuer, which the verifier does not see. Offline, from one bundle, an
+    in-band replacement would need a successor written into the pin before the leak (pre-rotation) or the issuer's
+    countersignature as a witness, which would make the issuer the arbiter of owner authority (against MIP-OBJ-44); neither is
+    in this release (MIP 1.2at U-203);
   - both NTS time sources lying in the same direction (MIP-DIV-13);
   - an executor that controls both its store and the send, backdating `attempted_at` (MIP-DIV-12);
   - the canary timing side channel (MIP-DIV-16);

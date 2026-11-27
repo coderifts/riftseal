@@ -1,4 +1,5 @@
-// bin/riftseal-verify.js: --help, --bundle, individual options, --as-of, --out, and the 5.1 exit codes.
+// bin/riftseal-verify.js: --help, --bundle, individual options, --as-of, --out, and the 5.1 exit codes. recovery-pin-1b (U-203): the
+// conformance bundles are published test material judged with their own pin.json, so the bundle runs pass --trust-bundle-pin.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -21,7 +22,7 @@ test('cli: --help lists the options and the exit codes', () => {
 });
 
 test('cli: --bundle valid.v1 → exit 0, the output is verifier-output.v1.json', () => {
-  const r = run('--bundle', bundle('valid.v1'));
+  const r = run('--bundle', bundle('valid.v1'), '--trust-bundle-pin');
   assert.equal(r.status, 0);
   assert.equal(r.stdout, golden.output_jcs);
 });
@@ -48,18 +49,18 @@ test('cli: individual options and --out give the same result', () => {
 });
 
 test('cli: exit 1 (rejecting verdict), 2 (not assessable), 3 (as_of missing)', () => {
-  assert.equal(run('--bundle', bundle('issuer-key-revoked')).status, 1);
-  assert.equal(run('--bundle', bundle('receipt-tagged-cose')).status, 2);
-  assert.equal(run('--bundle', bundle('unknown-mip-version')).status, 2);
-  const r3 = run('--bundle', bundle('as-of-missing'));
+  assert.equal(run('--bundle', bundle('issuer-key-revoked'), '--trust-bundle-pin').status, 1);
+  assert.equal(run('--bundle', bundle('receipt-tagged-cose'), '--trust-bundle-pin').status, 2);
+  assert.equal(run('--bundle', bundle('unknown-mip-version'), '--trust-bundle-pin').status, 2);
+  const r3 = run('--bundle', bundle('as-of-missing'), '--trust-bundle-pin');
   assert.equal(r3.status, 3);
   assert.equal(r3.stdout, '');
 });
 
 test('cli: --as-of overrides the as-of.json of the bundle; malformed value → 2', () => {
-  const r = run('--bundle', bundle('valid.v1'), '--as-of', '1794355400:self_asserted');
+  const r = run('--bundle', bundle('valid.v1'), '--trust-bundle-pin', '--as-of', '1794355400:self_asserted');
   assert.equal(r.status, 0);
   assert.equal(JSON.parse(r.stdout).as_of.source, 'self_asserted');
-  assert.equal(run('--bundle', bundle('valid.v1'), '--as-of', 'yesterday').status, 2);
+  assert.equal(run('--bundle', bundle('valid.v1'), '--trust-bundle-pin', '--as-of', 'yesterday').status, 2);
   assert.equal(run('--no-such-option').status, 2);
 });

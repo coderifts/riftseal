@@ -45,7 +45,8 @@ def test_the_golden_copies():
         assert (r["exit_code"], r["json"]) == (exp["exit_code"], exp["output_jcs"]), name
         with open(f, "rb") as fh:
             assert fh.read() == encode(_files(name)), name
-        cli = subprocess.run([sys.executable, "-m", "riftseal_verifier.cli", "--bundle-file", f], capture_output=True, text=True,
+        cli = subprocess.run([sys.executable, "-m", "riftseal_verifier.cli", "--bundle-file", f,
+                              "--trust-bundle-pin"], capture_output=True, text=True,
                              env={**os.environ, "PYTHONPATH": path("python")}, cwd=path())
         assert (cli.returncode, cli.stdout) == (exp["exit_code"], exp["output_jcs"]), name
 

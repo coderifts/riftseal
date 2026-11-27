@@ -18,11 +18,11 @@ const FIXED = new Map(Object.entries(BUNDLE_FILES).map(([k, f]) => [f, k]));
 const LIST_RE = Object.entries(BUNDLE_LISTS).map(([k, prefix]) => [k, new RegExp(`^${prefix}\\.(\\d+)\\.${BUNDLE_LIST_EXT[k] ?? 'cbor'}$`)]);
 
 /** The bundle object of a { name: bytes } map (the same mapping as loadBundleDir). */
-function fromFiles(files) {
-  const b = {};
+function fromFiles(files, pin) {
+  const b = pin === undefined ? {} : { pin };
   for (const [name, bytes] of files) {
     const key = FIXED.get(name);
-    if (key === undefined) continue;
+    if (key === undefined || (key === 'pin' && pin !== undefined)) continue;
     if (name.endsWith('.json')) {
       try { b[key] = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { throw new BundleFileError(`${BUNDLE_FILE_NAME}: ${name} is not JSON`); }
     } else b[key] = bytes;
@@ -33,8 +33,11 @@ function fromFiles(files) {
   return b;
 }
 
-/** The bundle object from the bytes (or the path) of a bundle.cbor. */
-export function loadBundleFile(input) {
+/**
+ * The bundle object from the bytes (or the path) of a bundle.cbor. recovery-pin-1b (U-203): with `pin` (the configured pin) that is the
+ * bundle's pin and the pin.json entry is not parsed.
+ */
+export function loadBundleFile(input, { pin } = {}) {
   const bytes = typeof input === 'string' ? new Uint8Array(readFileSync(input)) : input;
   let map;
   try { map = decode(bytes); } catch (e) { throw new BundleFileError(`${BUNDLE_FILE_NAME} is not deterministic CBOR (${e.message})`); }
@@ -43,7 +46,7 @@ export function loadBundleFile(input) {
     if (typeof name !== 'string' || !(FIXED.has(name) || LIST_RE.some(([, re]) => re.test(name)))) throw new BundleFileError(`${BUNDLE_FILE_NAME}: ${typeof name === 'string' ? name : 'a key that is not a tstr'} is not a bundle file name`);
     if (!(value instanceof Uint8Array)) throw new BundleFileError(`${BUNDLE_FILE_NAME}: the value of ${name} is not a bstr`);
   }
-  return fromFiles(map);
+  return fromFiles(map, pin);
 }
 
 /** bundle.cbor of a { name: bytes | JSON value } file set (the bundle directory's files; JSON values as their text, 2-space indent). */

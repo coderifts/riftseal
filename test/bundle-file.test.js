@@ -47,7 +47,7 @@ test('MIP-CONF-888 the golden bundle.cbor copies: the generator output, and each
     const exp = JSON.parse(readFileSync(new URL(`conformance/expected-outputs/${name}.json`, ROOT), 'utf8'));
     const r = verifyBundle(loadBundleFile(new URL(path, ROOT).pathname));
     assert.deepEqual([r.exitCode, r.json], [exp.exit_code, exp.output_jcs], name);
-    const cli = spawnSync(process.execPath, [new URL('bin/riftseal-verify.js', ROOT).pathname, '--bundle-file', new URL(path, ROOT).pathname], { encoding: 'utf8' });
+    const cli = spawnSync(process.execPath, [new URL('bin/riftseal-verify.js', ROOT).pathname, '--bundle-file', new URL(path, ROOT).pathname, '--trust-bundle-pin'], { encoding: 'utf8' });
     assert.deepEqual([cli.status, cli.stdout], [exp.exit_code, exp.output_jcs], `${name} (CLI)`);
   }
   assert.ok(BUNDLE_FILE_GOLDEN.slice(1).every((n) => JSON.parse(readFileSync(new URL(`conformance/expected-outputs/${n}.json`, ROOT), 'utf8')).exit_code !== 0), 'three negatives');
@@ -82,7 +82,7 @@ test('MIP-CONF-888 the self-test\'s Python check (src/selftest/python-verifier.j
     for (const name of BUNDLE_FILE_GOLDEN) {
       const bytes = new Uint8Array(readFileSync(new URL(`conformance/bundle-files/${name}.bundle.cbor`, ROOT)));
       const exp = JSON.parse(readFileSync(new URL(`conformance/expected-outputs/${name}.json`, ROOT), 'utf8'));
-      const r = await pythonVerify(bytes, { python });
+      const r = await pythonVerify(bytes, { python, trustBundlePin: true });
       assert.deepEqual([r.ran, r.exitCode, r.json], [true, exp.exit_code, exp.output_jcs], name);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }

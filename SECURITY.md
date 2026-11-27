@@ -13,7 +13,7 @@ vulnerability.
 
 Put no secret in a report: no private key, no recovery seed, no token, no `.env` content and no part of a provisioning journal.
 Reproduce the defect with the mock GitHub world the tests use (`test/p3/github-world.js`) or with the conformance bundles
-(`conformance/bundles/`, verified with `bin/riftseal-verify.js --bundle <dir>`), whose keys are the published test keys under
+(`conformance/bundles/`, verified with `bin/riftseal-verify.js --bundle <dir> --trust-bundle-pin`: published test material judged with its own pin), whose keys are the published test keys under
 `conformance/keys/`.
 
 We follow coordinated disclosure with a **90-day** window: we aim to acknowledge within three working days, to agree on the
@@ -71,7 +71,11 @@ vulnerability report.
     (MIP-DEF-21, MIP-VER-7), and the preflight's `mandate-history` line names it before serve writes one.
 - **A compromised recovery key.** With one owner, the holder of a leaked recovery key can introduce any owner key with a
   `compromise` key change, and the verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22,
-  MIP-OBJ-46, MIP-DIV-21). Replacing the recovery key is a decision of the profile, not a code path; this needs no report.
+  MIP-OBJ-46, MIP-DIV-21). Replacing the recovery key is not a key change object but a new pin, and it stops the holder only at
+  the verifiers configured with the new pin; a verifier whose configured pin still holds the leaked key accepts the holder's owner
+  key, and verification under that old pin attests genuine old receipts and forged ones with the same fidelity (MIP 1.2at U-203).
+  Whether the holder also gets a Permit depends on the issuer: the issuer reads its owner objects (the mandate, the policy, the
+  key changes) from its runtime directory, so that directory is the path to protect. None of this needs a report.
 
 ## Supported versions
 

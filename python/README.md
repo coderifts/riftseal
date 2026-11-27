@@ -12,7 +12,7 @@ byte-identical JCS output and exit code (`python/tests/test_parity.py`; the expe
 ```
 python -m pip install -e 'python/[test]'
 python -m pytest python/tests -q
-riftseal-verify --bundle conformance/bundles/valid.v1     # or: python -m riftseal_verifier.cli …
+riftseal-verify --bundle conformance/bundles/valid.v1 --trust-bundle-pin   # test material; a real receipt: --pin <your pin.json>
 ```
 
 The 2.1 payload schema is generated from the MIP: `python3 python/tools/gen_schema21.py` (`tests/test_schema21.py` checks it).

@@ -1,4 +1,5 @@
-"""The Python CLI (riftseal-verify): --help, --bundle, individual flags, --as-of, --out and the 5.1 exit codes."""
+"""The Python CLI (riftseal-verify): --help, --bundle, individual flags, --as-of, --out and the 5.1 exit codes. recovery-pin-1b (U-203):
+the conformance bundles are published test material judged with their own pin.json, so the bundle runs pass --trust-bundle-pin."""
 import os
 import subprocess
 import sys
@@ -26,7 +27,7 @@ def test_help_lists_flags_and_exit_codes():
 
 
 def test_bundle_valid_matches_golden():
-    r = run("--bundle", bundle("valid.v1"))
+    r = run("--bundle", bundle("valid.v1"), "--trust-bundle-pin")
     assert r.returncode == 0
     assert r.stdout == GOLDEN["output_jcs"]
 
@@ -49,9 +50,9 @@ def test_individual_flags_and_out(tmp_path):
 
 
 def test_exit_codes():
-    assert run("--bundle", bundle("issuer-key-revoked")).returncode == 1
-    assert run("--bundle", bundle("receipt-tagged-cose")).returncode == 2
-    r3 = run("--bundle", bundle("as-of-missing"))
+    assert run("--bundle", bundle("issuer-key-revoked"), "--trust-bundle-pin").returncode == 1
+    assert run("--bundle", bundle("receipt-tagged-cose"), "--trust-bundle-pin").returncode == 2
+    r3 = run("--bundle", bundle("as-of-missing"), "--trust-bundle-pin")
     assert r3.returncode == 3 and r3.stdout == ""
-    assert run("--bundle", bundle("valid.v1"), "--as-of", "yesterday").returncode == 2
+    assert run("--bundle", bundle("valid.v1"), "--trust-bundle-pin", "--as-of", "yesterday").returncode == 2
     assert run("--no-such-flag").returncode == 2

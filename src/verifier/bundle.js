@@ -32,10 +32,14 @@ export const BUNDLE_LIST_EXT = Object.freeze({ keyChanges: 'cose' });
 const bytes = (p) => new Uint8Array(readFileSync(p));
 const json = (p) => JSON.parse(readFileSync(p, 'utf8'));
 
-/** From a directory: the BUNDLE_FILES names and the BUNDLE_LISTS <prefix>.<n>.cbor files. */
-export function loadBundleDir(dir) {
-  const b = {};
+/**
+ * From a directory: the BUNDLE_FILES names and the BUNDLE_LISTS <prefix>.<n>.cbor files. recovery-pin-1b (U-203): with `pin` (the
+ * configured pin, the --pin file's content) that is the bundle's pin and the directory's pin.json is not read.
+ */
+export function loadBundleDir(dir, { pin } = {}) {
+  const b = pin === undefined ? {} : { pin };
   for (const [k, f] of Object.entries(BUNDLE_FILES)) {
+    if (k === 'pin' && pin !== undefined) continue;
     const p = join(dir, f);
     if (!existsSync(p)) continue;
     b[k] = f.endsWith('.json') ? json(p) : bytes(p);

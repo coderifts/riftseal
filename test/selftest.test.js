@@ -172,7 +172,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
     }
     // receipt-ref-2 (MIP-GIT-30): the receipt bundle read from the receipt ref of the Permit repository, both verifiers, the receipt
     // directory as the second measurement
-    assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from receipts\/[0-9a-f]{32}\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob [0-9a-f]{40}; verifier exit 0 \(JS; (Python exit 0, the same output|Python not run \([^)]*\))\)/);
+    assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from receipts\/[0-9a-f]{32}\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob [0-9a-f]{40}; verifier exit 0 \(JS; (Python exit 0, the same output|Python not run \([^)]*\))\) with the deployment's own pin \(the bundle pin has same trust-root keys\)/);
     // live-5: the three instants of the jti (ISO UTC) with the differences in seconds, the observation source, proves and enforcement
     assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from .*\), proves \w+, enforcement observe, countersign \w+; second measurement: the receipt directory holds the same bundle\.cbor; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: the approver service https:\/\/approve\.riftseal\.invalid:\d+$/m);
     assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /^PASS \(d\) receipt verified: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], 'the same jti on both lines');
@@ -708,7 +708,7 @@ test('MIP-CONF-888 receipt-ref-2 (MIP-GIT-30) selftest (d): the receipt bundle i
     assert.equal(result.code, 0, result.out + result.err);
     const line = /^PASS \(d\) receipt verified: (.*)$/m.exec(result.out)[1];
     assert.match(line, /^receipt sha256 [0-9a-f]{64} from receipts\/([0-9a-f]{32})\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob ([0-9a-f]{40}); /);
-    assert.match(line, python ? /verifier exit 0 \(JS; Python exit 0, the same output\)/ : /verifier exit 0 \(JS; Python not run \(/);
+    assert.match(line, python ? /verifier exit 0 \(JS; Python exit 0, the same output\) with the deployment's own pin \(the bundle pin has same trust-root keys\)/ : /verifier exit 0 \(JS; Python not run \(/);
     assert.match(line, /second measurement: the receipt directory holds the same bundle\.cbor/);
     const jti = /receipts\/([0-9a-f]{32})\//.exec(line)[1];
     const read = calls.find((e) => e.method === 'GET' && e.path === `/repos/o/r-permits/contents/receipts/${jti}/bundle.cbor`);

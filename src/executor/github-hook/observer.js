@@ -173,7 +173,7 @@ export class TransitionObserver {
     if (e.writers > 0) lines.push(`${e.writers} writer(s) outside the executor at consumption (${(e.writer_keys ?? []).join(', ')}): the receipt carries no INVENTORY_CLEAN (MIP-GIT-23).`);
     if (state === 'COMMITTED') {
       lines.push(r.receiptDigest
-        ? `Receipt sha256 ${r.receiptDigest}. Verify it offline: riftseal-verify --bundle <the bundle of this receipt and the issuer snapshots> (riftseal-selftest assembles it from the runtime's receipt directory).`
+        ? `Receipt sha256 ${r.receiptDigest}. Verify it offline: riftseal-verify --pin <your pin.json> --bundle <the bundle of this receipt and the issuer snapshots> (riftseal-selftest assembles it from the runtime's receipt directory).`
         : 'Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.');
       if (this.publishReceipt) lines.push(r.receiptRef?.url ? receiptRefLine(r.receiptRef.url) : RECEIPT_REF_MISSING);
     } else lines.push('No receipt.');

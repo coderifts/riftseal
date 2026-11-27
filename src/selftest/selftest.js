@@ -25,6 +25,9 @@ import { githubConfig, GithubConfigError } from '../issuer/github/config.js';
 import { appClients } from '../issuer/github/live.js';
 import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { OBSERVATION_FILE, RUNTIME_FILES, RUNTIME_KEYS, runtimeConfig } from '../issuer/github/runtime.js';
+import { OWNER_ROOT_PUBLIC, readHistoryArchive, readRecoveryPin } from '../issuer/github/owner-chain.js';
+import { deploymentPin } from '../executor/stub.js';
+import { trustRoot } from '../verifier/pin-source.js';
 import { issuerClient } from '../executor/client.js';
 import { permitTrailers, parseTrailers } from '../executor/github-hook/trailers.js';
 import { findPermit } from '../executor/github-hook/permit-chain.js';
@@ -123,8 +126,17 @@ function deployment({ envFile, baseDir, agentDir, authenticatorPath, transport, 
     ownerPin: { kid: thumbprint(coseKeyFromKeyObject(ownerKey)), coseKey: coseKeyFromKeyObject(ownerKey) },
     issuerPin: { kid: thumbprint(coseKeyFromKeyObject(issuerPublic)), coseKey: coseKeyFromKeyObject(issuerPublic) },
     historyBytes: new Uint8Array(read(join(rc.dir, RUNTIME_FILES.mandateHistory))),
+    // recovery-pin-1b (U-203): the deployment's own pin, from its runtime directory (the owner chain root, the issuer key, the mandate
+    // history and the recovery key), configured for the receipt check (d) in place of the bundle's pin.json
+    pin: deploymentPin({
+      owner: keyPin(existsSync(join(rc.dir, OWNER_ROOT_PUBLIC)) ? createPublicKey(read(join(rc.dir, OWNER_ROOT_PUBLIC))) : ownerKey),
+      issuer: keyPin(issuerPublic), recovery: readRecoveryPin(rc.dir),
+      mandateHistory: [...readHistoryArchive(rc.dir), new Uint8Array(read(join(rc.dir, RUNTIME_FILES.mandateHistory)))],
+    }),
   };
 }
+
+const keyPin = (k) => ({ kid: thumbprint(coseKeyFromKeyObject(k)), coseKey: coseKeyFromKeyObject(k) });
 
 /**
  * One deadline for every wait; `until` polls `probe` until it returns a value (not undefined) or the deadline passes (fail closed).
@@ -674,10 +686,12 @@ export async function runSelftest(o) {
       try { bundle = loadBundleFile(published.bytes); } catch (e) { throw new SelftestError(`${path} on ${RECEIPT_REF}: ${e.message}`); }
       if (Buffer.compare(Buffer.from(bundle.permit ?? []), Buffer.from(ctx.permitBytes)) !== 0) throw new SelftestError(`${path} on ${RECEIPT_REF} carries another Permit than jti ${jti}`);
       const receipt = bundle.receipt;
-      const v = verifyBundle(bundle);
+      // recovery-pin-1b (U-203): judged with the deployment's own pin, not the bundle's pin.json; the comparison is reported
+      const compared = trustRoot(bundle.pin) === trustRoot(d.pin) ? 'same' : 'other';
+      const v = verifyBundle({ ...bundle, pin: d.pin });
       ctx.receiptDigest = createHash('sha256').update(receipt).digest('hex');
       if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest} (${path} on ${RECEIPT_REF})`);
-      const py = await pythonVerify(published.bytes);
+      const py = await pythonVerify(published.bytes, { pin: d.pin });
       if (py.ran && (py.exitCode !== v.exitCode || py.json !== v.json)) throw new SelftestError(`the Python verifier gives exit ${py.exitCode} and ${py.json === v.json ? 'the same' : 'another'} output for ${path}, the JS exit ${v.exitCode} (MIP-VER-25)`);
       const pyText = py.ran ? 'Python exit 0, the same output' : `Python not run (${py.reason})`;
       // the second measurement: the runtime's receipt directory of this Permit, and its copy of the bundle
@@ -689,7 +703,7 @@ export async function runSelftest(o) {
           : 'the receipt directory holds another or no bundle.cbor';
       ctx.receiptSource = `${path} on ${RECEIPT_REF}, blob ${published.blob}`;
       const enforcement = decode(decode(receipt)[2]).get('enforcement') ?? '—';
-      return `receipt sha256 ${ctx.receiptDigest} from ${ctx.receiptSource}; verifier exit 0 (JS; ${pyText}), proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; second measurement: ${localText}; ${timeline(ctx, local ? readObservation(at(OBSERVATION_FILE)) : null)}; approvals: ${ctx.approvalPath}`;
+      return `receipt sha256 ${ctx.receiptDigest} from ${ctx.receiptSource}; verifier exit 0 (JS; ${pyText}) with the deployment's own pin (the bundle pin has ${compared} trust-root keys), proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; second measurement: ${localText}; ${timeline(ctx, local ? readObservation(at(OBSERVATION_FILE)) : null)}; approvals: ${ctx.approvalPath}`;
     }],
     ['(e) replay of the same Permit refused', async () => {
       // the same Permit and evidence on a new commit with the same parent and tree (only the message differs), so the hosted check's
