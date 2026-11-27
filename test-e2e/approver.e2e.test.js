@@ -8,7 +8,10 @@
 // The virtual authenticator's packed attestation is a self-signed "Chromium Batch Certificate", which no FIDO MDS3 BLOB lists: the
 // test reads it from a first registration on a scratch page and gives it to the service as its MDS entry (configuration, the
 // product code has no switch). What this does not prove: a real hardware key, Safari, Firefox, the display in front of a person.
-import { test } from 'node:test';
+// e2e-exit-1: the browser and every server the file opens are closed in its after hook with a bound (src/bounded-stop.js: the
+// browser's own close, then SIGKILL to its process group after CLOSE_MS; a server's connections closed, then its close, bounded),
+// and the hook fails by name when an active resource is left beyond the baseline, so the run exits or says why it cannot.
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:https';
 import { createServer as netServer } from 'node:net';
@@ -30,14 +33,90 @@ import { approverPageCertificate, p256, privatePem } from '../src/provision/mate
 import { attestWith } from '../src/fixtures/webauthn-attestation.js';
 import { createHash } from 'node:crypto';
 import { encode, decode } from '../src/cbor.js';
+import { boundedStop, killGroup } from '../src/bounded-stop.js';
 
 const RP = 'approve.riftseal.invalid';
 const OTHER = `sub.${RP}`; // a page on another origin (its host has the RP ID as a suffix, so WebAuthn lets it assert)
 const freePort = () => new Promise((resolve) => { const s = netServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+/** The bound of each close step in the after hook (the browser's close, a context's close, a server's close), in milliseconds. */
+const CLOSE_MS = 5000;
+/**
+ * The active resources of a test file of this runner that opens nothing (measured on macOS, Node 24, an empty test file importing
+ * playwright, in its after hook: its two stdio pipes); anything beyond them after the cleanup keeps the process from exiting.
+ */
+const BASELINE = Object.freeze(['PipeWrap', 'PipeWrap']);
+/** Everything the file opens: the browsers and the servers, closed in the after hook. */
+const OPEN = { browsers: [], servers: [] };
+const say = (line) => process.stderr.write(`e2e cleanup: ${line}\n`);
+
+/** `promise` within `ms` (the timer cleared either way); @returns { done, value } */
+function within(promise, ms) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).then((value) => ({ done: true, value }), (e) => ({ done: true, error: e })),
+    new Promise((r) => { timer = setTimeout(() => r({ done: false }), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Every context closed (each bounded), then the browser's close: the connection, then the browser server (its graceful close of
+ * the browser process); after CLOSE_MS the browser's process group is killed, and the line says so. The browser runs as a
+ * Playwright browser server because only that exposes the browser's ChildProcess (BrowserServer.process(); Playwright 1.65's
+ * Browser of chromium.launch() has no process()).
+ */
+async function closeBrowser({ browser, server }) {
+  for (const c of browser.contexts()) if (!(await within(c.close(), CLOSE_MS)).done) say(`a browser context did not close within ${CLOSE_MS} ms`);
+  const child = server.process();
+  let closing = null;
+  const r = await boundedStop(child, {
+    graceMs: CLOSE_MS,
+    begin: () => { closing = browser.close().then(() => server.close()); return closing; },
+    kill: () => killGroup(child),
+    onKill: () => say(`browser.close did not finish within ${CLOSE_MS} ms; the browser's process group (pid ${child.pid}) was killed with SIGKILL`),
+  });
+  if (closing && !(await within(closing, CLOSE_MS)).done) say(`browser.close still pending ${CLOSE_MS} ms after the browser process ended`);
+  return r;
+}
+
+/** A server's open connections closed, then the server itself, within CLOSE_MS (an already closed server only loses its connections). */
+function closeServer(srv) {
+  return new Promise((resolve) => {
+    srv.closeAllConnections?.();
+    if (!srv.listening) { resolve(); return; }
+    const timer = setTimeout(() => { say(`a server did not close within ${CLOSE_MS} ms`); resolve(); }, CLOSE_MS);
+    srv.close(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
+/** The entries of `now` beyond the baseline (by type and count). */
+function beyondBaseline(now) {
+  const left = [...BASELINE];
+  return now.filter((x) => { const i = left.indexOf(x); if (i === -1) return true; left.splice(i, 1); return false; });
+}
+
+after(async () => {
+  for (const b of OPEN.browsers) {
+    const r = await closeBrowser(b);
+    say(`browser closed (${r.killed ? 'killed after the bound' : 'its own close'}, process exited: ${r.exited})`);
+  }
+  for (const s of OPEN.servers) await closeServer(s);
+  // the callbacks the closes scheduled (Immediate entries of the stream cleanup) run first: up to 1 s in 10 ms turns; a handle that
+  // keeps the process alive (a server, a socket, a process, a timer) is still there after it, and the line below names it
+  let left = beyondBaseline(process.getActiveResourcesInfo());
+  for (let turn = 0; left.length && turn < 100; turn += 1) {
+    await new Promise((r) => setTimeout(r, 10));
+    left = beyondBaseline(process.getActiveResourcesInfo());
+  }
+  say(`${OPEN.browsers.length} browser(s), ${OPEN.servers.length} server(s) closed; active resources beyond the baseline (${BASELINE.join(', ')}): ${left.length ? left.join(', ') : 'none'}`);
+  if (left.length) assert.fail(`e2e cleanup: active resources left after closing the browser and the servers, beyond the baseline (${BASELINE.join(', ')}): ${left.join(', ')}`);
+});
+
 const AUTH = { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true };
 
 async function browserFor() {
-  const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${RP} 127.0.0.1, MAP ${OTHER} 127.0.0.1`] });
+  const server = await chromium.launchServer({ args: [`--host-resolver-rules=MAP ${RP} 127.0.0.1, MAP ${OTHER} 127.0.0.1`] });
+  const browser = await chromium.connect(server.wsEndpoint());
+  OPEN.browsers.push({ browser, server });
   const context = await browser.newContext({ ignoreHTTPSErrors: true }); // the test certificate; the trust step is the next round
   const page = await context.newPage();
   const log = [];
@@ -54,7 +133,7 @@ async function browserFor() {
   const remove = (authenticatorId) => cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
   const credentials = async (authenticatorId) => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
   page.riftLog = log;
-  return { browser, page, add, remove, credentials, log, close: () => browser.close() };
+  return { browser, page, add, remove, credentials, log };
 }
 
 /** The virtual authenticator's attestation root: a registration on a scratch https page with the same RP ID (the D2 measurement too). */
@@ -62,6 +141,7 @@ async function measureAttestation(b, cert, key) {
   const port = await freePort();
   const srv = createServer({ key, cert }, (q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); s.end('<!doctype html><title>scratch</title>'); });
   await new Promise((r) => srv.listen(port, '127.0.0.1', r));
+  OPEN.servers.push(srv);
   const id = await b.add();
   try {
     await b.page.goto(`https://${RP}:${port}/`);
@@ -79,7 +159,7 @@ async function measureAttestation(b, cert, key) {
     const att = decode(new Uint8Array(Buffer.from(out.invalid.attestationObject, 'base64url')));
     const ad = att.get('authData');
     return { fmt: att.get('fmt'), x5c: att.get('attStmt').get('x5c'), aaguid: Buffer.from(ad.subarray(37, 53)).toString('hex'), flags: ad[32], localhost: out.localhost };
-  } finally { await b.remove(id); srv.close(); }
+  } finally { await b.remove(id); await closeServer(srv); }
 }
 
 const statusOf = (page) => page.locator('#status').textContent();
@@ -94,7 +174,6 @@ async function waitStatus(page, re) {
 test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two hardware keys enroll (the second excludes the first), two touches approve, the issuer issues the Permit; replay, another origin, a fallen sign count and a missing UP bit are refused', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-e2e-'));
   const b = await browserFor();
-  const closers = [];
   try {
     const now = () => Math.floor(Date.now() / 1000);
     const pageKey = p256();
@@ -121,6 +200,7 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     const w0 = xltWorld({ config: { profile: 'solo', approvalOrigin: origin, rpId: RP } });
     const enroll = approverService({ config, tls: { key, cert }, owner: { policy: w0.iss.policy.payload, mandate: w0.iss.mandate.payload }, now, mode: 'enroll', enroll: { mds: loadMds(mdsPath), credentialsPath } });
     await enroll.listen();
+    OPEN.servers.push(...enroll.servers);
     const a1 = await b.add();
     await b.page.goto(`${origin}/`);
     // first without the bridge: the virtual authenticator's own attestation is refused by checkRegistration
@@ -150,7 +230,7 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     assert.match(await waitStatus(b.page, /Enrolled\. 2|failed|already/), /^Enrolled\. 2 credential\(s\)/);
     const cred2 = (await b.credentials(a2))[0];
     await b.remove(a2);
-    await enroll.close();
+    for (const s of enroll.servers) await closeServer(s); // the serve mode below listens on the same ports
     const enrolled = JSON.parse(readFileSync(credentialsPath, 'utf8'));
     assert.deepEqual(enrolled.map((c) => [c.role, c.key_class, c.attestation_format, c.attestation_type, c.aaguid_hex]), [['approver', 'A', 'packed', 'basic_full', m.aaguid], ['approver', 'A', 'packed', 'basic_full', m.aaguid]]);
 
@@ -161,11 +241,11 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     });
     const issuerSrv = createIssuerServer(w.iss, { key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: pem('ca.cert.pem') }, { routes: ['/v1/permit', '/v1/approval', 'snapshots'] });
     await new Promise((r) => issuerSrv.listen(0, '127.0.0.1', r));
-    closers.push(() => new Promise((r) => issuerSrv.close(r)));
+    OPEN.servers.push(issuerSrv);
     const issuer = issuerClient({ host: '127.0.0.1', port: issuerSrv.address().port, tls: { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem'), ca: pem('ca.cert.pem') } });
     const svc = approverService({ config, tls: { key, cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now, mode: 'serve' });
     await svc.listen();
-    closers.push(() => svc.close());
+    OPEN.servers.push(...svc.servers);
     const agent = approverAgentClient({ port: agentPort, rpId: RP, ca: cert, key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') });
     const pageApi = approverPageClient({ port, rpId: RP, origin, ca: cert });
 
@@ -214,7 +294,7 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     const otherPort = await freePort();
     const otherSrv = createServer({ key, cert }, (q, sres) => { sres.writeHead(200, { 'content-type': 'text/html' }); sres.end('<!doctype html><title>other</title>'); });
     await new Promise((res) => otherSrv.listen(otherPort, '127.0.0.1', res));
-    closers.push(() => new Promise((res) => otherSrv.close(res)));
+    OPEN.servers.push(otherSrv);
     const id3 = await b.add({ ...cred1, signCount: 5000 });
     await b.page.goto(`https://${OTHER}:${otherPort}/`);
     const foreign = await b.page.evaluate(async (json) => (await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(json) })).toJSON(), opts.json.publicKey);
@@ -233,8 +313,7 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     assert.deepEqual([noUp.status, noUp.json.error.startsWith('E_ASSERTION_MISMATCH: E_UP: ')], [422, true]);
     console.log('measured: enroll x2 (the second excluded the first), approve x2, Permit issued; replay, another origin, a fallen sign count and a cleared UP refused');
   } finally {
-    for (const c of closers.reverse()) await c().catch(() => {});
-    await b.close();
+    // e2e-exit-1: the browser and the servers are closed in the after hook, with a bound
     rmSync(dir, { recursive: true, force: true });
   }
 });

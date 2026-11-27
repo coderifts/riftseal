@@ -44,9 +44,12 @@ schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). `npm test` 
 (10 minutes per test); every job has a timeout (test 14 minutes, twice its longest green run; e2e and python 5 minutes, room for
 the runner-side setup). The test script does not use `--test-force-exit`, because on Node 20 the switch cuts the reported result
 short: `test/verifier.test.js` reports between 193 and 208 of its 208 tests with `fail 0` and exit 0 (fewer than 208 in nine of
-ten measured runs), and the exit does not need the switch, since the run exits without it. The `test:e2e` script does not use
-it either: on Node 24 it exited and reported the same count (1 test) in three runs with the switch and three without (ci-hang-1b).
-The swtpm children have a bounded stop and every file that starts one stops them in an after hook, so a test file whose process
+ten measured runs), and the exit does not need the switch, since the run exits without it. The `test:e2e` script does not use the
+switch either. On the push run of `9b821c2` (run 45891968258) the Linux runner once did not exit after the e2e test had printed its
+two `measured` lines, and `chrome-headless-shell` was still alive at the runner's cleanup, while six runs on a Mac and a dispatch run
+on the runner exited; so the test closes the browser and its servers with a bounded stop (`src/bounded-stop.js`: the browser's own
+close, then SIGKILL to its process group after 5 s; each server's connections, then the server, bounded) and fails by name when a
+handle is left (e2e-exit-1). The swtpm children have a bounded stop and every file that starts one stops them in an after hook, so a test file whose process
 does not exit ends the job at its timeout, not silently.
 
 `npm run fixtures` is deterministic: two runs are byte-identical, and `git diff` after it must be empty. The DB adapter tests

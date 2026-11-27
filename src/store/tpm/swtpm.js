@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, connect } from 'node:net';
+import { boundedStop } from '../../bounded-stop.js';
 
 export function swtpmVersion() {
   const r = spawnSync('swtpm', ['--version'], { encoding: 'utf8' });
@@ -25,20 +26,10 @@ export const STOP_GRACE_MS = 2000;
  * exit or at the latest 2 × STOP_GRACE_MS after the call, never waits forever.
  */
 export function stopChild(child) {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(kill); clearTimeout(give);
-      for (const s of [child.stdin, child.stdout, child.stderr]) s?.destroy();
-      child.unref();
-      LIVE.delete(child);
-      resolve();
-    };
-    if (child.exitCode !== null || child.signalCode !== null) { done(); return; }
-    child.once('exit', done);
-    const kill = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
-    const give = setTimeout(done, 2 * STOP_GRACE_MS);
-    child.kill('SIGTERM');
-  });
+  // e2e-exit-1: the shared bounded stop (src/bounded-stop.js) with the same steps: SIGTERM, SIGKILL after STOP_GRACE_MS, resolved on
+  // the exit or after 2 × STOP_GRACE_MS, the stdio destroyed, unref'd, removed from LIVE (an exited child now resolves at once; the
+  // inline version threw a ReferenceError there, its timers not yet declared)
+  return boundedStop(child, { graceMs: STOP_GRACE_MS, onDone: () => LIVE.delete(child) }).then(() => undefined);
 }
 
 /** Stops every swtpm child this process started (the after hook of every test file that starts one). */
