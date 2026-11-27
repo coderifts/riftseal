@@ -11,6 +11,11 @@ Email **security@coderifts.com** (the contact in `https://coderifts.com/.well-kn
 happened, what you expected, and the commit you tested. Do not open a public issue or pull request for a suspected
 vulnerability.
 
+Put no secret in a report: no private key, no recovery seed, no token, no `.env` content and no part of a provisioning journal.
+Reproduce the defect with the mock GitHub world the tests use (`test/p3/github-world.js`) or with the conformance bundles
+(`conformance/bundles/`, verified with `bin/riftseal-verify.js --bundle <dir>`), whose keys are the published test keys under
+`conformance/keys/`.
+
 We follow coordinated disclosure with a **90-day** window: we aim to acknowledge within three working days, to agree on the
 facts and a fix plan with you, and to publish the fix and an advisory no later than 90 days after your report. If a fix ships
 earlier, we publish then; if we need longer, we ask you before the deadline and say why. We credit reporters who want to be
@@ -32,7 +37,9 @@ fixtures is.
 ## What is not a security defect
 
 These are limits the MIP states as normative text. Code that behaves as the rule says is working as specified; a report that
-the code does *more* than the rule allows (for example, claims protection the rule disclaims) is in scope.
+the code does *more* than the rule allows (for example, claims protection the rule disclaims) is in scope. The list in the
+README section "What it does NOT prove" (`README.md`) is the profile's stated limit: what it lists is not the subject of a
+vulnerability report.
 
 - **Stated residual risks (MIP-DIV).** The `MUST NOT` rules MIP-DIV-4 and MIP-DIV-6 to MIP-DIV-22 each name a risk the profile
   does not close (for example: a lying issuer on the hosted path, MIP-DIV-22; compromise of both NTS sources, MIP-DIV-13; the
@@ -51,11 +58,27 @@ the code does *more* than the rule allows (for example, claims protection the ru
 - **The executor's own observation.** The receipt's `outcome` is what the executor observed (MIP-OBJ-39). An executor that
   controls both its store and the send can mislead about timing in the way MIP-DIV-12 describes; the receipt does not claim
   otherwise.
+- **Fail-closed stops are intended.** These codes stop a step on purpose, so that nothing weaker goes on in its place:
+  - `E_ISSUER_LISTEN`: serve listens on the recorded issuer address only; without it, with a malformed value or with an IPv6
+    address it stops instead of falling back to a loopback address.
+  - `E_MANDATE_SCOPE`: the issuer refuses a Permit request that changes a path outside the mandate's `scope.visible_paths`
+    (MIP-PROTO-48), without a Permit.
+  - `E_NO_TRANSLATOR`: the issuer gives no Permit when the binding cannot be rendered with an owner-signed translator, for
+    example while the signed mandate pins other translator digests than the running code's (MIP-XLT-10).
+  - `E_RECEIPT_DIR_DAMAGED`: a receipt directory that cannot be read, or whose files disagree, stays where it is and no second
+    receipt is written for the jti; the decision is the operator's.
+  - `E_MANDATE_NOT_CURRENT`: the verifier does not accept a receipt whose Permit mandate is not current per the mandate history
+    (MIP-DEF-21, MIP-VER-7), and the preflight's `mandate-history` line names it before serve writes one.
+- **A compromised recovery key.** With one owner, the holder of a leaked recovery key can introduce any owner key with a
+  `compromise` key change, and the verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22,
+  MIP-OBJ-46, MIP-DIV-21). Replacing the recovery key is a decision of the profile, not a code path; this needs no report.
 
 ## Supported versions
 
-RiftSeal has no published release yet. Security fixes land on `main`; the MIP version the code implements is the one
-`src/fixtures/mip-pin.js` pins (currently MIP 1.2aq).
+A report applies to the `main` HEAD and to the latest released package. The packages are `riftseal` (npm, `package.json`) and
+`riftseal-verifier` (Python, `python/pyproject.toml`); the repository has no release tag yet, and `package.json` is marked
+`private`. Security fixes land on `main`; the MIP version the code implements is the one `src/fixtures/mip-pin.js` pins
+(currently MIP 1.2at).
 
 ## Checking what we claim
 

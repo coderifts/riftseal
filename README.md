@@ -493,6 +493,20 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
   field comes from the issuer's deployment configuration, and the verifier only checks its enum and passes it through
   (MIP-SOLO-8, MIP-VER-29).
 
+## Next to a platform approval
+
+Claude Approvals, part of Anthropic's Claude Ship launch of November 2026, is a required check with a policy that asks people for
+approval. Its documentation says: "If you use GitHub auto-merge or a merge queue with a policy that doesn’t require a person’s approval, a change can merge without anyone acting." (approvals-github-rules) "The person that Approvals asks for can be the pull request’s author" (approvals-policy). "With seats: 0, a pull request that a bot wrote can merge when no person has looked at it" (approvals). "If you allow any source, GitHub accepts a check named Claude Approvals from elsewhere."
+(approvals-setup)
+
+RiftSeal is not a policy over who approves. It is an issuer that signs a Permit for one sealed tree only after the approvals the
+owner's signed mandate names, a check the merge queue consumes once, and a receipt two verifiers judge offline. The required
+`riftseal` check is bound to the deployment's check App by its App ID: the ruleset names the App, the rulesets step writes it that
+way and the preflight measures it, so a check with that name from another source does not satisfy the ruleset. The approvals are
+assertions of enrolled keys over the rendered change, not a comment or a review; the pull request's author is the executor PR App,
+which holds no approver key, measured live on 2026-11-22. What a receipt does not prove is the list above, and this section adds
+nothing to it.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for how to report a vulnerability, the scope, and what is a stated limit of the profile rather than a defect.
