@@ -82,8 +82,17 @@ def key_chain(st, items, owners, recovery, issuer_keys):
             issues.append(bad)
             break
         successor = key_entry(e["payload"]["successor_public_key"])
-        if successor is None or any(k.kid == successor.kid for k in issuer_keys):
-            what = "an issuer-operator key (MIP-OBJ-44)" if successor is not None else "not a supported COSE_Key"
+        # verifier-sweep-1 (1.2at U-204): the successor is neither the pinned recovery key nor the owner key it replaces
+        what = None
+        if successor is None:
+            what = "not a supported COSE_Key"
+        elif any(k.kid == successor.kid for k in issuer_keys):
+            what = "an issuer-operator key (MIP-OBJ-44)"
+        elif any(k.kid == successor.kid for k in recovery):
+            what = "the pinned recovery key (1.2at U-204)"
+        elif any(k.kid == successor.kid for k in eras[-1]["keys"]):
+            what = "the owner key it replaces (1.2at U-204)"
+        if what is not None:
             issues.append(_issue("E_KEY_CHANGE_SUCCESSOR", f"key change {g}: successor_public_key is {what} (MIP-OBJ-46)"))
             break
         eras[-1] = {**eras[-1], "head": e["payload"]["mandate_history_head"].hex()}

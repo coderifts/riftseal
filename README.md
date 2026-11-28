@@ -32,6 +32,9 @@ Both print the section 5.1 output as JCS (RFC 8785) to standard output (or to `-
 1 (INVALID), 2 (MALFORMED or UNKNOWN_PROFILE_VERSION, also a usage error) or 3 (`as_of` missing). The JS verifier has no
 runtime dependency; the Python verifier depends only on `cryptography`. Neither makes a network call or fetches a key: the
 inputs and the pin material (`pin.json`) are the whole world it judges. `--help` lists the options for loose input files.
+Every failure that is not a verdict is exit 2, never 1: a usage error, an input or an `--out` file that cannot be read or written
+(the output file is written whole or not at all), and an internal error, each named in one stderr line with nothing on standard
+output; exit 1 is the INVALID verdict alone.
 
 A bundle verdict names its pin, one per run (MIP-DEF-21, MIP 1.2at U-203). With `--pin <pin.json>` every field of that file
 decides (`spec_version`, `owner_keys`, `issuer_keys`, `recovery_keys`, `mandate_history`, `key_status_snapshots`,
@@ -72,7 +75,9 @@ two `measured` lines, and `chrome-headless-shell` was still alive at the runner'
 on the runner exited; so the test closes the browser and its servers with a bounded stop (`src/bounded-stop.js`: the browser's own
 close, then SIGKILL to its process group after 5 s; each server's connections, then the server, bounded) and fails by name when a
 handle is left (e2e-exit-1). The swtpm children have a bounded stop and every file that starts one stops them in an after hook, so a test file whose process
-does not exit ends the job at its timeout, not silently.
+does not exit ends the job at its timeout, not silently. Every test file that starts a server or a child process ends with a bounded
+after hook (`test/bounded-after.js`, ci-flake-1): what it opened is closed with a bound, a handle left beyond the baseline fails
+the file by name, and as the last resort the file's process exits with 1 after that named failure.
 
 `npm run fixtures` is deterministic: two runs are byte-identical, and `git diff` after it must be empty. The DB adapter tests
 need PostgreSQL 16 (they start their own `postgres:16-alpine` container through Docker, or use `RIFTSEAL_PG_URL`); the TPM store
@@ -468,12 +473,12 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | | |
 |---|---|
 | MIP rules | 317 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 785 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 781 (`docs/reports/conf-coverage.md`) |
+| MIP conformance tests (CONF) | 786 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 782 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 196 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1515 (`npm test`, the run of 2026-11-27, recovery-pin-1b, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 856 (`pytest python/tests`, the run of 2026-11-27; a run count, not generated) |
+| JS tests | 1521 (`npm test`, the run of 2026-11-28, verifier-sweep-1, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 875 (`pytest python/tests`, the run of 2026-11-28; a run count, not generated) |
 
 ## What it does NOT prove
 

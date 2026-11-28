@@ -62,6 +62,37 @@ function recoveryKeys(pin, owners) {
   return keys;
 }
 
+/**
+ * verifier-sweep-1: the shape of the pin's hex lists (mandate_history, key_status_snapshots): absent is none, else a list of hex
+ * strings of whole bytes; another shape is E_PIN with the field's path (a non-hex string decoded to fewer bytes before).
+ */
+function hexList(v, label) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new Error(`pin: ${label} is not a list`);
+  return v.map((h, i) => {
+    if (typeof h !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(h)) throw new Error(`pin: ${label}[${i}] is not a hex string of whole bytes`);
+    return fromHex(h);
+  });
+}
+
+const CHECKPOINT_KEYS = ['log', 'root', 'tree_size'];
+/**
+ * verifier-sweep-1 (MIP-VER-20, the 2.1 `log_checkpoints[]` element): absent is none, else a list of {log, tree_size, root} objects,
+ * `log` a text, `tree_size` an integer from 0 to 2^53 − 1, `root` 64 hex digits; another shape is E_PIN with the field's path.
+ */
+function checkpoints(v) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new Error('pin: log_checkpoints is not a list');
+  return v.map((k, i) => {
+    const at = `log_checkpoints[${i}]`;
+    if (k === null || typeof k !== 'object' || Array.isArray(k) || Object.keys(k).sort().join(',') !== CHECKPOINT_KEYS.join(',')) throw new Error(`pin: ${at} is not an object with log, tree_size and root`);
+    if (typeof k.log !== 'string') throw new Error(`pin: ${at}.log is not a text`);
+    if (!Number.isSafeInteger(k.tree_size) || k.tree_size < 0) throw new Error(`pin: ${at}.tree_size is not an integer from 0 to 2^53 − 1`);
+    if (typeof k.root !== 'string' || !/^[0-9a-fA-F]{64}$/.test(k.root)) throw new Error(`pin: ${at}.root is not 64 hex digits`);
+    return k;
+  });
+}
+
 function loadPin(st, pin) {
   if (pinVersionIssue(st, pin)) return null;
   try {
@@ -70,9 +101,9 @@ function loadPin(st, pin) {
       owners,
       recovery: recoveryKeys(pin, owners),
       issuers: pinnedKeys(pin?.issuer_keys, 'issuer_keys'),
-      mandateHistory: (pin?.mandate_history ?? []).map(fromHex),
-      keyStatusSnapshots: (pin?.key_status_snapshots ?? []).map(fromHex),
-      logCheckpoints: pin?.log_checkpoints ?? [],
+      mandateHistory: hexList(pin?.mandate_history, 'mandate_history'),
+      keyStatusSnapshots: hexList(pin?.key_status_snapshots, 'key_status_snapshots'),
+      logCheckpoints: checkpoints(pin?.log_checkpoints),
     };
   } catch (e) {
     reason(st, 'pin', 'E_PIN', e.message);

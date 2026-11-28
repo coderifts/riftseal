@@ -2,6 +2,7 @@
 versions; anchors; signers and key status; mandate; policy; revocation; receipt core; countersignature;
 proves ceiling; output (JCS)."""
 import base64
+import re
 from ..anchor import AnchorError, verify_anchor
 from ..anchor_tsa import verify_tsa_token
 from ..jcs import canonicalize
@@ -62,6 +63,56 @@ def _recovery_keys(pin, owners):
     return keys
 
 
+_ABSENT = object()  # a pin field that is not there (a JSON null is there: it is not a list)
+_HEX_BYTES = re.compile(r"(?:[0-9a-fA-F]{2})+")
+_HEX_ROOT = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def _hex_list(v, label):
+    """verifier-sweep-1 (the JS hexList): absent is none, else a list of hex strings of whole bytes; another shape is E_PIN."""
+    if v is _ABSENT:
+        return []
+    if not isinstance(v, list):
+        raise ValueError(f"pin: {label} is not a list")
+    out = []
+    for i, h in enumerate(v):
+        if not isinstance(h, str) or not _HEX_BYTES.fullmatch(h):
+            raise ValueError(f"pin: {label}[{i}] is not a hex string of whole bytes")
+        out.append(bytes.fromhex(h))
+    return out
+
+
+def _json_int(v):
+    """A JSON number that is an integer (JS Number.isSafeInteger after JSON.parse: 2.0 is 2; a bool is not a number)."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return None
+
+
+def _checkpoints(v):
+    """verifier-sweep-1 (the JS checkpoints, MIP-VER-20): absent is none, else a list of {log, tree_size, root} objects."""
+    if v is _ABSENT:
+        return []
+    if not isinstance(v, list):
+        raise ValueError("pin: log_checkpoints is not a list")
+    for i, k in enumerate(v):
+        at = f"log_checkpoints[{i}]"
+        if not isinstance(k, dict) or sorted(k) != ["log", "root", "tree_size"]:
+            raise ValueError(f"pin: {at} is not an object with log, tree_size and root")
+        if not isinstance(k["log"], str):
+            raise ValueError(f"pin: {at}.log is not a text")
+        n = _json_int(k["tree_size"])
+        if n is None or not 0 <= n <= 2 ** 53 - 1:
+            raise ValueError(f"pin: {at}.tree_size is not an integer from 0 to 2^53 − 1")
+        if not isinstance(k["root"], str) or not _HEX_ROOT.fullmatch(k["root"]):
+            raise ValueError(f"pin: {at}.root is not 64 hex digits")
+    return v
+
+
 def _pin(st, pin):
     if _pin_version_issue(st, pin):
         return None
@@ -72,9 +123,9 @@ def _pin(st, pin):
             "owners": owners,
             "recovery": _recovery_keys(pin, owners),
             "issuers": pinned_keys(pin.get("issuer_keys"), "issuer_keys"),
-            "mandate_history": [bytes.fromhex(h) for h in pin.get("mandate_history", [])],
-            "key_status_snapshots": [bytes.fromhex(h) for h in pin.get("key_status_snapshots", [])],
-            "log_checkpoints": pin.get("log_checkpoints", []),
+            "mandate_history": _hex_list(pin.get("mandate_history", _ABSENT), "mandate_history"),
+            "key_status_snapshots": _hex_list(pin.get("key_status_snapshots", _ABSENT), "key_status_snapshots"),
+            "log_checkpoints": _checkpoints(pin.get("log_checkpoints", _ABSENT)),
         }
     except (ValueError, KeyError, TypeError) as e:
         st.reason("pin", "E_PIN", str(e))

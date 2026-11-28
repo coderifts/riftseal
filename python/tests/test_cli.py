@@ -56,3 +56,21 @@ def test_exit_codes():
     assert r3.returncode == 3 and r3.stdout == ""
     assert run("--bundle", bundle("valid.v1"), "--trust-bundle-pin", "--as-of", "yesterday").returncode == 2
     assert run("--no-such-flag").returncode == 2
+
+
+def test_exit_2_for_what_is_not_a_verdict(monkeypatch, capsys):
+    """verifier-sweep-1: exit 1 is the INVALID verdict alone; an --out that cannot be written and an exception that is not a verdict
+    are exit 2 with one stderr line (the --out text the JS one), nothing on stdout."""
+    assert run("--bundle", bundle("issuer-key-revoked"), "--trust-bundle-pin").returncode == 1
+    out = run("--bundle", bundle("valid.v1"), "--trust-bundle-pin", "--out", "/nonexistent-riftseal-dir/out.json")
+    assert (out.returncode, out.stdout) == (2, "")
+    assert out.stderr.endswith("\nriftseal-verify: cannot write the output to /nonexistent-riftseal-dir/out.json (ENOENT)\n")
+    from riftseal_verifier import cli
+
+    def throws(*_a, **_k):
+        raise TypeError("injected: the verdict throws")
+    monkeypatch.setattr(cli, "judge_with_pin", throws)
+    assert cli.main(["--bundle", bundle("valid.v1"), "--trust-bundle-pin"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.endswith("riftseal-verify: not assessable, an internal error (TypeError: injected: the verdict throws)\n")

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // RiftSeal offline verifier CLI (MIP 1.2ao section 5, 5.1 output). It does not use the network (MIP-VER-19).
 import { parseArgs } from 'node:util';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, renameSync, rmSync } from 'node:fs';
 import { loadBundlePaths } from '../src/verifier/bundle.js';
 import { loadWithPin, pinLine, judgeWithPin, PIN_USAGE_NONE, PIN_USAGE_BOTH, PIN_USAGE_NOT_BUNDLE } from '../src/verifier/pin-source.js';
 import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
@@ -66,6 +66,21 @@ function fail(message) {
   process.exit(EXIT.UNJUDGEABLE);
 }
 
+/**
+ * verifier-sweep-1: the output file is written whole or not at all (a temporary file next to it, renamed); a failure is exit 2 with
+ * its cause (the error code, as the Python CLI names it), and nothing is written to the standard output either.
+ */
+function writeOut(path, text) {
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    fail(`cannot write the output to ${path} (${e.code ?? e.message})`);
+  }
+}
+
 function main() {
   let args;
   try { args = parseArgs({ options: OPTIONS, allowPositionals: false }).values; } catch (e) { fail(`${e.message} (see --help)`); }
@@ -98,9 +113,14 @@ function main() {
     process.stderr.write('riftseal-verify: as_of is missing (exit 3)\n');
     process.exit(EXIT.NO_AS_OF);
   }
-  if (args.out) writeFileSync(args.out, r.json);
+  if (args.out) writeOut(args.out, r.json);
   else process.stdout.write(r.json);
   process.exitCode = r.exitCode;
 }
 
-main();
+// verifier-sweep-1: an exception that is not a verdict is exit 2 (not assessable), never 1, which is INVALID alone; one stderr line
+// with its class and message, nothing on the standard output
+try { main(); } catch (e) {
+  process.stderr.write(`riftseal-verify: not assessable, an internal error (${e?.name ?? 'Error'}: ${String(e?.message ?? e).replace(/\s+/g, ' ')})\n`);
+  process.exit(EXIT.UNJUDGEABLE);
+}

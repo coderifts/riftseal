@@ -44,7 +44,8 @@ OBJ_46 = ("| MIP-OBJ-46 | MUST | The owner key change chain (MIP-DEF-22, 1.2at U
           "pinned one), a `compromise` key change with the pinned recovery key alone (`recovery_keys` of the pin): a signer that is "
           "neither is E_KEY_CHANGE_SIGNER, the other of the two for the reason is E_KEY_CHANGE_REASON_SIGNER, and a `compromise` key "
           "change without a pinned recovery key is E_KEY_CHANGE_RECOVERY_MISSING; a `successor_public_key` that is not a supported "
-          "COSE_Key or that is an issuer-operator key (MIP-OBJ-44) is E_KEY_CHANGE_SUCCESSOR. The chain ends at its first error. The "
+          "COSE_Key, that is an issuer-operator key (MIP-OBJ-44), that is the pinned recovery key or that is the owner key the key change "
+          "replaces (1.2at U-204) is E_KEY_CHANGE_SUCCESSOR. The chain ends at its first error. The "
           "end of the valid chain is the current owner key: the policy and the writer baseline open with it. The mandate history is "
           "bound to the chain by position, not by time (the times of a chain element and of a mandate are signed by the same key whose "
           "era they would place it in): the chain elements up to the one that a key change's `mandate_history_head` names are signed "
@@ -258,6 +259,22 @@ U_203 = ("MIP-DEF-21, MIP-VER-19, MIP-DIV-21, MIP-OBJ-46 (recovery-pin-1b): the 
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-203", "decision (wording, test)", U_203)]
 
+# verifier-sweep-1 (U-204): the successor of an owner key change is neither the pinned recovery key nor the key it replaces
+SUCC_CONF = ("| MIP-CONF-892 | negative | An owner key change whose `successor_public_key` is the pinned recovery key, and one whose "
+             "successor is the owner key the change replaces (on the model of the `compromise` key change of MIP-CONF-873): "
+             "E_KEY_CHANGE_SUCCESSOR, the chain ends at that key change, and a mandate or a policy signed with that successor does not "
+             "open; the same bytes from both reference verifiers. | T20 | 1.2at U-204 |")
+U_204 = ("MIP-OBJ-46, MIP-DEF-22 (verifier-sweep-1): the successor of an owner key change. The `successor_public_key` of a key change "
+         "is neither the pinned recovery key nor the owner key the key change replaces (the chain's current owner key), else "
+         "E_KEY_CHANGE_SUCCESSOR, as for an issuer-operator key. Without the rule the two roles would no longer be separate: a recovery "
+         "key that becomes the owner signing key signs the `planned` and the `compromise` key changes alike, which the pin itself "
+         "forbids (the recovery key is not the owner key of `owner_keys`, E_PIN); and a key change to the key it replaces changes "
+         "nothing but the chain's generation, so that a `compromise` key change would leave the stolen key the owner key. The "
+         "provisioning's key change writes a freshly generated successor (src/provision/rotate.js), so it cannot write either. New "
+         "test MIP-CONF-892; no new code or field; code: src/verifier/key-change.js, python/riftseal_verifier/verifier/key_change.py.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-204", "decision (wording, test)", U_204)]
+
 EDITS = [
     (HEADER_OLD, HEADER),
     ("MIP 1.2as supersedes 1.2ar, the English edition of MIP 1.2aq, and is the first release",
@@ -339,6 +356,14 @@ EDITS = [
     ("MIP-CONF-890 and the git translator version 2; the other rules",
      "MIP-CONF-890 and the git translator version 2, and U-203, the verifier pin of a bundle verdict (configured, not the bundle's), "
      "with the new test MIP-CONF-891; the other rules"),
+    # verifier-sweep-1 (U-204): the test, the trace and T-matrix rows, the summary (MIP-OBJ-46 names the two successors above)
+    (PIN_CONF, PIN_CONF + "\n" + SUCC_CONF),
+    ("| MIP-OBJ-46 | MUST | " + ", ".join(NEW_CONF) + " | — | — | T20 | verifier |",
+     "| MIP-OBJ-46 | MUST | " + ", ".join(NEW_CONF) + ", MIP-CONF-892 | — | — | T20 | verifier |"),
+    ("| T20 | mandate widening without a signature | ", "append:MIP-CONF-892"),
+    ("with the new test MIP-CONF-891; the other rules",
+     "with the new test MIP-CONF-891, and U-204, the successor of an owner key change (neither the recovery key nor the key it "
+     "replaces), with the new test MIP-CONF-892; the other rules"),
 ]
 
 
@@ -366,11 +391,11 @@ def apply(as_text):
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty-one tests (U-203: one)."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty-two tests (U-203 and U-204: one each)."""
     kw = dict(stats["keywords"])
     kw["MUST"] = kw.get("MUST", 0) + 4
     area = dict(stats["per_area"])
     for a in ("OBJ", "GIT", "VER", "PROTO"):
         area[a] = area.get(a, 0) + 1
-    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 2,
+    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 3,
                 must_total=stats["must_total"] + 4, version=VERSION)

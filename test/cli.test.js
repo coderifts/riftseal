@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { boundedAfter } from './bounded-after.js';
@@ -64,6 +64,26 @@ test('cli: --as-of overrides the as-of.json of the bundle; malformed value → 2
   assert.equal(JSON.parse(r.stdout).as_of.source, 'self_asserted');
   assert.equal(run('--bundle', bundle('valid.v1'), '--trust-bundle-pin', '--as-of', 'yesterday').status, 2);
   assert.equal(run('--no-such-option').status, 2);
+});
+
+test('verifier-sweep-1 cli: exit 1 is the INVALID verdict alone; an --out that cannot be written and an exception that is not a verdict are exit 2, one stderr line, nothing on stdout', () => {
+  // INVALID: a rejecting verdict
+  const invalid = run('--bundle', bundle('issuer-key-revoked'), '--trust-bundle-pin');
+  assert.equal(invalid.status, 1);
+  assert.equal(JSON.parse(invalid.stdout).receipt_verdict !== undefined, true);
+  // the output file cannot be written (its directory does not exist): exit 2, the cause named, no partial file, no stdout
+  const out = run('--bundle', bundle('valid.v1'), '--trust-bundle-pin', '--out', '/nonexistent-riftseal-dir/out.json');
+  assert.deepEqual([out.status, out.stdout], [2, '']);
+  assert.match(out.stderr, /\nriftseal-verify: cannot write the output to \/nonexistent-riftseal-dir\/out\.json \(ENOENT\)\n$/);
+  // an exception inside the verdict (crypto.verify made to throw by a preload of this test): exit 2, not 1
+  const tmp = mkdtempSync(join(tmpdir(), 'riftseal-cli-throw-'));
+  try {
+    const preload = join(tmp, 'throwing-verify.mjs');
+    writeFileSync(preload, "import crypto from 'node:crypto';\nimport { syncBuiltinESMExports } from 'node:module';\ncrypto.verify = () => { throw new TypeError('injected: crypto.verify throws'); };\nsyncBuiltinESMExports();\n");
+    const r = spawnSync(process.execPath, ['--import', preload, BIN, '--bundle', bundle('valid.v1'), '--trust-bundle-pin'], { encoding: 'utf8', cwd: ROOT });
+    assert.deepEqual([r.status, r.stdout], [2, '']);
+    assert.match(r.stderr, /\nriftseal-verify: not assessable, an internal error \(TypeError: injected: crypto\.verify throws\)\n$/);
+  } finally { rmSync(tmp, { recursive: true }); }
 });
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name

@@ -117,7 +117,7 @@ def _countersign_content(cs, receipt_payload_bytes, anchor, receipt):
     for path in p["issuer_verified"]:
         if path not in allowed:
             add("E_ISSUER_VERIFIED_FIELD", f"issuer_verified: {js(path)} is not a field of projection version {js(version)} (MIP-VER-23)")
-        elif receipt.get(path) is None:
+        elif path in receipt and receipt[path] is None:  # verifier-sweep-1: null, not missing (the JS `=== null`)
             add("E_ISSUER_VERIFIED_FIELD", f"issuer_verified: {js(path)} is null in the receipt (MIP-GIT-25)")
     return issues
 

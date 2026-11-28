@@ -1,6 +1,8 @@
 """riftseal-verify (Python reference): offline receipt verifier with the same options and exit codes as the JS CLI
 (MIP 1.2ao 5.1: 0 VALID, 1 INVALID, 2 not assessable or usage error, 3 missing as_of)."""
 import argparse
+import errno
+import os
 import sys
 
 from .verifier.bundle import load_bundle_paths
@@ -52,7 +54,38 @@ def _usage(message):
     return EXIT_UNJUDGEABLE
 
 
+def _write_out(path, text):
+    """verifier-sweep-1 (the JS writeOut): the output file whole or not at all (a temporary file next to it, renamed); a failure is
+    exit 2 with its cause (the error code), and nothing is written to the standard output either. Returns None, or the exit code."""
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        code = errno.errorcode.get(e.errno, str(e))
+        sys.stderr.write(f"riftseal-verify: cannot write the output to {path} ({code})\n")
+        return EXIT_UNJUDGEABLE
+    return None
+
+
 def main(argv=None):
+    """verifier-sweep-1: an exception that is not a verdict is exit 2 (not assessable), never 1, which is INVALID alone."""
+    try:
+        return _main(argv)
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001 -- the CLI's last line: every other failure is not assessable
+        message = " ".join(str(e).split())
+        sys.stderr.write(f"riftseal-verify: not assessable, an internal error ({type(e).__name__}: {message})\n")
+        return EXIT_UNJUDGEABLE
+
+
+def _main(argv=None):
     args = _parser().parse_args(argv)
     # recovery-pin-1b (U-203): a bundle verdict names its pin explicitly, one per run; the absence of both stops, it does not allow
     bundle_mode = bool(args.bundle_file or args.bundle)
@@ -90,8 +123,9 @@ def main(argv=None):
         sys.stderr.write("riftseal-verify: as_of is missing (exit 3)\n")
         return EXIT_NO_AS_OF
     if args.out:
-        with open(args.out, "w", encoding="utf-8", newline="") as f:
-            f.write(r["json"])
+        failed = _write_out(args.out, r["json"])
+        if failed is not None:
+            return failed
     else:
         sys.stdout.write(r["json"])
         sys.stdout.flush()

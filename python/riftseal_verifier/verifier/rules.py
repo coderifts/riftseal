@@ -281,8 +281,9 @@ def _enum_issues(r):
     if solo is not None and (solo.get("profile") != "solo" or not all(x in SOLO_SUBSTITUTES for x in solo.get("substitutes", []))):
         out.append(_r("E_RECEIPT_ENUM", "solo.profile ∉ {solo} or solo.substitutes ∉ closed enum (MIP-SOLO-8)"))
     ar = r["attestation_result"]
+    # verifier-sweep-1: a missing evidence_digest is not a null one (the JS receipt.js reads undefined, not null): the key is there
     ed = ar.get("evidence_digest")
-    if len(ar) != 2 or ar.get("status") not in ATTESTATION_STATUS or not (ed is None or (isinstance(ed, bytes) and len(ed) == 32)):
+    if len(ar) != 2 or ar.get("status") not in ATTESTATION_STATUS or "evidence_digest" not in ar or not (ed is None or (isinstance(ed, bytes) and len(ed) == 32)):
         out.append(_r("E_RECEIPT_FIELD", "attestation_result {status, evidence_digest} (2.1)"))
     ie = r["inference_egress_summary"]
     ad = ie.get("allowlist_digest")

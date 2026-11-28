@@ -85,8 +85,14 @@ export function keyChain(st, list, { owners, recovery, issuerKeys }) {
     const bad = signerIssue(e, g, eras[eras.length - 1].keys, recovery);
     if (bad) { issues.push(bad); break; }
     const successor = keyEntry(e.payload.get('successor_public_key'));
-    if (!successor || issuerKeys.some((k) => sameBytes(k.kid, successor.kid))) {
-      issues.push(issue('E_KEY_CHANGE_SUCCESSOR', `key change ${g}: successor_public_key is ${successor ? 'an issuer-operator key (MIP-OBJ-44)' : 'not a supported COSE_Key'} (MIP-OBJ-46)`));
+    // verifier-sweep-1 (1.2at U-204): the successor is neither the pinned recovery key nor the owner key it replaces, else the two
+    // roles (the owner key and the recovery key of a compromise change) would no longer be separate
+    const what = !successor ? 'not a supported COSE_Key'
+      : issuerKeys.some((k) => sameBytes(k.kid, successor.kid)) ? 'an issuer-operator key (MIP-OBJ-44)'
+        : recovery.some((k) => sameBytes(k.kid, successor.kid)) ? 'the pinned recovery key (1.2at U-204)'
+          : eras[eras.length - 1].keys.some((k) => sameBytes(k.kid, successor.kid)) ? 'the owner key it replaces (1.2at U-204)' : null;
+    if (what) {
+      issues.push(issue('E_KEY_CHANGE_SUCCESSOR', `key change ${g}: successor_public_key is ${what} (MIP-OBJ-46)`));
       break;
     }
     eras[eras.length - 1] = { ...eras[eras.length - 1], head: hex(e.payload.get('mandate_history_head')) };
