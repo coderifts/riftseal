@@ -300,7 +300,7 @@ test('P4a secret files: missing, mode, owner and placement are measured, the cer
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('P4a bin: usage errors exit 2; preflight without a live configuration prints ten FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
+test('P4a bin: usage errors exit 2; preflight without a live configuration prints twelve FAIL lines and exits 1 (no network call); serve without configuration or runtime exits 2', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'rs-bin-'));
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
   try {

@@ -6,10 +6,15 @@
 // a disk file put back from an older state, or a counter file that went back, makes the store unusable (E_STORE_ROLLBACK) and
 // the runtime does not start. Software anti-rollback holds only against restoring one of the two files; restoring both together
 // is not detectable without a TPM, which is why a software store is observe-only on the hosted path (MIP-GIT-17).
+// issuer-sweep-1 (1): one directory, one writer at a time. Every mutating call (and the opening) holds the directory's write lock
+// (src/store/soft/file-lock.js), and a mutating call first reads both files again: if they are not the bytes this object last read
+// or wrote (another store object or process wrote since), or their epoch is newer, the call is refused with E_STALE_EPOCH and
+// nothing is written; the writer opens the store again from the files.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { SoftStore, StoreError } from './store.js';
+import { E_STALE_EPOCH, SoftStore, StoreError } from './store.js';
+import { withStoreLock } from './file-lock.js';
 import { SoftTpm } from './soft-tpm.js';
 import { mth } from './merkle.js';
 import { recordBytes } from './record.js';
@@ -61,37 +66,64 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
  * Opens (or, if the directory has neither file, provisions) the persisted store. @param o { dir, storeId, signingKey, now,
  * anchorInterval, verifyReattestation, evidenceVerifier } @returns { store, fresh } — `fresh`: provisioned in this call
  */
-export function openFileStore({ dir, storeId, signingKey, now, anchorInterval = 3600, verifyReattestation = () => false, evidenceVerifier = () => false }) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+export function openFileStore(o) {
+  mkdirSync(o.dir, { recursive: true, mode: 0o700 });
+  return withStoreLock(o.dir, () => openLocked(o));
+}
+
+function openLocked({ dir, storeId, signingKey, now, anchorInterval = 3600, verifyReattestation = () => false, evidenceVerifier = () => false }) {
   const paths = { counter: join(dir, STORE_FILES.counter), disk: join(dir, STORE_FILES.disk) };
   const have = { counter: existsSync(paths.counter), disk: existsSync(paths.disk) };
   if (have.counter !== have.disk) throw new StoreError('E_STORE_FILES', `the store directory has ${have.counter ? STORE_FILES.counter : STORE_FILES.disk} without ${have.counter ? STORE_FILES.disk : STORE_FILES.counter}`);
   const fresh = !have.counter;
   let tpm;
   let disk = null;
+  // the bytes of both files as this object last read or wrote them (null: not there)
+  const seen = { counter: null, disk: null };
+  const readBoth = () => ({ counter: existsSync(paths.counter) ? readFileSync(paths.counter, 'utf8') : null, disk: existsSync(paths.disk) ? readFileSync(paths.disk, 'utf8') : null });
   if (fresh) {
     tpm = new SoftTpm(new Uint8Array(randomBytes(32)));
   } else {
     try {
-      tpm = loadTpm(decodeState(readFileSync(paths.counter, 'utf8')));
-      disk = decodeState(readFileSync(paths.disk, 'utf8'));
+      Object.assign(seen, readBoth());
+      tpm = loadTpm(decodeState(seen.counter));
+      disk = decodeState(seen.disk);
     } catch (e) {
       throw new StoreError('E_STORE_FILE', `the store files cannot be read: ${e.message}`);
     }
   }
   const persist = (store) => {
-    writeAtomic(paths.counter, encodeState(tpmState(store.tpm)));
-    writeAtomic(paths.disk, encodeState(store.disk));
+    const next = { counter: encodeState(tpmState(store.tpm)), disk: encodeState(store.disk) };
+    writeAtomic(paths.counter, next.counter);
+    writeAtomic(paths.disk, next.disk);
+    Object.assign(seen, next);
+  };
+  // issuer-sweep-1 (1): the files are still the ones this object read or wrote, else E_STALE_EPOCH (nothing written)
+  const current = (store) => {
+    const now = readBoth();
+    if (now.counter === seen.counter && now.disk === seen.disk) return;
+    let epoch = null;
+    try { epoch = now.disk === null ? null : decodeState(now.disk).epoch; } catch { epoch = null; }
+    throw new StoreError(E_STALE_EPOCH, epoch !== null && epoch > store.disk.epoch
+      ? `the persisted epoch of ${dir} is ${epoch}, this writer's is ${store.disk.epoch}: the write is refused, nothing was written; open the store again (MIP-PROTO-9)`
+      : `the store files of ${dir} were written by another writer since this one read them (epoch ${epoch ?? 'unreadable'}, this writer's ${store.disk.epoch}): the write is refused, nothing was written; open the store again (MIP-PROTO-9)`);
+  };
+  // a mutating call inside another one (check → recover) is part of the outer call: it holds the lock already
+  let depth = 0;
+  const mutate = (store, m, args) => {
+    depth += 1;
+    try { return SoftStore.prototype[m].apply(store, args); } finally { depth -= 1; persist(store); }
   };
   class FileStore extends SoftStore {}
   for (const m of MUTATING) {
     FileStore.prototype[m] = function persisted(...args) {
-      try { return SoftStore.prototype[m].apply(this, args); } finally { persist(this); }
+      if (depth > 0) return mutate(this, m, args);
+      return withStoreLock(dir, () => { current(this); return mutate(this, m, args); });
     };
   }
   const store = new FileStore({ storeId, tpm, signingKey, now, anchorInterval, verifyReattestation, evidenceVerifier });
   if (fresh) {
-    store.provision();
+    mutate(store, 'provision', []); // inside the opening, which holds the lock already
     return { store, fresh };
   }
   store.disk = disk;

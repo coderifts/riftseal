@@ -439,6 +439,8 @@ export default async function runtime({ config, clients, env = process.env, base
     signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
     config: {
       aud: `${config.apps.check.appId}:${config.apps.check.installationId}`, enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
+      // issuer-sweep-1 (3): unknown until the integration binds the App inventory (src/issuer/github/integration.js), not clean
+      inventory: () => 'unknown',
       consumptionPoints: { [CONSUMPTION_POINT_ID]: { kind: 'hosted_check', storeId: STORE_ID } },
       // approver-2: the last sign count per credential survives a restart (the runtime's own file next to the store)
       signCounts: new SignCountBook({ file: join(rc.storeDir, SIGN_COUNT_FILE) }),
@@ -518,7 +520,7 @@ export default async function runtime({ config, clients, env = process.env, base
     policyBytes, mandateBytes, approver, now, log, step, cachedTree: iss.config.xlt.cachedTree,
   });
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
-    routes: OPEN_ROUTES, executor,
+    routes: OPEN_ROUTES, executor, log, // issuer-sweep-1 (7): a slow body's closed connection is named in the runtime log
     onPermit: (r) => {
       step(r.ok ? 'permit.issued' : `permit.rejected.${r.code}`);
       if (r.ok) permitIssued();

@@ -11,6 +11,16 @@ import { checkBody, ANCHOR_REQUEST, APPROVAL_REQUEST } from './wire.js';
 import { submissionFromWire } from '../store/soft/codec.js';
 
 export const MAX_BODY = 1 << 20;
+/**
+ * issuer-sweep-1 (7): the time limits of the endpoint (ms). The whole request (REQUEST_TIMEOUT_MS) and its headers
+ * (HEADERS_TIMEOUT_MS) are the server's, instead of the Node defaults (300 s, 60 s); the body read has its own limit
+ * (BODY_TIMEOUT_MS): a body that has not arrived by then closes the connection with a named log line.
+ */
+export const REQUEST_TIMEOUT_MS = 30000;
+export const HEADERS_TIMEOUT_MS = 10000;
+export const BODY_TIMEOUT_MS = 10000;
+/** The body limit and the log of each request, set by the request handler (createIssuerServer). */
+const LIMITS = new WeakMap();
 export const REJECTION_STATUS = 422;
 const SNAPSHOTS = ['key-status', 'revocation', 'register'];
 
@@ -33,16 +43,22 @@ function permitResponse(iss, bytes) {
 }
 
 function readBody(req) {
+  const { timeoutMs = BODY_TIMEOUT_MS, log = () => {} } = LIMITS.get(req) ?? {};
   return new Promise((resolve, reject) => {
     const chunks = [];
     let n = 0;
+    const timer = setTimeout(() => {
+      log(`issuer: the body of ${req.method} ${new URL(req.url, 'https://issuer').pathname} did not arrive within ${timeoutMs} ms; the connection is closed`);
+      reject(new BadRequest('the body did not arrive in time'));
+      req.socket.destroy();
+    }, timeoutMs);
     req.on('data', (c) => {
       n += c.length;
-      if (n > MAX_BODY) { reject(new BadRequest('body too large')); req.destroy(); return; }
+      if (n > MAX_BODY) { clearTimeout(timer); reject(new BadRequest('body too large')); req.destroy(); return; }
       chunks.push(c);
     });
-    req.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    req.on('error', reject);
+    req.on('end', () => { clearTimeout(timer); resolve(new Uint8Array(Buffer.concat(chunks))); });
+    req.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
 }
 
@@ -137,11 +153,14 @@ function send(res, status, body) {
 /**
  * @param tls { key, cert, ca } PEM; the client certificate is mandatory (TLS-level rejection without it, MIP-PROTO-7)
  * @param o { routes (the open routes, ISSUER_ROUTES by default), onPermit ({ ok, code? }) the outcome of each Permit request,
- *   executor (agent-auth-3: { [path]: async ({ workloadId, body }) => bytes }, the executor surface of the hosted runtime, or null) }
+ *   executor (agent-auth-3: { [path]: async ({ workloadId, body }) => bytes }, the executor surface of the hosted runtime, or null),
+ *   bodyTimeoutMs (the body read's limit, BODY_TIMEOUT_MS by default), log (free text: the closed slow connections) }
  */
-export function createIssuerServer(iss, tls, { routes = ISSUER_ROUTES, onPermit = () => {}, executor = null } = {}) {
+export function createIssuerServer(iss, tls, { routes = ISSUER_ROUTES, onPermit = () => {}, executor = null, bodyTimeoutMs = BODY_TIMEOUT_MS, log = () => {} } = {}) {
   for (const r of routes) if (!ISSUER_ROUTES.includes(r)) throw new Error(`unknown issuer route: ${r}`);
-  return createServer({ key: tls.key, cert: tls.cert, ca: tls.ca, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3' }, (req, res) => {
+  const options = { key: tls.key, cert: tls.cert, ca: tls.ca, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3', requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS };
+  return createServer(options, (req, res) => {
+    LIMITS.set(req, { timeoutMs: bodyTimeoutMs, log });
     route(iss, req, { routes, onPermit, executor }).then((body) => send(res, 200, body)).catch((e) => {
       if (e instanceof Rejection) return send(res, REJECTION_STATUS, encode(e.toMap()));
       // agent-auth-3: a refusal of the executor surface carries its own CBOR body (E_EXECUTOR_REFUSED)

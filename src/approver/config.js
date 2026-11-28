@@ -7,7 +7,7 @@
 //   RIFTSEAL_RUNTIME_APPROVER_PORT         the port of the approver page (default 8444), on 127.0.0.1 and ::1
 //   RIFTSEAL_RUNTIME_APPROVER_TLS_CERT     the page's certificate (a self-signed leaf for the RP ID name), relative to the base dir
 //   RIFTSEAL_RUNTIME_APPROVER_TLS_KEY      its private key
-//   RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT   the agent's loopback API (mTLS, the agent's client certificate from the deployment CA)
+//   RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT   the agent's loopback API (mTLS, the agent's client certificate from the deployment CA); default 8445
 //   RIFTSEAL_RUNTIME_APPROVER_ISSUER       the issuer endpoint "host:port" (the service's own mTLS client)
 //   RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT  the service's client certificate for the issuer, and
 //   RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY   its key (the deployment CA is the issuer's client CA, issuer-client-ca.pem)
@@ -79,7 +79,8 @@ export function approverConfig(env, { enroll = false } = {}) {
       credentials: need('RIFTSEAL_RUNTIME_APPROVER_CREDENTIALS', path, 'the path of the credentials JSON file'),
     };
   }
-  const agentPort = need('RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', PORT, 'a port (1-65535) for the agent API');
+  // issuer-sweep-1 (8): the agent API's default port, as the page port has its default (the env step writes it, README)
+  const agentPort = env.RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT === undefined ? APPROVER_DEFAULT_AGENT_PORT : need('RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT', PORT, 'a port (1-65535) for the agent API');
   if (agentPort === port) throw new ApproverConfigError('RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT must differ from RIFTSEAL_RUNTIME_APPROVER_PORT (the agent never reaches the page)');
   return {
     ...base, agentPort,

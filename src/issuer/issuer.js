@@ -6,6 +6,7 @@ import { digest } from '../digest.js';
 import { signWith, verify as coseVerify } from '../cose.js';
 import { checkPayload } from '../verifier/schema.js';
 import { keyEntry, sameBytes } from '../verifier/keys.js';
+import { ENFORCEMENT } from '../verifier/constants.js';
 import { TYP, ISSUER_NAME, MIP_VERSION } from './constants.js';
 import { loadPolicySet, checkTiming, PolicyLoadError } from './policy-loader.js';
 import { seal18Issues } from './policy-tables.js';
@@ -39,13 +40,13 @@ export class IssuerError extends Error {
 
 export const DEFAULT_CONFIG = Object.freeze({
   permitTtl: 300, vetoWindow: 0, leaseQueueMax: 60, margin: 30, packageDeadline: 3600,
-  aud: 'executor:exec-test-1', attestationProfile: 'none-test', enforcement: 'observe', profile: 'team', soloTimelock: 3600,
+  // issuer-sweep-1 (3): no `enforcement` and no `inventory` here: the caller names both (checkRequiredConfig), there is no default
+  aud: 'executor:exec-test-1', attestationProfile: 'none-test', profile: 'team', soloTimelock: 3600,
   consumptionPoints: {
     'cp-broker-1': { kind: 'broker', storeId: 'exec-store-1' }, 'cp-db-1': { kind: 'db', storeId: 'exec-store-1' },
     'cp-git-1': { kind: 'git_hook', storeId: 'exec-store-1' }, 'cp-hosted-1': { kind: 'hosted_check', storeId: 'exec-store-1' },
   },
   rpId: 'approver.riftseal.test',
-  inventory: () => 'clean',
   // P3: issuer blocking of the target (target_scope) (tainted inventory, MIP-GIT-28; commit without receipt, MIP-GIT-29); null: none
   targetBlocker: () => null,
 });
@@ -68,6 +69,21 @@ export function checkApprovalOrigin(config) {
   return true;
 }
 
+/** issuer-sweep-1 (3): a configuration the issuer does not start with (a field without a default is missing or out of its set). */
+export class IssuerConfigError extends Error {
+  constructor(message) { super(message); this.name = 'IssuerConfigError'; }
+}
+
+/**
+ * issuer-sweep-1 (3): the two fields every Permit carries the caller's word for: `enforcement` (one of the receipt's values) and
+ * `inventory` (a function of the target scope); an omitted one was `observe` and a clean inventory, now the issuer does not start.
+ */
+export function checkRequiredConfig(config) {
+  if (!ENFORCEMENT.includes(config.enforcement)) throw new IssuerConfigError(`the issuer config names no enforcement (one of ${ENFORCEMENT.join(', ')}); there is no default`);
+  if (typeof config.inventory !== 'function') throw new IssuerConfigError('the issuer config names no inventory (a function of the target scope: clean, unknown or tainted); there is no default');
+  return true;
+}
+
 export class Issuer {
   /**
    * @param o { signer: { alg, kid, signRaw, publicKey, coseKey }, ownerKey (KeyObject: the pin of the owner signing key),
@@ -78,10 +94,12 @@ export class Issuer {
     this.config = { ...DEFAULT_CONFIG, ...config };
     checkTiming(this.config);
     checkApprovalOrigin(this.config);
+    checkRequiredConfig(this.config);
     this.executors = executorKeys.map((k) => keyEntry(k));
     this.rpIdHash = new Uint8Array(createHash('sha256').update(this.config.rpId).digest());
     this.policy = null; this.mandate = null; this.widestMandate = null;
-    this.policyEpoch = 1; this.mandateEpoch = 0;
+    // issuer-sweep-1 (9): both epochs count what was loaded (MIP-OBJ-5): the first policy and the first mandate make them 1
+    this.policyEpoch = 0; this.mandateEpoch = 0;
     this.nonces = new NonceBook();
     // approver-2: the last sign count per credential (in memory, or the runtime's persisted table via config.signCounts)
     this.signCounts = this.config.signCounts ?? new SignCountBook();
@@ -114,7 +132,12 @@ export class Issuer {
     checkTiming({ ...this.config, ...timing });
     const set = loadPolicySet(payload.get('cedar_policy'));
     this.config = { ...this.config, ...timing };
-    this.policy = { payload, bytes, digest: digest('policy-digest', opened.payload), cedarText: set.text };
+    const policyDigest = digest('policy-digest', opened.payload);
+    // issuer-sweep-1 (9): the policy_epoch is the revocation epoch of the policy (MIP-OBJ-5): a policy with another digest
+    // revokes the Permits issued under the one before (their policy_epoch is no longer the current one at activation); the
+    // same policy loaded again keeps the epoch
+    if (!this.policy || !sameBytes(this.policy.digest, policyDigest)) this.policyEpoch += 1;
+    this.policy = { payload, bytes, digest: policyDigest, cedarText: set.text };
     return this.policy;
   }
 

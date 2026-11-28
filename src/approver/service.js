@@ -16,7 +16,8 @@ import { randomBytes } from 'node:crypto';
 import { encode, decode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { approverRequest, approvalRecord, ApproverError } from './approval.js';
-import { verifyAssertionRecord, AssertionError } from '../issuer/webauthn.js';
+import { verifyAssertionRecord, recordSignCount, AssertionError } from '../issuer/webauthn.js';
+import { SignCountBook } from '../issuer/sign-counts.js';
 import { sha256 } from '../webauthn/checks.js';
 import { APP_CSS, APP_JS, APPROVE_PAGE, CSP, ENROLL_PAGE } from './pages.js';
 import { appendCredential, creationOptions, newChallenge, readCredentials, RegistrationError, verifyRegistration } from './registration.js';
@@ -82,6 +83,9 @@ export class RequestBook {
 export function approverService(o) {
   const { config, now, log = () => {} } = o;
   const book = new RequestBook({ now, ttl: o.ttl ?? REQUEST_TTL_S });
+  // issuer-sweep-1 (4): the last sign count per credential this service accepted (in this process), checked with the issuer's rule
+  // (checkSignCount) so that a cloned or replayed key is named here at once; the issuer's own table stays the deciding one
+  const signCounts = new SignCountBook();
   const host = `${config.rpId}:${config.port}`;
   const approvers = () => o.owner.mandate.get('credentials').filter((c) => c.get('role') === 'approver');
   const enrolling = new Map(); // challenge (base64url) → { label, expiresAt }
@@ -146,7 +150,7 @@ export function approverService(o) {
     let rec;
     try {
       rec = approvalRecord({ nonce: p.nonce, content: p.content, iat: Math.floor(now()), assertion: { authenticatorData: part('authenticatorData'), clientDataJSON: part('clientDataJSON'), signature: part('signature'), credentialId }, origin: config.origin, rpId: config.rpId, profile: config.profile });
-      verifyAssertionRecord(rec, { mandate: o.owner.mandate, role: 'approver', nonces: null, rpIdHash: sha256(new TextEncoder().encode(config.rpId)), forbidBackupEligible: config.profile === 'solo', origin: config.origin });
+      verifyAssertionRecord(rec, { mandate: o.owner.mandate, role: 'approver', nonces: null, signCounts, rpIdHash: sha256(new TextEncoder().encode(config.rpId)), forbidBackupEligible: config.profile === 'solo', origin: config.origin });
     } catch (e) {
       if (e instanceof ApproverError || e instanceof AssertionError) refuse(e.code, e.message.replace(/^E_[A-Z_]+: /, ''), 422);
       throw e;
@@ -154,6 +158,7 @@ export function approverService(o) {
     const id = hex(credentialId);
     if (r.used.has(id)) refuse('E_APPROVER_DUPLICATE', 'this security key already approved this request; another approver key is needed', 409);
     r.used.add(id);
+    recordSignCount(rec, signCounts);
     r.records.push(rec);
     log(`approval request ${r.id}: approval ${r.records.length} of ${r.count} recorded`);
     return { message: r.records.length >= r.count ? 'Approved. The agent can now collect the approval.' : `Approval ${r.records.length} of ${r.count} recorded; another approver key is needed.`, done: r.records.length, needed: r.count };

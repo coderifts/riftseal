@@ -563,10 +563,19 @@ function currentHistoryHead(ctx) {
   return { bytes, digest: decode(decode(bytes)[2]).get('mandate_digest') };
 }
 
-/** path-scope-1: whether the signed mandate in the runtime directory pins exactly this code's translator digests. */
+/** The mandate step's code, for the refusals of the sign step too (issuer-sweep-1 (12)). */
+const E_MANDATE = 'E_MANDATE';
+
+/**
+ * path-scope-1: whether the signed mandate in the runtime directory pins exactly this code's translator digests. issuer-sweep-1
+ * (12): a mandate that cannot be read or decoded is refused by name (its pins are not known), not taken as the same pins.
+ */
 function sameTranslators(ctx) {
+  const file = join(ctx.runtimeDir, RUNTIME_FILES.mandate);
   let pinned;
-  try { pinned = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('translator_digests'); } catch { return true; }
+  try { pinned = decode(decode(new Uint8Array(readFileSync(file)))[2]).get('translator_digests'); } catch (e) {
+    throw new ProvisionError(E_MANDATE, `the signed mandate ${file} cannot be read or decoded (${e.code === 'ENOENT' ? 'missing' : e.message}): the translator digests it pins are not known; put the signed mandate back, or move it away to sign again`);
+  }
   const want = BUILTINS.map((t) => hex(translatorDigest(t))).sort().join(',');
   return Array.isArray(pinned) && pinned.map((d) => hex(d)).sort().join(',') === want;
 }
@@ -641,7 +650,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   if (resign) base.set('mandate_version', previousMandateVersion(ctx) + 1);
   let mandate;
   try { mandate = await installationMandate(clients.issuer, { scope: config.scope, adminLogin: config.scope.ownerLogin, workloads: [workloadId, ...agents.filter((a) => a !== workloadId)], base }); } catch (e) {
-    if (e?.name === 'GithubError') throw new ProvisionError('E_MANDATE', e.message);
+    if (e?.name === 'GithubError') throw new ProvisionError(E_MANDATE, e.message);
     throw e;
   }
   // ci-hang-1: signed again, the new history element chains to the current one (previous_mandate_digest: its mandate_digest), and the

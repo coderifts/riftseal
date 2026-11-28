@@ -39,12 +39,23 @@ export class TpmError extends Error {
   }
 }
 
+/**
+ * issuer-sweep-1 (13): the value of an unsigned field of `bits` bits, or a RangeError (a value outside the width was masked before:
+ * u8(256) wrote 0). A u64 takes a bigint too.
+ */
+function unsigned(name, v, bits) {
+  const max = 2n ** BigInt(bits) - 1n;
+  const ok = (typeof v === 'bigint' || Number.isSafeInteger(v)) && BigInt(v) >= 0n && BigInt(v) <= max;
+  if (!ok) throw new RangeError(`Writer.${name}: ${String(v)} is not an integer from 0 to ${max}`);
+  return v;
+}
+
 export class Writer {
   constructor() { this.parts = []; }
-  u8(v) { this.parts.push(Buffer.from([v & 0xff])); return this; }
-  u16(v) { const b = Buffer.alloc(2); b.writeUInt16BE(v); this.parts.push(b); return this; }
-  u32(v) { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0); this.parts.push(b); return this; }
-  u64(v) { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(v)); this.parts.push(b); return this; }
+  u8(v) { this.parts.push(Buffer.from([unsigned('u8', v, 8)])); return this; }
+  u16(v) { const b = Buffer.alloc(2); b.writeUInt16BE(unsigned('u16', v, 16)); this.parts.push(b); return this; }
+  u32(v) { const b = Buffer.alloc(4); b.writeUInt32BE(unsigned('u32', v, 32)); this.parts.push(b); return this; }
+  u64(v) { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(unsigned('u64', v, 64))); this.parts.push(b); return this; }
   raw(b) { this.parts.push(Buffer.from(b)); return this; }
   tpm2b(b) { this.u16(b.length); return this.raw(b); }
   bytes() { return new Uint8Array(Buffer.concat(this.parts)); }

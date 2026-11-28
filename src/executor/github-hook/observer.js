@@ -88,7 +88,9 @@ export class TransitionObserver {
    * of its jti (receiptJtis); its ingredients are then missing and named. hosted-sweep-1 (14): when a receipt directory cannot be read
    * (its jti unknown, it may be this jti's receipt), a COMMITTED record without an entry and outside the readable jtis is not resumed
    * (no second receipt beside one that may exist) and is named with the unreadable directories; without a receipt directory known to
-   * the observer the records are counted and named in one line. No branch is silent. A receipt_invalid entry stays as it is.
+   * the observer the records are counted and named in one line. issuer-sweep-1 (8): one outcome is silent on purpose: a COMMITTED
+   * record without an entry whose jti the receipt directory holds a receipt of has its receipt, so it is left alone (not resumed,
+   * no log line, no receipt written). Every other branch says what it did. A receipt_invalid entry stays as it is.
    * @returns { resumed, receipts, missing (ATTEMPTED without ingredients), file: 'ok' | 'missing' | 'unreadable' }
    */
   load() {

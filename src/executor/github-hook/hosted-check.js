@@ -21,18 +21,14 @@ import { gitActionDigest } from '../package.js';
 import { findPermit, ChainError } from './permit-chain.js';
 import { failureReportPayload, signFailureReport } from './failure-report.js';
 import { TransitionObserver } from './observer.js';
+import { COMPARE_PAGE, readComparePages } from './compare-pages.js';
 
 export const CHECK_NAME = 'riftseal';
 /** agent-auth-2a (MIP-GIT-23): a consumption in observe with writers outside the executor, refused by name. */
 export const E_INVENTORY_WRITERS = 'E_INVENTORY_WRITERS';
-/** hosted-sweep-1 (4): the compare's page size of the PR count (the REST maximum). */
-const COMPARE_PAGE = 100;
-/**
- * hosted-sweep-1 (16): the most compare pages the PR count reads (1000 commits). The count runs in the webhook handler of the merge
- * group, so it is bounded whatever GitHub answers: a merge queue group is a handful of PRs, GitHub's own unpaginated compare ends at
- * 250 commits, and a group beyond this ceiling is a truncated compare (an unknown count), not a longer wait.
- */
-export const MAX_COMPARE_PAGES = 10;
+// hosted-sweep-1 (4, 16), issuer-sweep-1 (11): the compare's page size and page ceiling, shared with the reconciliation; the count
+// runs in the webhook handler of the merge group, so it is bounded whatever GitHub answers
+export { COMPARE_PAGE, MAX_COMPARE_PAGES } from './compare-pages.js';
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -182,28 +178,19 @@ export class HostedCheck {
    * and a commit seen again (a cycle) is truncated. @returns { count (a number, or null when not known), truncated, why, listed, total }
    */
   async #prCount(baseSha, headSha) {
-    const commits = [];
-    let total = null; let pages = MAX_COMPARE_PAGES; let ended = false;
+    const read = await readComparePages((page) => this.app.call('GET', `${this.#base()}/compare/${baseSha}...${headSha}`, { query: { per_page: COMPARE_PAGE, page } }));
+    const { commits, total } = read;
     const cut = (why) => ({ count: null, truncated: true, why, listed: commits.length, total });
-    for (let page = 1; page <= pages; page += 1) {
-      const r = await this.app.call('GET', `${this.#base()}/compare/${baseSha}...${headSha}`, { query: { per_page: COMPARE_PAGE, page } });
-      if (r.status !== 200 || !Array.isArray(r.body?.commits)) return cut(`answered HTTP ${r.status}${r.status === 200 ? ' without a commit list' : ''} on page ${page}`);
-      if (page === 1) {
-        total = Number.isSafeInteger(r.body.total_commits) && r.body.total_commits >= 0 ? r.body.total_commits : null;
-        if (total !== null) pages = Math.min(Math.ceil(total / COMPARE_PAGE), MAX_COMPARE_PAGES);
-      }
-      commits.push(...r.body.commits);
-      ended = total !== null ? commits.length >= total : r.body.commits.length < COMPARE_PAGE;
-      if (ended || r.body.commits.length === 0) { ended = true; break; }
-    }
-    if (total !== null && commits.length < total) return cut(`lists ${commits.length} of its ${total} commits`);
-    if (!ended) return cut(`lists ${commits.length} commits on ${MAX_COMPARE_PAGES} pages (MAX_COMPARE_PAGES) without an end and without total_commits`);
+    if (read.failed) return cut(`answered HTTP ${read.failed.status}${read.failed.noList ? ' without a commit list' : ''} on page ${read.failed.page}`);
+    if (read.truncated) return cut(read.truncated);
     const by = new Map(commits.map((c) => [c.sha, c]));
     const seen = new Set();
     let n = 0; let s = headSha;
-    for (; s && s !== baseSha && by.has(s); s = by.get(s).parents?.[0]?.sha) {
+    for (; s && s !== baseSha && by.has(s); s = by.get(s).parents[0]?.sha) {
       if (seen.has(s)) return cut(`gives a first-parent chain that returns to ${s} (a cycle)`);
       seen.add(s);
+      // issuer-sweep-1 (5): a commit without a parents list is a lying compare too (truncated, not a TypeError)
+      if (!Array.isArray(by.get(s).parents)) return cut(`gives the commit ${s} without a parents list`);
       if (by.get(s).parents.length > 1) n += 1;
     }
     if (s !== baseSha) return cut(`gives a first-parent walk from the head that does not reach the base ${baseSha}`);

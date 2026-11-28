@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approverConfig, ApproverConfigError, originIssue } from '../src/approver/config.js';
+import { APPROVER_DEFAULT_AGENT_PORT, approverConfig, ApproverConfigError, originIssue } from '../src/approver/config.js';
 import { approverCheck, formatLine } from '../src/issuer/github/preflight.js';
 import { runApproverCli } from '../src/approver/service-cli.js';
 import { approverPageCertificate, caCertificate, p256, privatePem } from '../src/provision/material.js';
@@ -42,6 +42,14 @@ test('approver-2 config: the origin is https://<RP ID>:<port of the service>; th
   // the default port is 8444 (the origin still has to say it)
   const { RIFTSEAL_RUNTIME_APPROVER_PORT: _port, ...noPort } = base();
   assert.equal(approverConfig(noPort).port, 8444);
+});
+
+test('issuer-sweep-1 (8) approver config: without RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT the agent API is on APPROVER_DEFAULT_AGENT_PORT (8445), as the page port has its 8444 and as the README says; a page port of 8445 then needs the agent port named', () => {
+  const { RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: _a, ...noAgentPort } = base();
+  assert.equal(APPROVER_DEFAULT_AGENT_PORT, 8445);
+  assert.equal(approverConfig(noAgentPort).agentPort, 8445);
+  const { RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: _b, ...on8445 } = base(8445);
+  assert.throws(() => approverConfig(on8445), (e) => e instanceof ApproverConfigError && /RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT must differ from RIFTSEAL_RUNTIME_APPROVER_PORT/.test(e.message));
 });
 
 test('approver-2/3 preflight: not configured passes and says so; a configured service passes with a valid leaf for the RP ID and says the trust measurement; a wrong name, a CA, an expired certificate, a foreign key, or a page certificate the OS does not trust fail with the fix', () => {

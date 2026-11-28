@@ -174,6 +174,26 @@ test('MIP-CONF-610: the range is larger than the policy limit (total_commits exc
   });
 });
 
+test('issuer-sweep-1 (11) a compare whose pages are always full and never end (no total_commits): the reconciliation reads at most MAX_COMPARE_PAGES pages, the result is truncated, and the policy limit holds for it: unknown, named, the target is observe', async () => {
+  const { MAX_COMPARE_PAGES } = await import('../src/executor/github-hook/hosted-check.js');
+  await withGw({ limit: 5000 }, async (gw) => {
+    pushLinear(gw, 3);
+    let calls = 0;
+    const isCompare = (e) => e.method === 'GET' && /\/compare\//.test(e.path);
+    gw.mock.faults = {
+      // a bound for the tree without the ceiling: after 200 pages the mock answers 500, so that the test ends there too
+      refuse: (e) => (isCompare(e) && ++calls > 200 ? 500 : null),
+      compare: (body, query) => { const { total_commits: _t, ...rest } = body; return { ...rest, commits: Array.from({ length: 100 }, (_, i) => ({ sha: `${String(query.page).padStart(4, '0')}${String(i).padStart(36, '0')}`, parents: [{ sha: 'f'.repeat(40) }] })) }; },
+    };
+    const r = await gw.integ.reconcile();
+    assert.equal(calls, MAX_COMPARE_PAGES, `${calls} compare pages read`);
+    assert.equal(r.state, 'unknown');
+    assert.equal(r.reason, `compare: lists ${MAX_COMPARE_PAGES * 100} commits on ${MAX_COMPARE_PAGES} pages (MAX_COMPARE_PAGES) without an end and without total_commits: the range is not known to be complete (policy limit 5000)`);
+    assert.equal(alerts(gw, 'reconcile_unknown').length, 1);
+    assert.equal(gw.integ.enforceAllowed(), false);
+  });
+});
+
 test('MIP-CONF-628: in a range below the limit total_commits is larger than the returned count, and the receiptless commit is above the 250th; walking the Commit List API finds it, receiptless commit, alert', async () => {
   await withGw({}, async (gw) => {
     gw.mock.compareCap = 250;

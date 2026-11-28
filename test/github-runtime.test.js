@@ -1071,7 +1071,7 @@ test('hosted-sweep-1 (8) receipt_seq and the chain head come from the runtime\'s
   });
 });
 
-test('hosted-sweep-1 (8) a deployment without the recorded chain (written before this round) takes the chain from the receipt directory once, as before; a receipt directory one step ahead of the record (a crash before the record was written) is taken as its continuation', async () => {
+test('hosted-sweep-1 (8) a deployment without the recorded chain (written before this round): while the file is missing, the chain comes from the receipt directory, as before (the receipt written then records the chain again); a receipt directory one step ahead of the record (a crash before the record was written) is taken as its continuation', async () => {
   await runtimeWorld(async (gw, d) => {
     const a = await pendingActivation(gw, d, 76);
     assert.equal((await commitRun(gw, d, a.head)).result.receiptPending, false);

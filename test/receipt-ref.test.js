@@ -56,6 +56,23 @@ test('MIP-CONF-883 the same bytes again for a published jti: no new element (the
   });
 });
 
+test('issuer-sweep-1 (13) the same bytes again, while a commit of the receipt ref cannot be read (HTTP 500) or the contents read of a parent fails: a named ChainError, not the head as the carrier', async () => {
+  await withGw({}, async (gw) => {
+    await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
+    await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JB, bytes: B });
+    const tip = head(gw);
+    gw.mock.faults = { refuse: (e) => (e.method === 'GET' && /\/git\/commits\//.test(e.path) ? 500 : null) };
+    await assert.rejects(publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A }),
+      (e) => e instanceof ChainError && new RegExp(`^the commit ${tip} of ${RECEIPT_REF} cannot be read \\(HTTP 500[^)]*\\): the commit that carries ${receiptPath(JA).replace(/[.]/g, '\\.')} is not known$`).test(e.message), 'the commit read');
+    let reads = 0;
+    gw.mock.faults = { refuse: (e) => (e.method === 'GET' && /\/contents\//.test(e.path) && e.query?.ref !== tip && ++reads === 1 ? 500 : null) };
+    await assert.rejects(publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A }),
+      (e) => e instanceof ChainError && new RegExp(`^${receiptPath(JA).replace(/[.]/g, '\\.')} at [0-9a-f]{40} cannot be read \\(HTTP 500[^)]*\\): the commit that carries it is not known$`).test(e.message), 'the parent contents read');
+    gw.mock.faults = {};
+    assert.equal(head(gw), tip, 'the ref did not move');
+  });
+});
+
 test('MIP-CONF-884 a concurrent publication between the read and the ref update (HTTP 422, not a fast-forward): rebuilt on the new head, one element per jti; five refused updates stop with the ref where it was', async () => {
   await withGw({}, async (gw) => {
     await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });

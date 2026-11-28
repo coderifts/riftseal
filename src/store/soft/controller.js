@@ -2,6 +2,9 @@
 // epoch lease with an expiry, issues no new epoch before the lease expires, does not renew the lease of a revoked epoch,
 // and after a revocation issues a new epoch only with the owner's signed re-attestation.
 
+/** Another holder holds the lease; issuer-sweep-1 (1): the store directory's write lock reuses it (src/store/soft/file-lock.js). */
+export const E_LEASE_HELD = 'E_LEASE_HELD';
+
 export class LeaseError extends Error {
   constructor(code, message) {
     super(`${code}: ${message}`);
@@ -50,7 +53,7 @@ export class Controller {
       st.expiresAt = this.now() + this.leaseSeconds;
       return { storeId, epoch: st.epoch, holder, expiresAt: st.expiresAt };
     }
-    if (this.now() < st.expiresAt) throw new LeaseError('E_LEASE_HELD', 'no new epoch can be issued before the lease expires (MIP-PROTO-9)');
+    if (this.now() < st.expiresAt) throw new LeaseError(E_LEASE_HELD, 'no new epoch can be issued before the lease expires (MIP-PROTO-9)');
     return this.#issue(st, storeId, holder, store);
   }
 

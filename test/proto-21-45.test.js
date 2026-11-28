@@ -70,6 +70,30 @@ test('MIP-CONF-162: a revocation snapshot older than the Permit TTL: no activati
   assert.equal((await consume(w, p)).result.state, 'COMMITTED');
 });
 
+test('issuer-sweep-1 (9) MIP-OBJ-5: the policy_epoch is the revocation epoch of the policy: a new owner-signed policy steps it (as a new mandate steps the mandate_epoch); a Permit issued under the old text is refused at activation by name; the same policy loaded again does not step it; a Permit of the new policy activates', async () => {
+  const w = makeWorld();
+  const s = seal(w);
+  const p = issue(w, s);
+  assert.ok(p.payload, p.rejection?.message);
+  assert.equal(p.payload.get('policy_epoch'), 1);
+  const same = w.iss.policy.bytes;
+  w.iss.loadPolicy(same);
+  assert.equal(w.iss.policyEpoch, 1, 'the same signed policy again: no new epoch');
+  const next = new Map(w.iss.policy.payload);
+  next.set('cedar_policy', `${next.get('cedar_policy')}\n// issuer-sweep-1 (9): a second text of the policy\n`);
+  w.iss.loadPolicy(signAs(w.K.owner, 'policy', next));
+  assert.equal(w.iss.policyEpoch, 2);
+  const cp = consumptionPoint(w, w.store, () => w.lease);
+  const ev = activationEvidence({ jti: p.payload.get(7), aud: p.payload.get(3), iat: w.now(), packageDigest: p.payload.get('package_digest'), consumptionPointId: cp.id, targetScopeHash: targetScopeHash(cp.targetScope), nonce: new Uint8Array(16).fill(9) }, w.K.executor.privateKey);
+  const a = w.iss.activate(M([['mip_version', 'riftseal-mip/1.0'], ['permit', p.bytes], ['evidence', ev], ['package_digest', p.payload.get('package_digest')], ['store_id', w.store.storeId], ['writer_epoch', w.lease.epoch], ['check', 'consume'], ['run_id', null], ['git', null]]));
+  assert.deepEqual([a.get('activated'), a.get('reason')], [false, 'activation_denied']);
+  assert.equal(w.iss.audit.at(-1)?.detail, 'the Permit policy or mandate epoch is not the current one (MIP-OBJ-5, MIP-PROTO-20)');
+  // a package sealed for the new policy is issued with policy_epoch 2 and activates
+  const p2 = issue(w, seal(w, { domain: 'github:o/r2' }));
+  assert.equal(p2.payload?.get('policy_epoch'), 2, p2.rejection?.message);
+  assert.equal((await consume(w, p2)).result.state, 'COMMITTED');
+});
+
 test('MIP-CONF-161: stale policy or mandate epoch: both the issuer activation and the consumption point snapshot reject it', async () => {
   const w = makeWorld();
   const s = seal(w);

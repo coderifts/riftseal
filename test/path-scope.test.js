@@ -6,7 +6,7 @@
 // a default, E_OPERATOR_INPUT with the syntax, journaled, a narrowing and a widening signed again with the next mandate_version).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { covered, outsideScope, parseVisiblePaths, pathScopeIssue, pathScopeRefusal, SYNTAX } from '../src/issuer/path-scope.js';
 import { changedPaths } from '../src/executor/github-hook/tree.js';
@@ -151,6 +151,29 @@ test('path-scope-1 provision: RIFTSEAL_VISIBLE_PATHS is asked without a default;
     const bad = await provision(gw, m, ['sign', '--credentials', 'credentials.json']);
     assert.equal(bad.code, 1);
     assert.match(bad.err, /^E_OPERATOR_INPUT: RIFTSEAL_VISIBLE_PATHS: `\/` is the whole tree and stands alone; comma-separated paths/);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('issuer-sweep-1 (12) provision sign: a signed mandate that cannot be read or decoded is a named error (E_MANDATE), not an equal translator pin; the step is not adopted on it', async () => {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const m = await machine(gw);
+  try {
+    m.env.RIFTSEAL_VISIBLE_PATHS = 'src/';
+    for (const step of [['keys', '--owner-key', m.ownerKey], ['apps'], ['writers']]) assert.equal((await provision(gw, m, step)).code, 0, step[0]);
+    const signed = await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(signed.code, 0, signed.err);
+    const file = join(m.runtimeDir, 'mandate.cose');
+    const good = readFileSync(file);
+    for (const [what, put] of [['not CBOR', () => writeFileSync(file, 'not a mandate')], ['missing', () => unlinkSync(file)]]) {
+      put();
+      const r = await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+      assert.equal(r.code, 1, `${what}: ${r.out}`);
+      assert.match(r.err, /^E_MANDATE: the signed mandate .*runtime\/mandate\.cose cannot be read or decoded \(.+\): the translator digests it pins are not known; put the signed mandate back, or move it away to sign again$/m, what);
+      assert.doesNotMatch(r.out, /adopting the existing result/, what);
+      writeFileSync(file, good);
+    }
+    assert.match((await provision(gw, m, ['sign', '--credentials', 'credentials.json'])).out, /^sign: done \(\d+\), adopting the existing result$/m, 'the signed mandate back: adopted');
   } finally { m.cleanup(); await gw.close(); }
 });
 

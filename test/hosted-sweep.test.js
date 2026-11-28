@@ -358,6 +358,17 @@ test('hosted-sweep-1 (16) a lying compare: a huge total_commits (10^12): the pag
   });
 });
 
+test('issuer-sweep-1 (5) a lying compare: the head commit comes without a parents array: the walk stops truncated (no TypeError), refused without an attesting store before the activation', async () => {
+  await withFile({}, async (gw) => {
+    const x = await groupWithCompare(gw, { compare: (body, query, { head }) => {
+      const { parents: _p, ...headCommit } = body.commits.find((c) => c.sha === head);
+      return { ...body, commits: body.commits.map((c) => (c.sha === head ? headCommit : c)) };
+    } });
+    assert.equal(x.pages, 1);
+    refusedBySize(x, `gives the commit ${'[0-9a-f]{40}'} without a parents list`);
+  });
+});
+
 test('hosted-sweep-1 (16) a lying compare: a first-parent cycle (the head\'s first parent leads back to the head): the walk keeps the commits it saw and stops, truncated, refused without an attesting store', async () => {
   await withFile({}, async (gw) => {
     const x = await groupWithCompare(gw, { compare: (body, query, { head }) => {

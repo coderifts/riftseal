@@ -147,21 +147,34 @@ export const REVERSIBILITY = Object.freeze(['exact', 'compensating', 'none']);
 /**
  * P5b (MIP-UI-2): the count and time budget of an interactive pattern per task. The `count_limit` (Permits per pattern and task)
  * and `task_seconds` (from the task's first interactive Permit) fields of a policy `interactive_patterns` element (U-37); when
- * exceeded there is no Permit (E_BUDGET).
+ * exceeded there is no Permit (E_BUDGET). issuer-sweep-1 (2): MIP-UI-2 makes every interactive request a separate Permit and
+ * puts the count budget on that unit, so the check runs before the decision and the use is recorded only once the Permit is
+ * issued (recordInteractiveUse): a request the policy refuses, or one still waiting for its approvals, does not use the budget.
  */
-function checkInteractiveBudget(iss, req) {
+function interactivePattern(iss, req) {
   const it = req.get('interactive');
-  if (!it) return;
+  if (!it) return null;
   const p = iss.policy.payload.get('interactive_patterns').find((x) => x instanceof Map && x.get('name') === it.get('pattern'));
-  if (!p) return;
-  iss.interactiveUsage ??= new Map();
-  const key = `${req.get('task_id')}\u0000${it.get('pattern')}`;
-  const task = iss.interactiveUsage.get(req.get('task_id')) ?? { first: iss.now() };
-  const n = iss.interactiveUsage.get(key) ?? 0;
+  return p ? { p, key: `${req.get('task_id')}\u0000${it.get('pattern')}` } : null;
+}
+
+function checkInteractiveBudget(iss, req) {
+  const found = interactivePattern(iss, req);
+  if (!found) return;
+  const { p, key } = found;
+  const task = iss.interactiveUsage?.get(req.get('task_id')) ?? { first: iss.now() };
+  const n = iss.interactiveUsage?.get(key) ?? 0;
   if (p.has('count_limit') && n >= p.get('count_limit')) throw new Rejection('E_BUDGET', { fieldPath: 'interactive', hint: 'the pattern count budget is exhausted (MIP-UI-2)', nextAction: 'human' });
   if (p.has('task_seconds') && iss.now() > task.first + p.get('task_seconds')) throw new Rejection('E_BUDGET', { fieldPath: 'interactive', hint: 'the task time budget has expired (MIP-UI-2)', nextAction: 'human' });
-  iss.interactiveUsage.set(req.get('task_id'), task);
-  iss.interactiveUsage.set(key, n + 1);
+}
+
+/** The issued interactive Permit counted: the pattern's count, and the task's first Permit time when it is the first. */
+function recordInteractiveUse(iss, req) {
+  const found = interactivePattern(iss, req);
+  if (!found) return;
+  iss.interactiveUsage ??= new Map();
+  iss.interactiveUsage.set(req.get('task_id'), iss.interactiveUsage.get(req.get('task_id')) ?? { first: iss.now() });
+  iss.interactiveUsage.set(found.key, (iss.interactiveUsage.get(found.key) ?? 0) + 1);
 }
 
 /** MIP-UI-1 / MIP-UI-3: an automatic Permit only for an idempotent, exact, F2 pattern named in the mandate. */
@@ -299,5 +312,6 @@ function issueAfterScope(iss, req, ctx) {
   }
   const bytes = buildPermit(iss, req, d, st);
   st.state = 'ISSUED';
+  recordInteractiveUse(iss, req);
   return bytes;
 }

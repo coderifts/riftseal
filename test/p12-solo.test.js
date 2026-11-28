@@ -180,7 +180,8 @@ test('MIP-CONF-384: two-key break-glass in the solo profile: the `solo` field of
 
 test('MIP-CONF-853: in the solo profile `approval_origin` is required deployment data: without it the issuer does not start (MIP-SOLO-9, fail-closed)', () => {
   const K = keys();
-  const make = (config) => new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now: () => 0, config });
+  // issuer-sweep-1 (3): the enforcement and the inventory are named (the issuer has no default for them)
+  const make = (config) => new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now: () => 0, config: { enforcement: 'observe', inventory: () => 'clean', ...config } });
   const code = (e) => e.code === 'E_APPROVAL_ORIGIN' && /MIP-SOLO-9/.test(e.message);
   assert.throws(() => make({ profile: 'solo' }), code);
   assert.throws(() => make({ profile: 'solo', approvalOrigin: null }), code);

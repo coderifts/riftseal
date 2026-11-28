@@ -7,6 +7,18 @@ const HEAD = [['counterId', 'counter_id'], ['chainId', 'chain_id'], ['counter', 
   ['qualifyingData', 'qualifying_data'], ['signature', 'signature'], ['attestation', 'attestation']];
 const ANCHOR = [['size', 'size'], ['root', 'root'], ['counter', 'counter'], ['chain', 'chain'], ['time', 'time']];
 
+// issuer-sweep-1 (13): the fields of each map of the submission; a missing or unknown one is refused (MIP 1.2at 2.3: a missing
+// or unknown field at an issuer endpoint is HTTP 400 without a body), not dropped
+const SUBMISSION = ['store_id', 'counter_id', 'chain_id', 'previous', 'triples', 'head', 'size', 'root', 'consistency', 'records', 'receipts', 'evidence'];
+const TRIPLE = ['counter', 'store_root', 'writer_epoch', 'chain', 'size', 'head'];
+function exactKeys(m, keys, what) {
+  if (!(m instanceof Map)) throw new Error(`the head submission: ${what} is not a map`);
+  const missing = keys.filter((k) => !m.has(k));
+  const unknown = [...m.keys()].filter((k) => !keys.includes(k));
+  if (missing.length || unknown.length) throw new Error(`the head submission: ${what} ${[missing.length && `lacks ${missing.join(', ')}`, unknown.length && `has the unknown field(s) ${unknown.join(', ')}`].filter(Boolean).join(' and ')}`);
+  return m;
+}
+
 const toMap = (o, spec) => new Map(spec.map(([js, w]) => [w, o[js] ?? null]));
 const fromMap = (m, spec) => Object.fromEntries(spec.map(([js, w]) => [js, m.get(w)]));
 
@@ -23,6 +35,11 @@ export function submissionToWire(sub, { receipts = new Map(), evidence = [] } = 
 }
 
 export function submissionFromWire(m) {
+  exactKeys(m, SUBMISSION, 'the submission');
+  exactKeys(m.get('previous'), ANCHOR.map(([, k]) => k), 'previous');
+  exactKeys(m.get('head'), HEAD.map(([, k]) => k), 'head');
+  if (!Array.isArray(m.get('triples'))) throw new Error('the head submission: triples is not an array');
+  m.get('triples').forEach((t, i) => { exactKeys(t, TRIPLE, `triples[${i}]`); exactKeys(t.get('head'), HEAD.map(([, k]) => k), `triples[${i}].head`); });
   return {
     storeId: m.get('store_id'), counterId: m.get('counter_id'), chainId: m.get('chain_id'), previous: fromMap(m.get('previous'), ANCHOR),
     triples: m.get('triples').map((t) => ({ counter: t.get('counter'), storeRoot: t.get('store_root'), writerEpoch: t.get('writer_epoch'), chain: t.get('chain'), size: t.get('size'), head: headFromWire(t.get('head')) })),

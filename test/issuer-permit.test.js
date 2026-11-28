@@ -18,6 +18,17 @@ const rejected = (r, code, field) => {
 };
 const jtisOf = (w) => w.iss.permits.size;
 
+test('issuer-sweep-1 (3) the issuer config names enforcement and inventory: an Issuer without either, or with an enforcement outside the receipt\'s set, is refused by name at construction (no observe or clean default); with both it starts', () => {
+  const K = keys();
+  const make = (config) => new Issuer({ signer: { alg: -19, kid: K.issuer.kid, signRaw: K.issuer.signRaw, publicKey: K.issuer.publicKey, coseKey: K.issuer.coseKey }, ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now: () => T0, config });
+  const named = (re) => (e) => e.name === 'IssuerConfigError' && re.test(e.message);
+  assert.throws(() => make({}), named(/^the issuer config names no enforcement \(one of server_hook, required_check_post, broker, db_adapter, observe\); there is no default$/));
+  assert.throws(() => make({ inventory: () => 'clean' }), named(/names no enforcement/));
+  assert.throws(() => make({ enforcement: 'observe' }), named(/^the issuer config names no inventory \(a function of the target scope: clean, unknown or tainted\); there is no default$/));
+  assert.throws(() => make({ enforcement: 'audit', inventory: () => 'clean' }), named(/names no enforcement/));
+  assert.ok(make({ enforcement: 'observe', inventory: () => 'unknown' }));
+});
+
 test('MIP-CONF-150: a configuration violating either of the two TTL invariants is rejected by the policy loader and by issuance', () => {
   const ok = { vetoWindow: 60, leaseQueueMax: 60, margin: 30, packageDeadline: 3600, permitTtl: 300 };
   assert.equal(checkTiming(ok), true);

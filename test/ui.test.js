@@ -187,6 +187,19 @@ test('MIP-CONF-424: per-pattern count limit exceeded; no Permit', () => {
   assert.equal(issue(w, s2, { displayDigest: renderOf(w, s2).displayDigest, approvals: [], interactive: it, taskId: 'task-ui' }).rejection?.code, 'E_BUDGET');
 });
 
+test('issuer-sweep-1 (2) MIP-UI-2: the pattern count budget counts Permits: under a Cedar forbid with count_limit 1 the second request is refused by the policy again (E_POLICY_DENIED), not by the budget; the attempt counter (MIP-CONF-154) still counts both', () => {
+  const w = makeWorld({
+    policy: (p) => new Map([...p, ['cedar_policy', 'forbid(principal, action, resource);'], ['interactive_patterns', [M([['name', 'pay'], ['idempotent', false], ['reversibility', 'none'], ['translator', 'F1'], ['count_limit', 1]])]]]),
+  });
+  const s = seal(w, { domain: 'github:o/r#ui' });
+  const interactive = M([['pattern', 'pay'], ['kind', 'note']]);
+  const r1 = issue(w, s, { interactive, taskId: 'task-ui', approvals: [] });
+  const r2 = issue(w, s, { interactive, taskId: 'task-ui', approvals: [] });
+  assert.deepEqual([r1.rejection?.code, r2.rejection?.code], ['E_POLICY_DENIED', 'E_POLICY_DENIED'], r2.rejection?.hint);
+  assert.equal(w.iss.permits.size, 0);
+  assert.equal(w.iss.attempts.get('task-ui'), 2, 'the attempt counter counts the requests');
+});
+
 test('MIP-CONF-425: per-task time limit exceeded; no Permit', () => {
   const w = xltWorld({ patterns: [new Map([...PATTERN, ['task_seconds', 600]])] });
   const it = M([['pattern', 'ui-confirm'], ['kind', 'dialog']]);

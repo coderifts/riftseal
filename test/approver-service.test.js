@@ -44,9 +44,9 @@ function call(port, method, path, { body, headers = {}, tls }) {
 }
 
 /** What a browser with a security key would return for the options (the toJSON form), signed with a test credential. */
-function browserAssertion(cred, publicKey, { origin, rpId = RP, flags = 0x05, clientData = {} }) {
+function browserAssertion(cred, publicKey, { origin, rpId = RP, flags = 0x05, clientData = {}, signCount = nextSignCount(cred) }) {
   const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: publicKey.challenge, origin, crossOrigin: false, ...clientData }));
-  const count = Buffer.alloc(4); count.writeUInt32BE(nextSignCount(cred), 0);
+  const count = Buffer.alloc(4); count.writeUInt32BE(signCount, 0);
   const authenticatorData = Buffer.concat([sha(Buffer.from(rpId)), Buffer.from([flags]), count]);
   const signature = Buffer.from(p1363ToDer(cred.signRaw(new Uint8Array(Buffer.concat([authenticatorData, sha(clientDataJSON)])))));
   const id = b64u(Buffer.from(cred.webauthn.credential_id_hex, 'hex'));
@@ -73,6 +73,30 @@ async function world({ mode = 'serve', ttl, enroll } = {}) {
   const close = async () => { await svc.close(); await new Promise((r) => issuerSrv.close(r)); };
   return { w, svc, port, agentPort, origin, cert, pageKey: privatePem(page.privateKey), browser, agent, logs, close };
 }
+
+test('issuer-sweep-1 (4) approver service: the same security key with the same sign count on a second request is refused at once (E_SIGN_COUNT, the issuer\'s rule checkSignCount); a greater sign count is accepted; the issuer\'s table stays the deciding one', async () => {
+  const t = await world();
+  try {
+    const put = async () => {
+      const s = sealMaterials(t.w, [MATERIALS.git]);
+      const r = await t.agent('POST', '/v1/requests', { package_hex: Buffer.from(encode(s.pkg)).toString('hex'), binding_index: 0, material: MATERIALS.git, count: 1 });
+      assert.equal(r.status, 201, r.text);
+      return r.json.id;
+    };
+    const approve = async (id, signCount) => {
+      const o = await t.browser('POST', `/api/requests/${id}/options`, {});
+      return t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver1, o.json.publicKey, { origin: t.origin, signCount }));
+    };
+    const n = nextSignCount(t.w.K.approver1) + 100;
+    const first = await approve(await put(), n);
+    assert.equal(first.status, 200, first.text);
+    const same = await approve(await put(), n);
+    assert.equal(same.status, 422, same.text);
+    assert.match(same.json.error, /^E_SIGN_COUNT: the sign count \d+ is not greater than the last one seen \(\d+\) for this credential: a cloned or replayed authenticator$/);
+    const next = await approve(await put(), n + 1);
+    assert.equal(next.status, 200, next.text);
+  } finally { await t.close(); }
+});
 
 test('approver-2 service: the agent puts down the binding, the page shows the service\'s own render, two security-key approvals on fresh issuer nonces, the agent takes the records once, the issuer issues the Permit', async () => {
   const t = await world();

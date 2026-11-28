@@ -34,6 +34,20 @@ test('MIP-CONF-155: two writable jti stores for the same invariant: the configur
   assert.throws(() => validateAdapterConfig({ adapter: 'git', stores: [{ ...s('a', true), mode: 'enforce' }] }), (e) => e.code === 'E_SOFT_STORE_MODE');
 });
 
+test('issuer-sweep-1 (10) validateAdapterConfig: a configuration without stores is a named ConfigError (E_STORE_COUNT), not a TypeError', () => {
+  for (const cfg of [{ adapter: 'git' }, { adapter: 'git', stores: null }, { adapter: 'git', stores: 'a' }]) {
+    assert.throws(() => validateAdapterConfig(cfg), (e) => e instanceof ConfigError && e.code === 'E_STORE_COUNT' && /names no stores list/.test(e.message), JSON.stringify(cfg));
+  }
+});
+
+test('issuer-sweep-1 (10) validateAdapterConfig: a store without a backend (or with an unknown one) is a named ConfigError (E_SOFT_STORE_MODE: it is not shown to be other than a software store), not true', () => {
+  for (const backend of [undefined, 'disk']) {
+    const store = { id: 'a', invariant: 'consume', writable: true, mode: 'enforce', ...(backend ? { backend } : {}) };
+    assert.throws(() => validateAdapterConfig({ adapter: 'git', stores: [store] }), (e) => e instanceof ConfigError && e.code === 'E_SOFT_STORE_MODE' && /the store a names no backend of soft or tpm/.test(e.message), String(backend));
+  }
+  assert.equal(validateAdapterConfig({ adapter: 'git', stores: [{ id: 'a', invariant: 'consume', writable: true, backend: 'tpm', mode: 'enforce' }] }), true);
+});
+
 test('MIP-CONF-173: requesting a new Permit for a package in RECONCILING: rejected', async () => {
   const w = makeWorld();
   const s = seal(w, { n: 2 });

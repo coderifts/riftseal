@@ -7,21 +7,27 @@
 // between two reconciliations shows `non_fast_forward` or `deletion` turned off, or a `disabled` ruleset, the interval is not
 // verified.
 
+import { COMPARE_PAGE, readComparePages } from '../../executor/github-hook/compare-pages.js';
+
 export const PER_PAGE = 100;
 
 /** The result: { state: 'verified' | 'receiptless' | 'unknown' | 'unverified', head, receiptless: [sha], read, total, reason } */
 function result(o) { return { receiptless: [], read: 0, total: 0, reason: null, alerts: [], ...o }; }
 
+/**
+ * The compare range, paged as the hosted check pages it (issuer-sweep-1 (11): COMPARE_PAGE, MAX_COMPARE_PAGES); `truncated`: the
+ * list is not known to be complete without a total_commits to walk to (the caller holds it to the policy limit, fail-closed).
+ */
 async function readCompare(app, base, owner, repo, lastHead, head, { firstPageOnly }) {
-  const commits = []; let total = null;
-  for (let page = 1; ; page += 1) {
-    const r = await app.call('GET', `${base}/compare/${lastHead}...${head}`, { query: { per_page: PER_PAGE, page } });
-    if (r.status !== 200) return { ok: false, reason: `compare: HTTP ${r.status}` };
-    total = r.body.total_commits;
-    commits.push(...r.body.commits);
-    if (r.body.commits.length < PER_PAGE || firstPageOnly) break;
+  if (firstPageOnly) {
+    const r = await app.call('GET', `${base}/compare/${lastHead}...${head}`, { query: { per_page: COMPARE_PAGE, page: 1 } });
+    if (r.status !== 200 || !Array.isArray(r.body?.commits)) return { ok: false, reason: `compare: HTTP ${r.status}` };
+    return { ok: true, commits: r.body.commits, total: r.body.total_commits, truncated: null };
   }
-  return { ok: true, commits, total };
+  const read = await readComparePages((page) => app.call('GET', `${base}/compare/${lastHead}...${head}`, { query: { per_page: COMPARE_PAGE, page } }));
+  if (read.failed) return { ok: false, reason: `compare: HTTP ${read.failed.status}${read.failed.noList ? ' without a commit list' : ''}` };
+  // a total the Commit List walk can reach goes on as before; a list without an end and without a total cannot be completed
+  return { ok: true, commits: read.commits, total: read.total ?? read.commits.length, truncated: read.total === null ? read.truncated : null };
 }
 
 /** Commit List API backwards to the last reconciled head (up to the policy limit). */
@@ -119,6 +125,7 @@ export async function reconcile(app, { scope, lastHead, since, receipted, limit,
   if (head === lastHead) return result({ state: prot.interrupted ? 'unverified' : 'verified', head, reason: prot.interrupted, alerts });
   const cmp = await readCompare(app, base, scope.owner, scope.repo, lastHead, head, faults);
   if (!cmp.ok) return result({ state: 'unknown', head, reason: cmp.reason, alerts });
+  if (cmp.truncated) return result({ state: 'unknown', head, read: cmp.commits.length, total: cmp.total, reason: `compare: ${cmp.truncated}: the range is not known to be complete (policy limit ${limit})`, alerts });
   let commits = cmp.commits;
   if (cmp.total > commits.length && !faults.firstPageOnly) {
     if (cmp.total > limit) return result({ state: 'unknown', head, read: commits.length, total: cmp.total, reason: `total_commits (${cmp.total}) is above the policy limit (${limit})`, alerts });

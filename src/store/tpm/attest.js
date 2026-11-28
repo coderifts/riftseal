@@ -12,7 +12,11 @@ export function parseAttest(bytes) {
   const clockInfo = { clock: r.u64(), resetCount: r.u32(), restartCount: r.u32(), safe: r.u8() };
   const firmwareVersion = r.u64();
   let nv = null;
-  if (type === ST.ATTEST_NV) nv = { indexName: r.tpm2b(), offset: r.u16(), nvContents: r.tpm2b() };
+  if (type === ST.ATTEST_NV) {
+    nv = { indexName: r.tpm2b(), offset: r.u16(), nvContents: r.tpm2b() };
+    // issuer-sweep-1 (13): the NV certificate is the whole structure; a byte after it is not certified content, it is refused
+    if (!r.done) throw new Error(`TPMS_ATTEST: ${r.b.length - r.i} byte(s) after the structure`);
+  }
   return { magic, type, qualifiedSigner, extraData, clockInfo, firmwareVersion, nv };
 }
 
@@ -38,7 +42,7 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
  */
 export function checkNvCertify({ attest, signature, key, qualifiedName, extraData, indexName }) {
   let a;
-  try { a = parseAttest(attest); } catch { return { error: 'TPMS_ATTEST cannot be parsed' }; }
+  try { a = parseAttest(attest); } catch (e) { return { error: `TPMS_ATTEST cannot be parsed (${e.message})` }; }
   if (a.magic !== GENERATED_VALUE) return { error: 'the TPMS_ATTEST magic is not TPM_GENERATED_VALUE' };
   if (a.type !== ST.ATTEST_NV || !a.nv) return { error: 'the certificate is not TPM_ST_ATTEST_NV' };
   if (a.qualifiedSigner.length === 0 || a.extraData.length === 0) return { error: 'empty qualifiedSigner or extraData (ECDAA or missing qualifyingData, MIP-PROTO-19)' };

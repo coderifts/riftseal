@@ -9,6 +9,9 @@ import { chainInput, E0 } from './soft-tpm.js';
 import { makeHead } from './head.js';
 import { checkResolution } from './recovery.js';
 
+/** A write with an epoch older than the store's (MIP-PROTO-9); issuer-sweep-1 (1): the persisted store reuses it (src/store/soft/file-store.js). */
+export const E_STALE_EPOCH = 'E_STALE_EPOCH';
+
 export class StoreError extends Error {
   constructor(code, message) {
     super(`${code}: ${message}`);
@@ -97,7 +100,7 @@ export class SoftStore {
     if (!lease) throw new StoreError('E_NO_LEASE', 'write without a lease (MIP-PROTO-9)');
     if (lease.storeId !== this.storeId) throw new StoreError('E_LEASE_STORE', 'the lease is for another store');
     if (this.disk.revokedEpochs.includes(lease.epoch) || this.disk.reattestationRequired) throw new StoreError('E_EPOCH_REVOKED', 'a store with a revoked epoch cannot be written (MIP-PROTO-9)');
-    if (lease.epoch !== this.disk.epoch) throw new StoreError('E_STALE_EPOCH', `the write epoch is ${lease.epoch}, the store's current epoch is ${this.disk.epoch} (MIP-PROTO-9)`);
+    if (lease.epoch !== this.disk.epoch) throw new StoreError(E_STALE_EPOCH, `the write epoch is ${lease.epoch}, the store's current epoch is ${this.disk.epoch} (MIP-PROTO-9)`);
     if (this.now() >= lease.expiresAt - (lease.marginSeconds ?? 0)) throw new StoreError('E_LEASE_EXPIRED', 'lease expired (with the time_error_bound margin)');
   }
 

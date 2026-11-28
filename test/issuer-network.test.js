@@ -3,9 +3,10 @@
 // carries mip_version; a malformed or non-CBOR body → HTTP 400, without a PROTO-8 map, without jti and lease).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeWorld, seal, request, M } from './p2a/world.js';
+import { makeWorld, seal, request, issue, consume, M } from './p2a/world.js';
 import { startServer, client } from './p2a/net.js';
 import { CODES } from '../src/issuer/rejection.js';
+import { submissionToWire, submissionFromWire } from '../src/store/soft/codec.js';
 
 let w; let net;
 before(async () => { w = makeWorld(); net = await startServer(w.iss); });
@@ -96,4 +97,28 @@ test('MIP-WIRE-18: the CBOR map response of POST /v1/owner (nonce) and POST /v1/
   const a = await client(net.port).call('POST', '/v1/anchor', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce'], ['store_id', 'exec-store-1']]));
   assert.equal(a.status, 200);
   assert.equal(a.body.get('nonce').length, 16);
+});
+
+test('issuer-sweep-1 (13) MIP 1.2at 2.3 at POST /v1/anchor: a head submission with a field outside its form (at its top level, in a triple, in a head) or without one of its fields is HTTP 400 without a body, not a submission with the field dropped; the same submission without it is answered', async () => {
+  // one consumption since the last anchor, so that the submission carries a triple
+  assert.equal((await consume(w, issue(w, seal(w, { domain: 'github:o/net-anchor-13' })))).result.state, 'COMMITTED');
+  const wire = () => submissionToWire(w.store.anchorSubmission(w.iss.anchorNonce(w.store.storeId)));
+  assert.ok(wire().get('triples').length > 0);
+  const post = (submission) => client(net.port).call('POST', '/v1/anchor', M([['mip_version', 'riftseal-mip/1.0'], ['kind', 'submit'], ['store_id', w.store.storeId], ['submission', submission]]));
+  const extra = (m) => new Map([...m, ['extra', 1]]);
+  const edits = {
+    top: (m) => extra(m),
+    triple: (m) => new Map([...m].map(([k, v]) => [k, k === 'triples' ? v.map((t, i) => (i === 0 ? extra(t) : t)) : v])),
+    head: (m) => new Map([...m].map(([k, v]) => [k, k === 'head' ? extra(v) : v])),
+    missing: (m) => new Map([...m].filter(([k]) => k !== 'evidence')),
+  };
+  for (const [what, edit] of Object.entries(edits)) {
+    const sent = edit(wire());
+    assert.throws(() => submissionFromWire(sent), /^Error: the head submission/, what);
+    const r = await post(sent);
+    assert.deepEqual([r.status, r.body], [400, null], what);
+  }
+  const ok = await post(wire());
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.get('mip_version'), 'riftseal-mip/1.0');
 });

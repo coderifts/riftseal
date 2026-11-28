@@ -15,11 +15,18 @@ test('approval binding (i): the approvals for one package do not issue a Permit 
   const a = seal(w, { domain: 'github:o/r#a' });
   const b = seal(w, { domain: 'github:o/r#b' });
   assert.notDeepEqual(a.digest, b.digest);
-  const r = ask(w, request(w, b, { approvals: approvals(w, a.digest) }));
+  const recs = approvals(w, a.digest);
+  const r = ask(w, request(w, b, { approvals: recs }));
   assert.equal(r.rejection?.code, 'E_DIGEST_MISMATCH');
   assert.equal(r.rejection.fieldPath, 'approvals');
-  // the nonces were consumed by the check: the same records do not issue the Permit for their own package afterwards either
-  assert.equal(ask(w, request(w, a, { approvals: r.rejection && approvals(w, a.digest) })).bytes instanceof Uint8Array, true, 'fresh approvals for package a still work');
+  // issuer-sweep-1 (6): the nonce is used once before the decision, on purpose (MIP-OBJ-27): verifyAssertionRecord consumes it
+  // before the package digest is compared, so a record shown with a wrong package is spent and cannot be replayed afterwards.
+  // Resent for its own package, the spent records give no Permit: the first one is named E_NONCE_REUSED
+  const again = ask(w, request(w, a, { approvals: recs }));
+  assert.equal(again.bytes, undefined, 'no Permit from the spent records');
+  assert.deepEqual([again.rejection?.code, again.rejection?.fieldPath], ['E_HUMAN_PENDING', 'approvals']);
+  assert.match(again.rejection.hint, /^invalid approval \(E_NONCE_REUSED\)$/);
+  assert.equal(ask(w, request(w, a, { approvals: approvals(w, a.digest) })).bytes instanceof Uint8Array, true, 'fresh approvals for package a still work');
 });
 
 test('approval binding (ii): the decision is per package (MIP-OBJ-33 APPROVAL_DECIDED): the same binding again is E_BINDING_HELD; another binding of the package is issued without the approvals being read again, and the Permit carries the records of the one decision', () => {

@@ -42,7 +42,7 @@ function world() {
   let n = 0;
   const iss = new Issuer({
     signer: { alg: -19, kid: K.issuer.kid, signRaw: K.issuer.signRaw, publicKey: K.issuer.publicKey, coseKey: K.issuer.coseKey },
-    ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config: { newJti: () => label(`jti-${++n}`, 16) },
+    ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config: { newJti: () => label(`jti-${++n}`, 16), enforcement: 'observe', inventory: () => 'clean' }, // issuer-sweep-1 (3): named, no default
   });
   iss.canary = new CanaryList({ hmacKey: label('hmac-key', 32) });
   iss.loadPolicy(signAs(K.owner, 'policy', policyPayload(K)));

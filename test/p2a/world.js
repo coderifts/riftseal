@@ -69,7 +69,9 @@ export function makeWorld(o = {}) {
   const clock = { t: o.t ?? T0 };
   const now = () => clock.t;
   // MIP 1.2aq-c (MIP-SOLO-9): in the solo profile approval_origin is required; the test world default is the origin of the fixture assertions
-  const config = o.config?.profile === 'solo' && !('approvalOrigin' in o.config) ? { ...o.config, approvalOrigin: ORIGIN } : (o.config ?? {});
+  // issuer-sweep-1 (3): the issuer has no default enforcement or inventory; the test world names observe and a clean inventory
+  const given = { enforcement: 'observe', inventory: () => 'clean', ...(o.config ?? {}) };
+  const config = given.profile === 'solo' && !('approvalOrigin' in given) ? { ...given, approvalOrigin: ORIGIN } : given;
   const iss = new Issuer({ signer: signer(K.issuer), ownerKey: K.owner.publicKey, executorKeys: [K.executor.coseKey], now, config, canaryCheck: o.canaryCheck, def17Log: o.def17Log ?? null });
   const policy = (o.policy ?? ((p) => p))(policyPayload(K));
   // MIP 1.2an (MIP-PROTO-1–3): the timing parameters are fields of the owner-signed policy

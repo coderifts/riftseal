@@ -26,6 +26,8 @@ export const historyArchiveFile = (n) => `mandate-history-archive.${n}.cose`;
 const ARCHIVE_RE = /^mandate-history-archive\.(\d+)\.cose$/;
 export function readHistoryArchive(dir) {
   const found = (existsSync(dir) ? readdirSync(dir) : []).map((n) => ARCHIVE_RE.exec(n)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => a - b);
+  // issuer-sweep-1 (13): a gap is an error, as for the key changes (the archive is only appended to)
+  found.forEach((n, i) => { if (n !== i) throw new Error(`the runtime directory holds archived mandate history elements ${found.join(', ')}: not a run from 0`); });
   return found.map((n) => new Uint8Array(readFileSync(join(dir, historyArchiveFile(n)))));
 }
 

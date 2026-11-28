@@ -39,15 +39,19 @@ export async function publishReceiptBundle(app, repo, { jti, bytes, web = GITHUB
   }
 }
 
-/** The commit on `head`'s line that first carries `path` with `blob` (the head itself when the path is new on it). */
+/**
+ * The commit on `head`'s line that first carries `path` with `blob` (the head itself when the path is new on it). issuer-sweep-1
+ * (13): a commit or a contents read that fails is a ChainError (the carrier is not known), not the head named as the carrier.
+ */
 async function carrier(app, base, head, path, blob) {
   let oid = head;
   for (let n = 0; n < 1000; n += 1) {
     const c = await app.call('GET', `${base}/git/commits/${oid}`);
-    if (c.status !== 200) return head;
+    if (c.status !== 200) throw new ChainError(`the commit ${oid} of ${RECEIPT_REF} cannot be read (${httpOf(c)}): the commit that carries ${path} is not known`);
     const parent = c.body.parents?.[0]?.sha;
     if (!parent) return oid;
     const p = await app.call('GET', `${base}/contents/${path}`, { query: { ref: parent } });
+    if (![200, 404].includes(p.status)) throw new ChainError(`${path} at ${parent} cannot be read (${httpOf(p)}): the commit that carries it is not known`);
     if (p.status !== 200 || p.body?.sha !== blob) return oid;
     oid = parent;
   }
