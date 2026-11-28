@@ -36,7 +36,7 @@ fixtures is.
 
 ## What is not a security defect
 
-These are limits the MIP states as normative text. Code that behaves as the rule says is working as specified; a report that
+These are the limits the MIP states as normative text and the profile's stated limits in the README section "What it does NOT prove". Code that behaves as the rule says is working as specified; a report that
 the code does *more* than the rule allows (for example, claims protection the rule disclaims) is in scope. The list in the
 README section "What it does NOT prove" (`README.md`) is the profile's stated limit: what it lists is not the subject of a
 vulnerability report.
@@ -69,6 +69,13 @@ vulnerability report.
     receipt is written for the jti; the decision is the operator's.
   - `E_MANDATE_NOT_CURRENT`: the verifier does not accept a receipt whose Permit mandate is not current per the mandate history
     (MIP-DEF-21, MIP-VER-7), and the preflight's `mandate-history` line names it before serve writes one.
+- **The operator's own attestation.** The operator who runs the issuer, the executor and the store holds every key except the
+  approvers' and the owner's, so a receipt is the operator's own attestation until an outside party witnesses it, and this
+  release has none (README, "What it does NOT prove").
+- **Policy and mandate against the operator.** The policy and the mandate decide what the issuer issues and are no wall against
+  the operator who runs it (README, "What it does NOT prove").
+- **Verifier parity.** The byte-identical output of the two verifiers proves that they agree, not that the profile is right; a
+  gap that both share is not caught (README, "What it does NOT prove").
 - **A compromised recovery key.** With one owner, the holder of a leaked recovery key can introduce any owner key with a
   `compromise` key change, and the verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22,
   MIP-OBJ-46, MIP-DIV-21). Replacing the recovery key is not a key change object but a new pin, and it stops the holder only at

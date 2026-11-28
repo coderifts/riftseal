@@ -11,6 +11,25 @@ observed (MIP-OBJ-39); and two independent verifiers, JavaScript and Python, jud
 output (MIP-VER-25). How much a receipt proves is capped by what was measured (MIP-VER-16); see
 [What it does NOT prove](#what-it-does-not-prove).
 
+A merge on GitHub is one effect among several. The self-hosted git hook, the MCP and HTTP broker and the DB adapter walk the same
+chain of mandate, Permit, consumption and receipt; the table in
+[Run the issuer and an executor locally](#run-the-issuer-and-an-executor-locally) names each one and the test that runs it. The
+entry mode is the software authenticator, `key_class` B, the labelled weaker mode: its approvals are not a second hardware key,
+and the receipt says so, since the `substitutes` of its `solo` descriptor then omit `second_hardware_key`. The strict mode is the
+solo profile with two enrolled hardware keys, `key_class` A ([The solo approver](#the-solo-approver)).
+
+Three facts up front. The agent holds no GitHub credential of its own: for each request the hosted runtime issues it an
+installation token of the executor PR App, only to a workload of the mandate's `scope.workloads` and narrowed to the work
+repository, and the agent revokes it on a failure too ([Install a hosted solo deployment](#install-a-hosted-solo-deployment)).
+The required `riftseal` check counts only from the check App by its App ID: the rulesets step writes it so and replaces a check
+bound to another App, a same-named check of another App leaves the target in observe, a ruleset event since the inventory's last
+read makes the inventory unknown until it reads again (the preflight fails when the inventory App is not subscribed to
+`repository_ruleset`), and at the consumption the writers are counted again. A receipt bundle carries the signed Permit with its
+policy and mandate digests and epochs, the kid of each signing key, the owner-signed mandate and policy and, in the solo profile,
+the `solo` descriptor, so the verifier checks the issuance again offline from the bundle (the mandate digest, the epochs against
+the issuer's revocation snapshot, each kid against the pin and the key status, the policy's owner signature, the `solo`
+descriptor passed through), and the receipt core is to carry no personal data (MIP-SEAL-27, a deployment obligation).
+
 ## What is open
 
 Everything in this repository: the MIP and its generator (`spec/mip/`), the issuer, the executor-side consumption points and
@@ -492,8 +511,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 
 ## What it does NOT prove
 
-A verified receipt is evidence about one sealed effect, judged offline against the MIP. Its strength is capped by what was
-measured, and every cap below is a normative rule, not a caveat added here. The `proves` value in the verifier output (section
+A verified receipt is evidence about one sealed effect, judged offline against the MIP. Its strength is capped by what was measured. The list holds two kinds: caps that follow from a normative MIP rule, each naming its rule, and the profile's own stated limits, which name no rule. The `proves` value in the verifier output (section
 5.1) is the receipt's claim after the ceiling has been applied; nothing in this list is ever raised by a receipt field.
 
 - **No more than the row allows.** The `proves` ceiling comes from a fixed nine-row table (MIP-VER-16). An `observe` receipt
@@ -535,7 +553,18 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
 
   A receipt does not show that a deployment kept them.
 - **The approver page against the same OS user.** The integrity of the approver page's display against an agent running as the
-  same OS user is not proven; what the hardware key still gives is the physical touch, so there is no silent self-approval.
+  same OS user is not proven; what the hardware key still gives is the physical touch, so there is no silent self-approval. What
+  a signer sees is the attack surface of an approval; NCC Group's analysis of the Bybit hack says: "The attack compromised the transaction approval process by altering what Bybit’s signers saw when approving a cold wallet transaction, causing them to unknowingly authorize an transaction that resulted in a loss of funds."
+- **The operator is not a witness against itself.** The operator who runs the issuer, the executor and the store holds every
+  key in play except the approvers' keys and the owner's, so a receipt is the operator's own attestation until an outside party
+  witnesses it, and this release has no such witness (an RFC 3161 time stamp, where the store is anchored, dates a store head;
+  it does not witness the effect).
+- **Policy and mandate are not a wall against the operator.** The policy and the mandate decide what the issuer issues; they do
+  not stop the operator who runs the issuer.
+- **Two verifiers prove parity, not correctness.** The byte-identical output of the JavaScript and the Python verifier proves
+  that the two agree; it does not prove that the profile itself is right, and a gap that both share is not caught.
+- **Not the build platform.** A receipt does not prove the integrity of the platform that built the code or ran the executor. In
+  OpenSSF's words on the Mini Shai-Hulud attack: "A signed artifact is not necessarily a trustworthy one."
 - **The `solo` descriptor is information, not a verdict.** In the solo profile the receipt may name the substitutes used. That
   field comes from the issuer's deployment configuration, and the verifier only checks its enum and passes it through
   (MIP-SOLO-8, MIP-VER-29).
@@ -544,7 +573,9 @@ measured, and every cap below is a normative rule, not a caveat added here. The 
 
 Claude Approvals, part of Anthropic's Claude Ship launch of November 2026, is a required check with a policy that asks people for
 approval. Its documentation says: "If you use GitHub auto-merge or a merge queue with a policy that doesn’t require a person’s approval, a change can merge without anyone acting." (approvals-github-rules) "The person that Approvals asks for can be the pull request’s author" (approvals-policy). "With seats: 0, a pull request that a bot wrote can merge when no person has looked at it" (approvals). "If you allow any source, GitHub accepts a check named Claude Approvals from elsewhere."
-(approvals-setup)
+(approvals-setup) The same documentation says: "Approvals is in public beta for Claude organizations on" Team and Enterprise plans
+(the plan names are the link text of that sentence), "It works on github.com, including GitHub Enterprise Cloud." (approvals) and
+"GitHub can count Claude’s approving review as one approval." (approvals-github-rules)
 
 RiftSeal is not a policy over who approves. It is an issuer that signs a Permit for one sealed tree only after the approvals the
 owner's signed mandate names, a check the merge queue consumes once, and a receipt two verifiers judge offline. The required
@@ -553,6 +584,27 @@ way and the preflight measures it, so a check with that name from another source
 assertions of enrolled keys over the rendered change, not a comment or a review; the pull request's author is the executor PR App,
 which holds no approver key, measured live on 2026-11-22. What a receipt does not prove is the list above, and this section adds
 nothing to it.
+
+## Next to an in-repo signed policy: gittuf
+
+gittuf keeps the security policy of a repository in the repository itself and has changes signed against it with thresholds. Its
+documentation says: "gittuf policy metadata is stored in the repository." (design) and "Each rule can also be configured to specify the minimum number of approvals required to satisfy the rule." (gittuf.dev) Verification is open to every reader of the
+repository: "any developer who can read from the repository can use the gittuf tool to verify the policies were followed for the repository’s changes." (design) It is licensed Apache-2.0 (the GitHub API's license field), and "gittuf is an incubating project at the" OpenSSF (gittuf.dev). On the four documentation pages read on 2026-11-28 (gittuf.dev, policy, global-rules, design) the
+words agent, single-use, one-time, nonce and replay do not occur; that is a count over those pages, not a statement about gittuf.
+
+What RiftSeal adds is measured in its tests. The consuming check activates a Permit once in the merge queue, and the same Permit
+on another pull request is refused as consumed. The mandate is the agent's: a Permit request from a workload outside its
+`scope.workloads` is refused (`E_MANDATE_SCOPE`). The receipt states the transition the executor observed, not only the signed
+intent. The required `riftseal` check counts only from the deployment's check App, bound by its App ID.
+
+## Next to a merge receipt: EMILIA Protocol and Permission Protocol
+
+Two other projects sign a receipt around a merge. The EMILIA Protocol's merge gate says: "The Action does not claim one-time receipt consumption." (its merge gate README) and its receipts draft says: "A receipt is evidence, not authorization."
+(draft-schrock-ep-authorization-receipts-13) Permission Protocol's deploy gate says: "mode=deploy always redeems the receipt so one approval ships once." (its action.yml) and its receipt specification says: "It proves authorization. It does not prove that the action ran, that it succeeded, or that the decision was wise." (receipt-spec SPEC.md)
+
+By the same measure: RiftSeal consumes the Permit's jti once, at the consumption point's store, before the effect (MIP-PROTO-9,
+MIP-PROTO-11); a second use of the same Permit is refused. It observes the effect and writes what it observed into the receipt
+(MIP-OBJ-39). What the receipt does not prove is the list in [What it does NOT prove](#what-it-does-not-prove).
 
 ## Security
 
