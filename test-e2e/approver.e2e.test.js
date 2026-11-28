@@ -281,11 +281,14 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     const replay = issue(w, other, { approvals: records, displayDigest: view });
     assert.match(replay.rejection?.hint ?? '', /invalid approval \(E_NONCE_REUSED\)/);
 
-    // ---- a fallen sign count: key one comes back with its counter reset; the issuer refuses (E_SIGN_COUNT) ----
+    // ---- a fallen sign count: key one comes back with its counter reset. e2e-fix-1: since issuer-sweep-1 (4) the approver service
+    // checks the sign count with the issuer's rule (checkSignCount) and refuses it at once (E_SIGN_COUNT, HTTP 422), so the record
+    // is not taken and the request is not handed over; the issuer's own table stays the deciding one (MIP-CONF-863,
+    // test/assertion-checks.test.js) ----
     const fallen = await approveWith([{ ...cred1, signCount: 0 }, { ...cred2, signCount: 1000 }]);
-    const fallenRecords = fallen.done.json.records_hex.map((h) => decode(new Uint8Array(Buffer.from(h, 'hex'))));
-    const r = issue(w, fallen.s, { approvals: fallenRecords, displayDigest: fallenRecords[0].get('content')[2] });
-    assert.match(r.rejection?.hint ?? '', /invalid approval \(E_SIGN_COUNT\)/);
+    assert.match(fallen.said[0], /^E_SIGN_COUNT: the sign count \d+ is not greater than the last one seen \(\d+\) for this credential: a cloned or replayed authenticator$/);
+    assert.equal(fallen.said[1], 'Approval 1 of 2 recorded; another approver key is needed.');
+    assert.deepEqual(fallen.done.json, { id: fallen.id, state: 'pending' }, 'no records handed over');
 
     // ---- an assertion from another origin (sub.approve.riftseal.invalid): the service refuses it (E_ORIGIN) ----
     const s3 = sealMaterials(w, [MATERIALS.git], { domain: 'github:o/r#e2e-origin' });

@@ -88,11 +88,17 @@ test('issuer-sweep-1 (4) approver service: the same security key with the same s
       return t.browser('POST', `/api/requests/${id}/assertion`, browserAssertion(t.w.K.approver1, o.json.publicKey, { origin: t.origin, signCount }));
     };
     const n = nextSignCount(t.w.K.approver1) + 100;
-    const first = await approve(await put(), n);
+    const firstId = await put();
+    const first = await approve(firstId, n);
     assert.equal(first.status, 200, first.text);
-    const same = await approve(await put(), n);
+    const ready = await t.agent('GET', `/v1/requests/${firstId}`);
+    assert.deepEqual([ready.json.state, ready.json.records_hex.length], ['ready', 1], 'the accepted record is handed over');
+    const sameId = await put();
+    const same = await approve(sameId, n);
     assert.equal(same.status, 422, same.text);
     assert.match(same.json.error, /^E_SIGN_COUNT: the sign count \d+ is not greater than the last one seen \(\d+\) for this credential: a cloned or replayed authenticator$/);
+    // e2e-fix-1: the agent API after the refused approval: the request stays pending, no records_hex (the shape the e2e test reads)
+    assert.deepEqual((await t.agent('GET', `/v1/requests/${sameId}`)).json, { id: sameId, state: 'pending' });
     const next = await approve(await put(), n + 1);
     assert.equal(next.status, 200, next.text);
   } finally { await t.close(); }
