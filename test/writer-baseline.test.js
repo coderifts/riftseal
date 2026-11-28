@@ -16,6 +16,7 @@ import { signerOf } from '../src/issuer/github/runtime.js';
 import { signObject } from '../src/provision/objects.js';
 import { preflight, formatLine } from '../src/issuer/github/preflight.js';
 import { machine, provision } from './p5/provisioned.js';
+import { boundedAfter } from './bounded-after.js';
 
 const M = (e) => new Map(e);
 const T1 = '2026-11-19T09:00:00Z';
@@ -205,3 +206,6 @@ test('live-pr-app-2 provision writers (l16): an unchanged inventory (the install
     assert.ok(userCalls(from).length > 0);
   } finally { m.cleanup(); await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

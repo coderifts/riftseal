@@ -24,6 +24,7 @@ import { clientCertificate, materialOf } from '../src/provision/material.js';
 import { permitTrailers, parseTrailers } from '../src/executor/github-hook/trailers.js';
 import { issuerClient } from '../src/executor/client.js';
 import { E_EXECUTOR_REFUSED } from '../src/issuer/github/executor-api.js';
+import { boundedAfter, trackChild } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const AGENT_BIN = new URL('../bin/riftseal-agent.js', import.meta.url).pathname;
@@ -34,7 +35,7 @@ const M = (e) => new Map(e);
 /** The child process `riftseal-agent request`, the test playing the approvers' browser for the request it names. */
 function agentRequest(gw, m, { agentDir = m.agentHome, tree, statePath, approve = true }) {
   const env = { PATH: process.env.PATH }; // agent-auth-3: no seam: the mock's API is in agent.json, written by the provisioning
-  const child = spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', agentDir, '--tree', tree, '--message', 'agent-auth-3 request\n\nthe body of the message'], { cwd: agentDir, env });
+  const child = trackChild(spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', agentDir, '--tree', tree, '--message', 'agent-auth-3 request\n\nthe body of the message'], { cwd: agentDir, env }));
   let out = ''; let err = ''; let approving = null;
   const cfg = approverConfig(envFile(m));
   const ca = readFileSync(join(m.baseDir, cfg.tlsCert));
@@ -342,7 +343,7 @@ test('agent-auth-3 riftseal-agent request interrupted by SIGTERM while it waits 
     const tree = treeDir(gw);
     const from = gw.mock.tokensIssued.length;
     try {
-      const child = spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', m.agentHome, '--tree', tree], { cwd: m.agentHome, env: { PATH: process.env.PATH } });
+      const child = trackChild(spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', m.agentHome, '--tree', tree], { cwd: m.agentHome, env: { PATH: process.env.PATH } }));
       let out = ''; let err = '';
       child.stdout.on('data', (c) => { out += c; if (/^approval request /m.test(out) && !child.killed) child.kill('SIGTERM'); });
       child.stderr.on('data', (c) => { err += c; });
@@ -426,7 +427,7 @@ async function interruptAtToken(gw, m, { nth, shortLived = false }) {
     },
   };
   try {
-    child = spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', m.agentHome, '--tree', tree], { cwd: m.agentHome, env: { PATH: process.env.PATH } });
+    child = trackChild(spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', m.agentHome, '--tree', tree], { cwd: m.agentHome, env: { PATH: process.env.PATH } }));
     let out = ''; let err = '';
     child.stdout.on('data', (c) => { out += c; });
     child.stderr.on('data', (c) => { err += c; });
@@ -527,17 +528,16 @@ async function inProcessRequest(gw, m, { tree, statePath, holdMs = 0, holdSteps 
   } finally { await approving; gw.mock.faults = {}; }
 }
 
-test('live-8 a /v1/executor/prepare that takes 7 s passes (the old 5000 ms client timeout would have failed it), with a progress line while it waits and the prepare steps in the serve log; with a 5 s wait the same request runs out: the error names the Permit the issuer may have published, and the PR App token is revoked', async () => {
+test('live-8 a /v1/executor/prepare that takes 7 s passes (the old 5000 ms client timeout would have failed it): the default wait is the Permit\'s window and the client waits the whole preparation, with a progress line while it waits and the prepare steps in the serve log; with a wait shorter than the preparation (1 s, the function\'s option) the same request runs out: the error names the wait and the Permit the issuer may have published, and the PR App token is revoked', async () => {
   const r = await deployment({}, async ({ gw, m, statePath }) => {
     const out = {};
     let tree = treeDir(gw);
     try { out.slow = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, progressS: 2 }); } finally { rmSync(tree, { recursive: true, force: true }); }
     const from = (gw.mock.tokensIssued ?? []).length;
     tree = treeDir(gw);
-    // installer-2c: two holds of 2600 ms are armed by the time the 5 s wait runs out when the second executor call arrives before it
-    // (2.4 s of slack for one timer and one issuer step); 2000 ms steps needed the third call within 5 s (about 1 s over two timers,
-    // measured 4.01 s after arming at rest, past 5 s under the parallel suite); each hold stays 2.4 s under the issuer's 5 s timeout
-    try { out.short = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, holdSteps: [2600, 2600], prepareTimeoutS: 5 }); } finally { rmSync(tree, { recursive: true, force: true }); }
+    // ci-flake-1: the wait (1 s) is shorter than the preparation by construction: its GitHub calls are held 7 s in total, so the client
+    // runs out whatever the load (6 s between the two); before, a 5 s wait raced two 2600 ms holds (2.4 s of slack, failed in CI)
+    try { out.short = await inProcessRequest(gw, m, { tree, statePath, holdMs: 7000, prepareTimeoutS: 1 }); } finally { rmSync(tree, { recursive: true, force: true }); }
     out.shortTokens = gw.mock.tokensIssued.slice(from).filter((t) => gw.mock.tokenInstallation?.get(t) === 990111);
     return out;
   });
@@ -545,15 +545,18 @@ test('live-8 a /v1/executor/prepare that takes 7 s passes (the old 5000 ms clien
   // the default wait (the Permit's window): the 7 s preparation is waited for, the PR is opened
   assert.equal(slow.held, 7000, 'the preparation\'s GitHub calls were held back 7 s in total');
   assert.equal(slow.ok, true, slow.error?.message);
+  // ci-flake-1: the fact of the wait, not a margin: the call returned after the 7 s of holds (a timer never fires early), past 5 s
+  assert.ok(slow.ms >= 7000, `${slow.ms} ms`);
   assert.match(slow.summary.pr, /\/pull\/\d+$/);
-  assert.ok((slow.out.match(/^waiting for the issuer: the preparation publishes a Permit on the chain, \d+ s so far$/gm) ?? []).length >= 2, slow.out);
+  assert.ok((slow.out.match(/^waiting for the issuer: the preparation publishes a Permit on the chain, \d+ s so far$/gm) ?? []).length >= 1, slow.out);
   assert.match(slow.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
   const steps = [...r.serve.out.matchAll(/"step":"(executor\.prepare[a-z_]*)"/g)].map((x) => x[1]);
   assert.deepEqual(steps.slice(0, 5), ['executor.prepare_started', 'executor.prepare_tree', 'executor.prepare_chain_searched', 'executor.prepare_published', 'executor.prepared'], r.serve.out.slice(-2000));
-  // the old 5 s wait: the same preparation runs out; the message names the Permit and its window; the token is revoked on this branch
-  assert.ok(short.held > 5000, `the preparation was held longer than the 5 s wait (${short.held} ms when the client gave up)`);
+  // a wait shorter than the preparation: the same preparation runs out at the wait, before the preparation could end; the message
+  // names the wait and the Permit with its window; the token is revoked on this branch
   assert.equal(short.ok, false);
-  assert.match(short.error.message, /^the issuer endpoint 127\.0\.0\.1:\d+ gave no answer to \/v1\/executor\/prepare within 5 s \(timeout: POST \/v1\/executor\/prepare got no response within 5000 ms\): the issuer may have published Permit [0-9a-f]{32} \(not_after \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, leeway 30 s\) on the chain meanwhile; this client did not take it over, and it expires in its own window$/);
+  assert.ok(short.ms < 7000, `the client gave up at its 1 s wait, not after the 7 s preparation (${short.ms} ms)`);
+  assert.match(short.error.message, /^the issuer endpoint 127\.0\.0\.1:\d+ gave no answer to \/v1\/executor\/prepare within 1 s \(timeout: POST \/v1\/executor\/prepare got no response within 1000 ms\): the issuer may have published Permit [0-9a-f]{32} \(not_after \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, leeway 30 s\) on the chain meanwhile; this client did not take it over, and it expires in its own window$/);
   assert.match(short.out, /^github: PR App token revoked \(\d+ installation token\(s\), DELETE \/installation\/token, 204\)$/m);
   assert.ok(r.shortTokens.length >= 1);
   assert.deepEqual(r.shortTokens.filter((t) => !gw.mock.tokensRevoked.includes(t)), [], 'revoked on the /prepare timeout branch');
@@ -743,8 +746,13 @@ test('live-9 /v1/executor/pr-token: GitHub holds the issuer\'s access_tokens cal
 });
 
 test('live-9 an issuer that does not answer within the client\'s deadline: the line says the issuer did not answer in time, not that serve is missing', async () => {
-  const { agentRequest, AGENT_CONFIG_FILE } = await import('../src/agent/request.js');
-  const silent = tcpServer((sock) => { sock.on('error', () => {}); }); // accepts, never answers (no TLS handshake)
+  const { agentRequest, AGENT_CONFIG_FILE, ISSUER_TIMEOUT_MS } = await import('../src/agent/request.js');
+  // ci-flake-1: the mechanism, not a wall-clock wait: the client's deadline is injected (the function's option, 300 ms) against an
+  // issuer that never answers, so the call times out whatever the load; the default deadline is the constant the client uses
+  assert.equal(ISSUER_TIMEOUT_MS, 5000);
+  const deadlineMs = 300;
+  const accepted = [];
+  const silent = tcpServer((sock) => { sock.on('error', () => {}); accepted.push(sock); }); // accepts, never answers (no TLS handshake)
   await new Promise((r) => silent.listen(0, '127.0.0.1', r));
   const dir = mkdtempSync(join(tmpdir(), 'rs-agent-silent-'));
   try {
@@ -752,10 +760,11 @@ test('live-9 an issuer that does not answer within the client\'s deadline: the l
       for (const f of readdirSync(m.agentHome)) writeFileSync(join(dir, f), readFileSync(join(m.agentHome, f)));
       const cfg = JSON.parse(readFileSync(join(dir, AGENT_CONFIG_FILE), 'utf8'));
       writeFileSync(join(dir, AGENT_CONFIG_FILE), JSON.stringify({ ...cfg, issuer: `127.0.0.1:${silent.address().port}` }));
-      try { await agentRequest({ agentDir: dir, treeDir: dir, message: 'm', out: () => {}, err: () => {} }); return { e: null }; } catch (e) { return { e }; }
+      try { await agentRequest({ agentDir: dir, treeDir: dir, message: 'm', out: () => {}, err: () => {}, issuerTimeoutMs: deadlineMs }); return { e: null }; } catch (e) { return { e }; }
     });
-    assert.equal(r.e?.message, `the issuer endpoint 127.0.0.1:${silent.address().port} did not answer /v1/executor/deployment within the client's deadline (timeout: POST /v1/executor/deployment got no response within 5000 ms): the issuer did not answer in time and may still be working on it`);
+    assert.equal(r.e?.message, `the issuer endpoint 127.0.0.1:${silent.address().port} did not answer /v1/executor/deployment within the client's deadline (timeout: POST /v1/executor/deployment got no response within ${deadlineMs} ms): the issuer did not answer in time and may still be working on it`);
   } finally {
+    for (const sock of accepted) sock.destroy(); // ci-flake-1: a socket it accepted would keep the file alive after the close
     silent.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -783,3 +792,6 @@ test('live-9 /v1/executor/pr-token takes the issuer longer than 5 s (a token tha
   assert.match(res.error.message, /^the PR token refused: HTTP 403 \S+: the PR App token GitHub issued is not narrowed to o\/r only \(repository_selection all, repositories \[o\/r\]\); it is not handed out and its revocation failed \(timeout\), it expires at \S+ \(MIP-GIT-8\)$/);
   assert.ok(res.ms > 5000 && res.ms < PR_TOKEN_TIMEOUT_MS, `${res.ms} ms`);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

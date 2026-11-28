@@ -15,6 +15,7 @@ import { BUILTINS, translatorDigest } from '../src/xlt/registry.js';
 import { decode, encode } from '../src/cbor.js';
 import { githubWorld, addPrApp } from './p3/github-world.js';
 import { machine, provision } from './p5/provisioned.js';
+import { boundedAfter } from './bounded-after.js';
 
 const OLD_GIT_DIGEST = '7b90b03430d95115d67e6216f39564c3b642814e5b19b91e7317614953b61f36';
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -178,3 +179,6 @@ test('path-scope-1b the tree reads are strict: a listing or a tree without `trun
   }
   assert.deepEqual(await fetchTreeListing(app({ tree, truncated: false }), { owner: 'o', repo: 'r' }, 't'), [{ path: 'a', mode: '100644', oid: 's' }]);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

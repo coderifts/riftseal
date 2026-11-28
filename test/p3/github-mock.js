@@ -12,6 +12,7 @@ import { createHash, createHmac, generateKeyPairSync, randomBytes } from 'node:c
 import { readFileSync } from 'node:fs';
 import { verifyAppJwt } from '../../src/issuer/github/jwt.js';
 import { makeTree, commitOid, blobOid, treeOid } from './git-objects.js';
+import { trackServer } from '../bounded-after.js';
 
 const CA_DIR = new URL('../../conformance/keys/ca/', import.meta.url);
 export const pem = (f) => readFileSync(new URL(f, CA_DIR));
@@ -172,6 +173,7 @@ export class GithubMock {
   async start() {
     this.srv = createServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem') }, (req, res) => this.#handle(req, res));
     await new Promise((r) => this.srv.listen(0, '127.0.0.1', r));
+    trackServer(this.srv); // ci-flake-1: closed by the file's bounded after hook if a test leaves it open
     this.port = this.srv.address().port;
     this.baseUrl = `https://127.0.0.1:${this.port}/`;
     this.ca = pem('ca.cert.pem');
@@ -180,6 +182,8 @@ export class GithubMock {
 
   async close() {
     await this.idle();
+    // ci-flake-1: a kept-alive connection does not hold the close (the close of a server waits for its open connections)
+    this.srv.closeAllConnections?.();
     return new Promise((r) => this.srv.close(r));
   }
 

@@ -12,6 +12,7 @@ import { permitDigest } from '../src/executor/github-hook/permit-chain.js';
 import { signReceipt } from '../src/executor/receipt.js';
 import { verifyBundle } from '../src/verifier/index.js';
 import { swtpmCleanup, SKIP } from './p2a/tpm-world.js';
+import { boundedAfter } from './bounded-after.js';
 
 swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 
@@ -235,3 +236,6 @@ test('MIP-CONF-678: hosted check with a store without TPM, the receipt carries E
     }
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

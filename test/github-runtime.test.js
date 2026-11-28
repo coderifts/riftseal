@@ -34,6 +34,7 @@ import { pem } from './p3/github-mock.js';
 import { reattestation, M, keys, DISPLAY } from './p2a/world.js';
 import { signObject } from '../src/fixtures/bundle-build.js';
 import { RP_ID, ORIGIN } from '../src/fixtures/build.js';
+import { boundedAfter } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const UID = process.getuid();
@@ -942,3 +943,6 @@ test('MIP-CONF-890 path-scope-1b: under the whole tree `/` the issuance goes on 
     await gw.close();
   }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

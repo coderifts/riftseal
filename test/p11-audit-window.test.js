@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { githubWorld } from './p3/github-world.js';
 import { auditWindow } from '../src/issuer/github/audit-window.js';
+import { boundedAfter } from './bounded-after.js';
 
 const scope = { org: 'o', owner: 'o', repo: 'r' };
 
@@ -32,3 +33,6 @@ test('MIP-CONF-229: the window measurement computed from the `protected_branch.p
     } finally { await gw.close(); }
   }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

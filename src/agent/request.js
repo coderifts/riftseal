@@ -42,6 +42,11 @@ export const AGENT_CONFIG_FORMAT = 'riftseal-agent-config/1';
 export const LIVE_GITHUB_API = 'https://api.github.com';
 export const PERMIT_TIMEOUT_S = 120;
 /**
+ * ci-flake-1: the agent's deadline for an issuer call that names none of its own (/v1/executor/deployment and the other short routes),
+ * the issuer client's default; `o.issuerTimeoutMs` is a test's shorter deadline, the function's option only (as o.prepareTimeoutS).
+ */
+export const ISSUER_TIMEOUT_MS = 5000;
+/**
  * live-8: /v1/executor/prepare publishes the Permit on the chain (the issuer walks the whole chain for it, then the chain CAS: GitHub
  * calls), and it may publish while this client waits; measured live 20 s against a 5 s client timeout (the Permit abandoned). The
  * client waits for the Permit's activation window: the issuer's Permit TTL and its leeway, after which the Permit is useless anyway.
@@ -315,7 +320,7 @@ export function checkMandatePaths(mandateBytes, changes) {
 async function requestWith(o, a, state) {
   const say = (t) => o.out(`${t}\n`);
   // installer-2: the endpoint certificate's SAN is checked against the address agent.json names (with the deployment CA it holds)
-  const issuer = issuerClient({ host: a.issuer.host, port: a.issuer.port, tls: { key: a.key, cert: a.cert, ca: a.ca }, servername: a.issuer.host });
+  const issuer = issuerClient({ host: a.issuer.host, port: a.issuer.port, tls: { key: a.key, cert: a.cert, ca: a.ca }, servername: a.issuer.host, timeoutMs: o.issuerTimeoutMs ?? ISSUER_TIMEOUT_MS });
   const call = async (path, body, opts) => {
     try { return await issuer.call('POST', path, body, opts); } catch (e) {
       if (e?.code === 'ERR_TLS_CERT_ALTNAME_INVALID') throw issuerSanRefusal(a.issuer.host, e);

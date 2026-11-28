@@ -11,6 +11,7 @@ import { TYP, LEEWAY } from '../src/issuer/constants.js';
 import { activationEvidence } from '../src/executor/receipt.js';
 import { targetScopeHash } from '../src/issuer/activation.js';
 import { githubWorld, openPr, mergeGroup, deliverMergeGroup, lastResult } from './p3/github-world.js';
+import { boundedAfter } from './bounded-after.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
@@ -68,3 +69,6 @@ test('MIP-CONF-438: activation evidence made for another jti on the hosted consu
     assert.equal(gw.mock.ref('refs/heads/main'), pr.parent);
   } finally { await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

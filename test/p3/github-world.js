@@ -23,6 +23,7 @@ import { createWebhookServer } from '../../src/executor/github-hook/webhook.js';
 import { trailerBlock } from '../../src/executor/github-hook/trailers.js';
 import { publishPermit, permitDigest, CHAIN_REF } from '../../src/executor/github-hook/permit-chain.js';
 import { changedPaths, treeSha256 } from '../../src/executor/github-hook/tree.js';
+import { trackCloser, trackServer } from '../bounded-after.js';
 import { hostedReceiptPayload } from '../../src/executor/github-hook/receipt.js';
 import { anchorReceipt } from '../../src/issuer/anchor-tsa.js';
 import { signObject } from '../../src/fixtures/bundle-build.js';
@@ -132,7 +133,12 @@ export async function githubWorld(o = {}) {
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   mock.webhook = { url: `https://127.0.0.1:${srv.address().port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
-  gw.close = async () => { await settled(gw).catch(() => {}); await gw.hook.observer.stop(); await new Promise((r) => srv.close(r)); await mock.close(); if (tw) await tw.close(); };
+  trackServer(srv);
+  // ci-flake-1: the world's close, also run by the file's bounded after hook when a test does not reach its own close; a kept-alive
+  // webhook connection does not hold it
+  const close = async () => { untrack(); await settled(gw).catch(() => {}); await gw.hook.observer.stop(); srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); await mock.close(); if (tw) await tw.close(); };
+  const untrack = trackCloser('the GitHub world', close);
+  gw.close = close;
   return gw;
 }
 

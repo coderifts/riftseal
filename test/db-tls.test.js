@@ -19,6 +19,7 @@ import { dsnHash } from '../src/db/adapter.js';
 import { digest } from '../src/digest.js';
 import { PgClient, PgClientError, PgError } from '../src/db/pg-client.js';
 import { PROVES } from '../src/verifier/constants.js';
+import { boundedAfter } from './bounded-after.js';
 
 const T = { skip: TLS_SKIP };
 let ca = null;
@@ -169,3 +170,6 @@ test('MIP-CONF-852: the server answers the SSLRequest with several bytes (`S` fo
     assert.deepEqual([all.length, all.readInt32BE(4)], [8, 80877103]);
   } finally { await new Promise((ok) => { server.close(ok); }); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

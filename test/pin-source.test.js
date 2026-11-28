@@ -14,6 +14,7 @@ import { bundleFileBytes } from '../src/verifier/bundle-file.js';
 import { loadWithPin, judgeWithPin, trustRoot, compareRoots, pinLine, DIFFERING_ROOT } from '../src/verifier/pin-source.js';
 import { pinSourceCases, otherRootPin, specOnlyPin, PIN_SOURCE_BUNDLE, OTHER_ROOT_PIN, SPEC_ONLY_PIN } from '../src/fixtures/pin-source.js';
 import { loadKeys } from '../src/fixtures/keys.js';
+import { boundedAfter } from './bounded-after.js';
 
 const ROOT = new URL('../', import.meta.url);
 const at = (p) => new URL(p, ROOT).pathname;
@@ -148,3 +149,6 @@ test('MIP-CONF-891 recovery-pin-1c: the third comparison state, the same key fie
     assert.equal(`riftseal-verify: ${pinLine(source)}\n`, r.stderr);
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

@@ -189,6 +189,7 @@ test('approver-2 enroll: the creation options (rp.id, the server challenge, excl
 import { connect as tlsConnect } from 'node:tls';
 import { connect as netConnect } from 'node:net';
 import { createServer as httpsServer } from 'node:https';
+import { boundedAfter } from './bounded-after.js';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('live-pr-app-1 approver agent API: a TCP connection closed at once, a half ClientHello, a wrong client certificate, no client certificate, a valid certificate closed right after the handshake and a request cut off in its body each end only that connection; the refusals are logged; the service answers the next request', async () => {
@@ -261,3 +262,6 @@ test('live-pr-app-2 approver client (the self-test side, jsonCall): a body that 
     } finally { await new Promise((r) => srv.close(r)); }
   }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

@@ -15,6 +15,7 @@ import { bindingBlocker } from '../src/issuer/bindings.js';
 import { makeWorld, seal, issue, consume, consumptionPoint, signAs, reattestation, anchor, scopeMandate, M, TARGET_SCOPE } from './p2a/world.js';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, lastResult, hostedScope } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
+import { boundedAfter } from './bounded-after.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const owner = { id: 1, type: 'User' };
@@ -294,3 +295,5 @@ test('MIP-CONF-181: the F2 schema hash differs from the one pinned in the transl
   assert.throws(() => renderBinding({ pkg: p.pkg, bindingIndex: 0, material: m, registry: testRegistry(), schemas: tampered }), /E_SCHEMA_UNPINNED/);
 });
 
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

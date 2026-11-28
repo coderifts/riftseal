@@ -15,6 +15,7 @@ import { observeReceiptPayload } from '../src/executor/receipt.js';
 import { hostedReceiptPayload } from '../src/executor/github-hook/receipt.js';
 import { receiptIssues } from '../src/verifier/receipt.js';
 import { digest } from '../src/digest.js';
+import { boundedAfter } from './bounded-after.js';
 
 swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 
@@ -177,3 +178,6 @@ test('agent-auth-2a the world integration counts the executor PR App as one of t
     } finally { await gw.close(); }
   }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

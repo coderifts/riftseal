@@ -16,6 +16,7 @@ import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, deliverP
 import { protectedRuleset } from './p3/github-mock.js';
 import { anchor } from './p2a/world.js';
 import { swtpmCleanup, SKIP } from './p2a/tpm-world.js';
+import { boundedAfter } from './bounded-after.js';
 
 swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 
@@ -268,3 +269,6 @@ test('MIP-CONF-817: (TPM store, swtpm) a two-PR merge group is observe even with
     assert.equal(r.receipt.verifier.exitCode, 0);
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

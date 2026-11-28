@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { STOP_GRACE_MS, stopChild } from '../src/store/tpm/swtpm.js';
+import { boundedAfter } from './bounded-after.js';
 
 test('live-6: a child that ignores SIGTERM is killed after the grace period; the stop resolves within twice the grace period', async () => {
   const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); process.stdout.write('up')"], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -40,6 +41,8 @@ test(`live-6, ci-hang-1, ci-hang-1b: npm test (with a per-test timeout) and npm 
   assert.match(pkg.scripts['test:e2e'], /^node --test --test-timeout=\d+ test-e2e\/\*\.e2e\.test\.js$/);
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.match(ci, /- run: npm test\n/);
+  // ci-flake-1: the CI step runs it with the TAP reporter (NODE_OPTIONS), so a failure's details are in the log before the run ends
+  assert.match(ci, /- run: npm test\n {8}env:\n {10}NODE_OPTIONS: --test-reporter=tap\n/);
   const section = ci.slice(ci.indexOf('\njobs:\n'));
   const jobs = [...section.matchAll(/^ {2}([a-z0-9-]+):\n/gm)].map((m) => m[1]);
   const bounded = [...section.matchAll(/^ {4}timeout-minutes: (\d+)$/gm)].map((m) => Number(m[1]));
@@ -48,3 +51,6 @@ test(`live-6, ci-hang-1, ci-hang-1b: npm test (with a per-test timeout) and npm 
   // the bound bites: the timeouts before ci-hang-1 (45, 20, 15) fail on 45 and 20
   assert.deepEqual(outOfBound([45, 20, 15]), [45, 20]);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { githubWorld, openPr } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
 import { reattestation } from './p2a/world.js';
+import { boundedAfter } from './bounded-after.js';
 
 async function withGw(o, fn) {
   const gw = await githubWorld(o);
@@ -175,3 +176,6 @@ test('P3 inventory: clean when the two App reports match, the enforce conditions
     assert.equal(inv(gw).mode, 'observe'); // merge queue allowing several PRs: the target is observe (MIP-GIT-18)
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

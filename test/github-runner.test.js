@@ -21,6 +21,7 @@ import { ownerKeyRemovedJournal } from './p5/provisioned.js';
 import { githubWorld, writeOwnerObjects, EVENTS, PERMISSIONS, REPOS, SCOPE, WEBHOOK_SECRET, openPr, deliverPr, mergeGroup, deliverMergeGroup, writeHostedReceipt, settled, addPrApp } from './p3/github-world.js';
 import { CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
 import { protectedRuleset, pem } from './p3/github-mock.js';
+import { boundedAfter } from './bounded-after.js';
 
 const BIN = new URL('../bin/riftseal-github.js', import.meta.url).pathname;
 const UID = process.getuid();
@@ -475,3 +476,6 @@ test('MIP-CONF-887 receipt-ref-2b (MIP-GIT-30): the chain repo ruleset counts by
   const exact = await runPreflight({});
   assert.doesNotMatch(formatLine(exact.byCheck.inventory), /not protected by an exact-name ruleset/);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

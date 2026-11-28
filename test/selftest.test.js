@@ -24,6 +24,7 @@ import { SOFTWARE_MARKER } from '../src/provision/software-authenticator.js';
 import { githubWorld, addPrApp } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
 import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
+import { boundedAfter, trackChild } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const freeTcpPort = () => new Promise((resolve) => { const s = tcpServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -451,7 +452,7 @@ test('live-pr-app-1 riftseal-approver serve as a process (l14): hand-built agent
     const agentPort = Number(/^RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT=(\d+)$/m.exec(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8'))[1]);
     const bin = new URL('../bin/riftseal-approver.js', import.meta.url).pathname;
     const start = async (nodeArgs = []) => {
-      const child = spawn(process.execPath, [...nodeArgs, bin, 'serve', '--env', join('runtime', ENV_FILE)], { cwd: m.baseDir, env: { PATH: process.env.PATH } });
+      const child = trackChild(spawn(process.execPath, [...nodeArgs, bin, 'serve', '--env', join('runtime', ENV_FILE)], { cwd: m.baseDir, env: { PATH: process.env.PATH } }));
       const p = { child, text: '', exit: null };
       child.stdout.on('data', (d) => { p.text += d; }); child.stderr.on('data', (d) => { p.text += d; });
       p.done = new Promise((r) => child.on('exit', (code, signal) => { p.exit = { code, signal }; r(p.exit); }));
@@ -730,3 +731,6 @@ test('path-scope-1 (MIP-PROTO-48) selftest: the canary file goes inside the mand
   assert.match(outside.result.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): .*E_MANDATE_SCOPE: 1 changed path outside the mandate scope\.visible_paths \(README\.md\): riftseal-selftest\.txt \(added\) \(MIP-PROTO-48\)$/m);
   assert.equal(outside.calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls').length, 0, 'no PR opened');
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

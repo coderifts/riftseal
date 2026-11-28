@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, SCOPE, FILES } from './p3/github-world.js';
 import { TransitionObserver, OBSERVE_FILE } from '../src/executor/github-hook/observer.js';
+import { boundedAfter } from './bounded-after.js';
 
 async function withGw(o, fn) {
   const gw = await githubWorld(o);
@@ -159,3 +160,6 @@ test('U-190 restart (observer level): the pending observation is persisted; a ne
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

@@ -52,7 +52,11 @@ jobs:
         continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends swtpm && swtpm --version
       - run: npm run lint
+      # ci-flake-1 (run 46076713448: cancelled at the job limit, the spec reporter's failure details never written): the TAP reporter
+      # writes each failure's details under its test line as the test ends, before the run does; the test script is unchanged
       - run: npm test
+        env:
+          NODE_OPTIONS: --test-reporter=tap
 
   e2e:
     # approver-2: the approver page in a real Chromium with the CDP WebAuthn virtual authenticator (test-e2e/); the Chromium download is

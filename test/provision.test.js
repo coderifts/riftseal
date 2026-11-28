@@ -25,6 +25,7 @@ import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
 import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
 import { machine, provision, enroll, envFile, runner, freePort } from './p5/provisioned.js';
 import { pem } from './p3/github-mock.js';
+import { boundedAfter } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const UID = process.getuid();
@@ -514,3 +515,6 @@ test('hygiene-1 provision: the writers step is in the step order (keys, apps, wr
     assert.equal(JSON.parse(readFileSync(path, 'utf8')).steps.writers.state, 'done');
   } finally { m.cleanup(); await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

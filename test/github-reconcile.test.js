@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { githubWorld, openPr, deliverPush } from './p3/github-world.js';
 import { protectedRuleset } from './p3/github-mock.js';
 import { completenessError } from '../src/issuer/github/reconcile.js';
+import { boundedAfter } from './bounded-after.js';
 
 async function withGw(o, fn) {
   const gw = await githubWorld(o);
@@ -186,3 +187,6 @@ test('MIP-CONF-628: in a range below the limit total_commits is larger than the 
     assert.equal(alerts(gw, 'receiptless_commit').length, 1);
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

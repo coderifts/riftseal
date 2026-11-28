@@ -24,6 +24,7 @@ import {
   APPROVER_SPIFFE, PAGE_VALIDITY, clientCertIssue, macTrustSetting, nssDb, openCommands, outputLine, hostsCommand, hostsLines, measureHosts, measureTrust, pageCertIssue, parseHosts, portUse, trustCommand,
 } from '../src/provision/approver-step.js';
 import { approverPageCertificate, caCertificate, clientCertificate, p256, privatePem } from '../src/provision/material.js';
+import { boundedAfter } from './bounded-after.js';
 
 const RP = 'approve.riftseal.invalid';
 const NOW = 1795000000;
@@ -377,3 +378,6 @@ test('approver-3 sign: a done sign step is signed again when the given credentia
     assert.equal(version(), 2);
   } finally { m.cleanup(); await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

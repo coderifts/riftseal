@@ -27,6 +27,7 @@ import { issuerEndpointCheck } from '../src/issuer/github/preflight.js';
 import { runAgentCli } from '../src/provision/agent-cli.js';
 import { pem } from './p3/github-mock.js';
 import { machine, provision, freePort, credential, macTrustExec, enroll, envFile, runner } from './p5/provisioned.js';
+import { boundedAfter, trackChild } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 
@@ -443,7 +444,7 @@ const accepts = (port) => new Promise((resolve) => { const s = connect(port, '12
 
 test('installer-1b apps create: the page\'s port stays open while the step waits for the Enter (no timer); a SIGINT closes it, then the signal is raised again: the process ends by SIGINT, the handler removed', async () => {
   const mod = new URL('../src/provision/apps-create.js', import.meta.url).href;
-  const child = (body) => spawn(process.execPath, ['--input-type=module', '-e', `import { manifestServer } from ${JSON.stringify(mod)};\n${body}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = (body) => trackChild(spawn(process.execPath, ['--input-type=module', '-e', `import { manifestServer } from ${JSON.stringify(mod)};\n${body}`], { stdio: ['ignore', 'pipe', 'pipe'] }));
   const portOf = (c) => new Promise((resolve) => { let b = ''; c.stdout.on('data', (d) => { b += d; const mm = /^port (\d+)$/m.exec(b); if (mm) resolve(Number(mm[1])); }); });
   const exit = (c) => new Promise((resolve) => c.on('exit', (code, signal) => resolve({ code, signal })));
   // the close measured before the signal is raised again: the injected reraise reports what it sees, then exits 130
@@ -793,3 +794,6 @@ test('installer-2c journal: a decision whose save is refused (beforeSave throws)
     assert.deepEqual([disk.issuer().listen, disk.issuer().san, disk.answer('RIFTSEAL_ISSUER_LISTEN'), disk.answer('other')], ['127.0.0.1:8443', [], '127.0.0.1:8443', 'later']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

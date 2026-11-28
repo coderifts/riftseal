@@ -23,6 +23,7 @@ import { swtpmCleanup, SKIP as TPM_SKIP } from './p2a/tpm-world.js';
 swtpmCleanup(); // live-6: the swtpm children of this file stop in its after hook
 import { githubWorld } from './p3/github-world.js';
 import { M } from './p2a/world.js';
+import { boundedAfter } from './bounded-after.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
@@ -467,3 +468,6 @@ test('MIP-CONF-446: REST matching-refs for `refs/coderifts/` on a public work re
     assert.equal(chain.status, 200, 'the chain lives in the separate repo');
   } finally { await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

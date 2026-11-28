@@ -20,6 +20,7 @@ import { keyChain, bindHistory } from '../src/verifier/key-change.js';
 import { keyEntry, pinnedKeys } from '../src/verifier/keys.js';
 import { createState } from '../src/verifier/inputs.js';
 import { OWNER_ROOT_PUBLIC, RECOVERY_PIN, keyChangeFile } from '../src/issuer/github/owner-chain.js';
+import { boundedAfter } from './bounded-after.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const payloadOf = (bytes) => decode(decode(bytes)[2]);
@@ -187,3 +188,6 @@ test('schema-4b owner-key rotate: the placement is measured before the key is wr
     } finally { rmSync(out, { recursive: true, force: true }); }
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

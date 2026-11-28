@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { boundedStop, killGroup } from '../src/bounded-stop.js';
+import { boundedAfter } from './bounded-after.js';
 
 const GRACE = 300;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -65,3 +66,6 @@ test('e2e-exit-1 the e2e test closes its browser with the shared bounded stop (b
   const swtpm = readFileSync(new URL('../src/store/tpm/swtpm.js', import.meta.url), 'utf8');
   assert.match(swtpm, /return boundedStop\(child, \{ graceMs: STOP_GRACE_MS, onDone: \(\) => LIVE\.delete\(child\) \}\)/);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

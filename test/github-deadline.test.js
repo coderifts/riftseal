@@ -14,6 +14,7 @@ import { openPullsMissingCheck } from '../src/executor/github-hook/fallback.js';
 import { probeWebhook } from '../src/executor/github-hook/probe.js';
 import { githubWorld, SCOPE, CHAIN } from './p3/github-world.js';
 import { pem } from './p3/github-mock.js';
+import { boundedAfter } from './bounded-after.js';
 
 const DEADLINE = 300;
 const CA = pem('ca.cert.pem');
@@ -107,3 +108,6 @@ test('sweep-1 the flows on a held GitHub answer: the prefetch, the Permit chain 
     assert.ok(Date.now() - t0 < DEADLINE + 700);
   } finally { await silent.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

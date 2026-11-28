@@ -3,6 +3,7 @@
 // only with the executor identity (Basic auth): 401 without authentication, 403 with another identity (MIP-CONF-221, MIP-CONF-393, MIP-CONF-447).
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { trackChild, trackServer } from '../bounded-after.js';
 
 /**
  * @param o { root (the GIT_PROJECT_ROOT), repos: { name: { auth: null | 'user:pass' } }, mirror: { auth } }
@@ -20,13 +21,13 @@ export async function gitHttpServer({ root, repos, mirror }) {
       if (Buffer.from(h.slice(6), 'base64').toString('utf8') !== conf.auth) { res.writeHead(403); res.end(); return; }
     }
     if (name === 'mirror') { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.end('mirror'); return; }
-    const cgi = spawn('git', ['http-backend'], {
+    const cgi = trackChild(spawn('git', ['http-backend'], {
       env: {
         PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', HOME: root, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: '1', PATH_INFO: url.pathname,
         REQUEST_METHOD: req.method, QUERY_STRING: url.search.slice(1), CONTENT_TYPE: req.headers['content-type'] ?? '',
         HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '', HTTP_GIT_PROTOCOL: req.headers['git-protocol'] ?? '', REMOTE_USER: conf.auth ? conf.auth.split(':')[0] : '',
       },
-    });
+    }));
     req.pipe(cgi.stdin);
     const chunks = [];
     cgi.stdout.on('data', (c) => chunks.push(c));
@@ -41,6 +42,7 @@ export async function gitHttpServer({ root, repos, mirror }) {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  trackServer(server); // ci-flake-1: closed by the file's bounded after hook if a test leaves it open
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { base, url: (name) => `${base}/${name}`, close: () => new Promise((r) => server.close(r)) };
+  return { base, url: (name) => `${base}/${name}`, close: () => { server.closeAllConnections?.(); return new Promise((r) => server.close(r)); } };
 }

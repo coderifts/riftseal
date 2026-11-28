@@ -16,6 +16,7 @@ import { ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../src/issuer/github/runtime.j
 import { makeWorld } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
 import { macTrustExec } from './p5/provisioned.js';
+import { boundedAfter } from './bounded-after.js';
 
 const RP = 'approve.riftseal.invalid';
 const NOW = 1795000000;
@@ -105,3 +106,6 @@ test('approver-2 riftseal-approver: usage and configuration errors exit 2; a por
     } finally { await new Promise((r) => blocker.close(r)); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

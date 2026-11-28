@@ -15,6 +15,7 @@ import { FallbackPoller, DEGRADED_INTERVAL_S, forecastDetail, openPullsMissingCh
 import { probeWebhook, probeEcho, PROBE_ECHO } from '../src/executor/github-hook/probe.js';
 import { createWebhookServer, signatureOf } from '../src/executor/github-hook/webhook.js';
 import { CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
+import { boundedAfter } from './bounded-after.js';
 
 const TLS = { key: pem('server.key.pem'), cert: pem('server.cert.pem') };
 const CA = pem('ca.cert.pem');
@@ -381,3 +382,6 @@ test('live-7d forecast: a failed list is an error, not a count', async () => {
     assert.equal(forecastDetail(out), 'the open pull requests on main could not be counted (GET /repos/o/r/pulls answered 500); the first poll retries');
   } finally { await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

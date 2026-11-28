@@ -10,6 +10,7 @@ import { restClient } from '../src/issuer/github/rest.js';
 import { GithubApp } from '../src/issuer/github/app.js';
 import * as selftest from '../src/selftest/selftest.js';
 import { collaboratorCounts, loginWriterStatus, readWriteCollaborators, writerKeys } from '../src/issuer/github/inventory.js';
+import { boundedAfter } from './bounded-after.js';
 
 const { agentClient, appCredential, NO_PR_APP } = selftest;
 const OWNER = 'owner-admin';
@@ -49,3 +50,5 @@ test('agent-auth-1 the inventory\'s own rule for a login: the same collaborators
   } finally { await gw.close(); }
 });
 
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

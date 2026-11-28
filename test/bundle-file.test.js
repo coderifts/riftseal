@@ -16,6 +16,7 @@ import { verifyBundle } from '../src/verifier/index.js';
 import { generateBundleFiles, BUNDLE_FILE_GOLDEN } from '../src/fixtures/bundle-files.js';
 import { pythonVerify } from '../src/selftest/python-verifier.js';
 import { reasonsOf } from '../src/fixtures/expected-outputs.js';
+import { boundedAfter } from './bounded-after.js';
 
 const ROOT = new URL('../', import.meta.url);
 const BUNDLES = readdirSync(new URL('conformance/bundles/', ROOT)).sort();
@@ -87,3 +88,6 @@ test('MIP-CONF-888 the self-test\'s Python check (src/selftest/python-verifier.j
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

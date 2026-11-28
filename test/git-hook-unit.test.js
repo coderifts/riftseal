@@ -12,6 +12,7 @@ import { parseRefLines, pushOptions, proofFromOptions, ReceiveError, PROOF_OPTIO
 import { hookEnv, serveHooks, callHookService } from '../src/git-hook/ipc.js';
 import { installHooks } from '../src/git-hook/install.js';
 import { runGit, GitError, parseCommit } from '../src/git-hook/git.js';
+import { boundedAfter } from './bounded-after.js';
 
 const A = 'a'.repeat(40); const B = 'b'.repeat(40);
 
@@ -101,3 +102,6 @@ test('P7 2.1: one request per connection: further bytes after the line do not ru
     assert.equal(calls, 1);
   } finally { await new Promise((ok) => server.close(ok)); rmSync(home, { recursive: true, force: true }); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

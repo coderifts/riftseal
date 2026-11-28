@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { hookConformance } from '../src/git-hook/conformance.js';
 import { hookWorld, preparePush, push, refOf, git, gitAsync, gitEnv, REF } from './p7/hook-world.js';
 import { signAs } from './p2a/world.js';
+import { boundedAfter } from './bounded-after.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const states = (hw, jti) => hw.store.disk.records.filter((r) => r.get('jti') && hex(r.get('jti')) === jti).map((r) => r.get('state'));
@@ -227,3 +228,6 @@ test('MIP-CONF-790: pre-receive passes (ATTEMPTED), the ref update fails (lock);
     assert.deepEqual(hookConformance(hw.service.writes), []);
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

@@ -13,6 +13,7 @@ import { permitRequest } from '../src/executor/stub.js';
 import { bindingBlocker } from '../src/issuer/bindings.js';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, lastResult } from './p3/github-world.js';
 import { anchor, approvals, DISPLAY, SPIFFE, M } from './p2a/world.js';
+import { boundedAfter } from './bounded-after.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
@@ -185,3 +186,6 @@ test('MIP-CONF-716: on git the new_tip_oid (the merge result) is an ancestor of 
     assert.ok(bindingBlocker(gw.iss, pr.sealed.digest, 0));
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { boundedAfter } from './bounded-after.js';
 
 const ROOT = new URL('../', import.meta.url).pathname;
 const BIN = join(ROOT, 'bin/riftseal-verify.js');
@@ -64,3 +65,6 @@ test('cli: --as-of overrides the as-of.json of the bundle; malformed value → 2
   assert.equal(run('--bundle', bundle('valid.v1'), '--trust-bundle-pin', '--as-of', 'yesterday').status, 2);
   assert.equal(run('--no-such-option').status, 2);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

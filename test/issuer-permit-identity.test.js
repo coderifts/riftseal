@@ -9,6 +9,7 @@ import { createIssuerServer } from '../src/issuer/server.js';
 import { issuerClient } from '../src/executor/client.js';
 import { makeWorld, seal, request } from './p2a/world.js';
 import { pem } from './p2a/net.js';
+import { boundedAfter } from './bounded-after.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -54,3 +55,6 @@ test('issuer endpoint: a per-call timeout overrides the client default; the reje
     assert.deepEqual(s.outcomes.at(-1), { ok: false, code: 'E_MANDATE_SCOPE', fieldPath: 'workload_id', hint: 'the client certificate SPIFFE ID is outside the mandate scope (MIP-PROTO-7)' });
   } finally { await s.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

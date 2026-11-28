@@ -14,6 +14,7 @@ import { signatureOf, verifySignature } from '../src/executor/github-hook/webhoo
 import { githubWorld, openPr, deliverPr, SCOPE, HOOK_SPIFFE, WEBHOOK_SECRET, hostedScope } from './p3/github-world.js';
 import { SPIFFE } from './p2a/world.js';
 import { pem } from './p3/github-mock.js';
+import { boundedAfter } from './bounded-after.js';
 
 async function withGw(o, fn) {
   const gw = await githubWorld(o);
@@ -122,3 +123,6 @@ test('P3 RIFTSEAL_GITHUB_LIVE config shape: without the switch only the mock; wi
   assert.deepEqual(c.apps.check, { appId: 123, installationId: 456, keyPath: '.coderifts/keys/github-app-check.pem' });
   assert.throws(() => githubConfig({ ...env, RIFTSEAL_GITHUB_ISSUER_APP_ID: '0x1' }), GithubConfigError);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

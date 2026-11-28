@@ -13,6 +13,7 @@ import { inventorySummary, continuityIssues } from '../src/meas/inventory-contin
 import { observeBundle } from './p2a/bundle.js';
 import { encode } from '../src/cbor.js';
 import { githubWorld } from './p3/github-world.js';
+import { boundedAfter } from './bounded-after.js';
 
 const D = (s) => new Uint8Array(createHash('sha256').update(s).digest());
 const BODY = { id: 'pkg-body-store', encrypted: true, deletionRule: { id: 'erase-with-package', retention_seconds: 2592000 } };
@@ -146,3 +147,6 @@ test('MIP-CONF-282: continuity of the writer inventory: every summary carries th
     assert.deepEqual(continuityIssues([{ at: 1, writers: 2 }]).map((x) => x.code), ['E_MEAS_CONTINUITY'], 'a summary without the number is an error');
   } finally { await gw.close(); }
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

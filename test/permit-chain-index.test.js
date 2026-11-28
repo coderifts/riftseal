@@ -10,6 +10,7 @@ import { encode, decode } from '../src/cbor.js';
 import { digest } from '../src/digest.js';
 import { publishPermit, findPermit, permitDigest, indexPath, indexEntryBytes, ChainError, CHAIN_REF } from '../src/executor/github-hook/permit-chain.js';
 import { githubWorld, SCOPE } from './p3/github-world.js';
+import { boundedAfter } from './bounded-after.js';
 
 const CHAIN = SCOPE.chain;
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -300,3 +301,6 @@ test('receipt-ref-1c on an indexed head a new Permit is searched in six reads an
     assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST', 'PATCH']);
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

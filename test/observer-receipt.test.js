@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, SCOPE } from './p3/github-world.js';
 import { TransitionObserver, OBSERVE_FILE } from '../src/executor/github-hook/observer.js';
+import { boundedAfter } from './bounded-after.js';
 
 async function withFile(o, fn) {
   const dir = mkdtempSync(join(tmpdir(), 'rs-observe-'));
@@ -123,3 +124,6 @@ test('live-5 restart with an unreadable observations.json: logged, the ATTEMPTED
     assert.ok(existsSync(file));
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

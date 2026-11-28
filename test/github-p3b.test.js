@@ -15,6 +15,7 @@ import { loadBundleDir } from '../src/verifier/bundle.js';
 import { verifyBundle } from '../src/verifier/index.js';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, lastResult, settled, FILES, CHAIN, hex, raw } from './p3/github-world.js';
 import { generateKeyPairSync } from 'node:crypto';
+import { boundedAfter } from './bounded-after.js';
 
 async function withGw(o, fn) {
   const gw = await githubWorld(o);
@@ -220,3 +221,6 @@ test('MIP-CONF-827: failure report: the verifier recognises the optional failure
   assert.equal(u.exitCode, base.exitCode);
   assert.equal(u.output.proves, base.output.proves);
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();

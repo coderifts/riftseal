@@ -12,6 +12,7 @@ import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHos
 import { publishReceiptBundle, RECEIPT_REF, receiptPath, receiptUrl } from '../src/executor/github-hook/receipt-ref.js';
 import { ChainError, CHAIN_REF, PUBLISH_RETRIES, gitBlobOid, workRepoReservedRefs } from '../src/executor/github-hook/permit-chain.js';
 import { RECEIPT_REF_MISSING, receiptRefLine } from '../src/executor/github-hook/observer.js';
+import { boundedAfter } from './bounded-after.js';
 
 const CHAIN = SCOPE.chain;
 const golden = (n) => new Uint8Array(readFileSync(new URL(`../conformance/bundle-files/${n}.bundle.cbor`, import.meta.url)));
@@ -176,3 +177,6 @@ test('MIP-CONF-887 the work repo may not carry a branch with the receipt ref\'s 
     assert.deepEqual(r, { ok: true, refs: [RECEIPT_REF] });
   });
 });
+
+// ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
+boundedAfter();
