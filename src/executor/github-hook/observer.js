@@ -48,15 +48,20 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const OBSERVING = 'observing';
 const RECEIPT_PENDING = 'receipt_pending';
 const REF_PENDING = 'ref_pending';
+/** hosted-sweep-1: a written receipt whose own verifier verdict is not exit 0: not published, not retried, kept for inspection. */
+const RECEIPT_INVALID = 'receipt_invalid';
 
 export class TransitionObserver {
   /**
    * @param o { app (the check App client), scope { owner, repo, ref }, cp (ConsumptionPoint), writeReceipt (async o), now () => s,
    *   pollS, windowS, file (the persisted pending observations, or null), enforceFor (entry) => bool, log (free text), step (id),
-   *   publishReceipt (receipt-ref-2: async { jti, bytes } → { url, commit }, the receipt ref publication; null: none) }
+   *   publishReceipt (receipt-ref-2: async { jti, bytes } → { url, commit }, the receipt ref publication; null: none),
+   *   receiptJtis (hosted-sweep-1: () → { jtis: the Set of the jtis (hex) the receipt directory holds a receipt of, unreadable: the
+   *   receipt directories whose jti cannot be read }; null: no receipt directory is known to this observer),
+   *   faults { at (point) }: only for fault injection in tests (a crash between the steps of a transition) }
    */
-  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null }) {
-    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt });
+  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, receiptJtis = null, faults = null }) {
+    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, receiptJtis, faults });
     this.pending = new Map(); // jti hex → entry
     this.results = new Map(); // jti hex → the result (COMMITTED is replaced once its receipt is written)
     this.headResults = new Map(); // group head → the result
@@ -70,10 +75,20 @@ export class TransitionObserver {
   #refPath() { return `/repos/${this.scope.owner}/${this.scope.repo}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`; }
   #save() { writeObservations(this.file, [...this.pending.values()]); }
   #put(e) { this.pending.set(e.jti, e); this.#save(); return e; }
+  /** hosted-sweep-1 (2): the entry as it is now (a caller's copy may be stale), and the store's own state of its jti. */
+  #current(jti) { return this.pending.get(jti) ?? null; }
+  #storeState(jti) { return this.cp.store.lastStateOf(raw(jti)); }
 
   /**
-   * After a restart: the store's ATTEMPTED records are observed again (window from attempted_at), with the receipt ingredients from
-   * the file when it has the entry; a COMMITTED record whose file entry is receipt_pending gets its receipt retried.
+   * After a restart: the store's records are the truth (hosted-sweep-1 (1)). An ATTEMPTED record is observed again (window from
+   * attempted_at), with the receipt ingredients from the file when it has the entry, whatever its phase (an entry already
+   * receipt_pending over an ATTEMPTED record is a crash between the phase write and the store commit: the transition is observed
+   * again). A COMMITTED record goes on at its receipt: with its entry in any phase (observing is a crash after the store's commit,
+   * before the phase write, on the hosted check's readback path), and without an entry when the receipt directory holds no receipt
+   * of its jti (receiptJtis); its ingredients are then missing and named. hosted-sweep-1 (14): when a receipt directory cannot be read
+   * (its jti unknown, it may be this jti's receipt), a COMMITTED record without an entry and outside the readable jtis is not resumed
+   * (no second receipt beside one that may exist) and is named with the unreadable directories; without a receipt directory known to
+   * the observer the records are counted and named in one line. No branch is silent. A receipt_invalid entry stays as it is.
    * @returns { resumed, receipts, missing (ATTEMPTED without ingredients), file: 'ok' | 'missing' | 'unreadable' }
    */
   load() {
@@ -81,31 +96,50 @@ export class TransitionObserver {
     if (f.state === 'unreadable') this.log(`transition observation: ${this.file} is unreadable (${f.error}); the pending observations come from the store's ATTEMPTED records, without the receipt ingredients`);
     const records = lastRecords(this.cp.store);
     const byJti = new Map(f.list.map((e) => [e.jti, e]));
-    let receipts = 0; let missing = 0;
+    const withReceipt = this.receiptJtis ? this.receiptJtis() : null;
+    let receipts = 0; let missing = 0; const unknown = [];
     for (const [jti, rec] of records) {
       const e = byJti.get(jti);
       if (rec.get('state') === 'ATTEMPTED') {
-        this.pending.set(jti, e && e.phase !== RECEIPT_PENDING ? { ...e, phase: OBSERVING, started_at: rec.get('attempted_at') } : headless(jti, rec));
+        this.pending.set(jti, e ? { ...e, phase: OBSERVING, started_at: rec.get('attempted_at') } : headless(jti, rec));
         if (!e) missing += 1;
-      } else if (rec.get('state') === 'COMMITTED' && (e?.phase === RECEIPT_PENDING || e?.phase === REF_PENDING)) {
-        this.pending.set(jti, e);
-        receipts += 1;
+      } else if (rec.get('state') === 'COMMITTED' && e) {
+        if (e.phase === OBSERVING) {
+          // a crash after the store's commit, before the phase write (an entry of the readback path names its source, `readback`; one
+          // without it is observed through the ref by the next poll before its receipt, so that the receipt names a real observation)
+          this.log(`transition: ${jti} is COMMITTED in the store while its entry was still observing (a crash before the phase write): its receipt follows${e.observed_by ? '' : ' once the next poll has read the ref'}`);
+          this.pending.set(jti, { ...e, phase: RECEIPT_PENDING, receipt_attempts: e.receipt_attempts ?? 0 });
+        } else this.pending.set(jti, e);
+        if (e.phase !== RECEIPT_INVALID) receipts += 1;
+      } else if (rec.get('state') === 'COMMITTED' && !withReceipt) {
+        unknown.push(jti);
+      } else if (rec.get('state') === 'COMMITTED' && !withReceipt.jtis.has(jti)) {
+        if (withReceipt.unreadable.length) {
+          this.log(`transition: ${jti} is COMMITTED in the store with no entry in ${this.file ?? 'the observations file'} and no readable receipt; not resumed, because the receipt directory ${withReceipt.unreadable.length === 1 ? 'entry' : 'entries'} ${withReceipt.unreadable.join(', ')} cannot be read and may hold its receipt (no second receipt): repair or move ${withReceipt.unreadable.length === 1 ? 'it' : 'them'}, a decision of the operator`);
+        } else {
+          this.log(`transition: ${jti} is COMMITTED in the store with no receipt in the receipt directory and no entry in ${this.file ?? 'the observations file'}: resumed receipt_pending; its receipt ingredients are missing, the receipt is not written`);
+          this.pending.set(jti, { ...headless(jti, rec), phase: RECEIPT_PENDING });
+          receipts += 1;
+        }
       }
     }
+    if (unknown.length) this.log(`transition: ${unknown.length} COMMITTED record(s) without an entry in ${this.file ?? 'the observations file'} (${unknown.join(', ')}): no receipt directory is known to this observer, so they are not resumed`);
     this.#save();
     const resumed = [...this.pending.values()].filter((e) => e.phase === OBSERVING).length;
     if (resumed) this.log(`transition observation: ${resumed} pending activation(s) resumed with the rest of the ${this.windowS} s window`);
     if (missing) this.log(`transition observation: ${missing} ATTEMPTED record(s) without an entry in ${this.file ?? 'the observations file'} (${f.state}): observed through the ref; a COMMITTED stays receipt_pending, the receipt ingredients are missing`);
     for (const e of this.pending.values()) if (e.phase === RECEIPT_PENDING) this.log(`transition: the receipt of ${e.jti} (${e.head}) is still missing after ${e.receipt_attempts ?? 0} attempt(s); ${e.permit ? 'retried' : 'its ingredients are missing'}`);
     for (const e of this.pending.values()) if (e.phase === REF_PENDING) this.log(`transition: the receipt bundle of ${e.jti} is not on ${RECEIPT_REF} yet after ${e.ref_attempts ?? 0} attempt(s); retried with the same bytes`);
+    for (const e of this.pending.values()) if (e.phase === RECEIPT_INVALID) this.log(`transition: the receipt of ${e.jti} stays receipt_invalid (verifier exit ${e.verifier_exit}): not published; it is in the receipt directory for inspection`);
     return { resumed, receipts, missing, file: f.state };
   }
 
   /** A deferred activation: the group head and what the receipt needs. */
-  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], checkRunId, startedAt }) {
+  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], checkRunId, startedAt, observedBy = undefined }) {
     // agent-auth-2a: `writers`, the writer count outside the executor at consumption (the receipt's INVENTORY_CLEAN needs 0), and
-    // their keys for the check run summary
-    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, check_run_id: checkRunId, started_at: startedAt, phase: OBSERVING });
+    // their keys for the check run summary. hosted-sweep-1 (1): the hosted check's readback path adds the entry before the
+    // consumption point's COMMITTED (`observedBy` 'readback'), so that a crash after that commit finds it on the next load
+    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, check_run_id: checkRunId, started_at: startedAt, ...(observedBy ? { observed_by: observedBy } : {}), phase: OBSERVING });
   }
 
   /** The hosted check's readback saw the group head and the consumption point wrote COMMITTED: only the receipt follows. */
@@ -134,18 +168,30 @@ export class TransitionObserver {
     return result;
   }
 
-  /** Serializes the decisions (an event and a poll may race for the same entry). */
+  /**
+   * Serializes the decisions (an event and a poll may race for the same entry): one transition at a time (hosted-sweep-1 (2): one
+   * writer), and each transition reads the entry's current state and the store's, not the caller's copy.
+   */
   #serial(fn) {
     const p = this.busy.then(fn, fn);
     this.busy = p.catch(() => {});
     return p;
   }
 
-  async #commit(e, source, { storeDone = false } = {}) {
-    if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
+  async #commit(given, source, { storeDone = false } = {}) {
+    const e = this.#current(given.jti);
+    if (!e || e.phase !== OBSERVING) return this.results.get(given.jti) ?? null;
+    if (!storeDone && this.#storeState(e.jti) !== 'ATTEMPTED') return this.results.get(e.jti) ?? null;
     const observedAt = this.now();
-    if (!storeDone) this.cp.store.commit(raw(e.jti), { outcome: 'TRANSITION_OBSERVED' }, this.cp.lease());
+    // hosted-sweep-1 (1): the phase first, then the store: a crash between the two leaves the entry receipt_pending over an ATTEMPTED
+    // record, which the next load observes again with its ingredients; a crash after the store's commit leaves it receipt_pending
+    // over COMMITTED, which the next load goes on at the receipt. A store commit that fails puts the entry back as it was
     const c = this.#put({ ...e, phase: RECEIPT_PENDING, observed_by: source, observed_at: observedAt, committed_at: this.now(), receipt_attempts: 0 });
+    this.faults?.at?.('observer:after-phase');
+    if (!storeDone) {
+      try { this.cp.store.commit(raw(e.jti), { outcome: 'TRANSITION_OBSERVED' }, this.cp.lease()); } catch (err) { this.#put(e); throw err; }
+    }
+    this.faults?.at?.('observer:after-commit');
     this.step('transition.committed');
     this.log(`transition observed (${source}): ${c.head} on ${this.scope.ref}, COMMITTED`);
     this.#record(c, this.#committedResult(c, { receiptPending: true }), { done: false });
@@ -171,7 +217,9 @@ export class TransitionObserver {
     if (r?.detail) lines.push(String(r.detail));
     // agent-auth-2a (MIP-GIT-23): the writers outside the executor at consumption stay in the summary after the patch
     if (e.writers > 0) lines.push(`${e.writers} writer(s) outside the executor at consumption (${(e.writer_keys ?? []).join(', ')}): the receipt carries no INVENTORY_CLEAN (MIP-GIT-23).`);
-    if (state === 'COMMITTED') {
+    if (state === 'COMMITTED' && r.receiptInvalid) {
+      lines.push(`Receipt sha256 ${r.receiptDigest}: its own verifier gives exit ${r.receipt?.verifier?.exitCode}; it is not published and stays in the runtime's receipt directory for inspection.`);
+    } else if (state === 'COMMITTED') {
       lines.push(r.receiptDigest
         ? `Receipt sha256 ${r.receiptDigest}. Verify it offline: riftseal-verify --pin <your pin.json> --bundle <the bundle of this receipt and the issuer snapshots> (riftseal-selftest assembles it from the runtime's receipt directory).`
         : 'Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.');
@@ -179,11 +227,12 @@ export class TransitionObserver {
     } else lines.push('No receipt.');
     lines.push('The receipt is the evidence; this summary is a display only, since any App with checks: write can change it.');
     const summary = lines.join('\n');
+    const title = displayTitle(r, Boolean(this.publishReceipt));
     const open = this.pending.get(e.jti);
-    if (open && open.summary_text === summary) return; // a pending entry whose summary has not changed: no PATCH
-    const p = await this.app.call('PATCH', `/repos/${this.scope.owner}/${this.scope.repo}/check-runs/${e.check_run_id}`, { body: { output: { title: 'RiftSeal: consuming check', summary } } });
+    if (open && open.summary_text === summary && (open.summary_title ?? title) === title) return; // unchanged: no PATCH
+    const p = await this.app.call('PATCH', `/repos/${this.scope.owner}/${this.scope.repo}/check-runs/${e.check_run_id}`, { body: { output: { title, summary } } });
     if (p.status !== 200) this.log(`transition: the check run ${e.check_run_id} summary was not updated (${httpOf(p)}); the receipt and the store are unaffected`);
-    else if (this.pending.has(e.jti)) this.#put({ ...this.pending.get(e.jti), summary_text: summary });
+    else if (this.pending.has(e.jti)) this.#put({ ...this.pending.get(e.jti), summary_text: summary, summary_title: title });
   }
 
   #committedResult(e, extra) {
@@ -195,6 +244,14 @@ export class TransitionObserver {
 
   /** One receipt attempt of a COMMITTED entry; a failure keeps it receipt_pending (retried on the next poll and after a restart). */
   async #receipt(e) {
+    // hosted-sweep-1 (1): a receipt only for a COMMITTED store record (an entry receipt_pending over ATTEMPTED is a crash between the
+    // phase write and the store commit: observed again)
+    const state = this.#storeState(e.jti);
+    if (state !== 'COMMITTED') {
+      if (state === 'ATTEMPTED') this.#put({ ...e, phase: OBSERVING });
+      this.log(`transition: no receipt for ${e.jti}: the store record is ${state ?? 'missing'}, not COMMITTED`);
+      return this.results.get(e.jti) ?? null;
+    }
     if (!e.permit) {
       this.step('transition.receipt_pending');
       this.log(`transition: ${e.jti} (${e.head}) COMMITTED; the receipt ingredients are missing (no entry in the observations file), the receipt is not written`);
@@ -206,6 +263,17 @@ export class TransitionObserver {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
       const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
+      // hosted-sweep-1 (5): a receipt its own verifier does not accept (exit 0) is not published and not retried; it stays where the
+      // writer put it, for inspection, and the entry stops as receipt_invalid
+      const exitCode = receipt.verifier?.exitCode;
+      if (exitCode !== 0) {
+        const v = receipt.verifier ?? {};
+        const why = [`verifier exit ${exitCode ?? 'unknown'}`, v.output?.receipt_verdict, v.reason ? `${v.reason.code}: ${v.reason.message}` : null].filter(Boolean).join(', ');
+        this.#put({ ...e, phase: RECEIPT_INVALID, receipt_attempts: attempt, receipt_digest: receiptDigest, verifier_exit: exitCode ?? null, verifier_reason: v.reason ? `${v.reason.code}: ${v.reason.message}` : null });
+        this.step('transition.receipt_invalid');
+        this.log(`transition: the receipt of ${e.jti} (${e.head}) written (attempt ${attempt}), sha256 ${receiptDigest}, is not published: ${why}; it stays in the receipt directory for inspection`);
+        return this.#record(e, this.#committedResult(e, { receipt, enforce, receiptDigest, receiptPending: false, receiptInvalid: true }), { done: false });
+      }
       this.step('transition.receipt_written');
       this.log(`transition: the receipt of ${e.jti} (${e.head}) written (attempt ${attempt}), sha256 ${receiptDigest}`);
       const result = this.#committedResult(e, { receipt, enforce, receiptDigest, receiptPending: false });
@@ -239,8 +307,9 @@ export class TransitionObserver {
     }
   }
 
-  async #reject(e, reason, detail) {
-    if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
+  async #reject(given, reason, detail) {
+    const e = this.#current(given.jti);
+    if (!e || e.phase !== OBSERVING || this.#storeState(e.jti) !== 'ATTEMPTED') return this.results.get(given.jti) ?? null;
     this.cp.store.reject(raw(e.jti), { reason, outcome: 'APPROVED_REQUEST' }, this.cp.lease());
     this.step(`transition.rejected.${reason}`);
     this.log(`transition: ${e.head ?? e.jti} REJECTED ${reason}: ${detail}`);
@@ -249,8 +318,9 @@ export class TransitionObserver {
     return r;
   }
 
-  async #reconcile(e) {
-    if (!this.pending.has(e.jti) || e.phase !== OBSERVING) return this.results.get(e.jti) ?? null;
+  async #reconcile(given) {
+    const e = this.#current(given.jti);
+    if (!e || e.phase !== OBSERVING || this.#storeState(e.jti) !== 'ATTEMPTED') return this.results.get(given.jti) ?? null;
     this.cp.store.reconcile(raw(e.jti), this.cp.lease());
     const detail = `no transition to ${e.head ?? `the merge commit of ${e.jti}`} observed within the ${this.windowS} s observation window (from attempted_at ${e.started_at})`;
     this.step('transition.reconciling');
@@ -261,8 +331,9 @@ export class TransitionObserver {
   }
 
   /** The ref is at `sha`: the group head (or past it) → COMMITTED; diverged from it → REJECTED cas_conflict; behind it → pending. */
-  async #decide(e, sha, source) {
-    if (e.phase !== OBSERVING) return null;
+  async #decide(given, sha, source) {
+    const e = this.#current(given.jti);
+    if (!e || e.phase !== OBSERVING) return null;
     if (!e.head) {
       // after a restart without the file entry: the head is the merge commit whose PR head carries the jti
       const head = await findHeadOf(this.app, this.scope, sha, e.jti, this.headCache);
@@ -328,12 +399,36 @@ export class TransitionObserver {
 
   #observing() { return [...this.pending.values()].filter((e) => e.phase === OBSERVING); }
 
+  /**
+   * hosted-sweep-1 (1): a COMMITTED entry resumed without its observation source (a crash before the phase write in a file written
+   * before this round) is observed once more through the ref: at the group head or past it, it is a poll observation now (its time
+   * the poll's); otherwise its receipt waits. @returns whether the entry now names its observation
+   */
+  async #observedAgain(e) {
+    const ref = await this.app.call('GET', this.#refPath());
+    const sha = ref.status === 200 ? ref.body?.object?.sha : null;
+    let reached = Boolean(sha) && sha === e.head;
+    if (sha && !reached && e.head) {
+      const c = await this.app.call('GET', `/repos/${this.scope.owner}/${this.scope.repo}/compare/${e.head}...${sha}`, { query: { per_page: 1 } });
+      reached = c.status === 200 && ['ahead', 'identical'].includes(c.body?.status);
+    }
+    if (!reached) {
+      this.log(`transition: the receipt of ${e.jti} waits: the ref (${sha ?? httpOf(ref)}) does not show the group head ${e.head} yet`);
+      return false;
+    }
+    const at = this.now();
+    this.#put({ ...e, observed_by: 'poll', observed_at: at, committed_at: e.committed_at ?? at });
+    return true;
+  }
+
   /** The receipt attempts of every receipt_pending entry that has its ingredients (on every poll and after a restart). */
   retryReceipts() {
     return this.#serial(async () => {
       for (const e of [...this.pending.values()]) {
+        // hosted-sweep-1 (1): a resumed COMMITTED entry that names no observation source reads the ref first
+        if (e.phase === RECEIPT_PENDING && e.permit && !e.observed_by && !(await this.#observedAgain(e))) continue;
         // receipt-ref-2: a retry that gets further patches the summary again (until it is final)
-        if (e.phase === RECEIPT_PENDING && e.permit) await this.#display(e, await this.#receipt(e));
+        if (e.phase === RECEIPT_PENDING && e.permit) await this.#display(this.pending.get(e.jti) ?? e, await this.#receipt(this.pending.get(e.jti) ?? e));
         else if (e.phase === REF_PENDING && this.publishReceipt) await this.#display(e, await this.#publishRef(e));
         // sweep-1 (5): an entry written before receipt-ref-2b has no summary_text; when no retry above patches it, it is patched once
         // with its state and the field is written, after which the usual rule holds (a PATCH only when the text changes)
@@ -370,6 +465,22 @@ export class TransitionObserver {
   }
 
   stop() { clearTimeout(this.timer); this.timer = null; return this.busy; }
+}
+
+/**
+ * hosted-sweep-1 (11): the title of the summary PATCH says the record's state (the PR list shows the title, not the summary); the
+ * conclusion is not written (1.2at U-201). An entry written before this round has no `summary_title`: its title is taken as the
+ * current one, so it is not patched for the title alone.
+ */
+export function displayTitle(r, publishes) {
+  const base = 'RiftSeal: consuming check';
+  const state = r?.state ?? 'unknown';
+  if (state === 'REJECTED') return `${base}, REJECTED ${r.reason ?? ''}`.trimEnd();
+  if (state !== 'COMMITTED') return `${base}, ${state}`;
+  if (r.receiptInvalid) return `${base}, COMMITTED, receipt not published (verifier exit ${r.receipt?.verifier?.exitCode})`;
+  if (!r.receiptDigest) return `${base}, COMMITTED, receipt pending`;
+  if (!publishes) return `${base}, COMMITTED, receipt written`;
+  return r.receiptRef?.url ? `${base}, COMMITTED, receipt published` : `${base}, COMMITTED, receipt not yet published`;
 }
 
 /** An ATTEMPTED record without a file entry: observed through the ref, no receipt ingredients. */

@@ -118,7 +118,9 @@ export async function githubWorld(o = {}) {
     refreshInventory: () => integ.inventory.refresh(), enforceAllowed: () => integ.enforceAllowed(), attesting: o.store === 'tpm',
     writersAtConsumption: () => integ.writersAtConsumption(), observeAllowed: () => integ.observeAllowed(),
     writeReceipt: (x) => writeHostedReceipt(gw, x), onPush: (p) => integ.onEvent('push', p), faults: o.hookFaults ?? null,
-    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l), step: (x) => gw.observeSteps.push(x), publishReceipt: o.observe?.publishReceipt ?? null },
+    observe: { pollS: o.observe?.pollS ?? 3600, windowS: o.observe?.windowS ?? 1800, file: o.observe?.file ?? null, log: (l) => gw.observeLog.push(l), step: (x) => gw.observeSteps.push(x), publishReceipt: o.observe?.publishReceipt ?? null,
+      // hosted-sweep-1: the receipt directory's jtis (none in this world) and the observer's fault injection
+      receiptJtis: o.observe?.receiptJtis ?? null, faults: o.observe?.faults ?? null },
   });
   gw.observeLog = []; gw.observeSteps = [];
   if (o.observe?.start) gw.hook.observer.start();
@@ -177,7 +179,7 @@ export async function writeHostedReceipt(gw, { permit, outcome, newTipOid, obser
   if (tpm) { gw.clock.t += 60; bytes = anchorReceipt(gw.tw.tsa, bytes, gw.now()).bytes; gw.clock.t += 10; }
   const { bundle, cs } = await hostedBundle(gw, permit, bytes, { kss, anchored: tpm });
   const v = verifyBundle(bundle);
-  return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output } };
+  return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null } };
 }
 
 /**

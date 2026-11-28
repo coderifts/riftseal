@@ -1,7 +1,7 @@
 # RiftSeal
 
-**Status:** pre-release. Implements MIP 1.2as (`spec/mip/riftseal-mip-v1.2as.md`, the first release on the English base;
-1.2ar is the English edition of the Hungarian 1.2aq). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
+**Status:** pre-release. Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`, which supersedes 1.2as, the first release on
+the English base; 1.2ar is the English edition of the Hungarian 1.2aq). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
 
 RiftSeal is the reference implementation of the MIP, a profile for authorizing one side effect of an automated agent and
 proving afterwards what was authorized. An executor seals the intended effect into an EffectPackage; the issuer signs a Permit
@@ -85,7 +85,7 @@ tests need `swtpm`. Without them those tests are skipped, never silently passed.
 
 What each part contains:
 
-- `conformance/bundles/<name>/`: 158 verifier bundles, each with a hand-written expectation (`expect.json`); the expected
+- `conformance/bundles/<name>/`: 196 verifier bundles, each with a hand-written expectation (`expect.json`); the expected
   outputs of both verifiers are in `conformance/expected-outputs/`.
 - `conformance/vectors/`: golden vectors for every signed object, the digest prefixes, the rendered approval text and the
   consume record.
@@ -384,17 +384,24 @@ Install list for the self-test and the hosted service:
 - The writer count at consumption (MIP-GIT-23, U-194): a writer outside the executor that appears after the Permit was issued is
   counted again when the merge group is consumed. In `observe` the consuming check refuses the consumption by name
   (`E_INVENTORY_WRITERS`); with an attesting store the consumption goes on and the receipt keeps `ENFORCE_ACTIVE`; either way the
-  receipt carries `INVENTORY_CLEAN` only when the count is 0 (an unread count is not 0). The count is in the runtime log and the
-  check run summary, not in a receipt field.
+  receipt carries `INVENTORY_CLEAN` only when the count is 0 (an unread count is not 0). The count is in the receipt's
+  `writers_outside_executor_at_consumption` field (since 1.2as U-198), in the runtime log and in the check run summary.
 - `RIFTSEAL_GITHUB_OBSERVE_POLL_S` (default `15`) and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` (default `1800`), in seconds, in the
   service environment. The merge queue merges after every required check, after the hosted check's response, so one readback of
   the protected ref is not a verdict (MIP 1.2as U-190). The service records COMMITTED only for an observed transition: the `push`
   event on the protected ref, the `merge_group` `destroyed` event with reason `merged`, or a conditional poll of the ref (ETag,
   every `POLL_S` seconds). A group destroyed for any other reason is REJECTED; nothing observed within `WINDOW_S` seconds of the
   activation is RECONCILING, never REJECTED. Pending observations are kept in `observations.json` in the store directory, and a
-  restarted `serve` resumes them with the rest of their window; the store's ATTEMPTED records decide what is pending, the file
-  only carries the receipt ingredients. A receipt that fails to write after COMMITTED stays `receipt_pending` and is retried on
-  every poll and after a restart. The writer epoch steps only after the service's listen succeeds.
+  restarted `serve` resumes them with the rest of their window; the store's ATTEMPTED and COMMITTED records decide what goes on,
+  the file only carries the receipt ingredients. A COMMITTED record without its receipt goes on at the receipt, also after a crash
+  between the store's commit and the file's write; while a receipt directory cannot be read (it may hold that receipt), such a
+  record is not resumed and the log names it with that directory. A receipt that fails to write after COMMITTED stays `receipt_pending` and is
+  retried on every poll and after a restart; a receipt whose own verifier verdict is not exit 0 is not published: the entry stops
+  as `receipt_invalid` and the receipt directory stays. The `receipt_seq` and the chain head come from `receipt-chain.json` in the
+  store directory (a receipt directory that does not continue it stops the receipts, `E_RECEIPT_DIR_DAMAGED`); while the file
+  is missing (an older deployment), they come from the receipt directory. The consuming check activates only when its check run
+  was created (HTTP 201): a 4xx answer is REJECTED, any other RECONCILING, and a failed creation does not give the Permit back (it
+  was used at the activation). The writer epoch steps only after the service's listen succeeds.
 - The webhook is the primary event source, a poll the fallback (MIP 1.2as U-189; measured 2026-11-21: the tunnel process had
   stopped, every delivery got 530 for hours, and nothing noticed). `RIFTSEAL_GITHUB_POLL_S` (default `300`, at least `60`): the
   service lists the open PRs of the protected branch and the merge queue's group branches (`gh-readonly-queue/<branch>/`) with the
@@ -477,7 +484,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 782 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 196 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1521 (`npm test`, the run of 2026-11-28, verifier-sweep-1, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1548 (`npm test`, the run of 2026-11-28, hosted-sweep-1, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 875 (`pytest python/tests`, the run of 2026-11-28; a run count, not generated) |
 
 ## What it does NOT prove

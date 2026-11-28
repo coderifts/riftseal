@@ -216,7 +216,7 @@ export function earlierReceipt(receiptDir, permit) {
   } catch (e) {
     throw damaged(mine[0], `is damaged (${e.message})`);
   }
-  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output }, path: dir, bundleBytes, takenOver: true } };
+  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true } };
 }
 
 /** sweep-1 (3): two receipt directories for one jti, or one with other Permit bytes. */
@@ -224,12 +224,65 @@ export const E_RECEIPT_DUPLICATE = 'E_RECEIPT_DUPLICATE';
 /** sweep-1b: a receipt directory that cannot be read or whose files disagree: fail-closed, the operator decides by hand. */
 export const E_RECEIPT_DIR_DAMAGED = 'E_RECEIPT_DIR_DAMAGED';
 
-function receiptChain(receiptDir) {
-  const done = existsSync(receiptDir) ? readdirSync(receiptDir).filter((n) => /^[0-9]{8}-[0-9a-f]{64}$/.test(n)).sort() : [];
-  if (!done.length) return { seq: 0, previousCoreDigest: null };
-  const last = done.at(-1);
-  const bytes = new Uint8Array(readFileSync(join(receiptDir, last, 'receipt.cose')));
-  return { seq: Number(last.slice(0, 8)) + 1, previousCoreDigest: digest('receipt-core', decode(bytes)[2]) };
+const RECEIPT_DIR_NAME = /^[0-9]{8}-[0-9a-f]{64}$/;
+const receiptDirs = (receiptDir) => (existsSync(receiptDir) ? readdirSync(receiptDir).filter((n) => RECEIPT_DIR_NAME.test(n)).sort() : []);
+const coreDigestOf = (receiptDir, name) => digest('receipt-core', decode(new Uint8Array(readFileSync(join(receiptDir, name, 'receipt.cose'))))[2]);
+
+/** hosted-sweep-1 (8): the runtime's record of its receipt chain, next to the store (the head after the last receipt it wrote). */
+export const RECEIPT_CHAIN_FILE = 'receipt-chain.json';
+
+/**
+ * The receipt chain of the consumption point: { seq, previousCoreDigest } of the next receipt. hosted-sweep-1 (8): from the runtime's
+ * record (RECEIPT_CHAIN_FILE: { seq, previous_core_digest, last }), not from the directory's contents; the receipt directory must
+ * continue it: its last receipt is the recorded `last`, or one step further (a crash between the receipt directory and the record:
+ * the directory named seq `seq`, whose receipt's previous_receipt_core_digest is the recorded head, is taken as the continuation).
+ * Another directory (a receipt moved out, or one the record does not know) is E_RECEIPT_DIR_DAMAGED, fail-closed: no receipt is
+ * written until the operator restores it. Without the record (a deployment from before this round) the chain is the directory's,
+ * as before.
+ */
+function receiptChain(receiptDir, chainFile) {
+  const done = receiptDirs(receiptDir);
+  const fromDir = () => (done.length ? { seq: Number(done.at(-1).slice(0, 8)) + 1, previousCoreDigest: coreDigestOf(receiptDir, done.at(-1)), last: done.at(-1) } : { seq: 0, previousCoreDigest: null, last: null });
+  if (!existsSync(chainFile)) return fromDir();
+  let rec;
+  try {
+    const j = JSON.parse(readFileSync(chainFile, 'utf8'));
+    if (!Number.isSafeInteger(j.seq) || j.seq < 0 || !(j.previous_core_digest === null || /^[0-9a-f]{64}$/.test(j.previous_core_digest)) || !(j.last === null || RECEIPT_DIR_NAME.test(j.last))) throw new Error('not { seq, previous_core_digest, last }');
+    rec = { seq: j.seq, previousCoreDigest: j.previous_core_digest === null ? null : new Uint8Array(Buffer.from(j.previous_core_digest, 'hex')), last: j.last };
+  } catch (e) {
+    throw new RuntimeError(E_RECEIPT_DIR_DAMAGED, `${chainFile} cannot be read (${e.message}); no receipt is written until it is repaired (a decision of the operator)`);
+  }
+  const last = done.at(-1) ?? null;
+  if (last === rec.last) return rec;
+  // one step ahead: the receipt written, the record not yet (its receipt continues the recorded head)
+  if (last && last !== rec.last && Number(last.slice(0, 8)) === rec.seq && (done.length < 2 ? rec.last === null : done.at(-2) === rec.last)) {
+    const p = decode(decode(new Uint8Array(readFileSync(join(receiptDir, last, 'receipt.cose'))))[2]);
+    const prev = p.get('previous_receipt_core_digest') ?? null;
+    if (p.get('receipt_seq') === rec.seq && ((prev === null && rec.previousCoreDigest === null) || (prev instanceof Uint8Array && rec.previousCoreDigest && Buffer.compare(Buffer.from(prev), Buffer.from(rec.previousCoreDigest)) === 0))) {
+      return { seq: rec.seq + 1, previousCoreDigest: coreDigestOf(receiptDir, last), last };
+    }
+  }
+  throw new RuntimeError(E_RECEIPT_DIR_DAMAGED, `the receipt directory ${receiptDir} does not continue the receipt chain this runtime recorded (${chainFile}: last ${rec.last ?? 'none'}, next receipt_seq ${rec.seq}; the directory's last is ${last ?? 'none'}); no receipt is written until the directory is restored (a decision of the operator)`);
+}
+
+/** Writes the recorded chain head after a receipt (a temporary file renamed: the record is whole or the previous one). */
+function recordReceiptChain(chainFile, { seq, previousCoreDigest, last }) {
+  const tmp = `${chainFile}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify({ seq, previous_core_digest: previousCoreDigest ? hex(previousCoreDigest) : null, last })}\n`, { mode: 0o600 });
+  renameSync(tmp, chainFile);
+}
+
+/**
+ * hosted-sweep-1 (1, 14): the jtis (hex) the receipt directory holds a receipt of (its permit.cose), and the names of the receipt
+ * directories whose permit.cose cannot be read or decoded (their jti is not known: one of them may be any jti's receipt).
+ * @returns { jtis: Set, unreadable: [name] }
+ */
+export function receiptJtisOf(receiptDir) {
+  const jtis = new Set(); const unreadable = [];
+  for (const n of receiptDirs(receiptDir)) {
+    try { jtis.add(hex(decode(decode(new Uint8Array(readFileSync(join(receiptDir, n, 'permit.cose'))))[2]).get(7))); } catch { unreadable.push(n); }
+  }
+  return { jtis, unreadable };
 }
 
 /**
@@ -479,6 +532,7 @@ export default async function runtime({ config, clients, env = process.env, base
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
+  const chainFile = join(rc.storeDir, RECEIPT_CHAIN_FILE);
   const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
     // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
     // written again: one receipt directory per jti; the publication alone is the step that is repeated
@@ -494,10 +548,16 @@ export default async function runtime({ config, clients, env = process.env, base
     if (!(displayDigest instanceof Uint8Array && displayDigest.length === 32)) throw new RuntimeError('E_DISPLAY_DIGEST', 'the Permit carries no approval with a display_digest; this runtime writes no receipt for an automatic Permit');
     const kss = iss.latestKeyStatus();
     const kssId = decode(coseVerify(kss, issuerSigner.publicKey).payload).get('snapshot_id');
-    const chain = receiptChain(rc.receiptDir);
+    const chain = receiptChain(rc.receiptDir, chainFile);
+    // hosted-sweep-1 (7, MIP-OBJ-23): the receipt's store_id and writer_epoch are those of the consume record (its COMMITTED, written
+    // under the writer that observed the transition), not of this run's writer: after a restart the lease's epoch is greater (the
+    // controller steps it on every start), and a receipt written then from receipt_pending would claim the new one
+    startWriter();
+    const record = store.recordOf(permit.payload.get(7));
+    if (record?.get('state') !== 'COMMITTED') throw new Error(`no receipt: the store's record of jti ${hex(permit.payload.get(7))} is ${record?.get('state') ?? 'missing'}, not COMMITTED`);
     const payload = hostedReceiptPayload({
       permit: permit.payload, outcome, iat: now(), displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
-      storeId: STORE_ID, writerEpoch: startWriter().epoch, timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
+      storeId: STORE_ID, writerEpoch: record.get('writer_epoch'), timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
       // agent-auth-2a, schema-3 (1.2as U-198): the writer count at consumption is the receipt field and decides INVENTORY_CLEAN (an
       // unknown count, null, is not zero); the observed transition (the group head the ref reached, and the signal); the baseline digest
       inventoryAtConsumption: inventory, writersOutsideExecutor: writers,
@@ -515,22 +575,30 @@ export default async function runtime({ config, clients, env = process.env, base
     const bundleBytes = bundleFileBytes(bundleFiles(bundle));
     const sha = createHash('sha256').update(bytes).digest('hex');
     const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
-    // sweep-1 (3): the directory is written under a temporary name and renamed: the receipt directory is complete or absent
+    // sweep-1 (3): the directory is written under a temporary name and renamed: the receipt directory is complete or absent;
+    // hosted-sweep-1 (8): a failure on the way removes this run's temporary directory (no *.tmp-<pid> is left behind)
     const tmp = `${out}.tmp-${process.pid}`;
     rmSync(tmp, { recursive: true, force: true });
-    mkdirSync(tmp, { mode: 0o700 });
-    writeFileSync(join(tmp, 'receipt.cose'), bytes, { mode: 0o600 });
-    writeFileSync(join(tmp, 'permit.cose'), permit.bytes, { mode: 0o600 });
-    if (cs.countersignature) writeFileSync(join(tmp, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
-    writeFileSync(join(tmp, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
-    writeFileSync(join(tmp, BUNDLE_FILE_NAME), bundleBytes, { mode: 0o600 });
-    // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
-    if (observation) writeFileSync(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
-    renameSync(tmp, out);
+    try {
+      mkdirSync(tmp, { mode: 0o700 });
+      writeFileSync(join(tmp, 'receipt.cose'), bytes, { mode: 0o600 });
+      writeFileSync(join(tmp, 'permit.cose'), permit.bytes, { mode: 0o600 });
+      if (cs.countersignature) writeFileSync(join(tmp, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
+      writeFileSync(join(tmp, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
+      writeFileSync(join(tmp, BUNDLE_FILE_NAME), bundleBytes, { mode: 0o600 });
+      // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
+      if (observation) writeFileSync(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
+      renameSync(tmp, out);
+    } catch (e) {
+      rmSync(tmp, { recursive: true, force: true });
+      throw e;
+    }
+    // hosted-sweep-1 (8): the chain head is recorded after the receipt directory (a crash between the two is the one-step-ahead case)
+    recordReceiptChain(chainFile, { seq: chain.seq + 1, previousCoreDigest: digest('receipt-core', decode(bytes)[2]), last: `${String(chain.seq).padStart(8, '0')}-${sha}` });
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
     faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
-    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output }, path: out, bundleBytes };
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes };
   };
   // receipt-ref-2 (MIP-GIT-30): the receipt bundle on the receipt ref of the Permit repository, with the executor's publishing App (its
   // contents: write on that repository, the same permission as the Permit chain); the observer retries it with the same bytes
@@ -545,6 +613,8 @@ export default async function runtime({ config, clients, env = process.env, base
     startWriter, writerStarted: () => lease !== null, writerEpochNote,
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
     observeFile: join(rc.storeDir, OBSERVE_FILE),
+    // hosted-sweep-1 (1): the jtis whose receipt the receipt directory holds (the observer's resume of a COMMITTED record)
+    receiptJtis: () => receiptJtisOf(rc.receiptDir),
     bind: (o) => { integ = o.integ; },
     /** live-7c: `fn` runs after every issued Permit (one listener; a later call replaces it). */
     onPermitIssued: (fn) => { permitIssued = fn; },

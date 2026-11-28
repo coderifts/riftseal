@@ -43,7 +43,8 @@ const checkRunOnce = (gw, id, receiptDigest) => {
   const patches = gw.mock.calls('PATCH', /^\/repos\/o\/r\/check-runs\/\d+$/);
   assert.deepEqual(patches.map((p) => p.path), [`/repos/o/r/check-runs/${id}`], 'one summary PATCH, on this check run');
   const run = gw.mock.repo.checkRuns.get(id);
-  assert.deepEqual([run.conclusion, run.output.title], ['success', 'RiftSeal: consuming check']);
+  // hosted-sweep-1 (11): the title says the state (no publisher in this world: the receipt is written); the conclusion stays
+  assert.deepEqual([run.conclusion, run.output.title], ['success', 'RiftSeal: consuming check, COMMITTED, receipt written']);
   assert.ok(run.output.summary.startsWith('Record: COMMITTED (TRANSITION_OBSERVED), transition observed by '), run.output.summary);
   assert.ok(run.output.summary.includes(`\nReceipt sha256 ${receiptDigest}. Verify it offline: riftseal-verify --pin <your pin.json> --bundle `), run.output.summary);
   assert.ok(run.output.summary.endsWith('\nThe receipt is the evidence; this summary is a display only, since any App with checks: write can change it.'));

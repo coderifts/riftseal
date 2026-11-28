@@ -5,7 +5,8 @@
 // store, the target check (parent lists, tree, `tree_sha256`), check-run `success` → the merge queue merges once every required
 // check is satisfied, asynchronously; the ref is read back once (the first poll): at the group head → COMMITTED TRANSITION_OBSERVED
 // with the receipt, otherwise the activation stays ATTEMPTED and the transition observer (observer.js, MIP 1.2as U-190) decides
-// from the `push` event, the `merge_group` `destroyed` event and a bounded poll. The check run is written once and not patched.
+// from the `push` event, the `merge_group` `destroyed` event and a bounded poll. The check run's conclusion is written once and not
+// patched; its summary is a display, patched by the observer after the decision (1.2at U-201).
 // `push` → the observer, then reconciliation with the issuer (secondary source).
 // P3b: the check takes the Permit and the package from the separate Permit chain repo (permit-chain.js, by the trailer's
 // CodeRifts-Permit-Digest); the check's own rejections before activation (missing or malformed trailer, foreign aud, Permit not
@@ -24,6 +25,14 @@ import { TransitionObserver } from './observer.js';
 export const CHECK_NAME = 'riftseal';
 /** agent-auth-2a (MIP-GIT-23): a consumption in observe with writers outside the executor, refused by name. */
 export const E_INVENTORY_WRITERS = 'E_INVENTORY_WRITERS';
+/** hosted-sweep-1 (4): the compare's page size of the PR count (the REST maximum). */
+const COMPARE_PAGE = 100;
+/**
+ * hosted-sweep-1 (16): the most compare pages the PR count reads (1000 commits). The count runs in the webhook handler of the merge
+ * group, so it is bounded whatever GitHub answers: a merge queue group is a handful of PRs, GitHub's own unpaginated compare ends at
+ * 250 commits, and a group beyond this ceiling is a truncated compare (an unknown count), not a longer wait.
+ */
+export const MAX_COMPARE_PAGES = 10;
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -90,10 +99,16 @@ export class HostedCheck {
     return r.status === 200 ? r.body : null;
   }
 
+  /**
+   * POST a check run. hosted-sweep-1 (3): `created` only for HTTP 201 with an id (GitHub's answer to a created check run); the HTTP
+   * status is kept, so that a caller decides on a refused creation instead of reading an id that is not there.
+   */
   async #checkRun(headSha, { status = 'completed', conclusion, title, summary }) {
     const r = await this.app.call('POST', `${this.#base()}/check-runs`, { body: { name: CHECK_NAME, head_sha: headSha, status, ...(conclusion ? { conclusion } : {}), output: { title, summary } } });
     this.runs.push(r.body);
-    return r.body;
+    const created = r.status === 201 && Number.isSafeInteger(r.body?.id);
+    if (!created) this.log?.(`check run not created: POST check-runs for ${headSha} answered HTTP ${r.status} (${title})`);
+    return { ...(r.body ?? {}), created, httpStatus: r.status };
   }
 
   /** MIP-OBJ-42 record: `check_rejected` for the check's own rejection, `activation_denied` for the issuer's. */
@@ -157,14 +172,42 @@ export class HostedCheck {
     return { ok: true, read: true };
   }
 
-  /** The PR count of the merge group: the number of two-parent (merge) commits on the base…head first-parent chain. */
+  /**
+   * The PR count of the merge group: the number of two-parent (merge) commits on the base…head first-parent chain. hosted-sweep-1 (4):
+   * the compare is read page by page up to its total_commits (without the field, until a page is not full); a compare that lists
+   * fewer commits than total_commits (GitHub's paginated ceiling), or whose first-parent walk does not reach the base, is truncated:
+   * the count is not known. hosted-sweep-1 (15, 16): an answer that is not 200 with a commit list is truncated too (fail closed, its
+   * HTTP status the reason); at most ceil(total_commits / 100) pages, and never more than MAX_COMPARE_PAGES (a missing or unsafe
+   * total_commits: MAX_COMPARE_PAGES), a ceiling reached before the end is truncated; the first-parent walk keeps the commits it saw,
+   * and a commit seen again (a cycle) is truncated. @returns { count (a number, or null when not known), truncated, why, listed, total }
+   */
   async #prCount(baseSha, headSha) {
-    const r = await this.app.call('GET', `${this.#base()}/compare/${baseSha}...${headSha}`, { query: { per_page: 100, page: 1 } });
-    if (r.status !== 200) return null;
-    const by = new Map(r.body.commits.map((c) => [c.sha, c]));
-    let n = 0;
-    for (let s = headSha; s && s !== baseSha && by.has(s); s = by.get(s).parents[0]?.sha) if (by.get(s).parents.length > 1) n += 1;
-    return n;
+    const commits = [];
+    let total = null; let pages = MAX_COMPARE_PAGES; let ended = false;
+    const cut = (why) => ({ count: null, truncated: true, why, listed: commits.length, total });
+    for (let page = 1; page <= pages; page += 1) {
+      const r = await this.app.call('GET', `${this.#base()}/compare/${baseSha}...${headSha}`, { query: { per_page: COMPARE_PAGE, page } });
+      if (r.status !== 200 || !Array.isArray(r.body?.commits)) return cut(`answered HTTP ${r.status}${r.status === 200 ? ' without a commit list' : ''} on page ${page}`);
+      if (page === 1) {
+        total = Number.isSafeInteger(r.body.total_commits) && r.body.total_commits >= 0 ? r.body.total_commits : null;
+        if (total !== null) pages = Math.min(Math.ceil(total / COMPARE_PAGE), MAX_COMPARE_PAGES);
+      }
+      commits.push(...r.body.commits);
+      ended = total !== null ? commits.length >= total : r.body.commits.length < COMPARE_PAGE;
+      if (ended || r.body.commits.length === 0) { ended = true; break; }
+    }
+    if (total !== null && commits.length < total) return cut(`lists ${commits.length} of its ${total} commits`);
+    if (!ended) return cut(`lists ${commits.length} commits on ${MAX_COMPARE_PAGES} pages (MAX_COMPARE_PAGES) without an end and without total_commits`);
+    const by = new Map(commits.map((c) => [c.sha, c]));
+    const seen = new Set();
+    let n = 0; let s = headSha;
+    for (; s && s !== baseSha && by.has(s); s = by.get(s).parents?.[0]?.sha) {
+      if (seen.has(s)) return cut(`gives a first-parent chain that returns to ${s} (a cycle)`);
+      seen.add(s);
+      if (by.get(s).parents.length > 1) n += 1;
+    }
+    if (s !== baseSha) return cut(`gives a first-parent walk from the head that does not reach the base ${baseSha}`);
+    return { count: n, truncated: false, why: null, listed: commits.length, total };
   }
 
   /** The tree's tree_sha256 from the REST API; null for an unreadable tree. */
@@ -219,7 +262,8 @@ export class HostedCheck {
     // agent-auth-2a (D5, MIP-GIT-23): the writers outside the executor at the moment of consumption. In observe (no attesting store)
     // the consumption needs none: observeAllowed() is the inventory's rule; a tainted or unknown inventory alone is recorded in the
     // receipt as before (MIP-CONF-624), a writer is refused by name. In enforce the consumption goes on, the receipt carries no
-    // INVENTORY_CLEAN, and the count is in the runtime log and in the check run summary (a receipt field is a 2.1 change, not here).
+    // INVENTORY_CLEAN, and the count is the receipt's writers_outside_executor_at_consumption (1.2as U-198), in the runtime log and in
+    // the check run summary.
     const w = this.writersAtConsumption?.() ?? { count: null, keys: [] };
     if (!this.attesting && w.count > 0 && !(this.observeAllowed?.() ?? false)) {
       const reason = `${E_INVENTORY_WRITERS}: ${w.count} writer(s) outside the executor at consumption (${w.keys.join(', ')}); observe consumes only with none (MIP-GIT-23)`;
@@ -228,7 +272,17 @@ export class HostedCheck {
     }
     const writersNote = w.count > 0 ? `; ${w.count} writer(s) outside the executor at consumption (${w.keys.join(', ')}): the receipt carries no INVENTORY_CLEAN (MIP-GIT-23)` : '';
     if (writersNote) this.log?.(`consumption with writers: ${w.count} writer(s) outside the executor (${w.keys.join(', ')}); no INVENTORY_CLEAN in the receipt`);
-    const prCount = await this.#prCount(mg.base_sha, mg.head_sha);
+    // hosted-sweep-1 (4): a PR count the compare cannot give in full is never a guess: with an attesting store the consumption goes on
+    // with an unknown count (null: no enforcement, the receipt's merge_group_size null); without one it is refused before the
+    // activation (E_MERGE_GROUP_SIZE, the receipt rule of MIP-DIV-8 / MIP-GIT-17 on the size of the group)
+    const pc = await this.#prCount(mg.base_sha, mg.head_sha);
+    if (pc.truncated && !this.attesting) {
+      const why = `E_MERGE_GROUP_SIZE: the merge group's compare ${pc.why}, so its PR count is not known; without an attesting store this consumption needs it (MIP-GIT-17)`;
+      this.log?.(`consumption refused: ${why}`);
+      return this.#deny(mg.head_sha, why, { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest') });
+    }
+    if (pc.truncated) this.log?.(`consumption with an unknown PR count: the merge group's compare ${pc.why}; the receipt's merge_group_size is null`);
+    const prCount = pc.count;
     let reason = null; let merged = null; let failureReport = null; let firstSha = null;
     const effect = async () => {
       const tc = await this.#targetCheck(head, x);
@@ -238,10 +292,23 @@ export class HostedCheck {
         return { rejected: true, reason: 'diff_mismatch' };
       }
       merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: `activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)${writersNote}` });
+      // hosted-sweep-1 (3): the activation is the Permit's single use and comes first (MIP-PROTO-11: ATTEMPTED before the effect, the
+      // check run is the effect), so a check run that was not created cannot give the Permit back. It is not left half active: a refusal
+      // (4xx: GitHub did not create it, so nothing can merge on it) is REJECTED `other`; any other answer (5xx, no answer: it may exist)
+      // is RECONCILING (UNCERTAIN); the observer is not started either way
+      if (!merged.created) {
+        reason = `the consuming check run was not created (HTTP ${merged.httpStatus}); the activation stands, the Permit is used`;
+        this.log?.(`consumption: ${reason}`);
+        return merged.httpStatus >= 400 && merged.httpStatus < 500 ? { rejected: true, reason: 'other' } : { reconciling: true, reason: 'check_run_unknown' };
+      }
       // the first poll: one readback is not a CAS verdict (U-190); the queue merges after every required check, asynchronously
       const ref = await this.app.call('GET', `${this.#base()}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
       firstSha = ref.status === 200 ? ref.body.object.sha : null;
-      if (firstSha === mg.head_sha) return { outcome: 'TRANSITION_OBSERVED' };
+      if (firstSha === mg.head_sha) {
+        // hosted-sweep-1 (1): the entry before the consumption point's COMMITTED, so that a crash after it is resumed at the receipt
+        this.observer.add({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now(), observedBy: 'readback' });
+        return { outcome: 'TRANSITION_OBSERVED' };
+      }
       return { deferred: true };
     };
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect });
@@ -257,6 +324,7 @@ export class HostedCheck {
     }
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
     // the readback saw the group head: COMMITTED is written; the receipt goes through the observer (a failure stays receipt_pending)
+    this.faults?.at?.('readback:after-commit'); // tests only: a crash between the store's COMMITTED and the observer's take-over
     return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
   }
 

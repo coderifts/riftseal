@@ -7,7 +7,7 @@
 // .coderifts/ directory; nothing calls the real GitHub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -942,6 +942,164 @@ test('MIP-CONF-890 path-scope-1b: under the whole tree `/` the issuance goes on 
     d?.cleanup();
     await gw.close();
   }
+});
+
+// hosted-sweep-1: the runtime's receipt writer (src/issuer/github/runtime.js writeReceipt) on the mock world. Each test measured its
+// defect on ef752fd and stays as the guard of the fix: (5) a receipt its own verifier rejects stays in the receipt directory, unpublished;
+// (7) the receipt's writer_epoch is the consume record's, not the restarted writer's; (8) a failed write leaves no temporary directory,
+// and receipt_seq and the chain head come from the runtime's recorded chain, a receipt directory that does not continue it fail-closed.
+
+/** One serve run: the ref moved to `head`, one poll; @returns { result, run } */
+async function commitRun(gw, d, head, { faults = null, before = () => {}, after = () => {} } = {}) {
+  let result = null;
+  const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+    before(svc);
+    gw.mock.setRef('refs/heads/main', head);
+    await svc.hook.observer.poll();
+    result = svc.hook.observer.resultOfHead(head);
+    after(svc);
+  }, faults);
+  assert.equal(run.code, 0, run.err);
+  return { result, run };
+}
+const receiptPayload = (d, name) => decode(decode(new Uint8Array(readFileSync(join(d.receiptDir, name, 'receipt.cose'))))[2]);
+const receiptDirs = (d) => (existsSync(d.receiptDir) ? readdirSync(d.receiptDir).sort() : []);
+async function runtimeWorld(fn) {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    d.env.RIFTSEAL_GITHUB_OBSERVE_POLL_S = '600';
+    d.env.RIFTSEAL_GITHUB_OBSERVE_WINDOW_S = '600';
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    await fn(gw, d);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+}
+
+test('hosted-sweep-1 (7) the receipt written after a restart from receipt_pending carries the consume record\'s writer_epoch; the restarted writer\'s epoch is strictly greater', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const { head, jti } = await pendingActivation(gw, d, 71);
+    // the second run commits; its receipt write fails (the receipt directory not writable), so the entry stays receipt_pending
+    mkdirSync(d.receiptDir, { recursive: true });
+    let record = null;
+    const second = await commitRun(gw, d, head, {
+      before: () => chmodSync(d.receiptDir, 0o500),
+      after: (svc) => { chmodSync(d.receiptDir, 0o700); record = svc.hook.cp.store.recordOf(Buffer.from(jti, 'hex')); },
+    });
+    assert.equal(second.result.receiptPending, true, 'the receipt was not written in the run that committed');
+    assert.equal(record.get('state'), 'COMMITTED');
+    const recordEpoch = record.get('writer_epoch');
+    // the third run writes the receipt
+    const third = await commitRun(gw, d, head);
+    assert.equal(third.result.receiptPending, false, third.result.receiptError);
+    const leaseEpoch = Number(/writer epoch (\d+), backend/.exec(third.run.err.split('\n').filter((l) => /writer epoch \d+, backend/.test(l)).at(-1))[1]);
+    assert.ok(leaseEpoch > recordEpoch, `the restarted writer's epoch ${leaseEpoch} is greater than the record's ${recordEpoch}`);
+    assert.equal(receiptPayload(d, receiptDirs(d)[0]).get('writer_epoch'), recordEpoch, 'the receipt carries the record\'s writer_epoch');
+  });
+});
+
+test('hosted-sweep-1 (8) a receipt write that fails after its temporary directory was made (the rename refused) leaves no *.tmp-<pid> directory; the retry writes the receipt', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const { head } = await pendingActivation(gw, d, 72);
+    const fs = (await import('node:fs')).default;
+    const { syncBuiltinESMExports } = await import('node:module');
+    const rename = fs.renameSync;
+    let refused = 0;
+    fs.renameSync = (a, b) => { if (String(a).startsWith(`${d.receiptDir}/`) && String(a).includes('.tmp-') && refused++ === 0) throw Object.assign(new Error('injected: EIO on rename'), { code: 'EIO' }); return rename(a, b); };
+    syncBuiltinESMExports();
+    try {
+      const first = await commitRun(gw, d, head, { after: () => {} });
+      assert.equal(refused, 1, 'the rename was refused once');
+      assert.equal(first.result.receiptPending, true);
+      assert.deepEqual(receiptDirs(d).filter((n) => /\.tmp-\d+$/.test(n)), [], 'no temporary directory left');
+    } finally { fs.renameSync = rename; syncBuiltinESMExports(); }
+    const again = await commitRun(gw, d, head);
+    assert.equal(again.result.receiptPending, false, again.result.receiptError);
+    assert.equal(receiptDirs(d).length, 1);
+  });
+});
+
+test('hosted-sweep-1 (8) receipt_seq and the chain head come from the runtime\'s recorded chain: a receipt directory whose last receipt was moved out is fail-closed (E_RECEIPT_DIR_DAMAGED), not a second receipt_seq 1', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const a = await pendingActivation(gw, d, 73);
+    assert.equal((await commitRun(gw, d, a.head)).result.receiptPending, false);
+    const b = await pendingActivation(gw, d, 74);
+    assert.equal((await commitRun(gw, d, b.head)).result.receiptPending, false);
+    const [first, second] = receiptDirs(d);
+    assert.deepEqual([first.slice(0, 8), second.slice(0, 8)], ['00000000', '00000001']);
+    const moved = mkdtempSync(join(tmpdir(), 'rs-moved-receipt-'));
+    try {
+      renameSync(join(d.receiptDir, second), join(moved, second)); // the operator moves the last receipt out
+      const c = await pendingActivation(gw, d, 75);
+      const r = (await commitRun(gw, d, c.head)).result;
+      assert.equal(r.receiptPending, true, 'no receipt written');
+      assert.match(r.receiptError, /^E_RECEIPT_DIR_DAMAGED: the receipt directory \S+ does not continue the receipt chain this runtime recorded/);
+      assert.deepEqual(receiptDirs(d), [first], 'no second receipt_seq 1');
+    } finally { rmSync(moved, { recursive: true, force: true }); }
+  });
+});
+
+test('hosted-sweep-1 (8) a deployment without the recorded chain (written before this round) takes the chain from the receipt directory once, as before; a receipt directory one step ahead of the record (a crash before the record was written) is taken as its continuation', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const a = await pendingActivation(gw, d, 76);
+    assert.equal((await commitRun(gw, d, a.head)).result.receiptPending, false);
+    const chainFile = join(d.storeDir, 'receipt-chain.json');
+    assert.ok(existsSync(chainFile), 'the chain is recorded with the receipt');
+    const recorded = readFileSync(chainFile, 'utf8');
+    unlinkSync(chainFile); // an older deployment: no recorded chain
+    const b = await pendingActivation(gw, d, 77);
+    assert.equal((await commitRun(gw, d, b.head)).result.receiptPending, false);
+    assert.deepEqual(receiptDirs(d).map((n) => n.slice(0, 8)), ['00000000', '00000001'], 'the next receipt_seq taken from the directory');
+    // the record as it was before the second receipt (the crash between the receipt directory and the record): the next receipt
+    // continues the directory, whose last receipt extends the recorded head
+    const ahead = readFileSync(chainFile, 'utf8');
+    writeFileSync(chainFile, recorded);
+    const c = await pendingActivation(gw, d, 78);
+    assert.equal((await commitRun(gw, d, c.head)).result.receiptPending, false);
+    assert.deepEqual(receiptDirs(d).map((n) => n.slice(0, 8)), ['00000000', '00000001', '00000002']);
+    assert.notEqual(readFileSync(chainFile, 'utf8'), ahead, 'the record moved on');
+    const p = receiptPayload(d, receiptDirs(d)[2]);
+    assert.equal(p.get('receipt_seq'), 2);
+  });
+});
+
+test('hosted-sweep-1 (14) receiptJtisOf: the jtis of the readable receipt directories and, apart, the names of the ones whose permit.cose cannot be read or decoded (one unreadable directory no longer hides the others)', async () => {
+  const { receiptJtisOf } = await import('../src/issuer/github/runtime.js');
+  const dir = mkdtempSync(join(tmpdir(), 'rs-receipt-jtis-'));
+  try {
+    const jtiA = 'aa'.repeat(16);
+    const permitOf = (jti) => encode([encode(new Map([[1, -7]])), new Map(), encode(new Map([[7, Buffer.from(jti, 'hex')]])), new Uint8Array(64)]);
+    const a = `00000000-${'1'.repeat(64)}`; const broken = `00000001-${'2'.repeat(64)}`; const missing = `00000002-${'3'.repeat(64)}`;
+    for (const n of [a, broken, missing]) mkdirSync(join(dir, n));
+    writeFileSync(join(dir, a, 'permit.cose'), permitOf(jtiA));
+    writeFileSync(join(dir, broken, 'permit.cose'), 'not cbor');
+    const r = receiptJtisOf(dir);
+    assert.deepEqual([[...r.jtis], r.unreadable], [[jtiA], [broken, missing]]);
+    assert.deepEqual(receiptJtisOf(join(dir, 'none')), { jtis: new Set(), unreadable: [] }, 'no receipt directory yet');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('hosted-sweep-1 (5) runtime: a receipt written past the Permit\'s not_after (the merge observed 400 s after the activation) is one its own verifier rejects (E_PERMIT_EXPIRED): the finished receipt directory stays on disk, nothing is published on the receipt ref, the entry stops as receipt_invalid', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const { head, jti } = await pendingActivation(gw, d, 79);
+    gw.clock.t += 400;
+    const refBefore = gw.mock.repos.get('o/r-permits')?.refs.get('refs/heads/coderifts/receipts') ?? null;
+    const { result } = await commitRun(gw, d, head);
+    assert.equal(result.receiptInvalid, true);
+    assert.equal(result.receiptRef ?? null, null, 'not published');
+    const [name] = receiptDirs(d);
+    assert.ok(name, 'the receipt directory is there');
+    for (const f of ['receipt.cose', 'permit.cose', 'verifier-output.json', 'bundle.cbor']) assert.ok(existsSync(join(d.receiptDir, name, f)), `${name}/${f} stays`);
+    assert.equal(JSON.parse(readFileSync(join(d.receiptDir, name, 'verifier-output.json'), 'utf8')).receipt_verdict, 'SIGNATURE_OR_PERMIT_INVALID');
+    assert.deepEqual(receiptDirs(d).filter((n) => /\.tmp-\d+$/.test(n)), []);
+    const entries = JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8'));
+    assert.deepEqual(entries.map((e) => [e.jti, e.phase, e.verifier_exit, e.verifier_reason?.split(':')[0]]), [[jti, 'receipt_invalid', 1, 'E_PERMIT_EXPIRED']]);
+    assert.equal(gw.mock.repos.get('o/r-permits')?.refs.get('refs/heads/coderifts/receipts') ?? null, refBefore, 'the receipt ref did not move');
+  });
 });
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name

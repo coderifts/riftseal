@@ -80,7 +80,9 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     // MIP 1.2as U-190: the transition observer; the pending activations of the previous run go on with the rest of their window
     observe: { ...OBSERVE_DEFAULTS, ...(config.observe ?? {}), file: runtime.observeFile ?? null, log: (m) => runtime.note?.(m), step: write,
       // receipt-ref-2 (MIP-GIT-30): the runtime's publication of the receipt bundle on the receipt ref (none: not published)
-      publishReceipt: runtime.publishReceipt ?? null },
+      publishReceipt: runtime.publishReceipt ?? null,
+      // hosted-sweep-1 (1): the receipt directory's jtis, for the resume of a COMMITTED record without an observer entry
+      receiptJtis: runtime.receiptJtis ?? null },
   });
   // live-5: the shape of the first live merge_group delivery (key names only, no values), once per process and action kind
   const shapes = new Set();

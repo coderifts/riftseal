@@ -73,6 +73,7 @@ test('MIP-CONF-862 negative control: the group is destroyed with reason dequeued
     // live-6: the summary of the consuming check run shows the REJECTED record; the conclusion stays success (display only)
     const run = gw.mock.repo.checkRuns.get(r.checkRunId ?? [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head).id);
     assert.equal(run.conclusion, 'success');
+    assert.equal(run.output.title, 'RiftSeal: consuming check, REJECTED other', 'hosted-sweep-1 (11): the title says the state');
     assert.equal(run.output.summary, 'Record: REJECTED, reason other.\nthe merge group was destroyed without a merge (GitHub reason: dequeued)\nNo receipt.\nThe receipt is the evidence; this summary is a display only, since any App with checks: write can change it.');
     assert.ok(gw.observeLog.some((l) => /REJECTED other: .*GitHub reason: dequeued/.test(l)), 'GitHub\'s reason in the runtime log');
   });
@@ -94,6 +95,9 @@ test('MIP-CONF-862 negative control: no event and no ref move → RECONCILING (U
     assert.match(r.detail, /^no transition to [0-9a-f]{40} observed within the 120 s observation window/);
     assert.deepEqual(stateOf(gw, jti), ['RECONCILING', null, 'UNCERTAIN']);
     assert.equal(gw.mock.ref('refs/heads/main'), pr.parent);
+    // hosted-sweep-1 (11): the summary PATCH's title says RECONCILING; the conclusion is not written
+    const run = [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head);
+    assert.deepEqual([run.conclusion, run.output.title], ['success', 'RiftSeal: consuming check, RECONCILING']);
   });
 });
 
@@ -136,7 +140,7 @@ test('MIP-CONF-862 a destroyed event that arrives while the activation is still 
   });
 });
 
-test('U-190 restart (observer level): the pending observation is persisted; a new observer over the same store resumes it with the window counted from attempted_at; a settled record is dropped on load', async () => {
+test('U-190 restart (observer level): the pending observation is persisted; a new observer over the same store resumes it with the window counted from attempted_at; after the commit its receipt (written past the Permit\'s not_after) stays receipt_invalid in the file, and a later load keeps that entry without counting it as a receipt', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-observe-'));
   const file = join(dir, OBSERVE_FILE);
   try {
@@ -154,7 +158,9 @@ test('U-190 restart (observer level): the pending observation is persisted; a ne
       gw.mock.setRef('refs/heads/main', head);
       await next.poll();
       assert.equal(next.resultOfHead(head).state, 'COMMITTED');
-      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), []);
+      // hosted-sweep-1 (5): the receipt is written 599 s after the activation, past the Permit's not_after and its leeway, so its own
+      // verifier gives E_PERMIT_EXPIRED (exit 1): it is not published and the entry stops as receipt_invalid (before, it was published)
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((e) => [e.phase, e.verifier_exit, e.verifier_reason?.split(':')[0]]), [['receipt_invalid', 1, 'E_PERMIT_EXPIRED']]);
       // the old observer's file entry for a record no longer ATTEMPTED is not resumed
       assert.deepEqual(again().load(), { resumed: 0, receipts: 0, missing: 0, file: 'ok' });
     });

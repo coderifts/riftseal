@@ -592,7 +592,9 @@ export class GithubMock {
       const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
       list = ahead.slice(0, Math.min(ahead.length, this.compareCap)).slice((page - 1) * per, page * per);
     }
-    return [200, { status, ahead_by: ahead.length, behind_by: behind.length, total_commits: ahead.length, merge_base_commit: { sha: this.mergeBase(base, head, r) }, commits: list.map((s) => this.#commitJson(r.commits.get(s))) }];
+    const body = { status, ahead_by: ahead.length, behind_by: behind.length, total_commits: ahead.length, merge_base_commit: { sha: this.mergeBase(base, head, r) }, commits: list.map((s) => this.#commitJson(r.commits.get(s))) };
+    // hosted-sweep-1 (16): a test may give a lying compare (`faults.compare(body, query, { base, head })` → the body to send)
+    return [200, this.faults?.compare ? this.faults.compare(body, query, { base, head }) : body];
   }
 
   /** Commit List API (backwards from `sha`, in reverse time order, every ancestor). */
