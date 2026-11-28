@@ -80,8 +80,25 @@ export class Journal {
 
   /** schema-4 (1.2at U-200): the owner key changes of `owner-key rotate`, in generation order. */
   ownerKeyRotations() { return this.data.owner_key_rotations ?? []; }
-  recordOwnerKeyRotation(entry) {
-    this.data = { ...this.data, owner_key_rotations: [...this.ownerKeyRotations(), entry] };
+
+  /**
+   * hygiene-1 (2): the open owner key rotate { generation, reason, owner_key_path, staged_key_path, owner_fingerprint, targets:
+   * [{ file, staged, old_digest, new_digest }], entry }, or null. It is written before the rotate writes anything and closed in the
+   * same save that records the key change, so that a rotate stopped in between is completed or rolled back by the next one.
+   */
+  ownerKeyRotationInProgress() { return this.data.owner_key_rotation_in_progress ?? null; }
+  openOwnerKeyRotation(open) {
+    this.data = { ...this.data, owner_key_rotation_in_progress: open };
+    this.#save();
+  }
+  closeOwnerKeyRotation(entry) {
+    const { owner_key_rotation_in_progress: _open, ...rest } = this.data;
+    this.data = { ...rest, owner_key_rotations: [...this.ownerKeyRotations(), entry] };
+    this.#save();
+  }
+  dropOwnerKeyRotation() {
+    const { owner_key_rotation_in_progress: _open, ...rest } = this.data;
+    this.data = rest;
     this.#save();
   }
 

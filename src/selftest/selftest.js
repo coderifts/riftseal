@@ -84,7 +84,11 @@ export function agentClient(rest, credential) {
 export const NO_PR_APP = 'no executor PR App is configured (RIFTSEAL_GITHUB_PR_APP_ID, RIFTSEAL_GITHUB_PR_INSTALLATION_ID): the agent gets its GitHub token only from the executor PR App, and there is no account-token fallback';
 
 export class SelftestError extends Error {
-  constructor(message) { super(message); this.name = 'SelftestError'; }
+  /**
+   * hygiene-1 (3): `summary` is the reason the SUMMARY line names beside the FAIL; `independent` lets the later steps run (they do
+   * not need what this step failed on).
+   */
+  constructor(message, { summary = null, independent = false } = {}) { super(message); this.name = 'SelftestError'; this.summary = summary; this.independent = independent; }
 }
 
 /** The environment file of the provisioning (KEY=value lines, `#` comments). */
@@ -195,7 +199,8 @@ async function checkRun(d, until, sha, what, window = {}) {
   return until(what, async () => {
     const r = await d.agentGh.call('GET', path, { query: { check_name: CHECK_NAME } });
     finalRead(r, path);
-    const run = r.status === 200 ? (r.body.check_runs ?? []).find((x) => x.status === 'completed') : null;
+    // hygiene-1 (3): the check App's own run only, as requiredChecksClosed binds it (another App may name a check run riftseal too)
+    const run = r.status === 200 ? hostedRuns(d, r.body).find((x) => x.status === 'completed') : null;
     return run ?? undefined;
   }, window);
 }
@@ -206,8 +211,11 @@ async function anyHostedRun(d, sha) {
   const path = `/repos/${owner}/${repo}/commits/${sha}/check-runs`;
   const r = await d.agentGh.call('GET', path, { query: { check_name: CHECK_NAME } });
   finalRead(r, path);
-  return r.status === 200 && (r.body.check_runs ?? []).length > 0;
+  return r.status === 200 && hostedRuns(d, r.body).length > 0;
 }
+
+/** The check runs of the hosted check: the name and the check App's app.id. */
+const hostedRuns = (d, body) => (body.check_runs ?? []).filter((x) => x.name === CHECK_NAME && x.app?.id === d.config.apps.check.appId);
 
 /**
  * The hosted check on the PR head, within the activation window; a wait that ends without any hosted check run on the head names the
@@ -575,7 +583,7 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
  */
 export async function runSelftest(o) {
   const rows = [];
-  const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
+  const row = (step, pass, detail, summary = null) => { rows.push({ step, pass, detail, summary }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep, now: o.now, stopped: () => ctx.stopping ?? null });
   const pause = () => sleep((o.pollS ?? DEFAULT_POLL_S) * 1000);
@@ -695,16 +703,23 @@ export async function runSelftest(o) {
       const py = await pythonVerify(published.bytes, { pin: d.pin });
       if (py.ran && (py.exitCode !== v.exitCode || py.json !== v.json)) throw new SelftestError(`the Python verifier gives exit ${py.exitCode} and ${py.json === v.json ? 'the same' : 'another'} output for ${path}, the JS exit ${v.exitCode} (MIP-VER-25)`);
       const pyText = py.ran ? 'Python exit 0, the same output' : `Python not run (${py.reason})`;
+      // hygiene-1 (3): both verifiers or a FAIL (MIP-VER-25), and the runtime's own copy of the receipt is the second measurement
+      const problems = py.ran ? [] : [`the Python verifier did not run (${py.reason}): MIP-VER-25 judges every receipt with both verifiers`];
+      const short = py.ran ? [] : ['the Python verifier did not run'];
       // the second measurement: the runtime's receipt directory of this Permit, and its copy of the bundle
       const dir = d.rc.receiptDir;
       const local = existsSync(dir) ? readdirSync(dir).sort().reverse().find((n) => { try { return Buffer.compare(readFileSync(join(dir, n, 'permit.cose')), Buffer.from(ctx.permitBytes)) === 0; } catch { return false; } }) : undefined;
       const at = (f) => join(dir, local, f);
-      const localText = !local ? 'not found in the receipt directory'
-        : existsSync(at(BUNDLE_FILE_NAME)) && Buffer.compare(readFileSync(at(BUNDLE_FILE_NAME)), Buffer.from(published.bytes)) === 0 ? 'the receipt directory holds the same bundle.cbor'
-          : 'the receipt directory holds another or no bundle.cbor';
+      const same = local && existsSync(at(BUNDLE_FILE_NAME)) && Buffer.compare(readFileSync(at(BUNDLE_FILE_NAME)), Buffer.from(published.bytes)) === 0;
+      const localText = !local ? 'not found in the receipt directory' : same ? 'the receipt directory holds the same bundle.cbor' : 'the receipt directory holds another or no bundle.cbor';
+      if (!local || !same) short.push(!local ? 'no receipt in the receipt directory' : 'another bundle.cbor in the receipt directory');
+      if (!local) problems.push(`the receipt directory ${dir} holds no receipt of the Permit ${jti}: the runtime keeps every receipt there too`);
+      else if (!same) problems.push(`the receipt directory ${dir} holds another bundle.cbor for the Permit ${jti} than ${path} on ${RECEIPT_REF} (or none: ${join(local, BUNDLE_FILE_NAME)})`);
       ctx.receiptSource = `${path} on ${RECEIPT_REF}, blob ${published.blob}`;
       const enforcement = decode(decode(receipt)[2]).get('enforcement') ?? '—';
-      return `receipt sha256 ${ctx.receiptDigest} from ${ctx.receiptSource}; verifier exit 0 (JS; ${pyText}) with the deployment's own pin (compared: ${compared}), proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; second measurement: ${localText}; ${timeline(ctx, local ? readObservation(at(OBSERVATION_FILE)) : null)}; approvals: ${ctx.approvalPath}`;
+      const text = `receipt sha256 ${ctx.receiptDigest} from ${ctx.receiptSource}; verifier exit 0 (JS; ${pyText}) with the deployment's own pin (compared: ${compared}), proves ${v.output.proves}, enforcement ${enforcement}, countersign ${v.output.countersign}; second measurement: ${localText}; ${timeline(ctx, local ? readObservation(at(OBSERVATION_FILE)) : null)}; approvals: ${ctx.approvalPath}`;
+      if (problems.length) throw new SelftestError(`${problems.join('; ')}; ${text}`, { summary: short.join('; '), independent: true });
+      return text;
     }],
     ['(e) replay of the same Permit refused', async () => {
       // the same Permit and evidence on a new commit with the same parent and tree (only the message differs), so the hosted check's
@@ -713,7 +728,11 @@ export async function runSelftest(o) {
       ctx.replay = p;
       const run = await checkRun(d, until, p.head, 'the hosted check on the replay PR');
       if (run.conclusion === 'success') throw new SelftestError(`the second use of the Permit was accepted (check run ${run.html_url})`);
-      return `refused (${run.conclusion}): ${run.output?.summary ?? run.output?.title ?? 'no reason given'}; check run ${run.html_url}`;
+      // hygiene-1 (3): refused as the consumed Permit (the hosted check's sentence with this jti), not for any other reason
+      const jti = hex(ctx.permit.get(7));
+      const said = run.output?.summary || run.output?.title || 'no reason given';
+      if (!said.includes(`the Permit is already consumed (jti ${jti},`)) throw new SelftestError(`the replay was refused (${run.conclusion}), but not as the consumed Permit ${jti}: the check run says "${said}" (check run ${run.html_url})`);
+      return `refused (${run.conclusion}): ${said}; check run ${run.html_url}`;
     }],
   ];
   for (const [name, fn] of steps) {
@@ -722,7 +741,8 @@ export async function runSelftest(o) {
     try { row(name, true, await fn()); } catch (e) {
       // receipt-ref-1c: under a signal the step's failure is the signal's own doing; its line is the signal's, not a FAIL row
       if (ctx.stopping) break;
-      row(name, false, e instanceof SelftestError ? e.message : `${e?.name ?? 'Error'}: ${e?.message ?? e}`);
+      row(name, false, e instanceof SelftestError ? e.message : `${e?.name ?? 'Error'}: ${e?.message ?? e}`, e instanceof SelftestError ? e.summary : null);
+      if (e instanceof SelftestError && e.independent) continue;
       break; // the later steps need the earlier ones
     }
   }
@@ -732,7 +752,7 @@ export async function runSelftest(o) {
   for (const [sig, fn] of Object.entries(handlers)) o.signals?.removeListener(sig, fn);
   if (ctx.interrupted) { await ctx.interrupted; return { rows, exitCode: SIGNAL_EXIT[ctx.stopping] }; }
   const all = rows.length === steps.length && rows.every((r) => r.pass);
-  o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? (r.pass ? 'PASS' : 'FAIL') : 'SKIP'} ${name}`; }),
+  o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? (r.pass ? 'PASS' : 'FAIL') : 'SKIP'} ${name}${r?.summary ? ` (${r.summary})` : ''}`; }),
     `PR: ${ctx.pr?.html_url ?? '—'}`, `check runs: ${[ctx.prCheckUrl, ctx.mergeCheckUrl].filter(Boolean).join(', ') || '—'}`, `receipt: ${ctx.receiptDigest ?? '—'}`,
     `approver credentials: ${SOFTWARE_MARKER}`, all ? 'selftest: PASS' : 'selftest: FAIL', ''].join('\n'));
   return { rows, exitCode: all ? 0 : 1 };

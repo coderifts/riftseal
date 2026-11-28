@@ -5,9 +5,10 @@
 // is a configuration error; the preflight stays green. P4c: the agent requests the Permit over the issuer endpoint the runtime opens
 // (mTLS, the SPIFFE URI SAN of the client certificate in the mandate scope, MIP-PROTO-7). Every key is the test key material, exported here into a temporary
 // .coderifts/ directory; nothing calls the real GitHub.
+// hygiene-1 (5): a store or receipt directory that is an agent working directory or reaches into one through a symlink is refused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync, renameSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -446,6 +447,33 @@ test('live-6 serve: an activation the issuer rejects on the merge group: the mer
     assert.equal(checkRun.output.summary.includes('revoked'), false, 'the issuer reason is not on the check run');
   } finally {
     d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('hygiene-1 (5) runtime: the store or receipt directory that is the agent working directory itself, or reaches into it through a symlink, is a configuration error by name (real paths on both sides); serve does not start', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  const outside = mkdtempSync(join(tmpdir(), 'rs-workdir-'));
+  try {
+    d = await deployment(gw);
+    // the receipt directory is the working directory
+    mkdirSync(d.receiptDir, { recursive: true });
+    let r = await cli(gw, { ...d, env: { ...d.env, RIFTSEAL_GITHUB_AGENT_WORKDIRS: d.receiptDir } }, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.err, new RegExp(`^configuration: runtime files: ${d.receiptDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: is the agent or executor working directory ${d.receiptDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(real paths\\)`, 'm'));
+    // the store directory a symlink into the working directory (the working directory itself named through a symlink too)
+    const work = join(outside, 'work');
+    mkdirSync(join(work, 'store'), { recursive: true });
+    rmSync(d.storeDir, { recursive: true, force: true });
+    symlinkSync(join(work, 'store'), d.storeDir);
+    symlinkSync(work, join(outside, 'work-link'));
+    r = await cli(gw, { ...d, env: { ...d.env, RIFTSEAL_GITHUB_AGENT_WORKDIRS: join(outside, 'work-link') } }, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.err, new RegExp(`^configuration: runtime files: ${d.storeDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: inside the agent or executor working directory ${join(outside, 'work-link').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(real paths\\)`, 'm'));
+  } finally {
+    d?.cleanup();
+    rmSync(outside, { recursive: true, force: true });
     await gw.close();
   }
 });

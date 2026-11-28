@@ -42,7 +42,7 @@ import { LEEWAY } from '../constants.js';
 import { activateInProcess } from '../activation.js';
 import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
-import { agentWorkdirs, secretFileIssues } from './live.js';
+import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
 import { loadWriterBaseline, WriterBaselineError, WRITER_BASELINE_FILE } from './writer-baseline.js';
 import { Controller } from '../../store/soft/controller.js';
@@ -396,7 +396,13 @@ export default async function runtime({ config, clients, env = process.env, base
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
   const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
-  for (const d of [rc.storeDir, rc.receiptDir]) for (const w of workdirs) if (resolve(d).startsWith(`${resolve(w)}/`)) issues.push(`${d}: inside the agent or executor working directory ${w}`);
+  // hygiene-1 (5): the working directory itself and a symlink into it count too (real paths on both sides, as the rotate measures)
+  for (const d of [rc.storeDir, rc.receiptDir]) {
+    for (const w of workdirs) {
+      const at = workdirPlacement(d, w);
+      if (at) issues.push(`${d}: ${at === 'same' ? 'is' : 'inside'} the agent or executor working directory ${w} (real paths)`);
+    }
+  }
   if (issues.length) throw new GithubConfigError(`runtime files: ${issues.join('; ')}`);
   const read = (f) => new Uint8Array(readFileSync(join(rc.dir, f)));
   let ownerKey;

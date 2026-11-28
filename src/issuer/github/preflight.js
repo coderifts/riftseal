@@ -33,6 +33,7 @@ import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
 import { RESERVED_BRANCHES, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
 import { webhookCheck } from './webhook-check.js';
 import { JOURNAL_FILE } from '../../provision/journal.js';
+import { openRotationOf } from '../../provision/rotate-staged.js';
 import { certSan, issuerSan, sanText } from '../../provision/issuer-endpoint.js';
 import { connect as tlsConnect } from 'node:tls';
 import { E_ISSUER_LISTEN, ISSUER_TLS_PUBLIC } from './runtime.js';
@@ -433,6 +434,10 @@ export function ownerKeyCheck(env, baseDir) {
 export function mandateHistoryCheck(env, baseDir, now) {
   if (!env.RIFTSEAL_RUNTIME_DIR) return fail('mandate-history', 'the environment names no runtime directory (RIFTSEAL_RUNTIME_DIR)');
   const dir = resolve(baseDir, env.RIFTSEAL_RUNTIME_DIR);
+  // hygiene-1 (2): an owner key rotate open in the journal may have replaced part of the owner chain
+  let open;
+  try { open = openRotationOf(join(dir, JOURNAL_FILE)); } catch (e) { return fail('mandate-history', `the provisioning journal of ${env.RIFTSEAL_RUNTIME_DIR} cannot be read (${e.message}): an open owner key rotate cannot be ruled out`); }
+  if (open) return fail('mandate-history', `an owner key rotate is open in the provisioning journal (generation ${open.generation}, the new owner signing key ${open.owner_key_path}): the owner chain of the runtime directory may be half replaced; riftseal-provision owner-key rotate completes it or rolls it back`);
   let input;
   try {
     const at = (f) => join(dir, f);

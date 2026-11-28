@@ -4,6 +4,8 @@
 // PASS and exit 0. Negative controls: a mock that reports the refused replay as a success gives a FAIL on the replay line; no
 // webhooks (the hosted check never runs) gives a FAIL on the timeout, exit 1. Also P5c in the provisioning: the webhook TLS pair is
 // generated when it is missing, and the software authenticator is marked in the journal, the status and the environment file.
+// hygiene-1 (3): (c) and (e) read the check App's own check run only; (e) passes on the consumed-Permit refusal of this jti only;
+// (d) needs both verifiers and the runtime's copy of the receipt (else a FAIL named on the line and in the SUMMARY).
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -16,6 +18,7 @@ import { X509Certificate, generateKeyPairSync } from 'node:crypto';
 import { GithubApp } from '../src/issuer/github/app.js';
 import { restClient } from '../src/issuer/github/rest.js';
 import { createServer as tcpServer } from 'node:net';
+import { execFileSync } from 'node:child_process';
 import { runSelftestCli } from '../src/selftest/cli.js';
 import { JOURNAL_FILE } from '../src/provision/journal.js';
 import { ENV_FILE, WEBHOOK_TLS } from '../src/provision/steps.js';
@@ -35,6 +38,30 @@ const freeTcpPort = () => new Promise((resolve) => { const s = tcpServer(); s.li
  * check's response, and the hosted check observes the transition (MIP 1.2as U-190: the push event, the destroyed event, the poll).
  */
 const FOREIGN = (gate, issuer = 'neutral') => [{ name: 'CodeRifts / contract-gate', appId: 15368, conclusion: gate, delayMs: 120, mergeGroupDelayMs: 120 }, { name: 'CodeRifts / issuer', appId: 2860592, conclusion: issuer, delayMs: 160, mergeGroupDelayMs: 160 }];
+
+/**
+ * hygiene-1 (3): the Python verifier of (d) (MIP-VER-25): RIFTSEAL_PYTHON, python3 or /usr/bin/python3, the first with its dependency
+ * (cryptography). Without one the (d) line FAILs by name and the self-test exits 1; the tests assert that branch then (the Node CI
+ * job may have no cryptography).
+ */
+const PYTHON = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean).find((p) => { try { execFileSync(p, ['-c', 'import cryptography'], { stdio: 'ignore' }); return true; } catch { return false; } }) ?? null;
+if (PYTHON) process.env.RIFTSEAL_PYTHON = PYTHON;
+const D_HEAD = PYTHON ? /^PASS \(d\) receipt verified: (.*)$/m : /^FAIL \(d\) receipt verified: the Python verifier did not run \([^\n]*?\): MIP-VER-25 judges every receipt with both verifiers; (.*)$/m;
+/** The (d) line's text after its head: PASS with the Python verifier, else its named FAIL. */
+const dLine = (out) => { const x = D_HEAD.exec(out); assert.ok(x, out); return x[1]; };
+/** Every step PASS and exit 0 with the Python verifier; without it the (d) FAIL (line and SUMMARY) is the only FAIL, exit 1. */
+function assertPassed(r) {
+  if (PYTHON) { assert.equal(r.code, 0, r.out + r.err); assert.match(r.out, /^selftest: PASS$/m); return; }
+  assert.equal(r.code, 1, r.out + r.err);
+  dLine(r.out);
+  assert.deepEqual(r.out.match(/^FAIL .*$/gm).map((l) => (l.startsWith('FAIL (d) receipt verified: ') ? 'FAIL (d) receipt verified: …' : l)), ['FAIL (d) receipt verified: …', 'FAIL (d) receipt verified (the Python verifier did not run)'], r.out);
+  assert.match(r.out, /^PASS \(e\) replay of the same Permit refused: /m);
+  assert.match(r.out, /^selftest: FAIL$/m);
+}
+
+test('hygiene-1 (3) selftest: which branch the Python verifier gives this run', (t) => {
+  t.diagnostic(PYTHON ? `the Python verifier runs (${PYTHON}): the self-tests assert every step PASS` : 'no Python with cryptography (RIFTSEAL_PYTHON, python3, /usr/bin/python3): the self-tests assert the (d) FAIL by name, the other steps PASS');
+});
 
 /** agent-auth-3: riftseal-approver serve next to the runtime for `fn` (the agent asks for its approvals only through it). */
 async function withApprover(gw, m, fn) {
@@ -167,16 +194,16 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(ok.out, /^PASS \(a\) the agent's PR \(riftseal-agent request\): tree [0-9a-f]{40} on [0-9a-f]{40}, PR #\d+ by riftseal-agent request \(a child process with the agent directory only: no App key, no executor or issuer key, no GitHub token of its own\); agent identity: the PR's author riftseal-pr-test\[bot\], with a token of the App installation 990111 \(riftseal-pr-test\) issued to the workload by the executor, expiring \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
     assert.match(serve.err, /^runtime: executor: PR App token issued to spiffe:\/\/\S+: installation 990111, repository o\/r, expires \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
     assert.match(serve.err, /^runtime: executor: Permit [0-9a-f]{32} of spiffe:\/\/\S+ published on the chain/m);
-    assert.equal(ok.code, 0, ok.out + ok.err);
-    for (const step of ['(a) the agent\'s PR', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(d) receipt verified', '(e) replay of the same Permit refused']) {
+    assertPassed(ok);
+    for (const step of ['(a) the agent\'s PR', '(b) approvals and the Permit', '(c) PR, the hosted check', '(c) merge queue and merge', '(e) replay of the same Permit refused']) {
       assert.match(ok.out, new RegExp(`^PASS ${step.replace(/[()]/g, '\\$&')}`, 'm'), step);
     }
     // receipt-ref-2 (MIP-GIT-30): the receipt bundle read from the receipt ref of the Permit repository, both verifiers, the receipt
     // directory as the second measurement
-    assert.match(ok.out, /PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from receipts\/[0-9a-f]{32}\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob [0-9a-f]{40}; verifier exit 0 \(JS; (Python exit 0, the same output|Python not run \([^)]*\))\) with the deployment's own pin \(compared: same trust-root keys\)/);
+    assert.match(dLine(ok.out), /^receipt sha256 [0-9a-f]{64} from receipts\/[0-9a-f]{32}\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob [0-9a-f]{40}; verifier exit 0 \(JS; (Python exit 0, the same output|Python not run \([^)]*\))\) with the deployment's own pin \(compared: same trust-root keys\)/);
     // live-5: the three instants of the jti (ISO UTC) with the differences in seconds, the observation source, proves and enforcement
-    assert.match(ok.out, /^PASS \(d\) receipt verified: receipt sha256 [0-9a-f]{64} from .*\), proves \w+, enforcement observe, countersign \w+; second measurement: the receipt directory holds the same bundle\.cbor; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: the approver service https:\/\/approve\.riftseal\.invalid:\d+$/m);
-    assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /^PASS \(d\) receipt verified: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], 'the same jti on both lines');
+    assert.match(dLine(ok.out), /^receipt sha256 [0-9a-f]{64} from .*\), proves \w+, enforcement observe, countersign \w+; second measurement: the receipt directory holds the same bundle\.cbor; jti ([0-9a-f]{32}): riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; transition observed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ by push \(\+-?\d+ s\); COMMITTED \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+-?\d+ s\); approvals: the approver service https:\/\/approve\.riftseal\.invalid:\d+$/m);
+    assert.equal(/^PASS \(c\) merge queue and merge: .*; jti ([0-9a-f]{32}):/m.exec(ok.out)[1], /; jti ([0-9a-f]{32}):/.exec(dLine(ok.out))[1], 'the same jti on both lines');
     // U-190: the queue merged after the hosted check's response (the other checks closed after it); the receipt came from the push event
     assert.match(serve.err, /^runtime: transition observed \(push\): [0-9a-f]{40} on refs\/heads\/main, COMMITTED$/m);
     assert.doesNotMatch(serve.err, /transition observed \((poll|readback)\)/);
@@ -185,7 +212,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(ok.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral$/m);
     assert.match(ok.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer neutral; jti [0-9a-f]{32}: riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
     // the other App's check skipped (as on #37): every step PASS, the line names it
-    assert.equal(results.skipped.code, 0, results.skipped.out);
+    assertPassed(results.skipped);
     assert.match(results.skipped.out, /^PASS \(c\) merge queue and merge: .*; required checks: riftseal success, CodeRifts \/ contract-gate success, CodeRifts \/ issuer skipped; jti [0-9a-f]{32}: riftseal check completed \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
     // a failing other required check: FAIL with its name and conclusion, no enqueue
     assert.equal(results.gateFails.code, 1);
@@ -197,7 +224,6 @@ test('selftest: provisioned with the software authenticator and a generated webh
     assert.match(results.neutral.out, /^SKIP \(c\) merge queue and merge$/m);
     assert.match(ok.out, /PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti [0-9a-f]{32}, state COMMITTED\): a Permit is used once \(MIP-PROTO-9\)/);
     assert.match(ok.out, /PR: https:\/\/github\.example\/o\/r\/pull\/\d+/);
-    assert.match(ok.out, /selftest: PASS$/m);
     // agent-auth-3: no installation token the mock issued (the PR App's to the agent included) is in an output or a log (grep)
     assert.deepEqual(tokensIn(gw, `${ok.out}${ok.err}${serve.out}${serve.err}${results.approverLog.err}`), []);
     // the receipt names the solo profile, but with key_class B approvers it does not claim a second hardware key (MIP-SOLO-8, MIP-OBJ-19)
@@ -295,8 +321,8 @@ test('approver-2 selftest through the approver service: the provision approver s
       try { result = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05']); } finally { release(); assert.equal(await service, 0); }
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
-    assert.equal(result.code, 0, result.out + result.err + approverErr);
-    assert.match(result.out, new RegExp(`^PASS \\(d\\) receipt verified: .*; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`, 'm'));
+    assertPassed(result);
+    assert.match(dLine(result.out), new RegExp(`; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`));
     assert.match(approverErr, /approval request [A-Za-z0-9_-]{16}: 2 approval\(s\) asked, display_digest [0-9a-f]{64}/);
     assert.match(approverErr, /approval request [A-Za-z0-9_-]{16}: 2 record\(s\) handed over/);
     // the software authenticator's sign counts advanced in its state file (two approvals, one per credential)
@@ -312,9 +338,9 @@ test('approver-2 selftest through the approver service: the provision approver s
 /**
  * live-pr-app-1 / agent-auth-3: the live shape: the executor PR App, the approver service, serve; the agent's PR by riftseal-agent
  * request as a child process. `prApp: false` provisions without the PR App; `after(gw, m)` runs once the provisioning is done;
- * `runs` self-tests in one session; `refuse` is the mock's faults.refuse.
+ * `runs` self-tests in one session; `refuse` is the mock's faults.refuse; `onOut(gw, m, text)` sees the self-test's output as it grows.
  */
-async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null, visiblePaths = null } = {}) {
+async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null, visiblePaths = null, onOut: watch = null } = {}) {
   const gw = await githubWorld();
   if (prApp) addPrApp(gw);
   const port = await freeTcpPort();
@@ -343,7 +369,7 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
         const t0 = Date.now();
         // live-8b: `interrupt` { signal, when (out) => bool }: the signal sent once when the output says so; the exit code recorded
         const signals = interrupt ? new EventEmitter() : null; let exited = null; let sent = false;
-        const onOut = interrupt?.when ? (text) => { if (!sent && interrupt.when(text)) { sent = true; signals.emit(interrupt.signal); } } : null;
+        const onOut = interrupt?.when ? (text) => { if (!sent && interrupt.when(text)) { sent = true; signals.emit(interrupt.signal); } } : watch ? (text) => watch(gw, m, text) : null;
         // live-8d: `interrupt.onMock(gw, entry)` → milliseconds to hold that GitHub answer; the signal goes 100 ms after the first hold
         if (interrupt?.onMock) {
           gw.mock.faults = { ...(gw.mock.faults ?? {}), delay: (e) => {
@@ -379,7 +405,7 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
 test('agent-auth-2a / agent-auth-3 selftest with the executor PR App: two runs; every agent-side and self-test call carries a PR App installation token (no account token is registered or read); the inventory stays clean with no writer, the second run is not suspended, the receipt carries INVENTORY_CLEAN', async () => {
   const { results, calls, inventory, gw, claims } = await prAppThroughApprover({ runs: 2 });
   for (const r of results) {
-    assert.equal(r.code, 0, r.out + r.err);
+    assertPassed(r);
     assert.doesNotMatch(r.out, /writes_suspended/);
   }
   const prs = calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls');
@@ -417,9 +443,9 @@ test('agent-auth-3 selftest without the executor PR App: the (a) line FAILs by n
 
 test('live-pr-app-1 selftest in the live shape (the executor PR App as the agent, the approvals through the approver service): every step PASS; the package is the one the direct path seals', async () => {
   const { result, origin } = await prAppThroughApprover();
-  assert.equal(result.code, 0, result.out + result.err);
+  assertPassed(result);
   assert.match(result.out, /^PASS \(a\) .*agent identity: the PR's author riftseal-pr-test\[bot\], with a token of the App installation 990111 \(riftseal-pr-test\) issued to the workload by the executor, expiring \S+$/m);
-  assert.match(result.out, new RegExp(`^PASS \\(d\\) receipt verified: .*; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`, 'm'));
+  assert.match(dLine(result.out), new RegExp(`; approvals: the approver service ${origin.replace(/\./g, '\\.')}$`));
 });
 
 test('live-pr-app-1 E_NO_TRANSLATOR is named: when the issuer\'s own read of the canary tree through the check App fails, the Permit refusal says which read and its HTTP status (it said only "no renderable canonical material"), and the issuer log has the same line', async () => {
@@ -573,7 +599,7 @@ const QUEUED = 'Pull request Required status check "CodeRifts / contract-gate" i
 test('live-9 selftest: GitHub refuses the first enqueue with "is queued" (its merge queue lags the check-run API), the second goes through: the self-test waits for the required checks again, repeats, one line per attempt, PASS', async () => {
   let refusals = 0;
   const { result } = await prAppThroughApprover({ after: (gw) => { gw.mock.faults = { ...(gw.mock.faults ?? {}), enqueueRefusal: () => (refusals++ === 0 ? QUEUED : null) }; } });
-  assert.equal(result.code, 0, result.out + result.err);
+  assertPassed(result);
   const lines = result.out.match(/^enqueue attempt .*$/gm);
   assert.deepEqual(lines, [`enqueue attempt 1 (mergeable true, mergeable_state clean): refused, GitHub names a required check as not closed yet: ${QUEUED}`, 'enqueue attempt 2 (mergeable true, mergeable_state clean): enqueued']);
   assert.match(result.out, /^PASS \(c\) merge queue and merge: enqueued on attempt 2; merged as [0-9a-f]{40}/m);
@@ -606,7 +632,7 @@ test('live-9b selftest: the PR reads mergeable null twice (GitHub computing it i
   const { result, calls } = await prAppThroughApprover({ after: (g) => {
     g.mock.faults = { ...(g.mock.faults ?? {}), mergeable: () => (reads++ < 2 ? { mergeable: null, mergeable_state: 'unknown' } : { mergeable: true, mergeable_state: 'clean' }) };
   } });
-  assert.equal(result.code, 0, result.out + result.err);
+  assertPassed(result);
   assert.deepEqual(result.out.match(/^enqueue attempt .*$/gm), ['enqueue attempt 1 (mergeable true, mergeable_state clean): enqueued']);
   // the PR reads of the attempt: two null, then true, then the one enqueue (the head the mutation carries: the next test)
   const enqueueAt = calls.findIndex((e) => e.method === 'POST' && e.path === '/graphql');
@@ -632,7 +658,7 @@ test('live-9b selftest: a commit status of the required name still pending besid
   const { result } = await prAppThroughApprover({ after: (g) => {
     g.mock.faults = { ...(g.mock.faults ?? {}), statuses: () => [{ context: 'riftseal', state: statusReads++ < 3 ? 'pending' : 'success' }] };
   } });
-  assert.equal(result.code, 0, result.out + result.err);
+  assertPassed(result);
   assert.ok(statusReads > 3, `${statusReads} status reads`);
   assert.match(result.out, /^PASS \(c\) PR, the hosted check on the PR head: .*; required checks: riftseal success, commit status success, not bound to an App$/m);
 });
@@ -653,8 +679,8 @@ test('MIP-CONF-871 schema-4 (1.2at U-200) a planned owner key change before serv
       assert.equal(rotated.code, 0, rotated.err);
       assert.ok(existsSync(join(m.runtimeDir, 'key-change.0.cose')) && existsSync(join(m.runtimeDir, 'recovery-pin.json')));
     } });
-    assert.equal(result.code, 0, result.out + result.err);
-    assert.match(result.out, /^PASS \(d\) receipt verified: /m);
+    assertPassed(result);
+    dLine(result.out);
     assert.ok(verifierOutputs.length >= 1);
     for (const o of verifierOutputs) {
       assert.deepEqual([o.signers.executor, o.signers.issuer], ['SIGNATURE_VALID', 'SIGNATURE_VALID'], JSON.stringify(o));
@@ -693,43 +719,74 @@ test('ci-hang-1 rotate → sign → selftest: after an owner key change the sign
     } });
     assert.match(lines.broken, /^FAIL mandate-history: E_MANDATE_NOT_CURRENT: the Permit mandate is not current at the receipt as_of per the mandate history \(MIP-DEF-21, MIP-VER-7\) \(2 history element\(s\), 1 key change\(s\)\): a receipt written now would not verify; riftseal-provision sign signs the mandate and its history again$/);
     assert.equal(lines.chained, 'PASS mandate-history: the mandate is current under the pin\'s owner chain (3 history element(s), 1 key change(s); MIP-DEF-21, MIP-OBJ-46)');
-    assert.equal(result.code, 0, result.out + result.err);
-    assert.match(result.out, /^PASS \(d\) receipt verified: /m);
+    assertPassed(result);
+    dLine(result.out);
     for (const o of verifierOutputs) assert.deepEqual([o.signers.executor, o.signers.issuer], ['SIGNATURE_VALID', 'SIGNATURE_VALID'], JSON.stringify(o));
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 
 test('MIP-CONF-888 receipt-ref-2 (MIP-GIT-30) selftest (d): the receipt bundle is read from the receipt ref of the Permit repository (GET contents receipts/<jti>/bundle.cbor, the check App), verified with both verifiers (the Python one when an interpreter with its dependency is there); the receipt directory is the second measurement', async () => {
-  const { execFileSync } = await import('node:child_process');
-  const python = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean).find((p) => { try { execFileSync(p, ['-c', 'import cryptography'], { stdio: 'ignore' }); return true; } catch { return false; } });
-  const before = process.env.RIFTSEAL_PYTHON;
-  if (python) process.env.RIFTSEAL_PYTHON = python;
-  try {
-    const { result, calls, gw } = await prAppThroughApprover();
-    assert.equal(result.code, 0, result.out + result.err);
-    const line = /^PASS \(d\) receipt verified: (.*)$/m.exec(result.out)[1];
-    assert.match(line, /^receipt sha256 [0-9a-f]{64} from receipts\/([0-9a-f]{32})\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob ([0-9a-f]{40}); /);
-    assert.match(line, python ? /verifier exit 0 \(JS; Python exit 0, the same output\) with the deployment's own pin \(compared: same trust-root keys\)/ : /verifier exit 0 \(JS; Python not run \(/);
-    assert.match(line, /second measurement: the receipt directory holds the same bundle\.cbor/);
-    const jti = /receipts\/([0-9a-f]{32})\//.exec(line)[1];
-    const read = calls.find((e) => e.method === 'GET' && e.path === `/repos/o/r-permits/contents/receipts/${jti}/bundle.cbor`);
-    assert.ok(read, 'the blob was read from the mock');
-    assert.equal(read.installationId, gw.apps.check.installationId, 'with the check App');
-  } finally {
-    if (before === undefined) delete process.env.RIFTSEAL_PYTHON; else process.env.RIFTSEAL_PYTHON = before;
-  }
+  // hygiene-1 (3): the interpreter is the file's PYTHON (RIFTSEAL_PYTHON is set to it); without one the (d) line FAILs by name
+  const { result, calls, gw } = await prAppThroughApprover();
+  assertPassed(result);
+  const line = dLine(result.out);
+  assert.match(line, /^receipt sha256 [0-9a-f]{64} from receipts\/([0-9a-f]{32})\/bundle\.cbor on refs\/heads\/coderifts\/receipts, blob ([0-9a-f]{40}); /);
+  assert.match(line, PYTHON ? /verifier exit 0 \(JS; Python exit 0, the same output\) with the deployment's own pin \(compared: same trust-root keys\)/ : /verifier exit 0 \(JS; Python not run \(/);
+  assert.match(line, /second measurement: the receipt directory holds the same bundle\.cbor/);
+  const jti = /receipts\/([0-9a-f]{32})\//.exec(line)[1];
+  const read = calls.find((e) => e.method === 'GET' && e.path === `/repos/o/r-permits/contents/receipts/${jti}/bundle.cbor`);
+  assert.ok(read, 'the blob was read from the mock');
+  assert.equal(read.installationId, gw.apps.check.installationId, 'with the check App');
 });
 
 test('path-scope-1 (MIP-PROTO-48) selftest: the canary file goes inside the mandate\'s path scope (docs/riftseal-selftest.txt under docs/), every step PASS; a scope of exact paths only has no place for it, the canary stays at the root, outside, and the run stops with the named reason before any approval, nothing pushed to the protected ref', async () => {
   const inside = await prAppThroughApprover({ visiblePaths: 'docs/' });
-  assert.equal(inside.result.code, 0, inside.result.out);
+  assertPassed(inside.result);
   assert.match(inside.result.out, /a canary file docs\/riftseal-selftest\.txt \(inside the mandate's path scope\)/);
-  assert.doesNotMatch(inside.result.out, /^FAIL /m);
   const outside = await prAppThroughApprover({ visiblePaths: 'README.md' });
   assert.equal(outside.result.code, 1);
   assert.match(outside.result.out, /a canary file riftseal-selftest\.txt \(outside the mandate's path scope README\.md: the agent and the issuer refuse it\)/);
   assert.match(outside.result.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): .*E_MANDATE_SCOPE: 1 changed path outside the mandate scope\.visible_paths \(README\.md\): riftseal-selftest\.txt \(added\) \(MIP-PROTO-48\)$/m);
   assert.equal(outside.calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls').length, 0, 'no PR opened');
+});
+
+// hygiene-1 (3): what the PASS of (c), (d) and (e) rests on. The replay PR's head carries the commit message "... replay".
+const isReplay = (sha, repo) => /replay/.test(repo.commits.get(sha)?.message ?? '');
+
+test('hygiene-1 (3) selftest (e): the replay accepted by the hosted check while another App posts a check run named riftseal with failure on the replay head: FAIL (the second use was accepted), the foreign run is not read; a refusal for another reason than the consumed Permit is a FAIL too; the PASS names the jti', async () => {
+  const foreign = await prAppThroughApprover({ after: (gw) => {
+    gw.mock.faults = { failureAsSuccess: true };
+    gw.mock.foreignChecks = [{ name: 'riftseal', appId: 999001, conclusion: 'failure', delayMs: 0, onlyIf: isReplay }];
+  } });
+  assert.match(foreign.result.out, /^FAIL \(e\) replay of the same Permit refused: the second use of the Permit was accepted \(check run /m, foreign.result.out);
+  assert.equal(foreign.result.code, 1);
+  const other = await prAppThroughApprover({ after: (gw) => {
+    gw.mock.faults = { output: (run) => (run.name === 'riftseal' && run.conclusion === 'failure' && isReplay(run.head_sha, gw.mock.repo) ? { title: 'RiftSeal: refused', summary: 'the commit is not the shape the Permit binds' } : undefined) };
+  } });
+  assert.match(other.result.out, /^FAIL \(e\) replay of the same Permit refused: the replay was refused \(failure\), but not as the consumed Permit [0-9a-f]{32}: the check run says "the commit is not the shape the Permit binds" \(check run /m, other.result.out);
+  const plain = await prAppThroughApprover();
+  assert.match(plain.result.out, /^PASS \(e\) replay of the same Permit refused: refused \(failure\): the Permit is already consumed \(jti ([0-9a-f]{32}), state COMMITTED\)/m, plain.result.out);
+});
+
+test('hygiene-1 (3) selftest (d): the Python verifier not run is a FAIL named at the start of the line and in the SUMMARY (the steps after it still run); a receipt directory that holds no receipt of the Permit, or another bundle.cbor, is a FAIL', async () => {
+  const before = process.env.RIFTSEAL_PYTHON;
+  process.env.RIFTSEAL_PYTHON = '/nonexistent/hygiene-python';
+  let r;
+  try { r = (await prAppThroughApprover()).result; } finally { if (before === undefined) delete process.env.RIFTSEAL_PYTHON; else process.env.RIFTSEAL_PYTHON = before; }
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^FAIL \(d\) receipt verified: the Python verifier did not run \(\/nonexistent\/hygiene-python: spawn \/nonexistent\/hygiene-python ENOENT\): MIP-VER-25 judges every receipt with both verifiers; receipt sha256 [0-9a-f]{64} /m);
+  assert.match(r.out, /^SUMMARY\n(?:.*\n)*FAIL \(d\) receipt verified \(the Python verifier did not run\)\n/m);
+  assert.match(r.out, /^PASS \(e\) replay of the same Permit refused: /m, 'the replay is still measured');
+  assert.match(r.out, /^selftest: FAIL$/m);
+  // the runtime's receipt directory changed when the self-test reads the published bundle (the runtime has written both by then)
+  const at = (m) => join(m.runtimeDir, 'receipts');
+  const onRead = (fn) => (gw, m) => { gw.mock.faults = { delay: (e) => { if (e.method === 'GET' && /\/contents\/receipts\/[0-9a-f]{32}\/bundle\.cbor$/.test(e.path) && existsSync(at(m))) fn(m); return 0; } }; };
+  const emptied = (await prAppThroughApprover({ after: onRead((m) => { for (const n of readdirSync(at(m))) rmSync(join(at(m), n), { recursive: true, force: true }); }) })).result;
+  assert.equal(emptied.code, 1, emptied.out);
+  assert.match(emptied.out, /^FAIL \(d\) receipt verified: (?:.*; )?the receipt directory .*receipts holds no receipt of the Permit [0-9a-f]{32}: the runtime keeps every receipt there too/m);
+  const other = (await prAppThroughApprover({ after: onRead((m) => { for (const n of readdirSync(at(m))) writeFileSync(join(at(m), n, 'bundle.cbor'), 'another bundle'); }) })).result;
+  assert.equal(other.code, 1, other.out);
+  assert.match(other.out, /^FAIL \(d\) receipt verified: (?:.*; )?the receipt directory .*receipts holds another bundle\.cbor for the Permit [0-9a-f]{32} than receipts\/[0-9a-f]{32}\/bundle\.cbor on refs\/heads\/coderifts\/receipts/m);
 });
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name

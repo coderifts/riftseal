@@ -4,7 +4,7 @@
 // running process, and outside every working directory of the agent and the executor (MIP-GIT-19 in the solo profile: the inventory
 // App key in a file is measured, not assumed; the same rule is applied to every secret file of the hosted path).
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { GithubConfigError, appNamesOf } from './config.js';
 import { GithubApp } from './app.js';
@@ -24,6 +24,16 @@ const inside = (path, dir) => {
   return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r));
 };
 const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+/** hygiene-1 (5): a path by the real path of its nearest existing ancestor (a directory not created yet under a symlink too). */
+const realThrough = (p) => { try { return realpathSync(p); } catch { const up = dirname(p); return up === p ? p : join(realThrough(up), basename(p)); } };
+/**
+ * hygiene-1 (5): where a runtime directory stands to a working directory, both by their real paths (symlinks followed): 'same',
+ * 'inside' or null.
+ */
+export function workdirPlacement(dir, workdir) {
+  const d = realThrough(resolve(dir)); const w = realThrough(resolve(workdir));
+  return d === w ? 'same' : inside(d, w) ? 'inside' : null;
+}
 
 /**
  * The placement and permissions of one secret file. @param o { baseDir, uid, workdirs, secret (true: mode and owner are checked) }

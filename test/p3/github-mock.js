@@ -873,8 +873,11 @@ export class GithubMock {
   /**
    * P5c negative control: a misconfigured mock that turns every failed check run into a success (`faults.failureAsSuccess`);
    * live-4 control: the hosted check's own success reported as neutral (`faults.hostedNeutral`).
+   * hygiene-1 (3): the hosted check's output replaced (`faults.output(run)` → { title, summary } or undefined: another refusal reason).
    */
   #fault(run) {
+    const output = this.faults?.output?.(run);
+    if (output) Object.assign(run, { output });
     if (this.faults?.hostedNeutral && run.name === 'riftseal' && run.conclusion === 'success') Object.assign(run, { conclusion: 'neutral' });
     if (this.faults?.failureAsSuccess && run.conclusion === 'failure') Object.assign(run, { conclusion: 'success', output: { title: 'mock: failure reported as success', summary: '' } });
   }
@@ -923,9 +926,11 @@ export class GithubMock {
    * head too, independent of the hosted check. `foreignChecks`: [{ name, appId, conclusion, delayMs, mergeGroupDelayMs }]; the run is
    * in progress at once and completes after the delay (on a merge group head after `mergeGroupDelayMs`, default `delayMs`; 0 there
    * completes it at once, before the hosted check runs: the case where the hosted check is the last required check to finish).
+   * hygiene-1 (3): `onlyIf(sha, repo)` → false leaves that head without the run (another App's check run on chosen heads only).
    */
   #foreignChecks(sha, { mergeGroup = false } = {}) {
     for (const f of this.foreignChecks ?? []) {
+      if (f.onlyIf && !f.onlyIf(sha, this.repo)) continue;
       const r = this.repo;
       const id = r.checkRuns.size + 1;
       const run = { id, name: f.name, head_sha: sha, status: 'in_progress', conclusion: null, output: null, app: { id: f.appId }, html_url: `https://github.example/${r.full_name}/runs/${id}` };

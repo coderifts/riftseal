@@ -4,10 +4,14 @@
 // and its digest unchanged, the mandate's next version and a history element pointing to the old one), the journal entry; a compromise
 // key change signed with the recovery key from the seed the keys step printed; no compromise key change without the pinned recovery
 // key (a deployment whose keys step predates 1.2at), nor with another seed. The verifier side reads what the producer wrote.
+// hygiene-1 (1): the recovery key is not echoed on a terminal. hygiene-1 (2): an interrupted rotate (the test-only fault points
+// rotate:put:<k> and rotate:rename:<k>) is named by the preflight mandate-history line and completed or rolled back by the next rotate;
+// two rotates do not overlap.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPublicKey } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decode, encode } from '../src/cbor.js';
@@ -21,6 +25,7 @@ import { keyEntry, pinnedKeys } from '../src/verifier/keys.js';
 import { createState } from '../src/verifier/inputs.js';
 import { OWNER_ROOT_PUBLIC, RECOVERY_PIN, keyChangeFile } from '../src/issuer/github/owner-chain.js';
 import { boundedAfter } from './bounded-after.js';
+import { onPty, ptyPython } from './pty-helper.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const payloadOf = (bytes) => decode(decode(bytes)[2]);
@@ -186,6 +191,150 @@ test('schema-4b owner-key rotate: the placement is measured before the key is wr
       assert.ok(!existsSync(join(out, 'owner-signing.key.pem')));
       assert.ok(!existsSync(at(m, keyChangeFile(0))) && !existsSync(at(m, 'mandate-history-archive.0.cose')));
     } finally { rmSync(out, { recursive: true, force: true }); }
+  });
+});
+
+test('hygiene-1 (1) owner-key rotate --reason compromise on a terminal: the recovery key typed at the question is not echoed (a marked string, not a seed, never on the terminal); the question names the history risk of RIFTSEAL_RECOVERY_SEED', async (t) => {
+  const python = ptyPython();
+  if (!python) { t.diagnostic('no python3 with the pty module here: the terminal measurement is not made'); return; }
+  await deployed(async ({ m }) => {
+    const out = mkdtempSync(join(tmpdir(), 'rs-owner-next-'));
+    const MARK = 'cd'.repeat(32); // a marked string in the seed's shape; not the seed of any key
+    try {
+      const bin = new URL('../bin/riftseal-provision.js', import.meta.url).pathname;
+      const r = onPty(python, { argv: [process.execPath, bin, '--base', m.baseDir, '--runtime-dir', m.runtimeDir, 'owner-key', 'rotate', '--reason', 'compromise', '--out', out], cwd: m.baseDir, env: { PATH: process.env.PATH, HOME: m.baseDir, TERM: 'xterm' }, answers: [['Recovery key', `${MARK}\r`]] });
+      assert.match(r.out, /Recovery key \(the hex seed the keys step printed once; it is not written, and it is not shown as you type it;/);
+      assert.ok(!r.out.includes(MARK), 'the typed recovery key is not on the terminal');
+      assert.match(r.out, /RIFTSEAL_RECOVERY_SEED/, 'the question names the environment path');
+      assert.match(r.out, /shell history/);
+      assert.match(r.out, /E_RECOVERY_KEY: the given recovery key is not the pinned one/, 'the marked string was read (and refused: it is no seed)');
+      assert.ok(!existsSync(join(m.runtimeDir, 'key-change.0.cose')), 'nothing written');
+    } finally { rmSync(out, { recursive: true, force: true }); }
+  });
+});
+
+// hygiene-1 (2): an interrupted owner-key rotate. The test-only fault point `rotate:put:<k>` fires after the k-th file write of the
+// rotate (the survey's order: 1 the new key, 2 owner-root-public, 3 key-change.<g>, 4 owner-public, 5 policy, 6 store re-attestation,
+// 7 writer baseline, 8 mandate-history-archive, 9 mandate, 10 mandate-history); `rotate:rename:<k>` after file k got its final name.
+const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
+const runtimeDigests = (m) => Object.fromEntries(readdirSync(m.runtimeDir).filter((f) => /\.(cose|pem|json)$/.test(f) && f !== 'provision-journal.json').map((f) => [f, sha(at(m, f))]));
+const journalOf = (m) => JSON.parse(readFileSync(at(m, 'provision-journal.json'), 'utf8'));
+const preflightLine = async (gw, m) => { const { mandateHistoryCheck } = await import('../src/issuer/github/preflight.js'); return mandateHistoryCheck({ RIFTSEAL_RUNTIME_DIR: m.runtimeDir }, m.baseDir, gw.now); };
+const keyKid = (path) => pinEntryOf(createPublicKey(createPrivateKey(readFileSync(path))));
+const pinEntryOf = (k) => hex(thumbprint(coseKeyFromKeyObject(k)));
+/** The chain is whole: the preflight line passes with n key changes, and the runtime's owner key is the journal's current key. */
+async function chainWhole(gw, m, n) {
+  const line = await preflightLine(gw, m);
+  assert.equal(line.ok, true, line.detail);
+  assert.match(line.detail, new RegExp(`, ${n} key change\\(s\\);`));
+  assert.equal(pinEntryOf(createPublicKey(readFileSync(at(m, RUNTIME_FILES.ownerKey)))), keyKid(journalOf(m).owner_key_rotations.at(-1).owner_key_path), 'owner-public.pem is the key the journal names');
+}
+/** Every case on a fresh copy of the same provisioned runtime directory. */
+async function cases(fn) {
+  await deployed(async (d) => {
+    const snap = mkdtempSync(join(tmpdir(), 'rs-rotate-snap-'));
+    cpSync(d.m.runtimeDir, snap, { recursive: true });
+    const outs = [];
+    const mk = () => { const o = mkdtempSync(join(tmpdir(), 'rs-owner-next-')); outs.push(o); return o; };
+    const fresh = () => { rmSync(d.m.runtimeDir, { recursive: true, force: true }); cpSync(snap, d.m.runtimeDir, { recursive: true }); };
+    try { await fn({ ...d, mk, fresh, rot: (reason, out, o = {}) => provision(d.gw, d.m, ['owner-key', 'rotate', '--reason', reason, '--out', out], o) }); } finally { for (const o of [snap, ...outs]) rmSync(o, { recursive: true, force: true }); }
+  });
+}
+
+test('hygiene-1 (2) owner-key rotate interrupted before any runtime file has its final name (k = 1, 3, 4, 9): the preflight mandate-history line names the open journal entry as FAIL, the next rotate rolls it back (the runtime files at their old digests, the orphan key removed) and says so; the chain stays whole over two further key changes', async () => {
+  await cases(async ({ gw, m, mk, fresh, rot }) => {
+    for (const k of [1, 3, 4, 9]) {
+      fresh();
+      const before = runtimeDigests(m);
+      const out1 = mk();
+      const r1 = await rot('planned', out1, { faults: { crashAt: `rotate:put:${k}` } });
+      assert.equal(r1.code, 'interrupted', `k=${k}: the run stops at rotate:put:${k} (${r1.err}${r1.out})`);
+      const line = await preflightLine(gw, m);
+      assert.equal(line.ok, false, `k=${k}: the preflight line after the interruption: ${line.detail}`);
+      assert.match(line.detail, /^an owner key rotate is open in the provisioning journal \(generation 0, the new owner signing key .*owner-signing\.key\.pem\): the owner chain of the runtime directory may be half replaced; riftseal-provision owner-key rotate completes it or rolls it back$/);
+      assert.deepEqual(runtimeDigests(m), before, `k=${k}: no runtime file has its new content under its final name yet`);
+      const out2 = mk();
+      const r2 = await rot('planned', out2);
+      assert.equal(r2.code, 0, `k=${k}: ${r2.err}`);
+      assert.match(r2.out, /^owner key rotate \(generation 0\) was interrupted before any runtime file had its new content: rolled back, every runtime file at its old digest; the orphan new owner signing key .*owner-signing\.key\.pem was removed$/m);
+      assert.match(r2.out, /^owner key change 0 \(planned\): signed with the outgoing owner key /m);
+      assert.deepEqual(readdirSync(out1), [], `k=${k}: nothing of the interrupted run is left in its --out`);
+      assert.equal(journalOf(m).owner_key_rotation_in_progress, undefined);
+      assert.equal(journalOf(m).owner_key_rotations.length, 1);
+      await chainWhole(gw, m, 1);
+      assert.equal((await rot('planned', mk())).code, 0);
+      await chainWhole(gw, m, 2);
+    }
+  });
+});
+
+test('hygiene-1 (2) owner-key rotate interrupted after some runtime files have their final name (rename 3: the key change in place, owner-public not; rename 9: the mandate new, its history old; rename 1: everything in place, the journal not closed): the next rotate completes it with the same successor key and says so; a compromise rotate is completed without the recovery key', async () => {
+  await cases(async ({ gw, m, seed, mk, fresh, rot }) => {
+    for (const [k, reason] of [[3, 'planned'], [9, 'planned'], [1, 'planned'], [3, 'compromise']]) {
+      fresh();
+      const out1 = mk();
+      const r1 = await rot(reason, out1, { faults: { crashAt: `rotate:rename:${k}` }, answers: reason === 'compromise' ? { 'Recovery key': seed } : {} });
+      assert.equal(r1.code, 'interrupted', `rename ${k}: ${r1.err}${r1.out}`);
+      const open = journalOf(m).owner_key_rotation_in_progress;
+      assert.equal(open?.generation, 0);
+      assert.equal((await preflightLine(gw, m)).ok, false);
+      const out2 = mk();
+      const r2 = await rot(reason, out2); // no answers: a question would fail the run
+      assert.equal(r2.code, 0, `rename ${k}: ${r2.err}`);
+      assert.match(r2.out, new RegExp(`^owner key rotate \\(generation 0, ${reason}\\) was interrupted after its runtime files began to get their new content: completed with the same successor key \\(fingerprint ${open.owner_fingerprint}\\), the new owner signing key ${open.owner_key_path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}; this run started no new key change \\(its --out is not used\\)$`, 'm'));
+      assert.deepEqual(r2.asked, []);
+      assert.deepEqual(readdirSync(out2), []);
+      assert.deepEqual(readdirSync(out1), ['owner-signing.key.pem']);
+      assert.equal(statSync(join(out1, 'owner-signing.key.pem')).mode & 0o777, 0o600);
+      const j = journalOf(m);
+      assert.equal(j.owner_key_rotation_in_progress, undefined);
+      assert.equal(j.owner_key_rotations.length, 1);
+      assert.equal(j.owner_key_rotations[0].owner_fingerprint, open.owner_fingerprint);
+      assert.equal(j.owner_key_rotations[0].key_change_digest, hex(digest('input', read(m, keyChangeFile(0)))));
+      await chainWhole(gw, m, 1);
+      assert.equal((await rot('planned', mk())).code, 0);
+      await chainWhole(gw, m, 2);
+    }
+  });
+});
+
+test('hygiene-1 (2) owner-key rotate: two rotates do not overlap (the second, while the first waits for the recovery key, is refused and writes nothing); a lock of a process that is gone is taken over; a runtime file that is neither its old nor its new content stops the next rotate (fail-closed, named)', async () => {
+  await cases(async ({ gw, m, seed, mk, fresh, rot }) => {
+    fresh();
+    let release; const gate = new Promise((r) => { release = r; });
+    let asked; const askedP = new Promise((r) => { asked = r; });
+    const first = rot('compromise', mk(), { answers: { 'Recovery key': () => { asked(); return gate; } } });
+    await askedP;
+    const before = runtimeDigests(m);
+    const out2 = mk();
+    const second = await rot('planned', out2);
+    assert.equal(second.code, 1);
+    assert.match(second.err, /^E_STEP_ORDER: another owner-key rotate holds .*owner-key-rotate\.lock \(process \d+\); two rotates do not run at once$/m);
+    assert.deepEqual(runtimeDigests(m), before);
+    assert.deepEqual(readdirSync(out2), []);
+    release(seed);
+    assert.equal((await first).code, 0);
+    await chainWhole(gw, m, 1);
+
+    // a lock left by a process that is gone (a killed rotate): the next rotate takes it over and resumes the open entry
+    fresh();
+    assert.equal((await rot('planned', mk(), { faults: { crashAt: 'rotate:rename:4' } })).code, 'interrupted');
+    const gone = spawnSync(process.execPath, ['-e', '0']).pid;
+    writeFileSync(at(m, 'owner-key-rotate.lock'), `${gone}\n`);
+    const r = await rot('planned', mk());
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /was interrupted after its runtime files began to get their new content: completed/);
+    assert.ok(!existsSync(at(m, 'owner-key-rotate.lock')));
+    await chainWhole(gw, m, 1);
+
+    // a runtime file changed by something else during the open entry: neither rolled back nor completed
+    fresh();
+    assert.equal((await rot('planned', mk(), { faults: { crashAt: 'rotate:rename:5' } })).code, 'interrupted');
+    writeFileSync(at(m, RUNTIME_FILES.mandate), 'not the old, not the new');
+    const d = await rot('planned', mk());
+    assert.equal(d.code, 1);
+    assert.match(d.err, /^E_OWNER_KEY: the open owner key rotate \(generation 0\) cannot be completed or rolled back: mandate\.cose is neither its old nor its new content; nothing was changed, the entry stays open$/m);
+    assert.equal((await preflightLine(gw, m)).ok, false);
   });
 });
 
