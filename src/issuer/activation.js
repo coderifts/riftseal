@@ -56,7 +56,8 @@ function openEvidence(iss, bytes, permit) {
   return payload;
 }
 
-function openPermit(iss, bytes) {
+/** The payload of a Permit signed with this issuer's key (checked against the 2.1 row), or null. */
+export function openPermit(iss, bytes) {
   try {
     const payload = decode(coseVerify(bytes, iss.signer.publicKey, { expectedTyp: TYP.permit }).payload);
     checkPayload('permit', payload);

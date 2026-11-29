@@ -16,7 +16,7 @@ from ..spec_version import E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_
 from .objects import State, open_signed
 from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
-from .consume_leaf import consume_leaf_issues
+from .consume_leaf import consume_leaf_issues, consume_leaf_attempted_at
 from .writer_baseline import writer_baseline_issues
 from .key_change import key_chain, bind_history
 from ..digest import digest
@@ -284,12 +284,12 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
     return "evaluated", merge
 
 
-def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=()):
+def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=(), attempted_at=None):
     if not _usable(o["permit"]):
         return [{"object": "permit", "code": "E_PERMIT_STRUCTURE" if o["permit"] is not None else "E_PERMIT_MISSING", "message": "no judgeable Permit"}]
     permit = o["permit"].payload
     # schema-4 (1.2at U-200): the owner key change chain and the mandate history bound to it (MIP-OBJ-46)
-    out = list(o["key_chain_issues"]) + rules.permit_binding(permit, receipt, o["receipt"].kid)
+    out = list(o["key_chain_issues"]) + rules.permit_binding(permit, receipt, o["receipt"].kid, attempted_at)
     out += rules.revocation(permit, o["revocation"].payload if o["revocation"] is not None and o["revocation"].ok else None)
     if o["mandate"] is None or not o["mandate"].ok:
         # schema-4b: the object and the text of the JS reason (src/verifier/index.js permitContentIssues)
@@ -362,7 +362,9 @@ def _evaluate(st, b, pin):
         st.reasons.extend(r_issues)
         return {"verdict": MALFORMED, "receipt": receipt}
 
-    p_issues = _permit_content(o, receipt, policy, mode, T, pin["issuers"], pin["owners"])
+    # mip-window-1 (U-205): the Permit window on the consume leaf record's attempted_at (the leaf passed its checks above)
+    attempted_at = consume_leaf_attempted_at(b["consume_leaf"]) if b.get("consume_leaf") is not None else None
+    p_issues = _permit_content(o, receipt, policy, mode, T, pin["issuers"], pin["owners"], attempted_at)
     permit_valid = not p_issues
     pol_issues = (rules.policy_issues(policy, o["policy"].payload_bytes, permit) if policy is not None
                   else [{"object": "policy", "code": "E_POLICY_MISSING", "message": "no policy valid under the owner pin"}])

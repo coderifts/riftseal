@@ -57,3 +57,6 @@ export function consumeLeafIssues(st, bytes, receipt, logAnchor) {
   }
   return [];
 }
+
+/** mip-window-1 (MIP 1.2at U-205): the `attempted_at` of a consume leaf that passed consumeLeafIssues (the 2.1 consume record). */
+export const consumeLeafAttemptedAt = (bytes) => decode(decode(bytes).get('record')).get('attempted_at');

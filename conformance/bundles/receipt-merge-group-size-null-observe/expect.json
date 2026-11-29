@@ -1,0 +1,17 @@
+{
+  "bundle": "receipt-merge-group-size-null-observe",
+  "conf": [
+    "MIP-CONF-894"
+  ],
+  "note": "MIP 1.2at U-206: the observe receipt of the hosted check with merge_group_size null (the PR count not measured); verdict and proves equal those of receipt-1.2as-observe",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "decision",
+    "ceiling": "decision_observe"
+  }
+}

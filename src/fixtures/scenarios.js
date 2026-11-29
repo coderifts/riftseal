@@ -369,6 +369,17 @@ export function scenarios() {
     'MIP 1.2ap U-116: COMMITTED consume leaf; verdict and proves equal those of valid-request.v1');
   add('consume-leaf-unanchored-root', ['MIP-CONF-849'], { ...leaf('REJECTED', 'cas_conflict', { logged: false }) }, malformed('E_CONSUME_LEAF_ANCHOR'),
     'MIP 1.2ap fix: the store_root of the consume leaf is not the anchored root of the bundle (the log does not contain it); the leaf is not evidence');
+  // mip-window-1 (MIP 1.2at U-205, MIP-CONF-893): with a consume leaf the Permit window is measured on the record's attempted_at,
+  // and attempted_at <= iat; the Permit window is [T0, T0 + 300] with the 30 s leeway, the anchor and the countersignature after iat
+  const late = { anchor: { time: T0 + 450 }, countersig: { iat: T0 + 460 } };
+  add('consume-leaf-attempted-before-window', ['MIP-CONF-893'], { ...leaf('COMMITTED', null, { attemptedAt: T0 - 60 }) }, permitInvalid('E_PERMIT_NOT_YET'),
+    'MIP 1.2at U-205: the consume leaf attempted_at is before not_before beyond the leeway, the receipt iat inside the window');
+  add('consume-leaf-attempted-after-window', ['MIP-CONF-893'], { receipt: set([[6, T0 + 420]]), ...late, ...leaf('COMMITTED', null, { attemptedAt: T0 + 400 }) },
+    permitInvalid('E_PERMIT_EXPIRED'), 'MIP 1.2at U-205: the consume leaf attempted_at is after not_after beyond the leeway');
+  add('consume-leaf-iat-after-window', ['MIP-CONF-893'], { receipt: set([[6, T0 + 400]]), ...late, ...leaf('COMMITTED', null, { attemptedAt: T0 + 280 }) },
+    ok('request', { ceiling: 'request_row' }), 'MIP 1.2at U-205: attempted_at inside the window, the receipt iat after it; the window is measured on attempted_at');
+  add('consume-leaf-attempted-after-iat', ['MIP-CONF-893'], { ...leaf('COMMITTED', null, { attemptedAt: T0 + 90 }) }, permitInvalid('E_ATTEMPTED_AFTER_IAT'),
+    'MIP 1.2at U-205: the consume leaf attempted_at (T0 + 90) is later than the receipt iat (T0 + 60), both inside the window');
   // schema-2 (MIP 1.2as U-197, MIP-CONF-868): the leaf record is the 2.1 consume record (the store writer's rule, src/consume-record.js);
   // the proofs hold over the changed bytes (Grok verifier-parity, the three proof-consistent rows), so only the record check rejects
   const edited = (state, reason, edit) => leaf(state, reason, { recordEdit: (r) => edit(new Map(r)) });
@@ -413,6 +424,13 @@ export function scenarios() {
     'MIP 1.2as U-198: an enforce (required_check_post) receipt of table version 1.2as: writer count 0 with INVENTORY_CLEAN, the observed transition (observed_tip_oid, observed_via push) and the writer baseline digest of the bundle element');
   add('receipt-1.2as-observe', ['MIP-CONF-869'], v12as(pipe(observeReceipt, set([['observed_via', 'poll']]))), ok('decision', { ceiling: 'decision_observe' }),
     'MIP 1.2as U-198: an observe receipt of table version 1.2as (new_tip_oid null, the observed transition by a poll, writer count 0 with INVENTORY_CLEAN)');
+  // mip-window-1 (MIP 1.2at U-206, MIP-CONF-894): merge_group_size is informational, an integer or null (null: not measured, the
+  // hosted check's truncated compare on an attesting store); the binding is the tree and the parent
+  const observePoll = (more) => v12as(pipe(observeReceipt, set([['observed_via', 'poll'], ...more])));
+  add('receipt-merge-group-size-null-observe', ['MIP-CONF-894'], observePoll([['merge_group_size', null]]), ok('decision', { ceiling: 'decision_observe' }),
+    'MIP 1.2at U-206: the observe receipt of the hosted check with merge_group_size null (the PR count not measured); verdict and proves equal those of receipt-1.2as-observe');
+  add('receipt-merge-group-size-text', ['MIP-CONF-894'], observePoll([['merge_group_size', '1']]), malformed('E_SCHEMA'),
+    'MIP 1.2at U-206: merge_group_size neither an integer nor null (the text "1"): a schema error');
   add('receipt-1.2as-missing-field', ['MIP-CONF-869'], v12as(pipe(enforceGit, (r) => { const c = new Map(r); c.delete('writers_outside_executor_at_consumption'); return c; })), malformed('E_SCHEMA'),
     'MIP 1.2as U-198: a 1.2as receipt without writers_outside_executor_at_consumption (required, nullable): a schema error');
   add('receipt-1.2as-inventory-clean-writers', ['MIP-CONF-869'], v12as(pipe(enforceGit, set([['writers_outside_executor_at_consumption', 1]]))), malformed('E_CLAIM_BASIS'),

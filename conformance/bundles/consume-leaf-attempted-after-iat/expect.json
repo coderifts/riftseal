@@ -1,0 +1,16 @@
+{
+  "bundle": "consume-leaf-attempted-after-iat",
+  "conf": [
+    "MIP-CONF-893"
+  ],
+  "note": "MIP 1.2at U-205: the consume leaf attempted_at (T0 + 90) is later than the receipt iat (T0 + 60), both inside the window",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_ATTEMPTED_AFTER_IAT"
+    ]
+  }
+}

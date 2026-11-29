@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-merge-group-size-text",
+  "conf": [
+    "MIP-CONF-894"
+  ],
+  "note": "MIP 1.2at U-206: merge_group_size neither an integer nor null (the text \"1\"): a schema error",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_SCHEMA"
+    ]
+  }
+}

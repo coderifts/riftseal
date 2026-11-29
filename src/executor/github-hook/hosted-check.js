@@ -269,6 +269,10 @@ export class HostedCheck {
       return this.#deny(mg.head_sha, why, { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest') });
     }
     if (pc.truncated) this.log?.(`consumption with an unknown PR count: the merge group's compare ${pc.why}; the receipt's merge_group_size is null`);
+    // mip-window-1 (MIP 1.2at U-206): the truncation reason is in the check run summary too (and stays there after the patch); the
+    // receipt carries only the null, which is not a measurement (MIP-DIV-8)
+    const sizeUnknown = pc.truncated ? `the merge group's compare ${pc.why}: the PR count is unknown, the receipt's merge_group_size null (MIP-DIV-8)` : null;
+    const sizeNote = sizeUnknown ? `; ${sizeUnknown}` : '';
     const prCount = pc.count;
     let reason = null; let merged = null; let failureReport = null; let firstSha = null;
     const effect = async () => {
@@ -278,7 +282,7 @@ export class HostedCheck {
         failureReport = await this.#failureReport(mg, head, x, tc);
         return { rejected: true, reason: 'diff_mismatch' };
       }
-      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: `activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)${writersNote}` });
+      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: `activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)${writersNote}${sizeNote}` });
       // hosted-sweep-1 (3): the activation is the Permit's single use and comes first (MIP-PROTO-11: ATTEMPTED before the effect, the
       // check run is the effect), so a check run that was not created cannot give the Permit back. It is not left half active: a refusal
       // (4xx: GitHub did not create it, so nothing can merge on it) is REJECTED `other`; any other answer (5xx, no answer: it may exist)
@@ -293,7 +297,7 @@ export class HostedCheck {
       firstSha = ref.status === 200 ? ref.body.object.sha : null;
       if (firstSha === mg.head_sha) {
         // hosted-sweep-1 (1): the entry before the consumption point's COMMITTED, so that a crash after it is resumed at the receipt
-        this.observer.add({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now(), observedBy: 'readback' });
+        this.observer.add({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now(), observedBy: 'readback' });
         return { outcome: 'TRANSITION_OBSERVED' };
       }
       return { deferred: true };
@@ -305,14 +309,14 @@ export class HostedCheck {
     if (r.deferred) {
       // ATTEMPTED: the observer decides (push, merge_group destroyed, poll); the readback above is its first poll
       const jti = x.t.jti;
-      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
+      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
       const first = await this.observer.catchUp(e, firstSha);
       return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: merged.id };
     }
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
     // the readback saw the group head: COMMITTED is written; the receipt goes through the observer (a failure stays receipt_pending)
     this.faults?.at?.('readback:after-commit'); // tests only: a crash between the store's COMMITTED and the observer's take-over
-    return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
+    return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
   }
 
   /** The final result of a merge group activation: immediately, or when the observer decides (a pending result). */

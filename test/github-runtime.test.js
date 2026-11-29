@@ -32,10 +32,11 @@ import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
 import { encode, decode } from '../src/cbor.js';
 import { createHash } from 'node:crypto';
 import { pem } from './p3/github-mock.js';
-import { reattestation, M, keys, DISPLAY } from './p2a/world.js';
+import { reattestation, M, keys, DISPLAY, signAs } from './p2a/world.js';
 import { signObject } from '../src/fixtures/bundle-build.js';
 import { RP_ID, ORIGIN } from '../src/fixtures/build.js';
 import { boundedAfter } from './bounded-after.js';
+import { digest } from '../src/digest.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const UID = process.getuid();
@@ -185,7 +186,9 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
 
     // restart: the store is loaded with its records, the writer epoch goes up, a second consumption chains the receipts
     const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
-      assert.equal(svc.integ.iss.permits.size, 0, 'the issuer state is per process');
+      // mip-window-1 (U-208): the Permits issued within their window are kept across the restart (the issued-Permit book next to
+      // the store); before, the issuer state was per process
+      assert.equal(svc.integ.iss.permits.size, 1, 'the first run\'s Permit is kept');
       const r = await prToCommit(gw, d, svc, 2);
       assert.equal(r.state, 'COMMITTED');
     });
@@ -1157,6 +1160,188 @@ test('hosted-sweep-1 (5) runtime: a receipt written past the Permit\'s not_after
     const entries = JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8'));
     assert.deepEqual(entries.map((e) => [e.jti, e.phase, e.verifier_exit, e.verifier_reason?.split(':')[0]]), [[jti, 'receipt_invalid', 1, 'E_PERMIT_EXPIRED']]);
     assert.equal(gw.mock.repos.get('o/r-permits')?.refs.get('refs/heads/coderifts/receipts') ?? null, refBefore, 'the receipt ref did not move');
+  });
+});
+
+test('mip-window-1 (MIP 1.2at U-208) a Permit issued before a serve restart activates after it: the policy and mandate epochs come from the epochs file next to the store, not from a count of this process\'s loads', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    let pr = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 62);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+    });
+    assert.equal(run1.code, 0, run1.err);
+    let merged = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const head = mergeGroup(gw, pr);
+      merged = JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result;
+      merged.summary = [...gw.mock.repo.checkRuns.values()].filter((x) => x.head_sha === head).map((x) => x.output?.summary);
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.deepEqual([merged.ok, merged.state], [true, 'COMMITTED'], `${JSON.stringify(merged)}\n${run2.err}`);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+/** mip-window-1 (U-208): a deployment past its first start, the owner's re-attestation and the first serve (which writes the epochs file). */
+async function epochWorld(f) {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    reattest(gw, d);
+    const file = join(d.storeDir, 'epochs.json');
+    assert.equal(existsSync(file), false, 'a new deployment has no epochs file (the first start stopped for the re-attestation)');
+    const first = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(first.code, 0, first.err);
+    assert.match(first.err, /issuer state: policy epoch 1, mandate epoch 1 \(a new epochs file\); 0 issued Permit\(s\)/);
+    await f(gw, d, file);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+}
+const epochsOf = (file) => JSON.parse(readFileSync(file, 'utf8'));
+const policyDigestHex = (gw) => Buffer.from(gw.iss.policy.digest).toString('hex');
+const mandateDigestHex = (gw) => Buffer.from(gw.iss.mandate.digest).toString('hex');
+
+test('mip-window-1 (MIP 1.2at U-208) the epochs file: a new deployment starts at 0 and writes it at the first load (1, the digest it stepped to); a restart on the same policy and mandate keeps both epochs; a new policy digest steps the policy epoch and writes the file; the new epoch revokes a Permit of the old one', async () => {
+  await epochWorld(async (gw, d, file) => {
+    assert.deepEqual(epochsOf(file), { policy: [{ epoch: 1, digest: policyDigestHex(gw) }], mandate: [{ epoch: 1, digest: mandateDigestHex(gw) }] }, 'written at the first serve');
+    let pr = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      assert.deepEqual([svc.integ.iss.policyEpoch, svc.integ.iss.mandateEpoch], [1, 1], 'a restart on the same policy and mandate keeps both');
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 63);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+    });
+    assert.equal(run1.code, 0, run1.err);
+    assert.equal(epochsOf(file).policy.length, 1);
+    const policy = decode(decode(gw.policyBytes)[2]);
+    const next = new Map(policy); next.set('margin', policy.get('margin') + 1);
+    const nextBytes = signAs(gw.K.owner, 'policy', next);
+    writeFileSync(join(d.dir, RUNTIME_FILES.policy), nextBytes);
+    let merged = null; let epochs = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      epochs = [svc.integ.iss.policyEpoch, svc.integ.iss.mandateEpoch];
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      merged = JSON.parse((await deliverMergeGroup(shim, mergeGroup(gw, pr), pr.parent)).body).result;
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.deepEqual(epochs, [2, 1]);
+    const h = epochsOf(file);
+    assert.deepEqual(h.policy.map((e) => e.epoch), [1, 2]);
+    assert.equal(h.policy[1].digest, Buffer.from(digest('policy-digest', decode(nextBytes)[2])).toString('hex'));
+    assert.deepEqual(h.mandate, [{ epoch: 1, digest: mandateDigestHex(gw) }]);
+    assert.equal(merged.ok, false, 'the Permit of policy epoch 1 is refused');
+    assert.match(run2.err, /activation rejected \(issuer\): \S+ retry none: the Permit policy or mandate epoch is not the current one/);
+  });
+});
+
+test('mip-window-1 (MIP 1.2at U-208) a Permit consumed before a restart comes back from the issued-Permit book as activated (the store\'s record of its jti), so the issuer\'s single-use guard holds across the restart: a second consuming activation is refused by name', async () => {
+  await epochWorld(async (gw, d) => {
+    let jti = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const before = new Set(svc.integ.iss.permits.keys());
+      assert.equal((await prToCommit(gw, d, svc, 65)).state, 'COMMITTED');
+      [jti] = [...svc.integ.iss.permits.keys()].filter((k) => !before.has(k));
+    });
+    assert.equal(run1.code, 0, run1.err);
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const p = svc.integ.iss.permits.get(jti);
+      assert.ok(p, 'kept across the restart');
+      assert.deepEqual([p.activated, p.storeId], [true, 'hosted-store-1'], 'activated, from the store\'s record');
+    });
+    assert.equal(run2.code, 0, run2.err);
+  });
+});
+
+test('mip-window-1 (MIP 1.2at U-208) a damaged or unreadable epochs file, and one whose epochs step back, stop serve by name (E_EPOCH_FILE); the epochs are not reset to 0 and the file is left as it was', async () => {
+  await epochWorld(async (gw, d, file) => {
+    const good = readFileSync(file, 'utf8');
+    const cases = [
+      ['{"policy": [', /E_EPOCH_FILE: .*epochs\.json is not a readable epochs file/],
+      [JSON.stringify({ policy: [], mandate: epochsOf(file).mandate }), /E_EPOCH_FILE: .*the policy history is not a non-empty list/],
+      [JSON.stringify({ ...epochsOf(file), policy: [{ epoch: 1, digest: 'aa'.repeat(32) }, { epoch: 2, digest: policyDigestHex(gw) }, { epoch: 1, digest: 'aa'.repeat(32) }] }), /E_EPOCH_FILE: .*entry 2 steps the epoch from 2 to 1, not up by one/],
+      [JSON.stringify({ ...epochsOf(file), mandate: [{ epoch: 5, digest: mandateDigestHex(gw) }] }), /E_EPOCH_FILE: .*the mandate history entry 0 steps the epoch from 0 to 5, not up by one/],
+    ];
+    for (const [text, re] of cases) {
+      writeFileSync(file, text);
+      const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+      assert.equal(run.code, 2, run.err);
+      assert.match(run.err, re);
+      assert.equal(readFileSync(file, 'utf8'), text, 'the file is left as it was');
+    }
+    chmodSync(file, 0o000);
+    try {
+      const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+      if (process.getuid() !== 0) { assert.equal(run.code, 2, run.err); assert.match(run.err, /E_EPOCH_FILE: .*not a readable epochs file/); }
+    } finally { chmodSync(file, 0o600); }
+    writeFileSync(file, good);
+    // the issued-Permit book next to it: damaged, or an entry that is not a Permit of this issuer, is the same named stop
+    const book = join(d.storeDir, 'issued-permits.json');
+    for (const [text, re] of [['[', /E_EPOCH_FILE: .*issued-permits\.json is not a readable issued-Permit book/], [JSON.stringify({ ab: { permit: 'ab', auto: false, solo: null } }), /E_EPOCH_FILE: .*the entry ab is not a Permit of this issuer/]]) {
+      writeFileSync(book, text);
+      const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+      assert.equal(run.code, 2, run.err);
+      assert.match(run.err, re);
+      assert.equal(readFileSync(book, 'utf8'), text, 'the book is not emptied');
+    }
+  });
+});
+
+test('mip-window-1 (MIP 1.2at U-208) an epochs file replaced by an older one (its policy epoch below that of an issued Permit in the issued-Permit book) stops serve by name: the epoch stepped back', async () => {
+  await epochWorld(async (gw, d, file) => {
+    // the policy epoch 2: the recorded digest is another one, so this start steps it; a Permit is issued at 2
+    writeFileSync(file, JSON.stringify({ ...epochsOf(file), policy: [{ epoch: 1, digest: 'aa'.repeat(32) }] }));
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      assert.equal(svc.integ.iss.policyEpoch, 2);
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 64);
+      assert.equal((await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req)).status, 200);
+    });
+    assert.equal(run1.code, 0, run1.err);
+    // the older file: policy epoch 1 on this very digest, so the start keeps 1, below the Permit's 2
+    const older = JSON.stringify({ ...epochsOf(file), policy: [{ epoch: 1, digest: policyDigestHex(gw) }] });
+    writeFileSync(file, older);
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(run2.code, 2, run2.err);
+    assert.match(run2.err, /E_EPOCH_FILE: .*policy epoch 1 and mandate epoch 1, below the 2 and 1 of a Permit this issuer issued .*the epochs stepped back/);
+    assert.equal(readFileSync(file, 'utf8'), older, 'not rewritten');
+  });
+});
+
+test('mip-window-1 (MIP 1.2at U-205) measurement: the hosted receipt bundle carries no consume-leaf.cbor and the receipt no attempted_at; the store\'s attempted_at (the observation start) is inside the Permit window, so a merge observed 400 s later is measured on the receipt iat (the verifier\'s fallback without a consume leaf): E_PERMIT_EXPIRED', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const { head } = await pendingActivation(gw, d, 80);
+    gw.clock.t += 400;
+    await commitRun(gw, d, head);
+    const [name] = receiptDirs(d);
+    const files = decode(new Uint8Array(readFileSync(join(d.receiptDir, name, 'bundle.cbor'))));
+    assert.equal(files.has('consume-leaf.cbor'), false, 'no consume leaf in the hosted bundle');
+    const receipt = receiptPayload(d, name);
+    assert.equal([...receipt.keys()].includes('attempted_at'), false, 'the receipt core has no attempted_at');
+    const permit = decode(decode(new Uint8Array(readFileSync(join(d.receiptDir, name, 'permit.cose'))))[2]);
+    const [entry] = JSON.parse(readFileSync(join(d.storeDir, 'observations.json'), 'utf8'));
+    assert.ok(entry.started_at >= permit.get(5) && entry.started_at <= permit.get(4), `attempted_at ${entry.started_at} inside [${permit.get(5)}, ${permit.get(4)}]`);
+    assert.ok(receipt.get(6) > permit.get(4) + 30, 'the receipt iat is after not_after + leeway');
+    assert.equal(entry.verifier_reason.split(':')[0], 'E_PERMIT_EXPIRED');
   });
 });
 

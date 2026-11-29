@@ -14,13 +14,13 @@ export const STORE_ROOT_LOG_INDEX = 3;
 
 /**
  * @param receipt the receipt payload (Map)
- * @param o { state, reason, logged = true, recordEdit (Map → Map) }
+ * @param o { state, reason, logged = true, recordEdit (Map → Map), attemptedAt = T0 (mip-window-1, U-205: the record's consumption time) }
  * @returns { logLeafData (the leaf that goes into the log, if logged), element(leaves) → the consume-leaf.cbor bytes }
  */
-export function consumeLeafParts(receipt, { state, reason = null, logged = true, recordEdit = (r) => r }) {
+export function consumeLeafParts(receipt, { state, reason = null, logged = true, recordEdit = (r) => r, attemptedAt = T0 }) {
   const rec = recordEdit(jtiRecord({
     jti: receipt.get('permit_ref').get('jti'), type: state, seq: 2, packageDigest: receipt.get('package_digest'), bindingIndex: receipt.get('binding_index'),
-    writerEpoch: receipt.get('writer_epoch'), attemptedAt: T0, timeErrorBound: 120, reason, outcome: state === 'COMMITTED' ? 'REQUEST_DISPATCHED' : 'APPROVED_REQUEST',
+    writerEpoch: receipt.get('writer_epoch'), attemptedAt, timeErrorBound: 120, reason, outcome: state === 'COMMITTED' ? 'REQUEST_DISPATCHED' : 'APPROVED_REQUEST',
   }));
   const bytes = recordBytes(rec);
   const storeRoot = leafHash(bytes);

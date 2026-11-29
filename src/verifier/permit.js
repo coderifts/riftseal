@@ -23,8 +23,13 @@ function cnfIssues(permit, receiptKid) {
   return [];
 }
 
-/** The Permit bindings to the receipt (permit_ref, package, time, cnf) and its own limits (TTL, enums). */
-export function permitBindingIssues(permit, receipt, receiptKid) {
+/**
+ * The Permit bindings to the receipt (permit_ref, package, time, cnf) and its own limits (TTL, enums).
+ * @param attemptedAt the `attempted_at` of the bundle's verified consume leaf record, or null (mip-window-1, MIP 1.2at U-205): the
+ *   Permit window is measured on it, and it may not be later than the receipt iat; without a consume leaf the window is measured on
+ *   the iat, which is not earlier than the consumption
+ */
+export function permitBindingIssues(permit, receipt, receiptKid, attemptedAt = null) {
   const out = [];
   const add = (code, message) => out.push({ object: P, code, message });
   if (permitTtl(permit) > PERMIT_MAX_TTL || permitTtl(permit) < 0) add('E_PERMIT_TTL', `not_after − issued_at = ${permitTtl(permit)} s > ${PERMIT_MAX_TTL} (MIP-OBJ-4)`);
@@ -39,8 +44,10 @@ export function permitBindingIssues(permit, receipt, receiptKid) {
     add('E_PERMIT_PACKAGE', 'the receipt package_digest or binding_index differs from the Permit');
   }
   const iat = receipt.get(6);
-  if (iat < permit.get(5) - LEEWAY) add('E_PERMIT_NOT_YET', 'consumption before not_before, beyond the 30 s leeway (MIP-OBJ-4)');
-  if (iat > permit.get(4) + LEEWAY) add('E_PERMIT_EXPIRED', 'consumption after not_after, beyond the 30 s leeway (MIP-OBJ-4)');
+  const at = attemptedAt ?? iat;
+  if (at < permit.get(5) - LEEWAY) add('E_PERMIT_NOT_YET', 'consumption before not_before, beyond the 30 s leeway (MIP-OBJ-4)');
+  if (at > permit.get(4) + LEEWAY) add('E_PERMIT_EXPIRED', 'consumption after not_after, beyond the 30 s leeway (MIP-OBJ-4)');
+  if (attemptedAt !== null && attemptedAt > iat) add('E_ATTEMPTED_AFTER_IAT', 'the consume record attempted_at is later than the receipt iat (MIP-OBJ-4)');
   return out;
 }
 

@@ -1,0 +1,12 @@
+{
+  "bundle": "consume-leaf-attempted-after-window",
+  "exit_code": 1,
+  "output_jcs": "{\"as_of\":{\"source\":\"anchored\",\"value\":1794355650},\"countersign\":\"valid\",\"inputs\":[{\"digest\":\"PWEew4_GlRCCpILbc_3O9dkis90W9JwxpUUcX5UXQFo\",\"typ\":\"application/vnd.riftseal.anchor.v1+cbor\"},{\"digest\":\"oxMyFjD6ipx-SXzeYUNeI6YH9WLgNOEZUM9x9mDV6mk\",\"typ\":\"application/vnd.riftseal.consume-leaf.v1+cbor\"},{\"digest\":\"UTaEKSv7TTa72x_y3EpI86pVt9UcRx7Vw_Sw0p-dVtY\",\"typ\":\"application/vnd.riftseal.countersignature.v1+cwt\"},{\"digest\":\"c7-EdxRMhMxtxC7W5owRcRc61NPZ9u5OexdPgCEgDkk\",\"typ\":\"application/vnd.riftseal.key-register.v1+cwt\"},{\"digest\":\"Iuvr0x1BzutcTgbcOfHY2aVAoEfZ2mXLBi6G4yQkCGQ\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"JpiVAYI9unvIIH2zessGZ0CoI3pUUHRBxvztqK_8-8o\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"vYP-dDPA5abSzwSKwpd6EBNNrFbqm9ikXOw7x88GeSM\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"4_3CdcJjBXyDj7w-yVzQKg8HYOxkGt1Cnrz-7TQnucY\",\"typ\":\"application/vnd.riftseal.mandate.v1+cwt\"},{\"digest\":\"UFhXqpGA2lM0Xo-Fxbt4Lmq9IZBcbyo1hGOPzjGkErY\",\"typ\":\"application/vnd.riftseal.permit.v1+cwt\"},{\"digest\":\"TmsG0wixH93h3us3jHIXMZewu34kLvEZeFNca-xWIn4\",\"typ\":\"application/vnd.riftseal.policy.v1+cwt\"},{\"digest\":\"jKwshevIJJijy-DwlCcwa91WMMnrSz-BO7I2lLlmLKs\",\"typ\":\"application/vnd.riftseal.receipt.v1+cwt\"},{\"digest\":\"y1rRrL-4QLnQt6DG5nA7vujM-qAZbESuju6tsUltuz0\",\"typ\":\"application/vnd.riftseal.revocation-snapshot.v1+cwt\"}],\"key_status_evaluation\":\"evaluated\",\"log_completeness\":\"unproven\",\"mandate_status_evaluation\":\"evaluated\",\"mip_version\":\"riftseal-mip/1.0\",\"proves\":\"none\",\"proves_ceiling\":\"none_invalid_receipt\",\"receipt_verdict\":\"SIGNATURE_OR_PERMIT_INVALID\",\"signers\":{\"countersigner\":\"SIGNATURE_VALID\",\"executor\":\"SIGNATURE_OR_PERMIT_INVALID\",\"issuer\":\"SIGNATURE_OR_PERMIT_INVALID\"},\"verifier_version\":\"riftseal-verify/0.1.0\"}",
+  "reasons": [
+    {
+      "object": "permit",
+      "code": "E_PERMIT_EXPIRED",
+      "message": "consumption after not_after, beyond the 30 s leeway (MIP-OBJ-4)"
+    }
+  ]
+}

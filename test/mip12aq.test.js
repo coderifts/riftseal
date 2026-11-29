@@ -169,11 +169,11 @@ test('MIP-CONF-854: Adapter passport whose every field references an existing CO
   assert.equal(mcpBinding({ call: CALL, domain: 'mcp:x' }).get('form'), 'request');
   // MIP 1.2aq-c: the set of existing CONF tests is every non-deleted 12.9 id (the same as the CONF coverage rows); since 1.2as it is
   // read from the current MIP (1.2as: the 751 ids of 1.2aq without MIP-CONF-212, retired by U-181, and MIP-CONF-857…870; 1.2at:
-  // MIP-CONF-871…889 too, path-scope-1's MIP-CONF-890, recovery-pin-1b's MIP-CONF-891 and verifier-sweep-1's MIP-CONF-892); the type check below stays on the Hungarian 1.2aq
+  // MIP-CONF-871…889 too, path-scope-1's MIP-CONF-890, recovery-pin-1b's MIP-CONF-891, verifier-sweep-1's MIP-CONF-892 and mip-window-1's MIP-CONF-893 and MIP-CONF-894); the type check below stays on the Hungarian 1.2aq
   const text = read(MIP_AQ_FILE).toString('utf8');
   assert.deepEqual([...KNOWN_PASSPORT_TESTS].sort(), [...componentsOf(read(MIP_AT_FILE).toString('utf8')).keys()].sort());
-  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866', 'MIP-CONF-867', 'MIP-CONF-868', 'MIP-CONF-869', 'MIP-CONF-870', ...Array.from({ length: 22 }, (_, i) => `MIP-CONF-${871 + i}`)].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
-  assert.equal(KNOWN_PASSPORT_TESTS.size, 786);
+  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866', 'MIP-CONF-867', 'MIP-CONF-868', 'MIP-CONF-869', 'MIP-CONF-870', ...Array.from({ length: 24 }, (_, i) => `MIP-CONF-${871 + i}`)].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
+  assert.equal(KNOWN_PASSPORT_TESTS.size, 788);
   // the 9 references of the built-in passports (7 distinct ids) are part of it, and each is named by a test
   const refs = Object.values(BUILTIN_PASSPORTS).flatMap((p) => p.get('fields').map((f) => f.get('test')));
   assert.deepEqual([refs.length, new Set(refs).size], [9, 7]);

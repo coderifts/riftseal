@@ -161,11 +161,11 @@ export class TransitionObserver {
   }
 
   /** A deferred activation: the group head and what the receipt needs. */
-  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], checkRunId, startedAt, observedBy = undefined }) {
+  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], sizeUnknown = null, checkRunId, startedAt, observedBy = undefined }) {
     // agent-auth-2a: `writers`, the writer count outside the executor at consumption (the receipt's INVENTORY_CLEAN needs 0), and
     // their keys for the check run summary. hosted-sweep-1 (1): the hosted check's readback path adds the entry before the
     // consumption point's COMMITTED (`observedBy` 'readback'), so that a crash after that commit finds it on the next load
-    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, check_run_id: checkRunId, started_at: startedAt, ...(observedBy ? { observed_by: observedBy } : {}), phase: OBSERVING });
+    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, ...(sizeUnknown ? { size_unknown: sizeUnknown } : {}), check_run_id: checkRunId, started_at: startedAt, ...(observedBy ? { observed_by: observedBy } : {}), phase: OBSERVING });
   }
 
   /** The hosted check's readback saw the group head and the consumption point wrote COMMITTED: only the receipt follows. */
@@ -243,6 +243,8 @@ export class TransitionObserver {
     if (r?.detail) lines.push(String(r.detail));
     // agent-auth-2a (MIP-GIT-23): the writers outside the executor at consumption stay in the summary after the patch
     if (e.writers > 0) lines.push(`${e.writers} writer(s) outside the executor at consumption (${(e.writer_keys ?? []).join(', ')}): the receipt carries no INVENTORY_CLEAN (MIP-GIT-23).`);
+    // mip-window-1 (U-206): the truncated compare behind a null merge_group_size stays in the summary after the patch
+    if (typeof e.size_unknown === 'string') lines.push(`${e.size_unknown[0].toUpperCase()}${e.size_unknown.slice(1)}.`);
     if (state === 'COMMITTED' && r.receiptInvalid) {
       lines.push(`Receipt sha256 ${r.receiptDigest}: its own verifier gives exit ${r.receipt?.verifier?.exitCode}; it is not published and stays in the runtime's receipt directory for inspection.`);
     } else if (state === 'COMMITTED') {

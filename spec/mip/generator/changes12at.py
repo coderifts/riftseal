@@ -367,6 +367,86 @@ EDITS = [
 ]
 
 
+# mip-window-1 (U-205..U-208): the Permit window on attempted_at, merge_group_size null, the interactive budget, the persisted epochs
+WINDOW_CONF = ("| MIP-CONF-893 | negative | Bundles with the consume leaf (MIP-VER-30), Permit window [`not_before`, `not_after`] with the 30 s "
+               "leeway: an `attempted_at` before the window (the receipt `iat` inside it) is E_PERMIT_NOT_YET, an `attempted_at` after it "
+               "E_PERMIT_EXPIRED, an `attempted_at` later than the receipt `iat` (both inside the window) E_ATTEMPTED_AFTER_IAT, each "
+               "SIGNATURE_OR_PERMIT_INVALID (exit 1); an `attempted_at` inside the window with the `iat` after it is valid (exit 0); the "
+               "same bytes from both reference verifiers. | T3 | 1.2at U-205 |")
+SIZE_CONF = ("| MIP-CONF-894 | negative | An observe receipt of the hosted check (table version 1.2as) with `merge_group_size` null: valid, "
+             "verdict and `proves` as with a measured size (exit 0); one whose `merge_group_size` is neither an integer nor null (the text "
+             "`\"1\"`): schema error, MALFORMED (exit 2); the same bytes from both reference verifiers. | T31 | 1.2at U-206 |")
+U_205 = ("MIP-OBJ-4, MIP-VER-30, MIP-DIV-12 (mip-window-1): the Permit window on `attempted_at`. When the bundle carries the consume "
+         "leaf (MIP-VER-30, verified against the anchored root), the verifier measures the Permit window on the `attempted_at` of its "
+         "consume record, the time of the consumption, and requires `attempted_at` ≤ the receipt `iat` (else the new code "
+         "E_ATTEMPTED_AFTER_IAT); a violation makes the Permit invalid (SIGNATURE_OR_PERMIT_INVALID), as before. Without a consume leaf "
+         "the window is measured on the `iat` as before: the `iat` is not earlier than the consumption, so the check is the stricter "
+         "one. The `attempted_at` is written by the executor's store, so the verdict depends on it (MIP-DIV-12). The hosted runtime's "
+         "bundle carries no consume leaf (the soft store has no log anchor) and its receipt no `attempted_at`: its receipts are measured "
+         "on the `iat`. New test MIP-CONF-893, new code E_ATTEMPTED_AFTER_IAT; no new field; code: src/verifier/permit.js, "
+         "src/verifier/consume-leaf.js, python/riftseal_verifier/verifier/rules.py, python/riftseal_verifier/verifier/consume_leaf.py.")
+U_206 = ("MIP-DIV-8, MIP-OBJ-23 (mip-window-1): `merge_group_size` is informational: an integer or null, null meaning not measured. "
+         "With an attesting store and a truncated compare the hosted check writes null and names the truncation in the check run "
+         "summary and its log, not in the receipt; without an attesting store such a consumption is refused before the activation, as "
+         "before (E_MERGE_GROUP_SIZE). The binding of the consumption is the tree and the parent (MIP-PROTO-42); the verifier accepts "
+         "null and raises no claim from it. The 2.1 row's description changes; its type (uint / null) and the generated schemas do "
+         "not. New test MIP-CONF-894; no new code or field; code: src/executor/github-hook/hosted-check.js, "
+         "src/executor/github-hook/observer.js.")
+U_207 = ("MIP-UI-2 (mip-window-1): the count budget of an interactive pattern counts the Permits the issuer issued; a request it refuses, "
+         "or one still waiting for its approvals, does not use it. It is an issuance limit, not a measure of the approver's prompts; a "
+         "limit on the prompts belongs to the approver service and is not implemented in this release. No new rule, test, code or "
+         "field; code: src/issuer/permit.js (recordInteractiveUse).")
+U_208 = ("MIP-OBJ-5, MIP-PROTO-20 (mip-window-1): the source of the epochs. The issuer's policy and mandate epochs are persisted next "
+         "to the store (`epochs.json`: per kind every epoch and the digest it stepped to), monotonic across restarts and written "
+         "(temporary name, then rename) before the service listens; a missing file is a new deployment (both start at 0, the first "
+         "load makes them 1, the file is written); a damaged, unreadable or backward-stepping file stops the start by name (new code "
+         "E_EPOCH_FILE) and is never taken as 0. A new policy or mandate digest steps its epoch; the same one loaded again keeps it. "
+         "The Permits issued before a restart are kept next to the store too (`issued-permits.json`, the signed bytes, verified "
+         "against the issuer key on load; an epoch below that of a kept Permit is a backward step), so a Permit issued before a "
+         "restart activates after it. The activation compares the Permit's epochs with the current ones and does not measure the "
+         "policy digest again: the epoch is the measure. No new rule, conformance test or field; new code E_EPOCH_FILE; code: src/issuer/epochs.js, "
+         "src/issuer/permit-book.js, src/issuer/issuer.js, src/issuer/github/runtime.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
+              ("U-207", "wording", U_207), ("U-208", "decision (wording)", U_208)]
+
+EDITS = [
+    *EDITS,
+    ("the verifier measures the leeway against the `iat` of the receipt (`not_before` − 30 s ≤ `iat` ≤ `not_after` + 30 s). |",
+     "the verifier measures the leeway against the `iat` of the receipt (`not_before` − 30 s ≤ `iat` ≤ `not_after` + 30 s); since "
+     "1.2at U-205, when the bundle carries the consume leaf (MIP-VER-30), against the `attempted_at` of its consume record "
+     "(`not_before` − 30 s ≤ `attempted_at` ≤ `not_after` + 30 s), and `attempted_at` ≤ `iat` (else E_ATTEMPTED_AFTER_IAT, the Permit "
+     "is invalid). |"),
+    ("| MIP-OBJ-5 | MUST | The Permit carries the revocation epoch of the policy and that of the mandate in two separate fields. |",
+     "| MIP-OBJ-5 | MUST | The Permit carries the revocation epoch of the policy and that of the mandate in two separate fields. The "
+     "source of both is the issuer's persisted epoch record, monotonic across restarts; a new policy or mandate digest steps its "
+     "epoch, and the activation compares the epochs, not the policy digest (1.2at U-208). |"),
+    ("| uint / null | the number of PRs in the hosted merge group; 1 with `required_check_post`; null on a non-hosted path (MIP-OBJ-23, MIP-DIV-8) |",
+     "| uint / null | the number of PRs in the hosted merge group, informational (the binding is the tree and the parent); 1 with "
+     "`required_check_post`; null when not measured: on a non-hosted path, or after a truncated compare of the hosted check (MIP-OBJ-23, "
+     "MIP-DIV-8, 1.2at U-206) |"),
+    ("the hosted enforce is intentionally narrowed to the single-PR group (MIP-GIT-17). |",
+     "the hosted enforce is intentionally narrowed to the single-PR group (MIP-GIT-17). The field is informational: an integer or "
+     "null, null meaning not measured (with an attesting store and a truncated compare the hosted check names the truncation in the "
+     "check run summary and its log, not in the receipt); the verifier raises no claim from it, the binding is the tree and the parent "
+     "(1.2at U-206). |"),
+    ("with per-pattern and per-task count and time budgets, the idempotency key in the consume store. |",
+     "with per-pattern and per-task count and time budgets, the idempotency key in the consume store. The count budget counts the "
+     "issued Permits, a refused request does not use it; it is an issuance limit, not a measure of the approver's prompts, whose limit "
+     "belongs to the approver service and is not implemented in this release (1.2at U-207). |"),
+    (SUCC_CONF, SUCC_CONF + "\n" + WINDOW_CONF + "\n" + SIZE_CONF),
+    ("| MIP-OBJ-4 | MUST | MIP-CONF-119, MIP-CONF-120, MIP-CONF-121 | — | — | T3 | verifier |",
+     "| MIP-OBJ-4 | MUST | MIP-CONF-119, MIP-CONF-120, MIP-CONF-121, MIP-CONF-893 | — | — | T3 | verifier |"),
+    ("| MIP-DIV-8 | MUST NOT | MIP-CONF-539, MIP-CONF-817 | — | — | T31 | verifier |",
+     "| MIP-DIV-8 | MUST NOT | MIP-CONF-539, MIP-CONF-817, MIP-CONF-894 | — | — | T31 | verifier |"),
+    ("| T3 | Permit replay | ", "append:MIP-CONF-893"),
+    ("| T31 | merge queue: the check saw the tree of the PR | ", "append:MIP-CONF-894"),
+    ("with the new test MIP-CONF-892; the other rules",
+     "with the new test MIP-CONF-892, and U-205 to U-208, the Permit window on `attempted_at` (new code E_ATTEMPTED_AFTER_IAT, new "
+     "test MIP-CONF-893), `merge_group_size` null as not measured (new test MIP-CONF-894), the interactive budget as an issuance "
+     "limit, and the persisted epochs (new code E_EPOCH_FILE); the other rules"),
+]
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text
@@ -391,11 +471,11 @@ def apply(as_text):
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty-two tests (U-203 and U-204: one each)."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty-four tests (U-203 to U-206: one each)."""
     kw = dict(stats["keywords"])
     kw["MUST"] = kw.get("MUST", 0) + 4
     area = dict(stats["per_area"])
     for a in ("OBJ", "GIT", "VER", "PROTO"):
         area[a] = area.get(a, 0) + 1
-    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 3,
+    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 5,
                 must_total=stats["must_total"] + 4, version=VERSION)

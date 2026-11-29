@@ -501,12 +501,12 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | | |
 |---|---|
 | MIP rules | 317 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 786 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 782 (`docs/reports/conf-coverage.md`) |
-| Verifier bundles | 196 (`conformance/bundles/`) |
+| MIP conformance tests (CONF) | 788 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 784 (`docs/reports/conf-coverage.md`) |
+| Verifier bundles | 202 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1595 (`npm test`, the run of 2026-11-29, hygiene-2, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 875 (`pytest python/tests`, the run of 2026-11-28; a run count, not generated) |
+| JS tests | 1611 (`npm test`, the run of 2026-11-29, mip-window-1, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 894 (`pytest python/tests`, the run of 2026-11-29; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -540,7 +540,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
     countersignature as a witness, which would make the issuer the arbiter of owner authority (against MIP-OBJ-44); neither is
     in this release (MIP 1.2at U-203);
   - both NTS time sources lying in the same direction (MIP-DIV-13);
-  - an executor that controls both its store and the send, backdating `attempted_at` (MIP-DIV-12);
+  - an executor that controls both its store and the send, backdating `attempted_at` (MIP-DIV-12). With a consume leaf in the
+    bundle the Permit window verdict depends on `attempted_at`, which the executor writes (MIP 1.2at U-205);
   - the canary timing side channel (MIP-DIV-16);
   - a double effect on a provider that signs nothing, after a REJECTED binding's Permit has expired (MIP-DIV-18).
 - **Deployment properties are asserted, not measured.** Five obligations sit outside the code and have no conformance test:

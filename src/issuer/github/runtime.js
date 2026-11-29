@@ -39,7 +39,9 @@ import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
 import { LEEWAY } from '../constants.js';
-import { activateInProcess } from '../activation.js';
+import { activateInProcess, openPermit } from '../activation.js';
+import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
+import { ISSUED_PERMITS_FILE, PermitBook } from '../permit-book.js';
 import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
@@ -460,6 +462,9 @@ export default async function runtime({ config, clients, env = process.env, base
 
   // the issuer: deployment data, the owner-signed policy and mandate (the issuer state lives in this process)
   const enforcement = rc.backend === 'soft' ? 'observe' : 'required_check_post';
+  // mip-window-1 (U-208): the epochs persisted next to the store (src/issuer/epochs.js); a damaged or backward file stops the start
+  const epochsFile = join(rc.storeDir, EPOCHS_FILE);
+  const epochHistory = issuerState(() => readEpochs(epochsFile));
   const iss = new Issuer({
     signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
     config: {
@@ -469,6 +474,7 @@ export default async function runtime({ config, clients, env = process.env, base
       consumptionPoints: { [CONSUMPTION_POINT_ID]: { kind: 'hosted_check', storeId: STORE_ID } },
       // approver-2: the last sign count per credential survives a restart (the runtime's own file next to the store)
       signCounts: new SignCountBook({ file: join(rc.storeDir, SIGN_COUNT_FILE) }),
+      epochs: currentEpochs(epochHistory),
     },
   });
   const policyBytes = read(RUNTIME_FILES.policy);
@@ -492,6 +498,7 @@ export default async function runtime({ config, clients, env = process.env, base
   }
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
   controller.resume(STORE_ID, store.disk.epoch);
+  persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile: join(rc.storeDir, ISSUED_PERMITS_FILE), now, log });
   // live-5: the writer epoch steps only when the service has its listen (startWriter, called by the service after it); a failed
   // listen (EADDRINUSE) leaves the persisted epoch as it was (MIP-PROTO-9: the epoch increases on a writer switch)
   let lease = null;
@@ -669,6 +676,37 @@ export default async function runtime({ config, clients, env = process.env, base
 /** The observation file of a receipt directory: the jti, the source and the two instants, ISO UTC. */
 export const OBSERVATION_FILE = 'observation.json';
 const isoAt = (t) => (Number.isFinite(t) ? new Date(t * 1000).toISOString() : null);
+/** An issuer state file's error (E_EPOCH_FILE) as the runtime's named stop. */
+function issuerState(f) {
+  try { return f(); } catch (e) { if (e instanceof EpochFileError) throw new RuntimeError(e.code, e.detail); throw e; }
+}
+
+/**
+ * mip-window-1 (U-208): before the service listens, the epochs this start loaded go into the epochs file (tmp + rename), and the
+ * Permits issued before the restart come back from the issued-Permit book (activated when the store has a record of the jti). An epoch below that of a Permit the book holds stepped
+ * back (the file was replaced or lost): the start stops by name, the epochs are not taken from the file.
+ */
+function persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile, now, log }) {
+  issuerState(() => {
+    const book = new PermitBook({ file: permitsFile, openPermit: (b) => openPermit(iss, b), now, leeway: LEEWAY });
+    const high = book.highestEpochs();
+    if (iss.policyEpoch < high.policy || iss.mandateEpoch < high.mandate) {
+      throw new EpochFileError(`${epochsFile} gives policy epoch ${iss.policyEpoch} and mandate epoch ${iss.mandateEpoch}, below the ${high.policy} and ${high.mandate} of a Permit this issuer issued (${permitsFile}): the epochs stepped back`);
+    }
+    writeEpochs(epochsFile, steppedHistory(epochHistory, { policy: { epoch: iss.policyEpoch, digest: iss.epochDigests.policy }, mandate: { epoch: iss.mandateEpoch, digest: iss.epochDigests.mandate } }));
+    iss.config = { ...iss.config, permitBook: book };
+    const restored = book.restored();
+    for (const r of restored) {
+      iss.recordPermit(r);
+      // a Permit the store already has a record of was activated before the restart: the issuer's single-use guard (a second
+      // consuming activation is refused, MIP-PROTO-9) comes back with it; the store is the source, the book carries no state
+      const rec = store.recordOf(r.jti);
+      if (rec) iss.markActivated(hex(r.jti), { storeId: STORE_ID, writerEpoch: rec.get('writer_epoch') });
+    }
+    log(`issuer state: policy epoch ${iss.policyEpoch}, mandate epoch ${iss.mandateEpoch}${epochHistory ? '' : ' (a new epochs file)'}; ${restored.length} issued Permit(s) within their window kept from before the start`);
+  });
+}
+
 export function observationRecord({ jti, observed_by: by, observed_at: at, committed_at: committed }) {
   return { jti, observed_by: by, observed_at: isoAt(at), committed_at: isoAt(committed) };
 }

@@ -14,7 +14,7 @@ import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
 import { permitBindingIssues, revocationIssues, policyIssues, permitTtl, writerEpochIssues } from './permit.js';
 import { receiptIssues, versionIssue, rowCeiling, overclaimIssue } from './receipt.js';
-import { consumeLeafIssues } from './consume-leaf.js';
+import { consumeLeafIssues, consumeLeafAttemptedAt } from './consume-leaf.js';
 import { countersignStatus } from './countersign.js';
 import { effectiveProves } from './proves.js';
 import { verifyAnchor, AnchorError } from './anchor.js';
@@ -280,7 +280,7 @@ function permitContentIssues(o, ctx) {
   const permit = o.permit?.payload && !o.permit.structural ? o.permit.payload : null;
   if (!permit) return [{ object: 'permit', code: o.permit ? 'E_PERMIT_STRUCTURE' : 'E_PERMIT_MISSING', message: 'no judgeable Permit' }];
   // schema-4 (1.2at U-200): the owner key change chain and the mandate history bound to it (MIP-OBJ-46)
-  const out = [...o.keyChainIssues, ...permitBindingIssues(permit, ctx.receipt, o.receipt.kid)];
+  const out = [...o.keyChainIssues, ...permitBindingIssues(permit, ctx.receipt, o.receipt.kid, ctx.attemptedAt)];
   out.push(...revocationIssues(permit, o.revocation?.ok ? o.revocation.payload : null));
   if (!o.mandate?.ok) {
     const message = o.mandate?.outOfPlace ? 'the mandate is signed with an owner key that is not the key of its place in the owner key change chain (MIP-OBJ-46)' : 'no mandate validly signed with the pinned owner key (MIP-DEF-21)';
@@ -340,7 +340,9 @@ function evaluate(st, b, pin) {
     ...(b.writerBaseline ? writerBaselineIssues(st, b.writerBaseline, receipt, o.keyChain.end) : [])];
   if (rIssues.length) { st.reasons.push(...rIssues); return unjudgeable(V.MALFORMED, receipt); }
 
-  const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers, ownerKeys: pin.owners });
+  // mip-window-1 (U-205): the Permit window on the consume leaf record's attempted_at (the leaf passed its checks above)
+  const attemptedAt = b.consumeLeaf ? consumeLeafAttemptedAt(b.consumeLeaf) : null;
+  const pIssues = permitContentIssues(o, { receipt, policy, mode, T, issuerKeys: pin.issuers, ownerKeys: pin.owners, attemptedAt });
   st.reasons.push(...pIssues);
   const permitValid = pIssues.length === 0;
   const polIssues = policy ? policyIssues(policy, o.policy.payloadBytes, permit) : [{ object: 'policy', code: 'E_POLICY_MISSING', message: 'no policy valid under the owner pin' }];

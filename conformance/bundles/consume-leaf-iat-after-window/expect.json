@@ -1,0 +1,17 @@
+{
+  "bundle": "consume-leaf-iat-after-window",
+  "conf": [
+    "MIP-CONF-893"
+  ],
+  "note": "MIP 1.2at U-205: attempted_at inside the window, the receipt iat after it; the window is measured on attempted_at",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row"
+  }
+}

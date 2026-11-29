@@ -1,0 +1,16 @@
+{
+  "bundle": "consume-leaf-attempted-after-window",
+  "conf": [
+    "MIP-CONF-893"
+  ],
+  "note": "MIP 1.2at U-205: the consume leaf attempted_at is after not_after beyond the leeway",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_EXPIRED"
+    ]
+  }
+}

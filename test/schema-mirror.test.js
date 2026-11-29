@@ -202,7 +202,13 @@ test('MIP 1.2as U-196, U-198 (MIP-CONF-867, MIP-CONF-869): the 2.1 field tables 
   assert.ok(kc > 0);
   assert.deepEqual(at.slice(kc + 3, kc + 9).map((l) => l.split(' | ')[0]), ['| `iat`', '| `generation`', '| `previous_change_digest`', '| `successor_public_key`', '| `reason`', '| `mandate_history_head`']);
   assert.ok(at[kc + 9].startsWith('**Sampling post-verification record**'));
-  assert.deepEqual([...at.slice(0, kc), ...at.slice(kc + 9)], as, 'without the key change block the 1.2at 2.1 table is the 1.2as table');
+  // mip-window-1 (1.2at U-206): the one wording change of a row, the description of merge_group_size (its type, uint / null, and so
+  // the generated schemas stay the same)
+  const mgs = (l) => l.startsWith('| `merge_group_size` |');
+  const atRows = [...at.slice(0, kc), ...at.slice(kc + 9)];
+  assert.deepEqual(atRows.filter(mgs), ['| `merge_group_size` | `merge_group_size` (tstr) | uint / null | the number of PRs in the hosted merge group, informational (the binding is the tree and the parent); 1 with `required_check_post`; null when not measured: on a non-hosted path, or after a truncated compare of the hosted check (MIP-OBJ-23, MIP-DIV-8, 1.2at U-206) |']);
+  assert.deepEqual(as.filter(mgs), ['| `merge_group_size` | `merge_group_size` (tstr) | uint / null | the number of PRs in the hosted merge group; 1 with `required_check_post`; null on a non-hosted path (MIP-OBJ-23, MIP-DIV-8) |']);
+  assert.deepEqual(atRows.map((l) => (mgs(l) ? as.find(mgs) : l)), as, 'without the key change block and the merge_group_size wording the 1.2at 2.1 table is the 1.2as table');
   // the versions of the tables and their sources
   assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as', '1.2at']);
   assert.deepEqual(Object.keys(TABLE_SOURCES), SPEC_VERSIONS);

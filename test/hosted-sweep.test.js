@@ -389,6 +389,40 @@ function capablePython() {
   return null;
 }
 
+test('mip-window-1 (MIP 1.2at U-206) a truncated compare with an attesting store: merge_group_size null, and the check run summary and the log name the truncation reason (the receipt does not); the summary keeps it after the patch at COMMITTED', async () => {
+  await withFile({}, async (gw) => {
+    const logs = [];
+    gw.hook.log = (l) => logs.push(l);
+    gw.hook.attesting = true;
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    gw.mock.faults = { neverMerge: true };
+    gw.mock.compareCap = 0; // a single-PR group whose compare lists none of its commits: truncated, the PR count unknown
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200);
+    const head = mergeGroup(gw, pr);
+    await deliverMergeGroup(gw, head, pr.parent, { observe: false });
+    const why = logs.map((l) => /the merge group's compare [^;]+/.exec(l)?.[0]).find(Boolean);
+    assert.ok(why && logs.some((l) => l.includes(why) && l.includes('merge_group_size is null')), logs.join('\n'));
+    const run = [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head);
+    assert.equal(run.conclusion, 'success', JSON.stringify(run.output));
+    assert.ok(run.output.summary.includes(why) && run.output.summary.includes('merge_group_size null'), run.output.summary);
+  });
+  await withFile({}, async (gw) => {
+    gw.hook.attesting = true;
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    gw.mock.compareCap = 0;
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200);
+    const head = mergeGroup(gw, pr);
+    assert.deepEqual(JSON.parse((await deliverMergeGroup(gw, head, pr.parent)).body).result, { ok: true, state: 'COMMITTED' });
+    const r = gw.hook.observer.resultOfHead(head);
+    assert.equal(decode(decode(r.receipt.bytes)[2]).get('merge_group_size'), null);
+    const run = gw.mock.repo.checkRuns.get(r.checkRunId);
+    assert.match(run.output.summary, /^Record: COMMITTED/);
+    assert.ok(/merge group's compare .*merge_group_size null/.test(run.output.summary), run.output.summary);
+  });
+});
+
 test('hosted-sweep-1 (10) the receipt of the truncated attesting branch (merge_group_size null, enforcement observe): VALID by the JS verifier (and by the Python one, byte for byte, when an interpreter with its dependency is there), and published under the rule of (5)', async (t) => {
   const published = [];
   await withFile({ observe: { publishReceipt: async ({ jti, bytes }) => { published.push({ jti, bytes }); return { url: `https://example.invalid/${jti}`, commit: 'c1' }; } } }, async (gw) => {

@@ -100,6 +100,11 @@ export class Issuer {
     this.policy = null; this.mandate = null; this.widestMandate = null;
     // issuer-sweep-1 (9): both epochs count what was loaded (MIP-OBJ-5): the first policy and the first mandate make them 1
     this.policyEpoch = 0; this.mandateEpoch = 0;
+    // mip-window-1 (U-208): a runtime that persists the epochs (src/issuer/epochs.js) starts from its recorded epochs and digests;
+    // the same policy or mandate loaded again keeps the epoch, another digest steps it
+    const start = this.config.epochs ?? null;
+    if (start) { this.policyEpoch = start.policy.epoch; this.mandateEpoch = start.mandate.epoch; }
+    this.epochDigests = { policy: start?.policy.digest ?? null, mandate: start?.mandate.digest ?? null };
     this.nonces = new NonceBook();
     // approver-2: the last sign count per credential (in memory, or the runtime's persisted table via config.signCounts)
     this.signCounts = this.config.signCounts ?? new SignCountBook();
@@ -136,12 +141,13 @@ export class Issuer {
     // issuer-sweep-1 (9): the policy_epoch is the revocation epoch of the policy (MIP-OBJ-5): a policy with another digest
     // revokes the Permits issued under the one before (their policy_epoch is no longer the current one at activation); the
     // same policy loaded again keeps the epoch
-    if (!this.policy || !sameBytes(this.policy.digest, policyDigest)) this.policyEpoch += 1;
+    if (this.epochDigests.policy !== hex(policyDigest)) this.policyEpoch += 1;
+    this.epochDigests = { ...this.epochDigests, policy: hex(policyDigest) };
     this.policy = { payload, bytes, digest: policyDigest, cedarText: set.text };
     return this.policy;
   }
 
-  /** New mandate (MIP-PROTO-36): increasing version, widening only with a new owner signature; mandate_epoch++ on acceptance. */
+  /** New mandate (MIP-PROTO-36): increasing version, widening only with a new owner signature; mandate_epoch++ on a new digest. */
   installMandate(bytes) {
     const m = openMandate(bytes, { ownerKey: this.ownerKey, policy: this.policy?.payload, profile: this.config.profile });
     if (this.mandate) {
@@ -150,7 +156,9 @@ export class Issuer {
     }
     this.mandate = m;
     if (!this.widestMandate || widens(m.payload, this.widestMandate.payload)) this.widestMandate = m;
-    this.mandateEpoch += 1;
+    // (mandate_version only increases, so in one process every accepted mandate has a new digest and steps the epoch)
+    if (this.epochDigests.mandate !== hex(m.digest)) this.mandateEpoch += 1;
+    this.epochDigests = { ...this.epochDigests, mandate: hex(m.digest) };
     return m;
   }
 
@@ -259,10 +267,12 @@ export class Issuer {
 
   // ---- Permits, revocation, alerts ----
 
-  recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto, solo = null }) {
+  recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto, solo = null, restored = false }) {
     const jtiHex = hex(jti);
     const key = bindingKey(packageDigest, bindingIndex);
     this.permits.set(jtiHex, { jtiHex, payload, bytes, packageDigest, bindingIndex, issuedAt: payload.get(6), notAfter: payload.get(4), activated: false, anchored: false, closed: false, auto, storeId: null, solo });
+    // mip-window-1 (U-208): a runtime that persists the issued Permits (src/issuer/permit-book.js) writes this one before it is answered
+    if (!restored) this.config.permitBook?.record({ jtiHex, bytes, payload, auto, solo });
     bindingState(this, key).permits.push(jtiHex);
     Object.assign(bindingState(this, key), { released: false });
   }

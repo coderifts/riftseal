@@ -67,3 +67,8 @@ def consume_leaf_issues(st, data, receipt, log_anchor):
     if rec["state"] == "REJECTED" and (receipt.get("outcome") == "TRANSITION_OBSERVED" or receipt.get("proves") in ("resource_transition", "complete_effect")):
         return [_issue("E_CONSUME_LEAF_REJECTED", "with a REJECTED consume leaf the receipt claims TRANSITION_OBSERVED or resource_transition (MIP-VER-30, MIP-PROTO-14)")]
     return []
+
+
+def consume_leaf_attempted_at(data):
+    """mip-window-1 (MIP 1.2at U-205): the attempted_at of a consume leaf that passed consume_leaf_issues (the 2.1 consume record)."""
+    return decode(decode(data)["record"])["attempted_at"]

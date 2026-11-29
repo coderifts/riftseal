@@ -188,7 +188,9 @@ def _cnf(permit, receipt_kid):
     return []
 
 
-def permit_binding(permit, receipt, receipt_kid):
+def permit_binding(permit, receipt, receipt_kid, attempted_at=None):
+    """mip-window-1 (MIP 1.2at U-205): the Permit window on the consume leaf record's attempted_at when the bundle carries one, and
+    attempted_at <= iat; without a consume leaf the window is measured on the iat (src/verifier/permit.js)."""
     out = []
     add = lambda code, message: out.append(issue("permit", code, message))
     ttl = permit_ttl(permit)
@@ -204,10 +206,13 @@ def permit_binding(permit, receipt, receipt_kid):
         add("E_PERMIT_REF", "the receipt permit_ref is not this Permit (jti, aud, times)")
     if receipt["package_digest"] != permit["package_digest"] or receipt["binding_index"] != permit["binding_index"]:
         add("E_PERMIT_PACKAGE", "the receipt package_digest or binding_index differs from the Permit")
-    if receipt[6] < permit[5] - LEEWAY:
+    at = receipt[6] if attempted_at is None else attempted_at
+    if at < permit[5] - LEEWAY:
         add("E_PERMIT_NOT_YET", "consumption before not_before, beyond the 30 s leeway (MIP-OBJ-4)")
-    if receipt[6] > permit[4] + LEEWAY:
+    if at > permit[4] + LEEWAY:
         add("E_PERMIT_EXPIRED", "consumption after not_after, beyond the 30 s leeway (MIP-OBJ-4)")
+    if attempted_at is not None and attempted_at > receipt[6]:
+        add("E_ATTEMPTED_AFTER_IAT", "the consume record attempted_at is later than the receipt iat (MIP-OBJ-4)")
     return out
 
 

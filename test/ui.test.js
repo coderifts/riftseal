@@ -187,7 +187,7 @@ test('MIP-CONF-424: per-pattern count limit exceeded; no Permit', () => {
   assert.equal(issue(w, s2, { displayDigest: renderOf(w, s2).displayDigest, approvals: [], interactive: it, taskId: 'task-ui' }).rejection?.code, 'E_BUDGET');
 });
 
-test('issuer-sweep-1 (2) MIP-UI-2: the pattern count budget counts Permits: under a Cedar forbid with count_limit 1 the second request is refused by the policy again (E_POLICY_DENIED), not by the budget; the attempt counter (MIP-CONF-154) still counts both', () => {
+test('issuer-sweep-1 (2) MIP-UI-2 (MIP 1.2at U-207: an issuance limit): the pattern count budget counts Permits: under a Cedar forbid with count_limit 1 the second request is refused by the policy again (E_POLICY_DENIED), not by the budget; the attempt counter (MIP-CONF-154) still counts both', () => {
   const w = makeWorld({
     policy: (p) => new Map([...p, ['cedar_policy', 'forbid(principal, action, resource);'], ['interactive_patterns', [M([['name', 'pay'], ['idempotent', false], ['reversibility', 'none'], ['translator', 'F1'], ['count_limit', 1]])]]]),
   });

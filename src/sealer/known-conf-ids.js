@@ -1,5 +1,5 @@
 // GENERATED FILE (src/fixtures/known-conf-ids.js): every CONF id of the MIP 1.2as 12.9 trace table, deleted ids excluded.
-// Source: spec/mip/riftseal-mip-v1.2at.md (sha256 d4278d1f9e23c1beb444a5bf390ee910ec45855833dd0d742075f6331fe2bb56). Do not edit by hand; run `npm run fixtures`.
+// Source: spec/mip/riftseal-mip-v1.2at.md (sha256 f3d9d451a4a4aed16af9171546369f364dbdb4159ca933b013c156700183d733). Do not edit by hand; run `npm run fixtures`.
 export const KNOWN_CONF_IDS = Object.freeze([
   'MIP-CONF-100', 'MIP-CONF-101', 'MIP-CONF-102', 'MIP-CONF-103', 'MIP-CONF-104', 'MIP-CONF-105', 'MIP-CONF-106', 'MIP-CONF-107', 'MIP-CONF-108', 'MIP-CONF-109',
   'MIP-CONF-110', 'MIP-CONF-111', 'MIP-CONF-112', 'MIP-CONF-113', 'MIP-CONF-114', 'MIP-CONF-115', 'MIP-CONF-116', 'MIP-CONF-117', 'MIP-CONF-118', 'MIP-CONF-119',
@@ -79,5 +79,5 @@ export const KNOWN_CONF_IDS = Object.freeze([
   'MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866',
   'MIP-CONF-867', 'MIP-CONF-868', 'MIP-CONF-869', 'MIP-CONF-870', 'MIP-CONF-871', 'MIP-CONF-872', 'MIP-CONF-873', 'MIP-CONF-874', 'MIP-CONF-875', 'MIP-CONF-876',
   'MIP-CONF-877', 'MIP-CONF-878', 'MIP-CONF-879', 'MIP-CONF-880', 'MIP-CONF-881', 'MIP-CONF-882', 'MIP-CONF-883', 'MIP-CONF-884', 'MIP-CONF-885', 'MIP-CONF-886',
-  'MIP-CONF-887', 'MIP-CONF-888', 'MIP-CONF-889', 'MIP-CONF-890', 'MIP-CONF-891', 'MIP-CONF-892',
+  'MIP-CONF-887', 'MIP-CONF-888', 'MIP-CONF-889', 'MIP-CONF-890', 'MIP-CONF-891', 'MIP-CONF-892', 'MIP-CONF-893', 'MIP-CONF-894',
 ]);

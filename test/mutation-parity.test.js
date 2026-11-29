@@ -5,6 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { decode, encode } from '../src/cbor.js';
+import { verifyBundle } from '../src/verifier/index.js';
+import { loadBundleDir } from '../src/verifier/bundle.js';
 import { mutationParity, MUTATION_FILE, SEED, PER_BUNDLE } from '../src/fixtures/mutation-parity.js';
 
 const BOUND_MS = 60000;
@@ -20,7 +24,22 @@ test(`verifier-sweep-1 mutation parity: seed ${SEED}, ${PER_BUNDLE} mutations of
   assert.deepEqual(now, fixture);
   // the two pinned mutations of the bug hunt (the receipt's evidence_digest key renamed): MALFORMED, exit 2
   assert.deepEqual(fixture.pinned.map((p) => [p.bundle, p.exit_code]), [['approval-short-nonce', 2], ['receipt-writer-epoch-revoked', 2]]);
-  // a mutation of the receipt, the Permit or the mandate is never VALID (their signatures cover every byte that is read)
-  assert.deepEqual(fixture.mutations.filter((m) => ['receipt', 'permit', 'mandate'].includes(m.object) && m.exit_code === 0), []);
+  // a mutation of the receipt, the Permit or the mandate is never VALID (their signatures cover every byte that is read), except
+  // one inside the receipt's unprotected header: there the RFC 3161 token (270) is an anchor of its own, outside the receipt
+  // signature (mip-window-1: the bundle set of that round brought valid-tsa.v1 into the sample); its mutation must still change the
+  // output (the token is refused by name and the anchor is lost), never pass unnoticed
+  const unprotected = (m) => {
+    if (m.object !== 'receipt') return false;
+    const bytes = loadBundleDir(new URL(`../conformance/bundles/${m.bundle}/`, import.meta.url).pathname).receipt;
+    const cose = decode(bytes);
+    const start = 1 + encode(cose[0]).length; // the array head (one byte for four elements) and the protected bstr
+    return m.pos >= start && m.pos < start + encode(cose[1]).length;
+  };
+  const valid = fixture.mutations.filter((m) => ['receipt', 'permit', 'mandate'].includes(m.object) && m.exit_code === 0);
+  assert.deepEqual(valid.filter((m) => !unprotected(m)), []);
+  for (const m of valid) {
+    const base = verifyBundle(loadBundleDir(new URL(`../conformance/bundles/${m.bundle}/`, import.meta.url).pathname));
+    assert.notEqual(m.output_sha256, createHash('sha256').update(base.json).digest('hex'), `${m.bundle} ${m.pos}: the output changes`);
+  }
   assert.ok(ms < BOUND_MS, `${ms} ms`);
 });
