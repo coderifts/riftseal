@@ -26,9 +26,11 @@
 //
 // On the first start the store directory is empty: the runtime provisions the store, writes its files, prints the counter_id and
 // chain_id the owner has to sign (store-reattestation.cose) and stops (E_REATTESTATION_REQUIRED). On every later start the store is
-// loaded and checked (E_STORE_ROLLBACK on a store file put back), and the controller continues from its epoch. The issuer state
-// (Permits, bindings, registers) lives in the process: after a restart a Permit issued before it cannot be activated (the issuer
-// does not know it), which rejects, it does not pass; the consume records and binding uniqueness persist in the store.
+// loaded and checked (E_STORE_ROLLBACK on a store file put back), and the controller continues from its epoch. The issuer's epochs
+// and the Permits it issued persist next to the store (mip-window-1, U-208: epochs.json, issued-permits.json): a Permit in the book
+// can be activated after a restart, and one that the store has a record of, or whose activated bit the book carries
+// (mip-window-1b), comes back activated (a second consuming activation is refused); the bindings and the other registers live in
+// the process; the consume records and binding uniqueness persist in the store.
 import { createHash, createPublicKey, createPrivateKey, sign as cryptoSign } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
@@ -41,7 +43,7 @@ import { Issuer } from '../issuer.js';
 import { LEEWAY } from '../constants.js';
 import { activateInProcess, openPermit } from '../activation.js';
 import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
-import { ISSUED_PERMITS_FILE, PermitBook } from '../permit-book.js';
+import { ISSUED_PERMITS_FILE, PermitBook, restoreIssuedPermits } from '../permit-book.js';
 import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
@@ -683,7 +685,8 @@ function issuerState(f) {
 
 /**
  * mip-window-1 (U-208): before the service listens, the epochs this start loaded go into the epochs file (tmp + rename), and the
- * Permits issued before the restart come back from the issued-Permit book (activated when the store has a record of the jti). An epoch below that of a Permit the book holds stepped
+ * Permits issued before the restart come back from the issued-Permit book (activated when the store has a record of the jti or the
+ * book its activated bit). An epoch below that of a Permit the book holds stepped
  * back (the file was replaced or lost): the start stops by name, the epochs are not taken from the file.
  */
 function persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile, now, log }) {
@@ -694,15 +697,13 @@ function persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile,
       throw new EpochFileError(`${epochsFile} gives policy epoch ${iss.policyEpoch} and mandate epoch ${iss.mandateEpoch}, below the ${high.policy} and ${high.mandate} of a Permit this issuer issued (${permitsFile}): the epochs stepped back`);
     }
     writeEpochs(epochsFile, steppedHistory(epochHistory, { policy: { epoch: iss.policyEpoch, digest: iss.epochDigests.policy }, mandate: { epoch: iss.mandateEpoch, digest: iss.epochDigests.mandate } }));
+    // mip-window-1b (Grok note 6): the book is written only now, after the epoch comparison (a stop above leaves the file as it was)
+    book.save();
     iss.config = { ...iss.config, permitBook: book };
-    const restored = book.restored();
-    for (const r of restored) {
-      iss.recordPermit(r);
-      // a Permit the store already has a record of was activated before the restart: the issuer's single-use guard (a second
-      // consuming activation is refused, MIP-PROTO-9) comes back with it; the store is the source, the book carries no state
-      const rec = store.recordOf(r.jti);
-      if (rec) iss.markActivated(hex(r.jti), { storeId: STORE_ID, writerEpoch: rec.get('writer_epoch') });
-    }
+    // a Permit the store has a record of, or whose activated bit the book carries (mip-window-1b), was activated before the restart:
+    // the issuer's single-use guard (a second consuming activation is refused, MIP-PROTO-9) comes back with it; the MIP-UI-2 count
+    // of the interactive ones is rebuilt from the book
+    const restored = restoreIssuedPermits(iss, book, { recordOf: (jti) => store.recordOf(jti), storeId: STORE_ID });
     log(`issuer state: policy epoch ${iss.policyEpoch}, mandate epoch ${iss.mandateEpoch}${epochHistory ? '' : ' (a new epochs file)'}; ${restored.length} issued Permit(s) within their window kept from before the start`);
   });
 }

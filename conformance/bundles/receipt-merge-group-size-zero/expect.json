@@ -1,0 +1,15 @@
+{
+  "bundle": "receipt-merge-group-size-zero",
+  "conf": [
+    "MIP-CONF-894"
+  ],
+  "note": "mip-window-1b (Grok 4): merge_group_size 0, an integer below 1, on the hosted observe receipt: E_MERGE_GROUP_SIZE, a schema error as with required_check_post (null, or an integer not below 1)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_MERGE_GROUP_SIZE"
+    ]
+  }
+}

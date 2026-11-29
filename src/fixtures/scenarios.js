@@ -429,6 +429,8 @@ export function scenarios() {
   const observePoll = (more) => v12as(pipe(observeReceipt, set([['observed_via', 'poll'], ...more])));
   add('receipt-merge-group-size-null-observe', ['MIP-CONF-894'], observePoll([['merge_group_size', null]]), ok('decision', { ceiling: 'decision_observe' }),
     'MIP 1.2at U-206: the observe receipt of the hosted check with merge_group_size null (the PR count not measured); verdict and proves equal those of receipt-1.2as-observe');
+  add('receipt-merge-group-size-zero', ['MIP-CONF-894'], observePoll([['merge_group_size', 0]]), malformed('E_MERGE_GROUP_SIZE'),
+    'mip-window-1b (Grok 4): merge_group_size 0, an integer below 1, on the hosted observe receipt: E_MERGE_GROUP_SIZE, a schema error as with required_check_post (null, or an integer not below 1)');
   add('receipt-merge-group-size-text', ['MIP-CONF-894'], observePoll([['merge_group_size', '1']]), malformed('E_SCHEMA'),
     'MIP 1.2at U-206: merge_group_size neither an integer nor null (the text "1"): a schema error');
   add('receipt-1.2as-missing-field', ['MIP-CONF-869'], v12as(pipe(enforceGit, (r) => { const c = new Map(r); c.delete('writers_outside_executor_at_consumption'); return c; })), malformed('E_SCHEMA'),

@@ -168,6 +168,28 @@ function checkInteractiveBudget(iss, req) {
   if (p.has('task_seconds') && iss.now() > task.first + p.get('task_seconds')) throw new Rejection('E_BUDGET', { fieldPath: 'interactive', hint: 'the task time budget has expired (MIP-UI-2)', nextAction: 'human' });
 }
 
+/** mip-window-1b (Grok 2): the task and pattern of an interactive request the budget counts (the issued-Permit book keeps them), or null. */
+function interactiveOf(iss, req) {
+  const found = interactivePattern(iss, req);
+  return found ? { task_id: req.get('task_id'), pattern: req.get('interactive').get('pattern') } : null;
+}
+
+/**
+ * mip-window-1b (Grok 2, U-207): the count budget rebuilt from the kept interactive Permits after a restart (the hosted runtime's
+ * issued-Permit book): per task and pattern their number, per task the first one's issuance time. @param uses [{ taskId, pattern, issuedAt }]
+ */
+export function restoreInteractiveUse(iss, uses) {
+  if (!uses.length) return;
+  const next = new Map(iss.interactiveUsage ?? []);
+  for (const u of uses) {
+    const task = next.get(u.taskId);
+    next.set(u.taskId, { first: Math.min(task?.first ?? u.issuedAt, u.issuedAt) });
+    const key = `${u.taskId}\u0000${u.pattern}`;
+    next.set(key, (next.get(key) ?? 0) + 1);
+  }
+  iss.interactiveUsage = next;
+}
+
 /** The issued interactive Permit counted: the pattern's count, and the task's first Permit time when it is the first. */
 function recordInteractiveUse(iss, req) {
   const found = interactivePattern(iss, req);
@@ -262,7 +284,7 @@ function buildPermit(iss, req, d, st) {
     ['enforcement', iss.config.enforcement], ['mip_version', MIP_VERSION],
   ]);
   const bytes = signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.permit, payload: encode(payload) }, iss.signer.signRaw);
-  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(st, iss.mandate?.payload ?? null) : null });
+  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(st, iss.mandate?.payload ?? null) : null, interactive: interactiveOf(iss, req) });
   return bytes;
 }
 

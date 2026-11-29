@@ -8,7 +8,7 @@
 // hygiene-1 (5): a store or receipt directory that is an agent working directory or reaches into one through a symlink is refused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync, renameSync, symlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -1294,6 +1294,19 @@ test('mip-window-1 (MIP 1.2at U-208) a damaged or unreadable epochs file, and on
       if (process.getuid() !== 0) { assert.equal(run.code, 2, run.err); assert.match(run.err, /E_EPOCH_FILE: .*not a readable epochs file/); }
     } finally { chmodSync(file, 0o600); }
     writeFileSync(file, good);
+    // mip-window-1b (Grok 5): a dangling symlink in the place of either file is not a missing file (not a new deployment)
+    for (const [name, re] of [['epochs.json', /E_EPOCH_FILE: .*epochs\.json is not a readable regular file/], ['issued-permits.json', /E_EPOCH_FILE: .*issued-permits\.json is not a readable regular file/]]) {
+      const at = join(d.storeDir, name);
+      const keep = existsSync(at) ? readFileSync(at) : null;
+      rmSync(at, { force: true });
+      symlinkSync(join(d.storeDir, 'nowhere', name), at);
+      const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+      assert.equal(run.code, 2, run.err);
+      assert.match(run.err, re);
+      assert.equal(lstatSync(at).isSymbolicLink(), true, 'the link is left as it was');
+      unlinkSync(at);
+      if (keep) writeFileSync(at, keep);
+    }
     // the issued-Permit book next to it: damaged, or an entry that is not a Permit of this issuer, is the same named stop
     const book = join(d.storeDir, 'issued-permits.json');
     for (const [text, re] of [['[', /E_EPOCH_FILE: .*issued-permits\.json is not a readable issued-Permit book/], [JSON.stringify({ ab: { permit: 'ab', auto: false, solo: null } }), /E_EPOCH_FILE: .*the entry ab is not a Permit of this issuer/]]) {
@@ -1324,6 +1337,64 @@ test('mip-window-1 (MIP 1.2at U-208) an epochs file replaced by an older one (it
     assert.equal(run2.code, 2, run2.err);
     assert.match(run2.err, /E_EPOCH_FILE: .*policy epoch 1 and mandate epoch 1, below the 2 and 1 of a Permit this issuer issued .*the epochs stepped back/);
     assert.equal(readFileSync(file, 'utf8'), older, 'not rewritten');
+  });
+});
+
+test('mip-window-1b (Grok 1, U-208) the activated bit in the issued-Permit book: a Permit consumed, the store\'s two files put back to an earlier matching pair without its record, the book kept; after the restart the Permit comes back activated from the book and a second consuming activation is refused by name (second_activation)', async () => {
+  await epochWorld(async (gw, d) => {
+    // the earlier matching pair: the store's two files before the consumption
+    const saved = Object.fromEntries(Object.values(STORE_FILES).map((f) => [f, readFileSync(join(d.storeDir, f))]));
+    let pr = null; let head = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 66);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+      head = mergeGroup(gw, pr);
+      assert.equal(JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result.state, 'COMMITTED');
+    });
+    assert.equal(run1.code, 0, run1.err);
+    const book = JSON.parse(readFileSync(join(d.storeDir, 'issued-permits.json'), 'utf8'));
+    for (const [f, bytes] of Object.entries(saved)) writeFileSync(join(d.storeDir, f), bytes);
+    let alerts = null; let activated = null; let recorded = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      recorded = svc.hook.cp.store.recordOf(Buffer.from(pr.jti, 'hex'));
+      activated = svc.integ.iss.permits.get(pr.jti)?.activated;
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      await deliverMergeGroup(shim, head, pr.parent);
+      alerts = svc.integ.iss.alerts.map((a) => a.kind);
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.equal(recorded, null, 'the store put back has no record of the jti');
+    assert.equal(activated, true, 'activated from the book\'s bit');
+    assert.ok(alerts.includes('second_activation'), `alerts: ${alerts.join(', ')}\n${run2.err}`);
+    assert.match(run2.err, /activation rejected \(issuer\): \S+ retry none: second consuming activation request for the same jti/);
+    assert.equal(book[pr.jti]?.activated, true, 'the book carried the activated bit before the store was put back');
+  });
+});
+
+test('mip-window-1b (Grok note 6, U-208) the book is written only after the epoch comparison: an E_EPOCH_FILE stop leaves the issued-Permit book as it was, an expired entry included', async () => {
+  await epochWorld(async (gw, d, file) => {
+    writeFileSync(file, JSON.stringify({ ...epochsOf(file), policy: [{ epoch: 1, digest: 'aa'.repeat(32) }] }));
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      for (const n of [67, 68]) {
+        const { prep } = await approvedPrep(gw, d, shim, n);
+        assert.equal((await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req)).status, 200);
+        if (n === 67) gw.clock.t += 400; // the first Permit is past not_after + leeway before the second is issued
+      }
+    });
+    assert.equal(run1.code, 0, run1.err);
+    const bookFile = join(d.storeDir, 'issued-permits.json');
+    const bookBefore = readFileSync(bookFile, 'utf8');
+    assert.equal(Object.keys(JSON.parse(bookBefore)).length, 2, 'the expired entry and the live one');
+    writeFileSync(file, JSON.stringify({ ...epochsOf(file), policy: [{ epoch: 1, digest: policyDigestHex(gw) }] }));
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(run.code, 2, run.err);
+    assert.match(run.err, /E_EPOCH_FILE: .*the epochs stepped back/);
+    assert.equal(readFileSync(bookFile, 'utf8'), bookBefore, 'the book is left as it was');
   });
 });
 

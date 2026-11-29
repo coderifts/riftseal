@@ -371,31 +371,35 @@ EDITS = [
 WINDOW_CONF = ("| MIP-CONF-893 | negative | Bundles with the consume leaf (MIP-VER-30), Permit window [`not_before`, `not_after`] with the 30 s "
                "leeway: an `attempted_at` before the window (the receipt `iat` inside it) is E_PERMIT_NOT_YET, an `attempted_at` after it "
                "E_PERMIT_EXPIRED, an `attempted_at` later than the receipt `iat` (both inside the window) E_ATTEMPTED_AFTER_IAT, each "
-               "SIGNATURE_OR_PERMIT_INVALID (exit 1); an `attempted_at` inside the window with the `iat` after it is valid (exit 0); the "
+               "SIGNATURE_OR_PERMIT_INVALID (exit 1); an `attempted_at` inside the window with an `iat` after the window is valid (exit 0); the "
                "same bytes from both reference verifiers. | T3 | 1.2at U-205 |")
 SIZE_CONF = ("| MIP-CONF-894 | negative | An observe receipt of the hosted check (table version 1.2as) with `merge_group_size` null: valid, "
              "verdict and `proves` as with a measured size (exit 0); one whose `merge_group_size` is neither an integer nor null (the text "
-             "`\"1\"`): schema error, MALFORMED (exit 2); the same bytes from both reference verifiers. | T31 | 1.2at U-206 |")
+             "`\"1\"`): schema error, MALFORMED (exit 2); one with `merge_group_size` 0, an integer below 1: E_MERGE_GROUP_SIZE, schema "
+             "error, MALFORMED (exit 2); the same bytes from both reference verifiers. | T31 | 1.2at U-206 |")
 U_205 = ("MIP-OBJ-4, MIP-VER-30, MIP-DIV-12 (mip-window-1): the Permit window on `attempted_at`. When the bundle carries the consume "
          "leaf (MIP-VER-30, verified against the anchored root), the verifier measures the Permit window on the `attempted_at` of its "
          "consume record, the time of the consumption, and requires `attempted_at` ≤ the receipt `iat` (else the new code "
          "E_ATTEMPTED_AFTER_IAT); a violation makes the Permit invalid (SIGNATURE_OR_PERMIT_INVALID), as before. Without a consume leaf "
-         "the window is measured on the `iat` as before: the `iat` is not earlier than the consumption, so the check is the stricter "
-         "one. The `attempted_at` is written by the executor's store, so the verdict depends on it (MIP-DIV-12). The hosted runtime's "
+         "the window is measured on the `iat`, as before. The `attempted_at` is written by the executor's store, so the verdict depends on it (MIP-DIV-12). The hosted runtime's "
          "bundle carries no consume leaf (the soft store has no log anchor) and its receipt no `attempted_at`: its receipts are measured "
          "on the `iat`. New test MIP-CONF-893, new code E_ATTEMPTED_AFTER_IAT; no new field; code: src/verifier/permit.js, "
          "src/verifier/consume-leaf.js, python/riftseal_verifier/verifier/rules.py, python/riftseal_verifier/verifier/consume_leaf.py.")
-U_206 = ("MIP-DIV-8, MIP-OBJ-23 (mip-window-1): `merge_group_size` is informational: an integer or null, null meaning not measured. "
+U_206 = ("MIP-DIV-8, MIP-OBJ-23 (mip-window-1): `merge_group_size` is informational: null, or an integer not below 1, null meaning not "
+         "measured; with `required_check_post` only 1 (else E_MERGE_GROUP_SIZE). "
          "With an attesting store and a truncated compare the hosted check writes null and names the truncation in the check run "
          "summary and its log, not in the receipt; without an attesting store such a consumption is refused before the activation, as "
          "before (E_MERGE_GROUP_SIZE). The binding of the consumption is the tree and the parent (MIP-PROTO-42); the verifier accepts "
-         "null and raises no claim from it. The 2.1 row's description changes; its type (uint / null) and the generated schemas do "
+         "null and raises no claim from it. The 2.1 row's description and the MIP-OBJ-23 cell change; its type (uint / null) and the generated schemas do "
          "not. New test MIP-CONF-894; no new code or field; code: src/executor/github-hook/hosted-check.js, "
          "src/executor/github-hook/observer.js.")
 U_207 = ("MIP-UI-2 (mip-window-1): the count budget of an interactive pattern counts the Permits the issuer issued; a request it refuses, "
          "or one still waiting for its approvals, does not use it. It is an issuance limit, not a measure of the approver's prompts; a "
-         "limit on the prompts belongs to the approver service and is not implemented in this release. No new rule, test, code or "
-         "field; code: src/issuer/permit.js (recordInteractiveUse).")
+         "limit on the prompts belongs to the approver service and is not implemented in this release. The count persists with the "
+         "record of the issued Permits where there is one: the hosted runtime's issued-Permit book keeps the task and the pattern of "
+         "an interactive Permit, and the start rebuilds the count from the Permits within their window; elsewhere the count is the "
+         "process's and a restart starts it from 0. No new rule, conformance test, code or field; code: src/issuer/permit.js "
+         "(recordInteractiveUse, restoreInteractiveUse), src/issuer/permit-book.js.")
 U_208 = ("MIP-OBJ-5, MIP-PROTO-20 (mip-window-1): the source of the epochs. The issuer's policy and mandate epochs are persisted next "
          "to the store (`epochs.json`: per kind every epoch and the digest it stepped to), monotonic across restarts and written "
          "(temporary name, then rename) before the service listens; a missing file is a new deployment (both start at 0, the first "
@@ -403,12 +407,15 @@ U_208 = ("MIP-OBJ-5, MIP-PROTO-20 (mip-window-1): the source of the epochs. The 
          "E_EPOCH_FILE) and is never taken as 0. A new policy or mandate digest steps its epoch; the same one loaded again keeps it. "
          "The Permits issued before a restart are kept next to the store too (`issued-permits.json`, the signed bytes, verified "
          "against the issuer key on load; an epoch below that of a kept Permit is a backward step), so a Permit issued before a "
-         "restart activates after it. The activation compares the Permit's epochs with the current ones and does not measure the "
+         "restart activates after it; one the store has a record of, or whose activated bit the book carries (written before the "
+         "activation answers), comes back activated, either is enough, so a store put back to an earlier pair without the record "
+         "does not reopen it; whoever writes both the book and the store can clear the bit. A dangling symlink or a directory in "
+         "the place of either file is not a missing file (E_EPOCH_FILE). The activation compares the Permit's epochs with the current ones and does not measure the "
          "policy digest again: the epoch is the measure. No new rule, conformance test or field; new code E_EPOCH_FILE; code: src/issuer/epochs.js, "
          "src/issuer/permit-book.js, src/issuer/issuer.js, src/issuer/github/runtime.js.")
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
-              ("U-207", "wording", U_207), ("U-208", "decision (wording)", U_208)]
+              ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208)]
 
 EDITS = [
     *EDITS,
@@ -426,14 +433,19 @@ EDITS = [
      "`required_check_post`; null when not measured: on a non-hosted path, or after a truncated compare of the hosted check (MIP-OBJ-23, "
      "MIP-DIV-8, 1.2at U-206) |"),
     ("the hosted enforce is intentionally narrowed to the single-PR group (MIP-GIT-17). |",
-     "the hosted enforce is intentionally narrowed to the single-PR group (MIP-GIT-17). The field is informational: an integer or "
-     "null, null meaning not measured (with an attesting store and a truncated compare the hosted check names the truncation in the "
+     "the hosted enforce is intentionally narrowed to the single-PR group (MIP-GIT-17). The field is informational: null, or an "
+     "integer not below 1; with `required_check_post` only 1; null means not measured (with an attesting store and a truncated compare the hosted check names the truncation in the "
      "check run summary and its log, not in the receipt); the verifier raises no claim from it, the binding is the tree and the parent "
      "(1.2at U-206). |"),
     ("with per-pattern and per-task count and time budgets, the idempotency key in the consume store. |",
      "with per-pattern and per-task count and time budgets, the idempotency key in the consume store. The count budget counts the "
      "issued Permits, a refused request does not use it; it is an issuance limit, not a measure of the approver's prompts, whose limit "
-     "belongs to the approver service and is not implemented in this release (1.2at U-207). |"),
+     "belongs to the approver service and is not implemented in this release. The count persists with the record of the issued "
+     "Permits where there is one (the hosted runtime's issued-Permit book); elsewhere it is the process's and a restart starts it "
+     "from 0 (1.2at U-207). |"),
+    ("(`merge_group_size`, uint; 1 with `required_check_post`; null on a non-hosted path, MIP-DIV-8)",
+     "(`merge_group_size`, uint; 1 with `required_check_post`; null on a non-hosted path or after a truncated compare of the hosted "
+     "check, MIP-DIV-8, 1.2at U-206)"),
     (SUCC_CONF, SUCC_CONF + "\n" + WINDOW_CONF + "\n" + SIZE_CONF),
     ("| MIP-OBJ-4 | MUST | MIP-CONF-119, MIP-CONF-120, MIP-CONF-121 | — | — | T3 | verifier |",
      "| MIP-OBJ-4 | MUST | MIP-CONF-119, MIP-CONF-120, MIP-CONF-121, MIP-CONF-893 | — | — | T3 | verifier |"),

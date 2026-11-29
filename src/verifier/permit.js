@@ -27,7 +27,7 @@ function cnfIssues(permit, receiptKid) {
  * The Permit bindings to the receipt (permit_ref, package, time, cnf) and its own limits (TTL, enums).
  * @param attemptedAt the `attempted_at` of the bundle's verified consume leaf record, or null (mip-window-1, MIP 1.2at U-205): the
  *   Permit window is measured on it, and it may not be later than the receipt iat; without a consume leaf the window is measured on
- *   the iat, which is not earlier than the consumption
+ *   the iat, as before (mip-window-1b)
  */
 export function permitBindingIssues(permit, receipt, receiptKid, attemptedAt = null) {
   const out = [];

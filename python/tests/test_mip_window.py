@@ -16,6 +16,7 @@ CASES = {
     "consume-leaf-iat-after-window": (0, []),
     "receipt-merge-group-size-null-observe": (0, []),
     "receipt-merge-group-size-text": (2, ["receipt:E_SCHEMA"]),
+    "receipt-merge-group-size-zero": (2, ["receipt:E_MERGE_GROUP_SIZE"]),
 }
 
 

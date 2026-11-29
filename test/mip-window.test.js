@@ -42,9 +42,11 @@ test('MIP-CONF-893 the window rule: without a consume leaf (attemptedAt null) th
   assert.deepEqual(codes(at(nb + 10), nb + 11), ['E_ATTEMPTED_AFTER_IAT']);
 });
 
-test('MIP-CONF-894 merge_group_size: null on the hosted observe receipt is valid and raises no claim; a value that is neither an integer nor null is a schema error', () => {
+test('MIP-CONF-894 merge_group_size: null on the hosted observe receipt is valid and raises no claim; a value that is neither an integer nor null, and an integer below 1, is a schema error', () => {
   assert.deepEqual(verdict('receipt-merge-group-size-null-observe'), [0, 'SIGNATURE_VALID', []]);
   assert.deepEqual(verdict('receipt-merge-group-size-text'), [2, 'MALFORMED', ['receipt:E_SCHEMA']]);
+  // mip-window-1b (Grok 4): an integer below 1 is E_MERGE_GROUP_SIZE on an observe receipt too (null, or an integer not below 1)
+  assert.deepEqual(verdict('receipt-merge-group-size-zero'), [2, 'MALFORMED', ['receipt:E_MERGE_GROUP_SIZE']]);
   const nullOut = verifyBundle(bundle('receipt-merge-group-size-null-observe')).output;
   const measured = verifyBundle(bundle('receipt-1.2as-observe')).output;
   const judged = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !['inputs', 'signers', 'as_of'].includes(k)));

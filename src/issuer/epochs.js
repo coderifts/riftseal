@@ -1,10 +1,11 @@
 // mip-window-1 (MIP 1.2at U-208): the issuer's policy and mandate epochs (MIP-OBJ-5) persisted next to the store (`epochs.json` in
 // the store directory, as sign-counts.json), so that a restart neither resets them nor steps them on the same policy and mandate.
 // The file records, per kind, every epoch and the digest it stepped to, in order: { policy: [{ epoch, digest }], mandate: [...] }.
-// A missing file is a new deployment (both epochs start at 0, the first load makes them 1, the file is written). A file that cannot
+// A missing file is a new deployment (both epochs start at 0, the first load makes them 1, the file is written; mip-window-1b: by
+// lstat, a dangling symlink or a directory in its place is not missing). A file that cannot
 // be read, does not follow this form, or whose epochs do not step up by one stops the start by name (E_EPOCH_FILE); it never starts
 // at 0 again. The file is written under a temporary name and renamed (complete or absent), before the service listens.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 
 export const EPOCHS_FILE = 'epochs.json';
 export const E_EPOCH_FILE = 'E_EPOCH_FILE';
@@ -27,9 +28,24 @@ function historyIssue(list) {
   return null;
 }
 
+/**
+ * mip-window-1b (Grok 5): whether an issuer state file is there, by lstat: false only when the directory has no such entry; an entry
+ * that is not a readable regular file (a dangling symlink, a directory) is E_EPOCH_FILE, never the new deployment's missing file.
+ */
+export function statIssuerFile(file, what) {
+  try { lstatSync(file); } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    throw new EpochFileError(`${file} cannot be examined (${e.code ?? e.message}); the ${what} is not taken as missing`);
+  }
+  let st = null;
+  try { st = statSync(file); } catch { st = null; }
+  if (!st?.isFile()) throw new EpochFileError(`${file} is not a readable regular file (${st ? 'not a file' : 'a link to nothing'}); the ${what} is not taken as missing`);
+  return true;
+}
+
 /** The persisted epochs, or null when the file is not there (a new deployment). */
 export function readEpochs(file) {
-  if (!existsSync(file)) return null;
+  if (!statIssuerFile(file, 'epochs file')) return null;
   let doc;
   try { doc = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new EpochFileError(`${file} is not a readable epochs file (${e.message}); the epochs are not reset to 0`); }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || Object.keys(doc).sort().join(',') !== 'mandate,policy') {

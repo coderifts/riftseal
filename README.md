@@ -504,10 +504,10 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | MIP rules | 317 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
 | MIP conformance tests (CONF) | 788 (`docs/reports/conf-coverage.md`) |
 | CONF tests measured by this repository | 784 (`docs/reports/conf-coverage.md`) |
-| Verifier bundles | 202 (`conformance/bundles/`) |
+| Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1613 (`npm test`, the run of 2026-11-29, ci-flake-2, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 894 (`pytest python/tests`, the run of 2026-11-29; a run count, not generated) |
+| JS tests | 1618 (`npm test`, the run of 2026-11-29, mip-window-1b, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 897 (`pytest python/tests`, the run of 2026-11-29; a run count, not generated) |
 
 ## What it does NOT prove
 

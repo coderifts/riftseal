@@ -267,12 +267,12 @@ export class Issuer {
 
   // ---- Permits, revocation, alerts ----
 
-  recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto, solo = null, restored = false }) {
+  recordPermit({ jti, payload, bytes, packageDigest, bindingIndex, auto, solo = null, interactive = null, restored = false }) {
     const jtiHex = hex(jti);
     const key = bindingKey(packageDigest, bindingIndex);
     this.permits.set(jtiHex, { jtiHex, payload, bytes, packageDigest, bindingIndex, issuedAt: payload.get(6), notAfter: payload.get(4), activated: false, anchored: false, closed: false, auto, storeId: null, solo });
     // mip-window-1 (U-208): a runtime that persists the issued Permits (src/issuer/permit-book.js) writes this one before it is answered
-    if (!restored) this.config.permitBook?.record({ jtiHex, bytes, payload, auto, solo });
+    if (!restored) this.config.permitBook?.record({ jtiHex, bytes, payload, auto, solo, interactive });
     bindingState(this, key).permits.push(jtiHex);
     Object.assign(bindingState(this, key), { released: false });
   }
@@ -285,6 +285,9 @@ export class Issuer {
     const p = this.permits.get(jtiHex);
     if (!p) return;
     Object.assign(p, { activated: true, storeId });
+    // mip-window-1b (Grok 1): the activated bit into the issued-Permit book before the activation answers (a store put back to an
+    // earlier pair without the record does not reopen the Permit after a restart)
+    this.config.permitBook?.markActivated(jtiHex);
     const st = this.packages.get(hex(p.packageDigest));
     if (st) this.leases.release(st.domain, hex(p.packageDigest), { terminal: true });
   }

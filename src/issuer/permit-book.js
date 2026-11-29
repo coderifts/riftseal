@@ -4,39 +4,59 @@
 // load, with the issuance facts the bytes do not carry (auto, the solo descriptor). A Permit past not_after + leeway is dropped on
 // load. A file that cannot be read, an entry that does not follow the form or whose Permit does not verify, stops the start by name
 // (E_EPOCH_FILE, the same issuer state as the epochs); it is never emptied silently. Written under a temporary name and renamed.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// mip-window-1b (the Grok review of mip-window-1): an entry also carries `activated` (written by markActivated before the
+// activation answers; a restored Permit is activated when the bit is set or the store has a record of its jti, either is enough)
+// and, for an interactive Permit, `interactive` { task_id, pattern } (the MIP-UI-2 count budget is rebuilt from the kept Permits).
+// The book is read with lstat: an entry in the directory that is not a readable regular file (a dangling symlink, a directory) is
+// E_EPOCH_FILE; only a missing entry is an empty book. It is written by save(), not on load, so that a start that stops on the
+// epoch comparison leaves the file as it was. Whoever writes both the book and the store can still clear the bit.
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { decode, encode } from '../cbor.js';
-import { EpochFileError } from './epochs.js';
+import { EpochFileError, statIssuerFile } from './epochs.js';
+import { restoreInteractiveUse } from './permit.js';
 
 export const ISSUED_PERMITS_FILE = 'issued-permits.json';
 const HEX_RE = /^([0-9a-f]{2})+$/;
+const REQUIRED = ['auto', 'permit', 'solo'];
+const OPTIONAL = ['activated', 'interactive'];
 const hex = (b) => Buffer.from(b).toString('hex');
 const bytesOf = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+
+const interactiveOk = (v) => v === null || (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).sort().join(',') === 'pattern,task_id'
+  && typeof v.task_id === 'string' && typeof v.pattern === 'string');
+
+/** The entry's form: the three fields of mip-window-1, the two of mip-window-1b optional (an earlier book has neither). */
+function entryOk(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+  const keys = Object.keys(e);
+  if (!REQUIRED.every((k) => keys.includes(k)) || !keys.every((k) => REQUIRED.includes(k) || OPTIONAL.includes(k))) return false;
+  return HEX_RE.test(e.permit) && typeof e.auto === 'boolean' && (e.solo === null || HEX_RE.test(e.solo))
+    && (e.activated === undefined || typeof e.activated === 'boolean') && (e.interactive === undefined || interactiveOk(e.interactive));
+}
 
 export class PermitBook {
   /** @param o { file, openPermit (bytes → payload Map or null: the issuer key check), now, leeway } */
   constructor({ file, openPermit, now, leeway }) {
     Object.assign(this, { file, openPermit, now, leeway });
     this.entries = new Map();
-    if (!existsSync(file)) return;
+    if (!statIssuerFile(file, 'issued-Permit book')) return;
     let doc;
     try { doc = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new EpochFileError(`${file} is not a readable issued-Permit book (${e.message}); it is not emptied silently`); }
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new EpochFileError(`${file} is not a map of jti to issued Permit`);
     for (const [jtiHex, e] of Object.entries(doc)) {
-      const keys = e && typeof e === 'object' && !Array.isArray(e) ? Object.keys(e).sort().join(',') : '';
-      const payload = keys === 'auto,permit,solo' && HEX_RE.test(e.permit) && typeof e.auto === 'boolean' && (e.solo === null || HEX_RE.test(e.solo)) ? this.openPermit(bytesOf(e.permit)) : null;
+      const payload = entryOk(e) ? this.openPermit(bytesOf(e.permit)) : null;
       if (!payload || hex(payload.get(7)) !== jtiHex) throw new EpochFileError(`${file}: the entry ${jtiHex} is not a Permit of this issuer with its issuance facts`);
       if (this.now() > payload.get(4) + leeway) continue;
-      this.entries.set(jtiHex, { ...e, payload });
+      this.entries.set(jtiHex, { permit: e.permit, auto: e.auto, solo: e.solo, activated: e.activated === true, interactive: e.interactive ?? null, payload });
     }
-    this.#write();
   }
 
-  /** The loaded Permits as recordPermit arguments (restored: not written again). */
+  /** The loaded Permits as recordPermit arguments (restored: not written again), with the activated bit and the interactive use. */
   restored() {
     return [...this.entries.values()].map((e) => ({
       jti: e.payload.get(7), payload: e.payload, bytes: bytesOf(e.permit), packageDigest: e.payload.get('package_digest'),
       bindingIndex: e.payload.get('binding_index'), auto: e.auto, solo: e.solo === null ? null : decode(bytesOf(e.solo)), restored: true,
+      activated: e.activated, interactive: e.interactive,
     }));
   }
 
@@ -46,15 +66,40 @@ export class PermitBook {
     return { policy: Math.max(0, ...all.map((e) => e.payload.get('policy_epoch'))), mandate: Math.max(0, ...all.map((e) => e.payload.get('mandate_epoch'))) };
   }
 
-  record({ jtiHex, bytes, payload, auto, solo }) {
-    this.entries.set(jtiHex, { permit: hex(bytes), auto: Boolean(auto), solo: solo ? hex(encode(solo)) : null, payload });
-    this.#write();
+  record({ jtiHex, bytes, payload, auto, solo, interactive = null }) {
+    this.entries.set(jtiHex, { permit: hex(bytes), auto: Boolean(auto), solo: solo ? hex(encode(solo)) : null, activated: false, interactive, payload });
+    this.save();
   }
 
-  #write() {
-    const doc = Object.fromEntries([...this.entries].map(([k, e]) => [k, { permit: e.permit, auto: e.auto, solo: e.solo }]));
+  /** The activated bit of a kept Permit, written at once (the activation answers after this). */
+  markActivated(jtiHex) {
+    const e = this.entries.get(jtiHex);
+    if (!e || e.activated) return;
+    this.entries.set(jtiHex, { ...e, activated: true });
+    this.save();
+  }
+
+  /** The book on disk (the loaded entries without the expired ones, and what was recorded since). */
+  save() {
+    const doc = Object.fromEntries([...this.entries].map(([k, e]) => [k, { permit: e.permit, auto: e.auto, solo: e.solo, activated: e.activated, interactive: e.interactive }]));
     const tmp = `${this.file}.tmp-${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
     renameSync(tmp, this.file);
   }
+}
+
+/**
+ * The Permits of the book back in the issuer (recordPermit, restored). A Permit is activated when the book's bit is set or the store
+ * has a record of its jti (`recordOf`), either is enough; the MIP-UI-2 count of the interactive ones is rebuilt.
+ * @param book { restored() } @param o { recordOf (jti → record | null), storeId }
+ */
+export function restoreIssuedPermits(iss, book, { recordOf, storeId }) {
+  const restored = book.restored();
+  for (const r of restored) {
+    iss.recordPermit(r);
+    const rec = recordOf(r.jti);
+    if (r.activated || rec) iss.markActivated(hex(r.jti), { storeId, writerEpoch: rec?.get('writer_epoch') ?? null });
+  }
+  restoreInteractiveUse(iss, restored.filter((r) => r.interactive).map((r) => ({ taskId: r.interactive.task_id, pattern: r.interactive.pattern, issuedAt: r.payload.get(6) })));
+  return restored;
 }
