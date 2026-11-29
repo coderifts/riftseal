@@ -15,6 +15,7 @@ import { writerAdvice } from '../../issuer/github/writer-baseline.js';
 import { FALLBACK_DEFAULTS, OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
 import { FallbackPoller } from './fallback.js';
 import { probeWebhook } from './probe.js';
+import { CLOSE_GRACE_MS, boundedTask, closeServer } from '../../server-close.js';
 
 export const CHECK_EVENTS = Object.freeze(['pull_request', 'merge_group', 'push']);
 
@@ -47,10 +48,11 @@ function stepOf(event, r) {
  * @param o { config (githubConfig live shape), clients { check, issuer, inventory, executor: GithubApp }, runtime { iss, cp,
  *   executorKey, attesting, writeReceipt(async o), bind?({ integ }) (the runtime gets the integration for the countersignature),
  *   onPermitIssued?(fn) (live-7c: fn runs after every issued Permit; live-7d: its absence is logged once at start) },
- *   tls { key, cert }, secret, now () => seconds, log (line) => void, probe { ca } (tests only: the CA of the local public URL) }
+ *   tls { key, cert }, secret, now () => seconds, log (line) => void, probe { ca } (tests only: the CA of the local public URL),
+ *   closeGraceMs (ci-flake-3: a test's shorter stop grace, the function's option only) }
  * @returns { server, hook, integ, fallback, address, close() }
  */
-export async function startHostedService({ config, clients, runtime, tls, secret, now, log = () => {}, probe = {} }) {
+export async function startHostedService({ config, clients, runtime, tls, secret, now, log = () => {}, probe = {}, closeGraceMs = CLOSE_GRACE_MS }) {
   for (const k of ['iss', 'cp', 'executorKey', 'writeReceipt']) if (!runtime?.[k]) throw new Error(`the runtime lacks ${k}`);
   // live-7 (MIP 1.2as U-189): the probe of the public webhook URL has no default and no off switch
   if (!config.webhook?.publicUrl) throw new Error('the configuration lacks the public webhook URL (RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL)');
@@ -141,6 +143,15 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   else runtime.note?.('the runtime offers no permit-issued hook; the probe runs only on its schedule');
   return {
     server, hook, integ, fallback, address: server.address(),
-    close: () => fallback.stop().then(() => hook.observer.stop()).then(() => new Promise((r) => server.close(() => r()))).then(() => runtime.close?.()).then(() => write('service.stopped')),
+    // ci-flake-3: the stop is bounded at every step (src/server-close.js): a poll or an observer task still running, a webhook
+    // connection still open and the runtime's own close (the issuer endpoint) each get CLOSE_GRACE_MS, then are named and left
+    close: async () => {
+      const bound = { graceMs: closeGraceMs, note: (m) => runtime.note?.(m) };
+      await boundedTask(fallback.stop(), { ...bound, what: 'the fallback poll' });
+      await boundedTask(hook.observer.stop(), { ...bound, what: 'the transition observer' });
+      await closeServer(server, { ...bound, what: 'the webhook listener' });
+      await boundedTask(runtime.close?.({ graceMs: closeGraceMs }), { ...bound, what: 'the runtime close (the issuer endpoint)' });
+      write('service.stopped');
+    },
   };
 }

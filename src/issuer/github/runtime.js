@@ -44,6 +44,7 @@ import { LEEWAY } from '../constants.js';
 import { activateInProcess, openPermit } from '../activation.js';
 import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
 import { ISSUED_PERMITS_FILE, PermitBook, restoreIssuedPermits } from '../permit-book.js';
+import { closeServer } from '../../server-close.js';
 import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
@@ -569,7 +570,8 @@ export default async function runtime({ config, clients, env = process.env, base
     throw e;
   }
   step('issuer.listening');
-  const closeIssuer = () => new Promise((done) => issuerServer.close(() => done()));
+  // ci-flake-3: the issuer endpoint's close is bounded (src/server-close.js): a connection still open is closed after the grace
+  const closeIssuer = ({ graceMs } = {}) => closeServer(issuerServer, { what: 'the issuer endpoint', graceMs, note: (m) => log(m) });
 
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });

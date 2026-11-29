@@ -24,7 +24,8 @@ import { clientCertificate, materialOf } from '../src/provision/material.js';
 import { permitTrailers, parseTrailers } from '../src/executor/github-hook/trailers.js';
 import { issuerClient } from '../src/executor/client.js';
 import { E_EXECUTOR_REFUSED } from '../src/issuer/github/executor-api.js';
-import { boundedAfter, trackChild } from './bounded-after.js';
+import { boundedAfter, trackChild, stepWithin } from './bounded-after.js';
+import { CLOSE_GRACE_MS } from '../src/server-close.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const AGENT_BIN = new URL('../bin/riftseal-agent.js', import.meta.url).pathname;
@@ -52,6 +53,12 @@ function agentRequest(gw, m, { agentDir = m.agentHome, tree, statePath, approve 
   return new Promise((r) => child.on('close', async (code) => { await approving; r({ code, out, err }); }));
 }
 
+/** ci-flake-3: the bounds of the closing chain (the src stops' CLOSE_GRACE_MS per step, and a margin for a loaded runner). */
+const APPROVER_START_MS = 30000;
+const APPROVER_STOP_MS = 2 * CLOSE_GRACE_MS + 5000;
+const SERVE_STOP_MS = 4 * CLOSE_GRACE_MS + 10000;
+const WORLD_CLOSE_MS = 2 * CLOSE_GRACE_MS + 5000;
+
 /** A provisioned deployment (PR App optional), serve and the approver service around `fn`. */
 async function deployment({ prApp = true }, fn) {
   const gw = await githubWorld();
@@ -70,19 +77,27 @@ async function deployment({ prApp = true }, fn) {
     assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', statePath])).code, 0);
     assert.equal((await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
     let approverErr = ''; let result;
-    const serve = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async (svc) => {
+    // ci-flake-3: the closing chain of every test of this file (the approver stop, the serve stop, the world close) is bounded here,
+    // each step by name (test/bounded-after.js stepWithin); the approver's and the serve's own stops are bounded in src as well
+    let sessionEnded; const ended = new Promise((r) => { sessionEnded = r; });
+    const serving = runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], envFile(m), async (svc) => {
       let release; const stop = new Promise((r) => { release = r; });
       let listening; const up = new Promise((r) => { listening = r; });
       const service = runApproverCli(['serve', '--env', join('runtime', ENV_FILE)], { env: {}, baseDir: m.baseDir, now: gw.now, out: () => {}, err: (t) => { approverErr += t; }, stop, onListening: listening });
-      await up;
-      try { result = await fn({ gw, m, statePath, svc }); } finally { release(); await service; }
+      await stepWithin('the approver service start', up, APPROVER_START_MS);
+      try { result = await fn({ gw, m, statePath, svc }); } finally {
+        release();
+        try { await stepWithin('the approver service stop', service, APPROVER_STOP_MS); } finally { sessionEnded(); }
+      }
     }, { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
+    // the serve stop: from the end of the session to the runner's return (the hosted service's close, src/server-close.js)
+    const serve = await Promise.race([serving, ended.then(() => stepWithin('the serve stop', serving, SERVE_STOP_MS))]);
     assert.equal(serve.code, 0, serve.err);
     return { ...result, serve, approverErr, gw };
   } finally {
     m.cleanup();
     rmSync(stateDir, { recursive: true, force: true });
-    await gw.close();
+    await stepWithin('the GitHub world close', gw.close(), WORLD_CLOSE_MS);
   }
 }
 
@@ -706,6 +721,14 @@ test('live-8d SIGINT during the approval wait (in this process): the open approv
   assert.doesNotMatch(res.out, /^permit: /m);
   assert.equal(r.deletes, 1);
   assert.ok(res.ms < 20000, `${res.ms} ms`);
+});
+
+test('ci-flake-3 stepWithin: a closing step that does not end fails by name within its bound; one that ends gives its value', async () => {
+  const started = Date.now();
+  await assert.rejects(stepWithin('the serve stop', new Promise(() => {}), 200), (e) => e.message === 'test cleanup: the serve stop did not end within 200 ms');
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(await stepWithin('the approver service stop', Promise.resolve(7), 200), 7);
+  await assert.rejects(stepWithin('the GitHub world close', Promise.reject(new Error('boom')), 200), /^Error: boom$|boom/);
 });
 
 test('live-8d publishPermit: a refused ref update other than 422 says that the chain ref did not move and that this one attempt left its blobs, tree and commit in the repository without a ref', async () => {

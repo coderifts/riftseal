@@ -57,6 +57,17 @@ function within(promise, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * ci-flake-3: one step of a test's closing chain (an approver stop, a serve stop, a world close) within `ms`: a step that does not
+ * end fails by name ("test cleanup: <name> did not end within <ms> ms") instead of holding the test to its timeout (three
+ * runner-only holds of test/agent-request.test.js ended at the test timeout without naming the step). @returns the step's value
+ */
+export async function stepWithin(name, promise, ms) {
+  let timer;
+  const held = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`test cleanup: ${name} did not end within ${ms} ms`)), ms); });
+  try { return await Promise.race([promise, held]); } finally { clearTimeout(timer); }
+}
+
 /** A server's open connections closed, then the server, within CLOSE_MS. */
 function closeServer(srv) {
   return new Promise((resolve) => {

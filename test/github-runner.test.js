@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 import { createServer as httpsServer } from 'node:https';
 import { createWebhookServer } from '../src/executor/github-hook/webhook.js';
 import { probeWebhook } from '../src/executor/github-hook/probe.js';
@@ -222,6 +223,40 @@ test('P4a preflight negative control 6 (chain-ruleset): a refs/coderifts/* ref, 
   for (const ref of [CHAIN_REF, 'refs/coderifts/permits']) {
     const r = await runPreflight({ setup: (mock) => { mock.setRef(ref, mock.ref('refs/heads/main')); } });
     assert.equal(formatLine(r.byCheck['chain-ruleset']), `FAIL chain-ruleset: the work repo carries ${ref}`, ref);
+  }
+});
+
+test('ci-flake-3 serve stop is bounded: a fallback poll and an observer task that never end, and a connection that holds its request open, do not hold svc.close(); after closeGraceMs each is named in the runtime note and the service stops (service.stopped)', async () => {
+  const gw = await githubWorld();
+  const d = deployment(gw);
+  const lines = []; const notes = [];
+  let svc = null; let sock = null;
+  try {
+    const config = githubConfig(d.env);
+    const clients = appClients(config, { baseDir: d.baseDir, now: gw.now, transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca } });
+    const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x), note: (m) => notes.push(m) };
+    svc = await startHostedService({ config, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l), probe: { ca: pem('ca.cert.pem') }, closeGraceMs: 300 });
+    // tests only: a poll and an observer task still running at the stop (their promises never settle), and a webhook request whose
+    // body never ends
+    svc.fallback.busy = new Promise(() => {});
+    svc.hook.observer.busy = new Promise(() => {});
+    sock = tlsConnect({ host: '127.0.0.1', port: svc.address.port, servername: 'localhost', ca: pem('ca.cert.pem') });
+    await new Promise((r, j) => { sock.once('secureConnect', r); sock.once('error', j); });
+    sock.write('POST /webhook HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{');
+    await new Promise((r) => setTimeout(r, 200));
+    const closing = svc.close();
+    svc = null; // the finally does not close it a second time (on a held stop that would hold the file)
+    const outcome = await Promise.race([closing.then(() => 'stopped'), new Promise((r) => { setTimeout(() => r('held'), 4000).unref(); })]);
+    assert.equal(outcome, 'stopped', 'svc.close() ended within 4 s');
+    assert.ok(notes.some((n) => n === 'stop: the fallback poll still running 300 ms after the stop; the service stops without waiting for it'), notes.join('\n'));
+    assert.ok(notes.some((n) => n === 'stop: the transition observer still running 300 ms after the stop; the service stops without waiting for it'), notes.join('\n'));
+    assert.ok(notes.some((n) => /^stop: \d+ connection\(s\) still open 300 ms after the stop on the webhook listener 127\.0\.0\.1:\d+; closed$/.test(n)), notes.join('\n'));
+    assert.equal(JSON.parse(lines.at(-1)).step, 'service.stopped');
+  } finally {
+    sock?.destroy();
+    if (svc) await svc.close();
+    d.cleanup();
+    await gw.close();
   }
 });
 
