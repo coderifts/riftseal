@@ -70,7 +70,7 @@ export function openPermit(iss, bytes) {
 function deny(iss, jtiHex, detail, { final, alert = null, retry = final ? 'none' : 'allowed' }) {
   iss.audit.push({ kind: 'activation_denied', jti: jtiHex, detail, final });
   if (alert) iss.alert(alert, { jti: jtiHex, detail });
-  if (final && jtiHex) iss.revoke(jtiHex);
+  if (final && jtiHex) iss.revoke(jtiHex, 'final_activation_rejection');
   return answer(false, retry);
 }
 
@@ -100,12 +100,47 @@ function checks(iss, req, permit, ev, p) {
   }
   if (!same(ev.get('target_scope_hash'), targetScopeHash(permit.get('target_scope')))) return { final: true, detail: 'the target_scope_hash differs from the Permit target_scope (MIP-PROTO-42)' };
   if (permit.get('policy_epoch') !== iss.policyEpoch || permit.get('mandate_epoch') !== iss.mandateEpoch) return { final: true, detail: 'the Permit policy or mandate epoch is not the current one (MIP-OBJ-5, MIP-PROTO-20)' };
-  const st = iss.stores.get(req.get('store_id'));
-  if (!st || !st.validEpochs.has(req.get('writer_epoch')) || iss.isRevokedEpoch(req.get('store_id'), req.get('writer_epoch'))) return { final: true, detail: 'the store writer_epoch is revoked or not registered (MIP-PROTO-9)' };
+  // audit-1 (M1, MIP-PROTO-9): store_id and writer_epoch are not signed (the request body): the store must be the consumption
+  // point's own, the one its configuration names for the consumption_point_id the signed evidence carries, or a registered successor
+  // of it (MIP-PROTO-43); the epoch a registered, non-revoked one of that store. A mismatch is refused without revoking the jti
+  // (not final): a request that names another store or an old epoch is not the consumption point's, and cannot burn its Permit
+  const storeIssue = storeOfActivation(iss, cp, req, ev.get('consumption_point_id'));
+  if (storeIssue) return { final: false, detail: storeIssue, retry: 'none' };
   const inv = iss.config.inventory(permit.get('target_scope'));
   if (inv === 'unknown') return { final: false, detail: 'the inventory is unknown (transient)', retry: 'allowed' };
   if (inv === 'tainted') return { final: true, detail: 'the inventory is tainted' };
   return null;
+}
+
+/** audit-1 (M1): whether the store is the consumption point's configured store or a registered successor of it (MIP-PROTO-43). */
+function storeOfPoint(iss, cpStoreId, storeId) {
+  const seen = new Set();
+  for (let id = storeId; id && !seen.has(id); id = iss.stores.get(id)?.predecessor ?? null) {
+    if (id === cpStoreId) return true;
+    seen.add(id);
+  }
+  return false;
+}
+
+/** audit-1 (M1, MIP-PROTO-9): why the request's store or epoch is not the consumption point's (null: they are). */
+function storeOfActivation(iss, cp, req, cpId) {
+  const storeId = req.get('store_id'); const epoch = req.get('writer_epoch');
+  if (typeof cp.storeId !== 'string' || !storeOfPoint(iss, cp.storeId, storeId)) {
+    return `the store ${storeId} is not the store of the consumption point ${cpId} (${cp.storeId ?? 'none configured'}) or a registered successor of it (MIP-PROTO-9)`;
+  }
+  const st = iss.stores.get(storeId);
+  if (!st || !st.validEpochs.has(epoch) || iss.isRevokedEpoch(storeId, epoch)) return 'the store writer_epoch is revoked or not registered (MIP-PROTO-9)';
+  return null;
+}
+
+/** audit-1 (M4): the bound of the reading-decision cache (the oldest entry goes first). */
+export const READ_DECISIONS_MAX = 1024;
+
+/** audit-1 (M4): a positive reading decision into the bounded cache (at READ_DECISIONS_MAX the oldest entry is dropped). */
+function cacheReadDecision(iss, key, entry) {
+  iss.readDecisions.delete(key);
+  while (iss.readDecisions.size >= READ_DECISIONS_MAX) iss.readDecisions.delete(iss.readDecisions.keys().next().value);
+  iss.readDecisions.set(key, entry);
 }
 
 function readCacheKey(req) {
@@ -135,12 +170,17 @@ export function activate(iss, body) {
   }
   const read = req.get('check') === 'read';
   const ck = readCacheKey(req);
-  if (read && iss.readDecisions.has(ck)) return iss.readDecisions.get(ck);
+  // audit-1 (M4): a cached positive reading decision holds only while the Permit is in its window and not revoked
+  if (read && iss.readDecisions.has(ck)) {
+    const cached = iss.readDecisions.get(ck);
+    if (!iss.revokedJtis.has(jtiHex) && iss.now() <= cached.notAfter + LEEWAY) return cached.answer;
+    iss.readDecisions.delete(ck);
+  }
   if (!read && p.activated) return deny(iss, jtiHex, 'second consuming activation request for the same jti', { final: false, retry: 'none', alert: 'second_activation' });
   const bad = checks(iss, req, permit, ev, p);
   if (bad) return deny(iss, jtiHex, bad.detail, { final: bad.final, retry: bad.retry ?? (bad.final ? 'none' : 'allowed') });
   const out = answer(true, 'none');
-  if (read) { iss.readDecisions.set(ck, out); return out; }
+  if (read) { cacheReadDecision(iss, ck, { answer: out, notAfter: permit.get(4) }); return out; }
   iss.seenNonces.add(hex(ev.get('nonce')));
   p.git = req.get('git') ?? null; // the OIDs measured on the git path (for the issuer's own fetch, MIP-GIT-25, MIP-OBJ-26)
   iss.markActivated(jtiHex, { storeId: req.get('store_id'), writerEpoch: req.get('writer_epoch') });

@@ -410,12 +410,29 @@ U_208 = ("MIP-OBJ-5, MIP-PROTO-20 (mip-window-1): the source of the epochs. The 
          "restart activates after it; one the store has a record of, or whose activated bit the book carries (written before the "
          "activation answers), comes back activated, either is enough, so a store put back to an earlier pair without the record "
          "does not reopen it; whoever writes both the book and the store can clear the bit. A dangling symlink or a directory in "
-         "the place of either file is not a missing file (E_EPOCH_FILE). The activation compares the Permit's epochs with the current ones and does not measure the "
+         "the place of either file is not a missing file (E_EPOCH_FILE). The book carries the revocations too (audit-1): a revoked "
+         "Permit comes back revoked with the reason code of its revocation, a revoked jti stays in the book (and in the revocation "
+         "snapshot, MIP-OBJ-27) after its Permit's window, and the revoked writer epochs are kept in `epochs.json`, the same snapshot's "
+         "other part, so the snapshot after a restart names every earlier revocation. The activation compares the Permit's epochs with the current ones and does not measure the "
          "policy digest again: the epoch is the measure. No new rule, conformance test or field; new code E_EPOCH_FILE; code: src/issuer/epochs.js, "
          "src/issuer/permit-book.js, src/issuer/issuer.js, src/issuer/github/runtime.js.")
 
+U_209 = ("MIP-PROTO-35, MIP-SOLO-5 (audit-1): the scope of a break-glass decision. Break-glass decides the one request that carries "
+         "it: the Permit of that binding, valid at most min(the Permit TTL, `duration`, 900 s), in the solo profile within the time "
+         "lock's window; it is not a decision of the package, so a later request for another binding of the same package without "
+         "`break_glass` goes through the approvals of MIP-PROTO-5 and is refused without them (E_HUMAN_PENDING), and the time lock "
+         "is not carried either. No new rule, conformance test, code or field; code: src/issuer/permit.js.")
+U_210 = ("MIP-PROTO-9, MIP-PROTO-42 (audit-1): the store of an activation and the reading decision. The `store_id` and `writer_epoch` "
+         "of POST /v1/activate are not signed: the issuer takes the store only as the one its configuration names for the "
+         "`consumption_point_id` of the signed evidence, or a registered successor of it (MIP-PROTO-43), and the epoch only as a "
+         "registered, non-revoked one of that store; any other store or epoch is refused (`activation_denied`) without revoking the "
+         "jti, so a request that names another store cannot burn the Permit. The cached first decision of the reading check holds "
+         "only while the Permit is in its window and not revoked, and the cache is bounded. No new rule, conformance test, code or "
+         "field; code: src/issuer/activation.js.")
+
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
-              ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208)]
+              ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208),
+              ("U-209", "decision (wording)", U_209), ("U-210", "decision (wording)", U_210)]
 
 EDITS = [
     *EDITS,
@@ -456,7 +473,8 @@ EDITS = [
     ("with the new test MIP-CONF-892; the other rules",
      "with the new test MIP-CONF-892, and U-205 to U-208, the Permit window on `attempted_at` (new code E_ATTEMPTED_AFTER_IAT, new "
      "test MIP-CONF-893), `merge_group_size` null as not measured (new test MIP-CONF-894), the interactive budget as an issuance "
-     "limit, and the persisted epochs (new code E_EPOCH_FILE); the other rules"),
+     "limit, and the persisted epochs (new code E_EPOCH_FILE), and U-209 and U-210, the scope of a break-glass decision and the store "
+     "of an activation; the other rules"),
 ]
 
 def apply(as_text):

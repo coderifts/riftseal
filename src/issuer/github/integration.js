@@ -158,7 +158,7 @@ export class GithubIntegration {
     if (this.failureReports.has(jti)) return { accepted: false, reason: 'the failure report is terminal: one already exists for the same jti (MIP-GIT-17)' };
     const entry = { jti, bytes, sha256: createHash('sha256').update(bytes).digest('hex'), reason: p.get('reason'), checkRunId: p.get('check_run_id') ?? null, at: this.iss.now() };
     this.failureReports.set(jti, entry);
-    this.iss.revoke(jti);
+    this.iss.revoke(jti, 'failure_report');
     noteFailureReport(this.iss, jti);
     this.iss.alert('failure_report', { jti, reason: entry.reason });
     return { accepted: true, entry };

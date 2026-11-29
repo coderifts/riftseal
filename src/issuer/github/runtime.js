@@ -698,7 +698,11 @@ function persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile,
     if (iss.policyEpoch < high.policy || iss.mandateEpoch < high.mandate) {
       throw new EpochFileError(`${epochsFile} gives policy epoch ${iss.policyEpoch} and mandate epoch ${iss.mandateEpoch}, below the ${high.policy} and ${high.mandate} of a Permit this issuer issued (${permitsFile}): the epochs stepped back`);
     }
-    writeEpochs(epochsFile, steppedHistory(epochHistory, { policy: { epoch: iss.policyEpoch, digest: iss.epochDigests.policy }, mandate: { epoch: iss.mandateEpoch, digest: iss.epochDigests.mandate } }));
+    const history = steppedHistory(epochHistory, { policy: { epoch: iss.policyEpoch, digest: iss.epochDigests.policy }, mandate: { epoch: iss.mandateEpoch, digest: iss.epochDigests.mandate } });
+    writeEpochs(epochsFile, history);
+    // audit-1 (H4, MIP-OBJ-27): the revoked writer epochs back into the issuer (and its snapshot), and each new one into the file
+    for (const e of history.revoked_writer_epochs ?? []) if (!iss.isRevokedEpoch(e.store_id, e.writer_epoch)) iss.revokedWriterEpochs.push({ ...e });
+    iss.config = { ...iss.config, revokedWriterEpochsSink: (list) => issuerState(() => writeEpochs(epochsFile, { policy: history.policy, mandate: history.mandate, revoked_writer_epochs: list })) };
     // mip-window-1b (Grok note 6): the book is written only now, after the epoch comparison (a stop above leaves the file as it was)
     book.save();
     iss.config = { ...iss.config, permitBook: book };

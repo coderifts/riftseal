@@ -138,7 +138,7 @@ function applyRecords(iss, st, sub, fresh, flagged) {
     const state = r.get('state');
     if (state === 'COMMITTED') result.committed.push(commitEntry(iss, st, sub, r));
     if (state === 'RECONCILING') { Object.assign(b, { reconciling: true, reconcileReason: 'RECONCILING leaf' }); result.reconciling.push(jti); }
-    if (state === 'REJECTED' && r.get('reason') === 'store_conflict') iss.revoke(jti);
+    if (state === 'REJECTED' && r.get('reason') === 'store_conflict') iss.revoke(jti, 'store_conflict');
     else if (state === 'REJECTED') {
       const freed = evidenceFrees(iss, st, sub, r, p);
       b.hold = freed ? null : { jti, until: (p?.notAfter ?? 0) + iss.policy.payload.get('anchor_grace') };
@@ -158,7 +158,7 @@ function fallbackRevocation(iss, storeId) {
     if (!p.activated || p.anchored || p.storeId !== storeId || iss.revokedJtis.has(p.jtiHex)) continue;
     p.anchorsSinceActivation = (p.anchorsSinceActivation ?? 0) + 1;
     if (p.anchorsSinceActivation >= 2) {
-      iss.revoke(p.jtiHex);
+      iss.revoke(p.jtiHex, 'fallback_revocation');
       iss.alert('fallback_revocation', { jti: p.jtiHex, store_id: storeId });
     }
   }

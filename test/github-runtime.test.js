@@ -1398,6 +1398,61 @@ test('mip-window-1b (Grok note 6, U-208) the book is written only after the epoc
   });
 });
 
+test('audit-1 H4 (MIP-OBJ-27, U-208) a revocation survives a restart: a tainted inventory refuses the activation for good and revokes the jti; after the restart the Permit comes back revoked from the issued-Permit book, a second activation is refused (revoked Permit), and the revocation snapshot names the jti', async () => {
+  await epochWorld(async (gw, d) => {
+    let pr = null; let head = null; let first = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 69);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      pr = finishPr(shim, prep, res.body.get('permit'));
+      assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true);
+      // tests only: the inventory turns tainted between the reading check and the merge group (a final activation rejection)
+      svc.integ.inventory.tainted = { reason: 'audit-1 test: a ruleset mutation' };
+      head = mergeGroup(gw, pr);
+      first = JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result;
+      assert.equal(svc.integ.iss.revokedJtis.has(pr.jti), true, 'revoked in this process');
+    });
+    assert.equal(run1.code, 0, run1.err);
+    assert.equal(first.ok, false, JSON.stringify(first));
+    assert.match(run1.err, /activation rejected \(issuer\): \S+ retry none: the inventory is tainted/);
+    let second = null; let snapshotJtis = null; let revoked = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      revoked = svc.integ.iss.revokedJtis.has(pr.jti);
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      second = JSON.parse((await deliverMergeGroup(shim, head, pr.parent)).body).result;
+      snapshotJtis = decode(decode(svc.integ.iss.revocationSnapshot())[2]).get('revoked_jtis').map((j) => Buffer.from(j).toString('hex'));
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.equal(revoked, true, 'the Permit comes back revoked from the book');
+    assert.equal(second.ok, false, JSON.stringify(second));
+    assert.match(run2.err, /activation rejected \(issuer\): \S+ retry none: revoked Permit \(MIP-OBJ-27\)/);
+    assert.ok(snapshotJtis.includes(pr.jti), `the snapshot after the restart names the jti: ${snapshotJtis.join(', ')}`);
+  });
+});
+
+test('audit-1 H4 (MIP-PROTO-9, MIP-OBJ-27) a revoked writer epoch survives a restart: the issuer writes it into epochs.json at once, the restarted issuer has it revoked and its revocation snapshot names it', async () => {
+  await epochWorld(async (gw, d, file) => {
+    let revokedEpoch = null;
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      // the store's writer epoch of this run, revoked the way the issuer's fallback revocation does it
+      revokedEpoch = svc.hook.cp.store.disk.epoch;
+      svc.integ.iss.revokeWriterEpoch(svc.hook.cp.store.storeId, revokedEpoch);
+    });
+    assert.equal(run1.code, 0, run1.err);
+    assert.deepEqual(epochsOf(file).revoked_writer_epochs, [{ store_id: 'hosted-store-1', writer_epoch: revokedEpoch }], 'written at once');
+    let isRevoked = null; let listed = null;
+    const run2 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      isRevoked = svc.integ.iss.isRevokedEpoch('hosted-store-1', revokedEpoch);
+      listed = decode(decode(svc.integ.iss.revocationSnapshot())[2]).get('revoked_writer_epochs').map((e) => [e.get('store_id'), e.get('writer_epoch')]);
+    });
+    assert.equal(run2.code, 0, run2.err);
+    assert.equal(isRevoked, true);
+    assert.deepEqual(listed, [['hosted-store-1', revokedEpoch]]);
+  });
+});
+
 test('mip-window-1 (MIP 1.2at U-205) measurement: the hosted receipt bundle carries no consume-leaf.cbor and the receipt no attempted_at; the store\'s attempted_at (the observation start) is inside the Permit window, so a merge observed 400 s later is measured on the receipt iat (the verifier\'s fallback without a consume leaf): E_PERMIT_EXPIRED', async () => {
   await runtimeWorld(async (gw, d) => {
     const { head } = await pendingActivation(gw, d, 80);

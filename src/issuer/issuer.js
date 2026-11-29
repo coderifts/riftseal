@@ -206,7 +206,10 @@ export class Issuer {
   }
 
   revokeWriterEpoch(storeId, writerEpoch) {
-    if (!this.isRevokedEpoch(storeId, writerEpoch)) this.revokedWriterEpochs.push({ store_id: storeId, writer_epoch: writerEpoch });
+    if (this.isRevokedEpoch(storeId, writerEpoch)) return;
+    this.revokedWriterEpochs.push({ store_id: storeId, writer_epoch: writerEpoch });
+    // audit-1 (H4): a runtime that persists its epochs (src/issuer/epochs.js) writes the revoked writer epochs at once
+    this.config.revokedWriterEpochsSink?.(this.revokedWriterEpochs.map((e) => ({ ...e })));
   }
 
   isRevokedEpoch(storeId, epoch) { return this.revokedWriterEpochs.some((e) => e.store_id === storeId && e.writer_epoch === epoch); }
@@ -292,8 +295,14 @@ export class Issuer {
     if (st) this.leases.release(st.domain, hex(p.packageDigest), { terminal: true });
   }
 
-  /** Revokes the jti (MIP-OBJ-27): the snapshot entry carries no reason. */
-  revoke(jtiHex) { this.revokedJtis.add(jtiHex); }
+  /**
+   * Revokes the jti (MIP-OBJ-27): the snapshot entry carries no reason. audit-1 (H4): the issued-Permit book records it with its
+   * reason code at once (a runtime that persists the book), so the revocation survives a restart.
+   */
+  revoke(jtiHex, reason = 'revoked') {
+    this.revokedJtis.add(jtiHex);
+    this.config.permitBook?.markRevoked(jtiHex, reason);
+  }
 
   alert(kind, detail) { this.alerts.push({ kind, detail, at: this.now() }); }
   alertReceipt(detail) { this.alertReceipts.push({ ...detail, at: this.now() }); }

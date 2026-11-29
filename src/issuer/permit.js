@@ -269,22 +269,23 @@ function packageState(iss, req, d) {
   return iss.packages.get(key);
 }
 
-function buildPermit(iss, req, d, st) {
+/** The Permit of a decision: the package's (decide) or, for a break-glass request, that request's own (audit-1 H5). */
+function buildPermit(iss, req, d, decision) {
   const now = iss.now();
   // MIP-PROTO-35: a break-glass Permit is valid at most for the approved duration (and 15 minutes), regardless of profile
-  const ttl = st.breakGlassDuration ? Math.min(iss.config.permitTtl, st.breakGlassDuration, BREAK_GLASS_MAX_SECONDS) : iss.config.permitTtl;
+  const ttl = decision.breakGlassDuration ? Math.min(iss.config.permitTtl, decision.breakGlassDuration, BREAK_GLASS_MAX_SECONDS) : iss.config.permitTtl;
   const jti = iss.config.newJti ? iss.config.newJti() : new Uint8Array(randomBytes(16)); // the deterministic vector generator may inject it
   const payload = new Map([
     [1, ISSUER_NAME], [3, req.get('aud')], [7, jti], [6, now], [5, now], [4, now + ttl], [8, req.get('cnf')],
     ['package_digest', d], ['policy_digest', iss.policy.digest], ['mandate_digest', iss.mandate.digest],
     ['policy_epoch', iss.policyEpoch], ['mandate_epoch', iss.mandateEpoch], ['secret_ref', req.get('secret_ref')],
     ['broker_transform', req.get('broker_transform')], ['attestation_profile', iss.config.attestationProfile],
-    ['approvals', st.approvals], ['approvals_satisfied', !st.auto && st.approvals.length > 0], ['binding_index', req.get('binding_index')],
+    ['approvals', decision.approvals], ['approvals_satisfied', !decision.auto && decision.approvals.length > 0], ['binding_index', req.get('binding_index')],
     ['target_scope', req.get('target_scope')], ['inventory_state', iss.config.inventory(req.get('target_scope'))],
     ['enforcement', iss.config.enforcement], ['mip_version', MIP_VERSION],
   ]);
   const bytes = signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.permit, payload: encode(payload) }, iss.signer.signRaw);
-  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: st.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(st, iss.mandate?.payload ?? null) : null, interactive: interactiveOf(iss, req) });
+  iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: decision.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(decision, iss.mandate?.payload ?? null) : null, interactive: interactiveOf(iss, req) });
   return bytes;
 }
 
@@ -324,15 +325,19 @@ function issueAfterScope(iss, req, ctx) {
   if (blocker) throw new Rejection('E_BINDING_HELD', { fieldPath: 'binding_index', hint: blocker });
   const st = packageState(iss, req, d);
   if (display) st.render = display;
+  // audit-1 (H5, MIP-PROTO-35): the break-glass decision is this request's alone (its binding, at most 15 minutes, in the solo
+  // profile within the time lock's window): it is not written onto the package, so a later request without break_glass for another
+  // binding goes through the approvals (decide) and is refused without them
+  let decision = st;
   if (req.get('break_glass')) {
     checkBreakGlass(iss, req, d, st);
     // the two owner assertions (MIP-PROTO-35); `breakGlassAssertions` is the source of the solo descriptor (MIP-SOLO-8, 1.2aq-c)
     const assertions = req.get('break_glass').get('assertions');
-    Object.assign(st, { decisionAt: iss.now(), state: 'WAITING', approvals: assertions, breakGlassAssertions: assertions, auto: false, breakGlassDuration: req.get('break_glass').get('duration') });
+    decision = { approvals: assertions, breakGlassAssertions: assertions, auto: false, breakGlassDuration: req.get('break_glass').get('duration') };
   } else {
     decide(iss, req, d, st);
   }
-  const bytes = buildPermit(iss, req, d, st);
+  const bytes = buildPermit(iss, req, d, decision);
   st.state = 'ISSUED';
   recordInteractiveUse(iss, req);
   return bytes;
