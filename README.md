@@ -597,6 +597,12 @@ on another pull request is refused as consumed. The mandate is the agent's: a Pe
 `scope.workloads` is refused (`E_MANDATE_SCOPE`). The receipt states the transition the executor observed, not only the signed
 intent. The required `riftseal` check counts only from the deployment's check App, bound by its App ID.
 
+## Next to an approval-binding prototype: ASU
+
+The arXiv paper 2610.21063 (submitted 15 Oct 2026) presents ASU. Its abstract says: "An audit of ten agent runtimes finds no third-party verifiable approval record, no flood limits where measurable, and post-approval argument changes in four of eight runtimes with measurable binding." and "Tamarin proves its binding, single-use and key-level non-repudiation properties under three stated hypotheses (53 lemmas)." and that "the trusted card cuts forged-narration attack success from 0.54 to 0.03" (arXiv 2610.21063, abstract). The abstract page's Comments line gives the code and data at github.com/Sports-Vision-Inc/agent-step-up and names no journal or conference. Read on 2026-11-28, the GitHub API's repository object has a null license field, 0 stars and 0 forks, and was last pushed on 2026-10-15T00:49:45Z. In the main branch README of that repository the words merge, pull request and GitHub (capitalised) do not occur; that is a count over that README, not a statement about the project.
+
+What RiftSeal adds is measured in its tests. The approval record can be checked by a third party: the receipt bundle stands on the `coderifts/receipts` ref of the Permit repository, and two offline verifiers judge it with byte-identical output. The approval is bound to one merge: the Permit names the tree and the parent it covers, a merge result with another tree or a moved parent is refused, the merge queue consumes the Permit once, and the same Permit on another pull request is refused as consumed. The approval is a WebAuthn assertion of an enrolled key over the rendered change, in the solo profile a hardware key's ([The solo approver](#the-solo-approver)), and the rendering is the owner-pinned translator's, not a model's narration. RiftSeal is licensed under the Apache License 2.0 (`LICENSE`).
+
 ## Next to a merge receipt: EMILIA Protocol and Permission Protocol
 
 Two other projects sign a receipt around a merge. The EMILIA Protocol's merge gate says: "The Action does not claim one-time receipt consumption." (its merge gate README) and its receipts draft says: "A receipt is evidence, not authorization."
