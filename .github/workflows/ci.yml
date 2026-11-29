@@ -59,10 +59,11 @@ jobs:
       - run: npm test
         env:
           NODE_OPTIONS: --test-reporter=tap
-      # hygiene-1 (4): the generated files are the generators' output: regenerated, any difference to the commit fails the job
+      # hygiene-1 (4): the generated files are the generators' output: regenerated, any difference to the commit fails the job;
+      # audit-2 (M22): so does a file a generator wrote that is not tracked (git diff does not see it): the porcelain must be empty
       - name: fixtures
         if: matrix.node == 24
-        run: npm run fixtures && git diff --exit-code
+        run: npm run fixtures && git diff --exit-code && git status --porcelain && test -z "$(git status --porcelain)"
 
   e2e:
     # approver-2: the approver page in a real Chromium with the CDP WebAuthn virtual authenticator (test-e2e/); the Chromium download is

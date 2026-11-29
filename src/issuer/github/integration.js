@@ -7,7 +7,7 @@ import { decode } from '../../cbor.js';
 import { verify as coseVerify } from '../../cose.js';
 import { TYP } from '../constants.js';
 import { bindingKey, bindingState, noteFailureReport } from '../bindings.js';
-import { Inventory } from './inventory.js';
+import { Inventory, listAll } from './inventory.js';
 import { reconcile, completenessError } from './reconcile.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -249,11 +249,11 @@ export class GithubIntegration {
 
   async #protectionSince(t) {
     const base = `/repos/${this.scope.owner}/${this.scope.repo}`;
-    const list = await this.issuerApp.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+    const list = await listAll(this.issuerApp, `${base}/rulesets`, { includes_parents: 'true' });
     if (list.status !== 200) return `the rulesets cannot be read (HTTP ${list.status})`;
     for (const s of list.body) {
       const path = s.source_type === 'Organization' ? `/orgs/${this.scope.org}/rulesets/${s.id}/history` : `${base}/rulesets/${s.id}/history`;
-      const h = await this.issuerApp.call('GET', path);
+      const h = await listAll(this.issuerApp, path);
       if (h.status !== 200) return `the ruleset history cannot be read (HTTP ${h.status})`;
       for (const v of h.body.filter((x) => Date.parse(x.updated_at) / 1000 >= t)) {
         const st = (await this.issuerApp.call('GET', `${path}/${v.version_id}`)).body?.state;

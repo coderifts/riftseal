@@ -414,9 +414,21 @@ export class TransitionObserver {
     });
   }
 
-  /** (i) push on the protected ref. */
+  /**
+   * (i) push on the protected ref of the work repository. audit-2 (H6): the check App is installed on the Permit chain repo too, so a
+   * push of another repository can arrive with the same ref name; it is a transition only when its repository is the work repo
+   * (full_name, and the id when the scope names it), else it is logged and ignored.
+   */
   onPush(payload) {
     if (payload?.ref !== this.scope.ref || typeof payload.after !== 'string') return Promise.resolve([]);
+    const repo = payload.repository;
+    const work = `${this.scope.owner}/${this.scope.repo}`;
+    const sameName = typeof repo?.full_name === 'string' && repo.full_name.toLowerCase() === work.toLowerCase();
+    const sameId = this.scope.repositoryId === undefined || repo?.id === this.scope.repositoryId;
+    if (!sameName || !sameId) {
+      this.log(`transition: a push of ${typeof repo?.full_name === 'string' ? repo.full_name : 'an unnamed repository'} ${payload.ref} is not the work repository ${work}${this.scope.repositoryId === undefined ? '' : ` (${this.scope.repositoryId})`}; ignored`);
+      return Promise.resolve([]);
+    }
     this.lastPushAfter = payload.after;
     return this.#serial(async () => {
       const out = [];

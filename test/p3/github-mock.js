@@ -10,6 +10,7 @@
 import { createServer, request } from 'node:https';
 import { createHash, createHmac, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { URLSearchParams } from 'node:url';
 import { verifyAppJwt } from '../../src/issuer/github/jwt.js';
 import { makeTree, commitOid, blobOid, treeOid } from './git-objects.js';
 import { trackServer } from '../bounded-after.js';
@@ -214,7 +215,7 @@ export class GithubMock {
         if (perm && !isPublic) this.#require(who, perm);
         this.current = who;
         const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
-        [status, body, extraHeaders] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who, headers: req.headers });
+        [status, body, extraHeaders] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who, headers: req.headers, path: url.pathname });
       } catch (e) {
         status = e instanceof HttpError ? e.status : 500;
         body = { message: e.message };
@@ -643,10 +644,11 @@ export class GithubMock {
 
   ruleset(id, r = this.repo) { return structuredClone(r.rulesets.get(id)); }
 
-  listRulesets({ m, query }) {
+  listRulesets({ m, query, path }) {
     const r = this.#repoOf(m);
     const all = [...r.rulesets.values()].filter((s) => s.source_type === 'Repository' || query.includes_parents === 'true');
-    return [200, all.map((s) => ({ id: s.id, name: s.name, target: s.target, source_type: s.source_type, source: s.source, enforcement: s.enforcement }))];
+    const [items, h] = this.#paged(all.map((s) => ({ id: s.id, name: s.name, target: s.target, source_type: s.source_type, source: s.source, enforcement: s.enforcement })), query, path);
+    return [200, items, h];
   }
 
   /** `bypass_actors` is visible only with write access to the ruleset (MIP-GIT-19). */
@@ -683,12 +685,25 @@ export class GithubMock {
     return r.history.get(id) ?? [];
   }
 
-  rulesetHistory({ m }) { const r = this.#repoOf(m); return [200, this.#history(Number(m[2]), false, r).map(({ state, ...v }) => v)]; }
+  rulesetHistory({ m, query, path }) { const r = this.#repoOf(m); const [items, h] = this.#paged(this.#history(Number(m[2]), false, r).map(({ state, ...v }) => v), query, path); return [200, items, h]; }
   rulesetVersion({ m }) { const r = this.#repoOf(m); return [200, this.#history(Number(m[2]), false, r).find((v) => v.version_id === Number(m[3]))]; }
-  orgRulesetHistory({ m }) { return [200, this.#history(Number(m[1]), true).map(({ state, ...v }) => v)]; }
+  orgRulesetHistory({ m, query, path }) { const [items, h] = this.#paged(this.#history(Number(m[1]), true).map(({ state, ...v }) => v), query, path); return [200, items, h]; }
   orgRulesetVersion({ m }) { return [200, this.#history(Number(m[1]), true).find((v) => v.version_id === Number(m[2]))]; }
 
-  collaborators({ m }) { return [200, structuredClone(this.#repoOf(m).collaborators)]; }
+  /**
+   * audit-2 (H8): a list page as GitHub gives it: `per_page` (default 30, at most 100) and `page`, and a Link header with rel="next"
+   * and rel="last" while a next page exists; the repository the handler reads is #repoOf's (an unknown owner/repo is 404).
+   * @returns [items, headers]
+   */
+  #paged(list, query, path) {
+    const per = Math.min(Math.max(1, Number(query.per_page ?? 30)), 100); const page = Math.max(1, Number(query.page ?? 1));
+    const last = Math.max(1, Math.ceil(list.length / per));
+    const at = (n) => `<${this.baseUrl}${path.slice(1)}?${new URLSearchParams({ ...query, per_page: String(per), page: String(n) })}>`;
+    const link = page < last ? { link: `${at(page + 1)}; rel="next", ${at(last)}; rel="last"` } : {};
+    return [list.slice((page - 1) * per, page * per), link];
+  }
+
+  collaborators({ m, query, path }) { const [items, h] = this.#paged(structuredClone(this.#repoOf(m).collaborators), query, path); return [200, items, h]; }
 
   collaboratorPermission({ m }) {
     const c = this.#repoOf(m).collaborators.find((x) => x.login === m[2]);
@@ -696,16 +711,17 @@ export class GithubMock {
     return [200, { permission, role_name: c?.role_name ?? 'none', user: { login: m[2] } }];
   }
 
-  deployKeys({ m }) { return [200, structuredClone(this.#repoOf(m).keys)]; }
-  teams({ m }) { return [200, structuredClone(this.#repoOf(m).teams)]; }
+  deployKeys({ m, query, path }) { const [items, h] = this.#paged(structuredClone(this.#repoOf(m).keys), query, path); return [200, items, h]; }
+  teams({ m, query, path }) { const [items, h] = this.#paged(structuredClone(this.#repoOf(m).teams), query, path); return [200, items, h]; }
 
-  orgInstallations({ m, who }) {
+  orgInstallations({ m, who, query, path }) {
     if (m[0] !== this.org) throw new HttpError(404, 'Not Found');
     const own = [...this.installations.values()].map((i) => ({ id: i.id, app_id: i.appId, app_slug: i.slug, permissions: i.permissions, repository_selection: 'selected', updated_at: i.updatedAt ?? '2026-11-01T00:00:00Z' }));
     const all = [...own, ...structuredClone(this.otherInstallations)];
     // GitHub's behaviour (measured 2026-11-19): a user token gets updated_at in the user's time zone (here +01:00), an App token in UTC
     for (const i of all) i.updated_at = who.user ? inZone(i.updated_at, 60) : inZone(i.updated_at, 0);
-    return [200, { total_count: all.length, installations: all }];
+    const [items, h] = this.#paged(all, query, path);
+    return [200, { total_count: all.length, installations: items }, h];
   }
 
   /** U-188: the repository selection of another App's installation changes, and with it its `updated_at` (GitHub's behaviour). */

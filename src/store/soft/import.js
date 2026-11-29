@@ -31,7 +31,7 @@ export function importPredecessor(store, { predecessor, reattestation, lease, fa
   let records = predecessor.disk.records.filter((r) => !drop.includes(r.get('state')));
   // fault injection: an import that drops records renumbers the sequence numbers (otherwise importLeaves rejects with E_SEQ)
   if (faults.renumber) records = records.map((r, i) => new Map([...r, ['id', [r.get('id')[0], r.get('id')[1], seqBytes(i + 1)]]]));
-  store.importLeaves(records, lease);
+  store.importLeaves(records, lease, { bindings: predecessor.disk.bindings, idemFirst: predecessor.disk.idemFirst });
   const anchor = predecessor.disk.lastAnchor;
   const open = postAnchorJtis(records, Math.min(anchor.size, records.length));
   for (const o of open) store.markReconciling(o, lease);

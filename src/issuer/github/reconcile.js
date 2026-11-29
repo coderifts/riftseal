@@ -8,6 +8,7 @@
 // verified.
 
 import { COMPARE_PAGE, readComparePages } from '../../executor/github-hook/compare-pages.js';
+import { listAll } from './inventory.js';
 
 export const PER_PAGE = 100;
 
@@ -82,12 +83,12 @@ export function classify(commits, { head, lastHead, receipted }) {
 
 /** The ruleset history between two reconciliations: a prohibition turned off or a disabled ruleset → unverified interval. */
 async function protectionInterrupted(app, base, org, ref, since) {
-  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  const list = await listAll(app, `${base}/rulesets`, { includes_parents: 'true' });
   if (list.status !== 200) return { known: false, reason: `rulesets: HTTP ${list.status}` };
   let interrupted = null;
   for (const s of list.body) {
     const path = s.source_type === 'Organization' ? `/orgs/${org}/rulesets/${s.id}/history` : `${base}/rulesets/${s.id}/history`;
-    const h = await app.call('GET', path);
+    const h = await listAll(app, path);
     if (h.status !== 200) return { known: false, reason: `ruleset ${s.id} history: HTTP ${h.status}` };
     for (const v of h.body) {
       if (Date.parse(v.updated_at) / 1000 <= since) continue;

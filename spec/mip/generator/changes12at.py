@@ -413,7 +413,7 @@ U_208 = ("MIP-OBJ-5, MIP-PROTO-20 (mip-window-1): the source of the epochs. The 
          "the place of either file is not a missing file (E_EPOCH_FILE). The book carries the revocations too (audit-1): a revoked "
          "Permit comes back revoked with the reason code of its revocation, a revoked jti stays in the book (and in the revocation "
          "snapshot, MIP-OBJ-27) after its Permit's window, and the revoked writer epochs are kept in `epochs.json`, the same snapshot's "
-         "other part, so the snapshot after a restart names every earlier revocation. The activation compares the Permit's epochs with the current ones and does not measure the "
+         "other part, so the snapshot after a restart names every earlier revocation. The book and `epochs.json` are written before the revocation is made in memory: a revocation that was not written is not a revocation (the write failure is passed on, and neither the process nor the next start sees it revoked). The activation compares the Permit's epochs with the current ones and does not measure the "
          "policy digest again: the epoch is the measure. No new rule, conformance test or field; new code E_EPOCH_FILE; code: src/issuer/epochs.js, "
          "src/issuer/permit-book.js, src/issuer/issuer.js, src/issuer/github/runtime.js.")
 
@@ -430,9 +430,22 @@ U_210 = ("MIP-PROTO-9, MIP-PROTO-42 (audit-1): the store of an activation and th
          "only while the Permit is in its window and not revoked, and the cache is bounded. No new rule, conformance test, code or "
          "field; code: src/issuer/activation.js.")
 
+U_211 = ("MIP-GIT-3, MIP-GIT-17, U-190 (audit-2): what the hosted check observes and when a target check fails. A push event is a "
+         "transition of the protected ref only when its repository is the work repository (its full name, and its id where the "
+         "deployment names it): the check App is installed on the Permit chain repository too, and a push of that or any other "
+         "repository with the same ref name is logged and not observed. The target check fails, with the REJECTED `diff_mismatch` "
+         "leaf and the failure report, only on a merge result tree that was read and differs; a tree that could not be read "
+         "because of a transient GitHub answer (no answer, a timeout, 404, 408, 429, 5xx) is no decision: the record stays ATTEMPTED, "
+         "no check run is posted, and the next run for the group head (the poll, a redelivery) reads it again within the Permit's "
+         "window; after the window it is the expiry, REJECTED `other` without a failure report and without revocation. A 404 inside "
+         "the window is transient (an object GitHub has not served yet), after it the expiry. No new rule, conformance test, code or "
+         "field; code: src/executor/github-hook/observer.js, src/executor/github-hook/hosted-check.js, "
+         "src/executor/github-hook/tree.js, src/executor/github-hook/fallback.js.")
+
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
               ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208),
-              ("U-209", "decision (wording)", U_209), ("U-210", "decision (wording)", U_210)]
+              ("U-209", "decision (wording)", U_209), ("U-210", "decision (wording)", U_210),
+              ("U-211", "decision (wording)", U_211)]
 
 EDITS = [
     *EDITS,
@@ -474,7 +487,7 @@ EDITS = [
      "with the new test MIP-CONF-892, and U-205 to U-208, the Permit window on `attempted_at` (new code E_ATTEMPTED_AFTER_IAT, new "
      "test MIP-CONF-893), `merge_group_size` null as not measured (new test MIP-CONF-894), the interactive budget as an issuance "
      "limit, and the persisted epochs (new code E_EPOCH_FILE), and U-209 and U-210, the scope of a break-glass decision and the store "
-     "of an activation; the other rules"),
+     "of an activation, and U-211, the observed push and the unread tree of the hosted check; the other rules"),
 ]
 
 def apply(as_text):

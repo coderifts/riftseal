@@ -8,6 +8,7 @@ import { importPredecessor, startFromLostPredecessor } from '../src/store/soft/i
 import { assertionRecord } from '../src/fixtures/build.js';
 import { signObject } from '../src/fixtures/bundle-build.js';
 import { EMPTY_ROOT } from '../src/store/soft/merkle.js';
+import { encodeState } from '../src/store/soft/file-store.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
@@ -252,4 +253,21 @@ test('MIP-CONF-732: a signed MIP-DEF-18 DB server statement about the absent row
   const x = dbRejected(w, (d) => statement(w, d));
   dbHeld(w, x);
   assert.equal(w.iss.verifyEvidence({ evidence: statement(w, x.s.digest), reason: 'wire_mismatch', record: w.store.recordOf(x.p.payload.get(7)), targetKind: 'db' }), false);
+});
+
+test('audit-2 H9 (MIP-PROTO-43, MIP-PROTO-13, MIP-OBJ-26) the predecessor import takes over the binding reservations and the first-use times: the successor\'s bindings and idemFirst are byte for byte the predecessor\'s (export, import, export), and a new jti for an anchored ATTEMPTED binding is refused (store_conflict)', () => {
+  const w = makeWorld();
+  // an ATTEMPTED (uncertain) binding, anchored: it is not after the anchor, so the import does not mark it RECONCILING
+  attempt(w, { jti: jti(7), pkg: pkg(7), at: 111 });
+  w.iss.markActivated(hex(jti(7)), { storeId: 'exec-store-1', writerEpoch: w.lease.epoch });
+  assert.equal(anchor(w, w.store).accepted, true);
+  const before = { bindings: encodeState(w.store.disk.bindings), idemFirst: encodeState(w.store.disk.idemFirst) };
+  assert.ok(Object.keys(w.store.disk.bindings).length >= 1 && Object.keys(w.store.disk.idemFirst).length >= 1, 'the predecessor has a reservation and a first use');
+  const s = successor(w);
+  importPredecessor(s.store, { predecessor: w.store, reattestation: s.reatt, lease: s.lease });
+  assert.equal(encodeState(s.store.disk.bindings), before.bindings, 'the bindings, byte for byte');
+  assert.equal(encodeState(s.store.disk.idemFirst), before.idemFirst, 'the first-use times, byte for byte');
+  const again = s.store.attempt({ jti: jti(8), packageDigest: pkg(7), bindingIndex: 0, attemptedAt: 222, timeErrorBound: 0, heldUntil: w.now() + 1000, targetKind: 'atomic' }, s.lease);
+  assert.equal(`${again.state}:${again.reason}`, 'REJECTED:store_conflict', 'a second jti for the same binding is refused, not a second effect');
+  assert.equal(s.store.firstAttemptedAt(pkg(7), 0), 111, 'the first use stays the predecessor\'s');
 });

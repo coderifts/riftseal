@@ -107,7 +107,8 @@ export class FallbackPoller {
     }
     let r;
     try { r = await this.hook.once(kind, head, run); } catch (e) { out.errors.push(`the hosted check on ${head} failed: ${e.message}`); return; }
-    this.seen.add(`${kind}:${head}`);
+    // audit-2 (H7): a consuming check whose trees could not be read yet posted no check run: the next poll runs the head again
+    if (!r?.targetRetry) this.seen.add(`${kind}:${head}`);
     const what = kind === 'pr' ? `PR #${meta.number}` : `merge group ${meta.ref}`;
     out.found.push({ kind, head, what, outcome: outcome(r) });
     this.step(`poll.${kind === 'pr' ? 'pull_request' : 'merge_group'}.${outcome(r)}`);

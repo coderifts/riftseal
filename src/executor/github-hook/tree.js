@@ -9,9 +9,17 @@ import { httpOf } from '../../issuer/github/rest.js';
 export const GIT_MODES = Object.freeze({ 100644: 33188, 100755: 33261, 120000: 40960, 160000: 57344 });
 const KIND = { 33188: 'blob', 33261: 'blob', 40960: 'symlink', 57344: 'submodule' };
 
+/**
+ * A tree that cannot be read or encoded. audit-2 (H7): `transient` marks a GitHub answer that can be read again (no answer, a
+ * timeout, 404, 408, 429, 5xx): the bytes were not read, so the tree is not known to differ; a truncated listing, a mode the
+ * encoding does not have, or any other answer is not transient.
+ */
 export class TreeError extends Error {
-  constructor(message) { super(message); this.name = 'TreeError'; }
+  constructor(message, { transient = false } = {}) { super(message); this.name = 'TreeError'; this.transient = transient; }
 }
+
+/** audit-2 (H7): whether a GitHub status is one a later read can get past (0: no answer; a 404 of a just-created object as well). */
+export const transientStatus = (status) => status === 0 || status === 404 || status === 408 || status === 429 || status >= 500;
 
 /** @param entries [{ path, mode ('100644' …), content (bytes) | target (tstr) | oid (20 bytes) }] */
 export function treeEncoding(entries) {
@@ -67,13 +75,13 @@ export function changedPaths(parent, next) {
 export async function fetchTree(app, { owner, repo }, treeOid) {
   const t = await app.call('GET', `/repos/${owner}/${repo}/git/trees/${treeOid}`, { query: { recursive: 1 } });
   // path-scope-1b: as strict as the listing: a missing `truncated` flag is not a complete tree either
-  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree cannot be read completely (${httpOf(t)}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`);
+  if (t.status !== 200 || t.body?.truncated !== false || !Array.isArray(t.body?.tree)) throw new TreeError(`the tree cannot be read completely (${httpOf(t)}${t.body?.truncated ? ', truncated' : t.status === 200 && t.body?.truncated !== false ? ', no truncated: false' : ''})`, { transient: t.status !== 200 && transientStatus(t.status) });
   const out = [];
   for (const e of t.body.tree.filter((x) => x.type !== 'tree')) {
     // path-scope-1: `object` is the entry's git OID (hex) for the listing (changedPaths); the tree encoding does not read it
     if (e.mode === '160000') { out.push({ path: e.path, mode: e.mode, oid: new Uint8Array(Buffer.from(e.sha, 'hex')), object: e.sha }); continue; }
     const b = await app.call('GET', `/repos/${owner}/${repo}/git/blobs/${e.sha}`);
-    if (b.status !== 200) throw new TreeError(`blob ${e.sha}: ${httpOf(b)}`);
+    if (b.status !== 200) throw new TreeError(`blob ${e.sha}: ${httpOf(b)}`, { transient: transientStatus(b.status) });
     const bytes = Buffer.from(b.body.content, 'base64');
     out.push(e.mode === '120000' ? { path: e.path, mode: e.mode, target: bytes.toString('utf8'), object: e.sha } : { path: e.path, mode: e.mode, content: new Uint8Array(bytes), object: e.sha });
   }

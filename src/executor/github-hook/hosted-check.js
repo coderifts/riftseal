@@ -22,6 +22,7 @@ import { findPermit, ChainError } from './permit-chain.js';
 import { failureReportPayload, signFailureReport } from './failure-report.js';
 import { TransitionObserver } from './observer.js';
 import { COMPARE_PAGE, readComparePages } from './compare-pages.js';
+import { LEEWAY } from '../../issuer/constants.js';
 
 export const CHECK_NAME = 'riftseal';
 /** agent-auth-2a (MIP-GIT-23): a consumption in observe with writers outside the executor, refused by name. */
@@ -56,6 +57,9 @@ export class HostedCheck {
     this.audit = [];
     this.runs = [];
     this.inflight = new Map(); // live-7: `${kind}:${head}` → the run in flight (kind: pr, mg)
+    // audit-2 (H7): jti hex → the consumption whose target check could not read its trees yet (a transient GitHub error): the record
+    // stays ATTEMPTED and the next run for the group head (the poll, a redelivery) reads them again, within the Permit's window
+    this.targetRetry = new Map();
     this.observer = new TransitionObserver({
       app: o.app, scope: o.scope, cp: o.cp, writeReceipt: (r) => this.writeReceipt(r), now: () => o.cp.now(), ...(o.observe ?? {}),
       enforceFor: (e) => this.attesting === true && e.pr_count === 1 && this.enforceAllowed(),
@@ -197,9 +201,12 @@ export class HostedCheck {
     return { count: n, truncated: false, why: null, listed: commits.length, total };
   }
 
-  /** The tree's tree_sha256 from the REST API; null for an unreadable tree. */
+  /** The tree's tree_sha256 from the REST API: { sha } or, for an unreadable tree, { sha: null, transient, error } (audit-2 H7). */
   async #treeSha(treeOid) {
-    try { return treeSha256(await fetchTree(this.app, this.scope, treeOid)); } catch (e) { if (e instanceof TreeError) return null; throw e; }
+    try { return { sha: treeSha256(await fetchTree(this.app, this.scope, treeOid)) }; } catch (e) {
+      if (e instanceof TreeError) return { sha: null, transient: e.transient === true, error: e.message };
+      throw e;
+    }
   }
 
   /**
@@ -210,13 +217,18 @@ export class HostedCheck {
   async #targetCheck(head, x) {
     const binding = x.pkg?.get('bindings')?.[x.permit.payload.get('binding_index')];
     const bound = (tsha) => tsha && binding && same(binding.get('action_digest'), gitActionDigest({ repositoryId: this.scope.repositoryId, ref: this.scope.ref, parentOid: raw(x.parent), treeSha256: tsha }));
-    const proofTree = await this.#treeSha(x.tree);
+    const proofRead = await this.#treeSha(x.tree);
+    const proofTree = proofRead.sha;
     const expected = bound(proofTree) ? proofTree : null;
-    const observed = await this.#treeSha(head.tree.sha);
+    const observedRead = await this.#treeSha(head.tree.sha);
+    const observed = observedRead.sha;
     const out = (reason) => ({ reason, expected, observed });
     if (head.parents.length !== 2 || head.parents[0].sha !== x.parent) return out('the parent list of the merge result commit is not [parent_oid, PR head] (the group base is not the parent_oid)');
     if (head.tree.sha !== x.tree) return out('the merge result tree is not the Permit-Proof tree_oid');
     if (x.commit.parents.length !== 1 || x.commit.parents[0].sha !== x.parent) return out('the parent list of the PR head commit is not [parent_oid]');
+    // audit-2 (H7): a merge result tree that could not be read because of a transient answer is not a differing tree: no decision
+    // yet (the Permit-Proof tree's read only gives the failure report its expected value, as before)
+    if (observedRead.transient) return { reason: null, transient: observedRead.error, expected, observed };
     if (!observed) return out('the merge result tree cannot be read completely');
     if (!bound(observed)) return out('the tree_sha256 of the merge result tree is not the one bound in the Permit (MIP-GIT-9, MIP-GIT-10)');
     return out(null);
@@ -274,49 +286,100 @@ export class HostedCheck {
     const sizeUnknown = pc.truncated ? `the merge group's compare ${pc.why}: the PR count is unknown, the receipt's merge_group_size null (MIP-DIV-8)` : null;
     const sizeNote = sizeUnknown ? `; ${sizeUnknown}` : '';
     const prCount = pc.count;
-    let reason = null; let merged = null; let failureReport = null; let firstSha = null;
-    const effect = async () => {
-      const tc = await this.#targetCheck(head, x);
-      reason = tc.reason;
-      if (reason) {
-        failureReport = await this.#failureReport(mg, head, x, tc);
-        return { rejected: true, reason: 'diff_mismatch' };
-      }
-      merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: `activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)${writersNote}${sizeNote}` });
-      // hosted-sweep-1 (3): the activation is the Permit's single use and comes first (MIP-PROTO-11: ATTEMPTED before the effect, the
-      // check run is the effect), so a check run that was not created cannot give the Permit back. It is not left half active: a refusal
-      // (4xx: GitHub did not create it, so nothing can merge on it) is REJECTED `other`; any other answer (5xx, no answer: it may exist)
-      // is RECONCILING (UNCERTAIN); the observer is not started either way
-      if (!merged.created) {
-        reason = `the consuming check run was not created (HTTP ${merged.httpStatus}); the activation stands, the Permit is used`;
-        this.log?.(`consumption: ${reason}`);
-        return merged.httpStatus >= 400 && merged.httpStatus < 500 ? { rejected: true, reason: 'other' } : { reconciling: true, reason: 'check_run_unknown' };
-      }
-      // the first poll: one readback is not a CAS verdict (U-190); the queue merges after every required check, asynchronously
-      const ref = await this.app.call('GET', `${this.#base()}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
-      firstSha = ref.status === 200 ? ref.body.object.sha : null;
-      if (firstSha === mg.head_sha) {
-        // hosted-sweep-1 (1): the entry before the consumption point's COMMITTED, so that a crash after it is resumed at the receipt
-        this.observer.add({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now(), observedBy: 'readback' });
-        return { outcome: 'TRANSITION_OBSERVED' };
-      }
-      return { deferred: true };
-    };
-    const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect });
+    const ctx = { mg, head, x, prCount, inventory, w, writersNote, sizeNote, sizeUnknown };
+    const st = { reason: null, merged: null, failureReport: null, firstSha: null, targetPending: null };
+    // audit-2 (H7): a consumption whose trees could not be read yet goes on here, with the same activation (no second one)
+    if (this.targetRetry.has(x.t.jti) && this.cp.store.lastStateOf(raw(x.t.jti)) === 'ATTEMPTED') return this.#resumeTarget(ctx, st);
+    const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect: () => this.#effect(ctx, st) });
     // MIP 1.2ap U-74 (MIP-CONF-437): a rerun for an already consumed jti is an idempotent read of the stored record, without a new activation
     if (r.idempotent) return { ok: r.record.get('state') === 'COMMITTED', idempotent: true, state: r.record.get('state'), reason: r.record.get('reason') ?? null };
     if (!r.activated) return this.#deny(mg.head_sha, this.#denied(r), { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest'), kind: 'activation_denied' });
+    return this.#afterEffect(ctx, st, r);
+  }
+
+  /**
+   * The effect of the consuming check (MIP-GIT-17): the target check, then the consuming check run and the first readback. audit-2
+   * (H7): a tree that could not be read (a transient GitHub answer) within the Permit's window is no decision: no check run, no
+   * failure report, the record stays ATTEMPTED (`deferred`) and the next run for the head reads again; after the window it is the
+   * expiry (REJECTED `other`, no failure report: the tree was never seen to differ).
+   */
+  async #effect(ctx, st) {
+    const { mg, head, x, prCount, inventory, w, writersNote, sizeNote, sizeUnknown } = ctx;
+    const jti = x.t.jti;
+    const tc = await this.#targetCheck(head, x);
+    if (tc.transient) {
+      if (this.cp.now() > x.permit.payload.get(4) + LEEWAY) {
+        this.targetRetry.delete(jti);
+        st.reason = `the merge result tree could not be read within the Permit's window (${tc.transient}); the Permit expired, no failure report`;
+        this.log?.(`consumption: ${st.reason}`);
+        return { rejected: true, reason: 'other' };
+      }
+      this.targetRetry.set(jti, { since: this.targetRetry.get(jti)?.since ?? this.cp.now(), last: tc.transient });
+      st.targetPending = tc.transient;
+      this.log?.(`consumption: the merge result tree cannot be read yet (${tc.transient}); the record stays ATTEMPTED, the next run for the head reads it again within the Permit's window`);
+      return { deferred: true };
+    }
+    this.targetRetry.delete(jti);
+    st.reason = tc.reason;
+    if (st.reason) {
+      st.failureReport = await this.#failureReport(mg, head, x, tc);
+      return { rejected: true, reason: 'diff_mismatch' };
+    }
+    st.merged = await this.#checkRun(mg.head_sha, { conclusion: 'success', title: 'RiftSeal: consuming check', summary: `activated; the receipt is written when the merge queue transition is observed (MIP-GIT-3)${writersNote}${sizeNote}` });
+    // hosted-sweep-1 (3): the activation is the Permit's single use and comes first (MIP-PROTO-11: ATTEMPTED before the effect, the
+    // check run is the effect), so a check run that was not created cannot give the Permit back. It is not left half active: a refusal
+    // (4xx: GitHub did not create it, so nothing can merge on it) is REJECTED `other`; any other answer (5xx, no answer: it may exist)
+    // is RECONCILING (UNCERTAIN); the observer is not started either way
+    if (!st.merged.created) {
+      st.reason = `the consuming check run was not created (HTTP ${st.merged.httpStatus}); the activation stands, the Permit is used`;
+      this.log?.(`consumption: ${st.reason}`);
+      return st.merged.httpStatus >= 400 && st.merged.httpStatus < 500 ? { rejected: true, reason: 'other' } : { reconciling: true, reason: 'check_run_unknown' };
+    }
+    // the first poll: one readback is not a CAS verdict (U-190); the queue merges after every required check, asynchronously
+    const ref = await this.app.call('GET', `${this.#base()}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
+    st.firstSha = ref.status === 200 ? ref.body.object.sha : null;
+    if (st.firstSha === mg.head_sha) {
+      // hosted-sweep-1 (1): the entry before the consumption point's COMMITTED, so that a crash after it is resumed at the receipt
+      this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now(), observedBy: 'readback' });
+      return { outcome: 'TRANSITION_OBSERVED' };
+    }
+    return { deferred: true };
+  }
+
+  /**
+   * audit-2 (H7): the consumption of a jti whose trees could not be read goes on with the same activation: the effect again, its
+   * outcome written into the store as the consumption point writes it (ATTEMPTED → REJECTED or COMMITTED; a deferred effect keeps it).
+   */
+  async #resumeTarget(ctx, st) {
+    const jti = raw(ctx.x.t.jti);
+    const outcome = await this.#effect(ctx, st);
+    const lease = this.cp.lease();
+    let r;
+    if (outcome.deferred) r = { activated: true, state: 'ATTEMPTED', deferred: true };
+    else if (outcome.rejected) { this.cp.store.reject(jti, { reason: outcome.reason, outcome: 'APPROVED_REQUEST' }, lease); r = { activated: true, state: 'REJECTED', reason: outcome.reason }; }
+    else if (outcome.reconciling) { this.cp.store.reconcile(jti, lease); r = { activated: true, state: 'RECONCILING', reason: outcome.reason ?? null }; }
+    else { this.cp.store.commit(jti, { outcome: outcome.outcome }, lease); r = { activated: true, state: 'COMMITTED', outcome: outcome.outcome }; }
+    return this.#afterEffect(ctx, st, r);
+  }
+
+  /** The result of a consuming check after its effect: the observer for a deferred one, the readback's COMMITTED, or the refusal. */
+  async #afterEffect(ctx, st, r) {
+    const { mg, x, prCount, inventory, w, sizeUnknown } = ctx;
+    const jti = x.t.jti;
+    if (r.deferred && st.targetPending) {
+      // audit-2 (H7): no check run yet; the poll (no riftseal check run on the head) or a redelivery runs the head again
+      return { ok: null, state: 'ATTEMPTED', targetRetry: true, jti, detail: `the merge result tree cannot be read yet (${st.targetPending})`, prCount, inventory };
+    }
     if (r.deferred) {
       // ATTEMPTED: the observer decides (push, merge_group destroyed, poll); the readback above is its first poll
-      const jti = x.t.jti;
-      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
-      const first = await this.observer.catchUp(e, firstSha);
-      return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: merged.id };
+      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
+      const first = await this.observer.catchUp(e, st.firstSha);
+      return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: st.merged.id };
     }
-    if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: reason, prCount, inventory, failureReport };
+    if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: st.reason, prCount, inventory, failureReport: st.failureReport };
     // the readback saw the group head: COMMITTED is written; the receipt goes through the observer (a failure stays receipt_pending)
     this.faults?.at?.('readback:after-commit'); // tests only: a crash between the store's COMMITTED and the observer's take-over
-    return this.observer.committed({ jti: x.t.jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: merged.id, startedAt: this.cp.store.recordOf(raw(x.t.jti))?.get('attempted_at') ?? this.cp.now() });
+    return this.observer.committed({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
   }
 
   /** The final result of a merge group activation: immediately, or when the observer decides (a pending result). */

@@ -26,7 +26,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, appNamesOf, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
-import { Inventory } from './inventory.js';
+import { Inventory, listAll } from './inventory.js';
 import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-baseline.js';
 import { RUNTIME_FILES } from './runtime.js';
 import { CHECK_NAME } from '../../executor/github-hook/hosted-check.js';
@@ -217,7 +217,7 @@ export async function prAppCheck(clients, config, inv) {
  */
 export async function rulesetsFor(app, { owner, repo }, ref) {
   const base = `/repos/${owner}/${repo}`;
-  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  const list = await listAll(app, `${base}/rulesets`, { includes_parents: 'true' });
   if (list.status !== 200) return { error: `GET ${base}/rulesets HTTP ${list.status}` };
   const meta = await app.call('GET', base);
   const defaultRef = meta.status === 200 ? `refs/heads/${meta.body.default_branch}` : null;
@@ -263,7 +263,7 @@ async function workRulesetCheck(clients, config) {
 /** receipt-ref-2b: the active rulesets of a repository with their details (the include is read as written, no token or pattern applied). */
 async function activeRulesets(app, { owner, repo }) {
   const base = `/repos/${owner}/${repo}`;
-  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  const list = await listAll(app, `${base}/rulesets`, { includes_parents: 'true' });
   if (list.status !== 200) return { error: `GET ${base}/rulesets HTTP ${list.status}` };
   const out = [];
   for (const s of list.body) {

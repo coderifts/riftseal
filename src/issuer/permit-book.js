@@ -102,14 +102,16 @@ export class PermitBook {
   markRevoked(jtiHex, reason) {
     const e = this.entries.get(jtiHex);
     if (e?.revoked) return;
-    this.entries.set(jtiHex, e ? { ...e, revoked: reason } : { revoked: reason, payload: null });
-    this.save();
+    // audit-2 F2 (U-208): the file first, the entries after it: a save that throws leaves the book in memory as it was
+    const next = new Map(this.entries).set(jtiHex, e ? { ...e, revoked: reason } : { revoked: reason, payload: null });
+    this.save(next);
+    this.entries = next;
   }
 
   /** The book on disk (the loaded entries without the expired ones, and what was recorded since). */
-  save() {
+  save(entries = this.entries) {
     const form = (e) => (e.payload ? { permit: e.permit, auto: e.auto, solo: e.solo, activated: e.activated, interactive: e.interactive, ...(e.revoked ? { revoked: e.revoked } : {}) } : { revoked: e.revoked });
-    const doc = Object.fromEntries([...this.entries].map(([k, e]) => [k, form(e)]));
+    const doc = Object.fromEntries([...entries].map(([k, e]) => [k, form(e)]));
     const tmp = `${this.file}.tmp-${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
     renameSync(tmp, this.file);

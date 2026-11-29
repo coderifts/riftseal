@@ -38,7 +38,13 @@ test('hygiene-1 (4) ci.yml: the swtpm step has no continue-on-error (a failed in
 test('hygiene-1 (4) ci.yml: the test job regenerates the fixtures on Node 24 after npm test and fails on any difference (npm run fixtures, then git diff --exit-code)', () => {
   const steps = jobSteps('test');
   const i = steps.findIndex((s) => /run: npm test\n/.test(s));
-  const fx = steps.findIndex((s) => /run: npm run fixtures && git diff --exit-code\s*$/.test(s));
+  const fx = steps.findIndex((s) => /run: npm run fixtures && git diff --exit-code\b/.test(s));
   assert.ok(fx > i && i >= 0, `the fixtures step after npm test (steps ${i}, ${fx})`);
   assert.match(steps[fx], /if: matrix\.node == 24\n/);
+});
+
+test('audit-2 M22 ci.yml: the fixtures step also fails on a file the generators wrote that is not tracked (git status --porcelain is empty after git diff --exit-code, and prints what it found)', () => {
+  const fx = jobSteps('test').find((s) => /name: fixtures\n/.test(s));
+  assert.ok(fx, 'the fixtures step');
+  assert.match(fx, /run: npm run fixtures && git diff --exit-code && git status --porcelain && test -z "\$\(git status --porcelain\)"\s*$/);
 });

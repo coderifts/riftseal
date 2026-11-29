@@ -297,8 +297,11 @@ export class SoftStore {
   /**
    * Predecessor import (MIP-PROTO-43): the predecessor's records as unchanged leaves, in a single mutation, into the empty new
    * store (so the first root is the predecessor's root and is consistent with the predecessor's last anchored root).
+   * audit-2 (H9): with them the predecessor's binding reservations (`bindings`, MIP-PROTO-13) and the first-use times of the
+   * bindings (`idemFirst`, MIP-OBJ-26, MIP-WIRE-8 (c)), unchanged: an anchored ATTEMPTED binding keeps its holder, so a new jti for
+   * it is store_conflict, and the first use stays the predecessor's.
    */
-  importLeaves(records, lease) {
+  importLeaves(records, lease, { bindings = {}, idemFirst = {} } = {}) {
     this.#gate(lease);
     this.check(lease);
     if (this.disk.records.length) throw new StoreError('E_IMPORT_NOT_EMPTY', 'predecessor import only into an empty store');
@@ -308,6 +311,8 @@ export class SoftStore {
       if (seqOf(r.get('id')) !== i + 1) throw new StoreError('E_SEQ', 'the predecessor leaves must be in sequence-number append order');
     });
     this.disk.records.push(...records);
+    this.disk.bindings = { ...structuredClone(bindings), ...this.disk.bindings };
+    this.disk.idemFirst = { ...structuredClone(idemFirst), ...this.disk.idemFirst };
     this.disk.nextSeq = records.length + 1;
     this.disk.inFlight = records.at(-1).get('id');
     this.finish(2);

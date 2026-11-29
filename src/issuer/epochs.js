@@ -63,7 +63,8 @@ export function readEpochs(file) {
     const issue = historyIssue(doc[k]);
     if (issue) throw new EpochFileError(`${file}: the ${k} history ${issue}; the epochs are not reset to 0`);
   }
-  const revoked = doc.revoked_writer_epochs ?? [];
+  // audit-2 F1 (U-208): only a missing field is the empty list; null, like any other value that is not a list, is a damaged file
+  const revoked = Object.hasOwn(doc, 'revoked_writer_epochs') ? doc.revoked_writer_epochs : [];
   if (!Array.isArray(revoked) || !revoked.every(writerEpochOk)) throw new EpochFileError(`${file}: revoked_writer_epochs is not a list of { store_id, writer_epoch }; it is not taken as empty`);
   return Object.freeze({ policy: Object.freeze([...doc.policy]), mandate: Object.freeze([...doc.mandate]), revoked_writer_epochs: Object.freeze(revoked.map((e) => ({ ...e }))) });
 }

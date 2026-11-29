@@ -54,15 +54,23 @@ export class GithubApp {
     return this.rest.call(method, path, { ...o, auth: `token ${t.token}` });
   }
 
-  /** Paginated list (`per_page`, `page`) until fully exhausted; any non-200 page → { ok: false }. */
+  /**
+   * Paginated list (`per_page`, `page`) until fully exhausted; any non-200 page, or a body that is not a list, → { ok: false }.
+   * audit-2 (H8): when the answer carries a Link header, its rel="next" decides whether another page follows (GitHub's documented
+   * pagination); without one, a page shorter than `per_page` is the last. The pages stop at `maxPages` with { ok: false } (a list
+   * too long to read is not a complete one).
+   */
   async paginate(path, { query = {}, perPage = 100, key = null, maxPages = 1000 } = {}) {
     const items = [];
     for (let page = 1; page <= maxPages; page += 1) {
       const r = await this.call('GET', path, { query: { ...query, per_page: perPage, page } });
       if (r.status !== 200) return { ok: false, status: r.status, items };
-      const list = key ? r.body[key] : r.body;
+      const list = key ? r.body?.[key] : r.body;
+      if (!Array.isArray(list)) return { ok: false, status: r.status, items, reason: `${path}: the answer is not a list${key ? ` (${key})` : ''}` };
       items.push(...list);
-      if (list.length < perPage) return { ok: true, items, last: r.body };
+      const link = r.headers?.link;
+      const last = typeof link === 'string' ? !/<[^>]+>;\s*rel="next"/.test(link) : list.length < perPage;
+      if (last) return { ok: true, items, last: r.body };
     }
     return { ok: false, status: 0, items, reason: 'pagination reached the upper limit' };
   }

@@ -207,9 +207,11 @@ export class Issuer {
 
   revokeWriterEpoch(storeId, writerEpoch) {
     if (this.isRevokedEpoch(storeId, writerEpoch)) return;
-    this.revokedWriterEpochs.push({ store_id: storeId, writer_epoch: writerEpoch });
-    // audit-1 (H4): a runtime that persists its epochs (src/issuer/epochs.js) writes the revoked writer epochs at once
-    this.config.revokedWriterEpochsSink?.(this.revokedWriterEpochs.map((e) => ({ ...e })));
+    const entry = { store_id: storeId, writer_epoch: writerEpoch };
+    // audit-1 (H4): a runtime that persists its epochs (src/issuer/epochs.js) writes the revoked writer epochs at once. audit-2 F2
+    // (U-208): the file first, the memory after it: a write that throws is passed on and the epoch is not revoked in memory either
+    this.config.revokedWriterEpochsSink?.([...this.revokedWriterEpochs, entry].map((e) => ({ ...e })));
+    this.revokedWriterEpochs.push(entry);
   }
 
   isRevokedEpoch(storeId, epoch) { return this.revokedWriterEpochs.some((e) => e.store_id === storeId && e.writer_epoch === epoch); }
@@ -297,11 +299,12 @@ export class Issuer {
 
   /**
    * Revokes the jti (MIP-OBJ-27): the snapshot entry carries no reason. audit-1 (H4): the issued-Permit book records it with its
-   * reason code at once (a runtime that persists the book), so the revocation survives a restart.
+   * reason code at once (a runtime that persists the book), so the revocation survives a restart. audit-2 F2 (U-208): the book
+   * first, the set after it: a revocation that was not written is not a revocation (the write failure is passed on to the caller).
    */
   revoke(jtiHex, reason = 'revoked') {
-    this.revokedJtis.add(jtiHex);
     this.config.permitBook?.markRevoked(jtiHex, reason);
+    this.revokedJtis.add(jtiHex);
   }
 
   alert(kind, detail) { this.alerts.push({ kind, detail, at: this.now() }); }

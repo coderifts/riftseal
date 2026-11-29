@@ -12,12 +12,13 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, hostedBundle, SCOPE, FILES } from './p3/github-world.js';
+import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, hostedBundle, SCOPE, CHAIN, FILES } from './p3/github-world.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { bundleFileBytes, bundleFiles, loadBundleFile } from '../src/verifier/bundle-file.js';
 import { verifyBundle } from '../src/verifier/index.js';
 import { decode } from '../src/cbor.js';
 import { TransitionObserver, OBSERVE_FILE } from '../src/executor/github-hook/observer.js';
+import { FallbackPoller } from '../src/executor/github-hook/fallback.js';
 import { boundedAfter } from './bounded-after.js';
 
 async function withFile(o, fn) {
@@ -157,13 +158,81 @@ test('hosted-sweep-1 (2) two events for one entry (a push queued first, the read
     const commits = [];
     const commit = gw.cp.store.commit.bind(gw.cp.store);
     gw.cp.store.commit = (...a) => { commits.push(Buffer.from(a[0]).toString('hex')); return commit(...a); };
-    const pushed = obs.onPush({ ref: SCOPE.ref, after: head });
+    const pushed = obs.onPush({ ref: SCOPE.ref, after: head, repository: { id: SCOPE.repositoryId, full_name: 'o/r' } });
     const caught = obs.catchUp(stale, past);
     const [p, c] = await Promise.allSettled([pushed, caught]);
     assert.equal(p.status, 'fulfilled');
     assert.equal(c.status, 'fulfilled', c.reason?.message);
     assert.deepEqual(commits, [pr.jti], 'one store commit');
     assert.equal(obs.resultOfHead(head)?.state, 'COMMITTED');
+  });
+});
+
+test('audit-2 H6 (MIP-GIT-17, U-190) a push to the protected ref name of another repository (the Permit chain repo, or any repo) is not a transition of the work repo: the ATTEMPTED activation stays ATTEMPTED, the push is logged as ignored; the push of the work repo itself is observed', async () => {
+  await withFile({}, async (gw) => {
+    const logs = [];
+    gw.hook.observer.log = (l) => logs.push(l);
+    const { head, jtiHex } = await activate(gw);
+    const state = () => gw.cp.store.lastStateOf(Buffer.from(jtiHex, 'hex'));
+    assert.equal(state(), 'ATTEMPTED');
+    // the chain repo (the check App is installed on it too) and a repository unknown to the deployment, with the work ref's name
+    for (const repository of [{ id: CHAIN.repositoryId, full_name: `${CHAIN.owner}/${CHAIN.repo}` }, { id: 999999, full_name: 'someone/else' }]) {
+      await gw.mock.deliver('push', { ref: SCOPE.ref, before: 'a'.repeat(40), after: head, repository, installation: { id: gw.apps.check.installationId }, sender: { login: 'someone' } });
+      assert.equal(state(), 'ATTEMPTED', `a push of ${repository.full_name} is not the work repo's transition`);
+    }
+    assert.ok(logs.some((l) => /^transition: a push of o\/r-permits refs\/heads\/main is not the work repository o\/r \(424242\); ignored$/.test(l)), logs.join('\n'));
+    // the work repo's own push of the group head is the transition
+    gw.mock.setRef('refs/heads/main', head);
+    await gw.mock.deliver('push', { ref: SCOPE.ref, before: 'a'.repeat(40), after: head, repository: { id: SCOPE.repositoryId, full_name: 'o/r' }, installation: { id: gw.apps.check.installationId }, sender: { login: 'github-merge-queue[bot]' } });
+    assert.equal(state(), 'COMMITTED');
+  });
+});
+
+test('audit-2 H7 (MIP-GIT-17) transient blob read failures (HTTP 503) in the consuming check does not burn the Permit: the record stays ATTEMPTED, no failure report, the jti is not revoked, no check run; the next poll reads the tree and goes the normal way (the consuming check run success, the observer)', async () => {
+  await withFile({}, async (gw) => {
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200);
+    const head = mergeGroup(gw, pr);
+    // the first two blob reads of the work repo in the consuming check answer 503 (a transient GitHub error): the Permit-Proof tree
+    // and the merge result tree (the same tree) both stay unread; then the blobs are read normally (the chain repo's blobs, which
+    // the inventory reads, are not touched)
+    let refused = 0;
+    gw.mock.faults = { neverMerge: true, refuse: (e) => (e.method === 'GET' && /^\/repos\/o\/r\/git\/blobs\//.test(e.path) && refused++ < 2 ? 503 : null) };
+    await deliverMergeGroup(gw, head, pr.parent, { observe: false });
+    const jti = Buffer.from(pr.jti, 'hex');
+    assert.equal(refused > 0, true, 'the 503 was served');
+    assert.equal(gw.cp.store.lastStateOf(jti), 'ATTEMPTED', 'not REJECTED: the read failed, the tree did not differ');
+    assert.equal(gw.iss.revokedJtis.has(pr.jti), false, 'the jti is not revoked');
+    assert.equal(gw.integ?.failureReports?.has?.(pr.jti) ?? false, false, 'no failure report');
+    assert.equal([...gw.mock.repo.checkRuns.values()].filter((x) => x.head_sha === head).length, 0, 'no check run: the merge queue does not merge on a check that did not decide');
+    // the next poll: the group head has no riftseal check run, the hosted check runs again and the tree reads
+    const p = new FallbackPoller({ app: gw.gh.check, scope: SCOPE, hook: gw.hook, pollS: 300, probeS: 300, probe: async () => ({ ok: true }), step: () => {}, note: () => {} });
+    await p.tick();
+    const run = [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head);
+    assert.equal(run?.conclusion, 'success', 'the consuming check run after the successful read');
+    assert.equal(gw.cp.store.lastStateOf(jti), 'ATTEMPTED', 'the activation waits for the transition (the observer)');
+    assert.ok(gw.hook.observer.byHead(head), 'the observer has the entry');
+  });
+});
+
+test('audit-2 H7 (MIP-GIT-17, MIP-OBJ-4) a merge result tree that stays unreadable until the Permit\'s window has passed is the expiry: REJECTED other, no failure report, the jti not revoked', async () => {
+  await withFile({}, async (gw) => {
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200);
+    const head = mergeGroup(gw, pr);
+    gw.mock.faults = { neverMerge: true, refuse: (e) => (e.method === 'GET' && /^\/repos\/o\/r\/git\/blobs\//.test(e.path) ? 503 : null) };
+    await deliverMergeGroup(gw, head, pr.parent, { observe: false });
+    const jti = Buffer.from(pr.jti, 'hex');
+    assert.equal(gw.cp.store.lastStateOf(jti), 'ATTEMPTED');
+    gw.clock.t = pr.permit.payload.get(4) + 31;
+    const p = new FallbackPoller({ app: gw.gh.check, scope: SCOPE, hook: gw.hook, pollS: 300, probeS: 300, probe: async () => ({ ok: true }), step: () => {}, note: () => {} });
+    await p.tick();
+    assert.equal(gw.cp.store.lastStateOf(jti), 'REJECTED');
+    assert.equal(gw.cp.store.recordOf(jti).get('reason'), 'other');
+    assert.equal(gw.integ.failureReports.has(pr.jti), false, 'no failure report: the tree was never seen to differ');
+    assert.equal(gw.iss.revokedJtis.has(pr.jti), false);
   });
 });
 

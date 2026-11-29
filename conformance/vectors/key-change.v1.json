@@ -3,7 +3,7 @@
   "version": 1,
   "source": {
     "mip": "spec/mip/riftseal-mip-v1.2at.md",
-    "sha256": "0fd07fa691aa78b3ba8de3a1ba0ebb025102e39c51272148a2539fc33d0815d2"
+    "sha256": "0cf3f1e3b9cd34fab81672d6de2634458428c86a44f44d7c97ae3314792c7c7b"
   },
   "typ": "application/vnd.riftseal.key-change.v1+cwt",
   "signer": {

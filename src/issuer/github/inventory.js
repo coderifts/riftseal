@@ -19,9 +19,34 @@ export const INVENTORY_EVENTS = Object.freeze(['repository_ruleset', 'branch_pro
 
 const fail = (reason) => ({ ok: false, reason });
 
+/** audit-2 (H8): the page size of the list reads, and the most pages one list may take (beyond it the list is not read in full). */
+export const LIST_PER_PAGE = 100;
+export const LIST_MAX_PAGES = 100;
+
+/**
+ * audit-2 (H8): a whole GitHub list, every page, in the shape of one call's answer ({ status, body }): `per_page` LIST_PER_PAGE and
+ * `page`, the next page while the answer's Link header has rel="next" (without a Link header: while a page is full), through
+ * app.call (the App clients and the self-test's token client alike). A failed page, a body that is not a list, or more than
+ * LIST_MAX_PAGES pages is the failure of the list (MIP-GIT-20: a list not read in full is not a short one).
+ */
+export async function listAll(app, path, query = {}, key = null) {
+  const items = [];
+  for (let page = 1; page <= LIST_MAX_PAGES; page += 1) {
+    const r = await app.call('GET', path, { query: { ...query, per_page: LIST_PER_PAGE, page } });
+    if (r.status !== 200) return { status: r.status, body: null };
+    const list = key ? r.body?.[key] : r.body;
+    if (!Array.isArray(list)) return { status: 0, body: null, reason: `${path}: the answer is not a list` };
+    items.push(...list);
+    const link = r.headers?.link;
+    const last = typeof link === 'string' ? !/<[^>]+>;\s*rel="next"/.test(link) : list.length < LIST_PER_PAGE;
+    if (last) return { status: 200, body: key ? { [key]: items } : items };
+  }
+  return { status: 0, body: null, reason: `${path}: more than ${LIST_MAX_PAGES} pages` };
+}
+
 /** The collaborators with write access (push, maintain or admin), as the inventory reads them (MIP-GIT-18). */
 export async function readWriteCollaborators(app, { owner, repo }) {
-  const collab = await app.call('GET', `/repos/${owner}/${repo}/collaborators`, { query: { affiliation: 'all' } });
+  const collab = await listAll(app, `/repos/${owner}/${repo}/collaborators`, { affiliation: 'all' });
   if (collab.status !== 200) return fail(`collaborators: HTTP ${collab.status}`);
   return { ok: true, collaborators: collab.body.filter((c) => c.permissions?.push || c.permissions?.admin || c.permissions?.maintain).map((c) => ({ login: c.login, role_name: c.role_name, permissions: c.permissions })) };
 }
@@ -32,7 +57,7 @@ export async function readWriteCollaborators(app, { owner, repo }) {
  */
 export async function readWriters(app, { org, owner, repo, ref, chain: chainScope = null }) {
   const base = `/repos/${owner}/${repo}`;
-  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  const list = await listAll(app, `${base}/rulesets`, { includes_parents: 'true' });
   if (list.status !== 200) return fail(`ruleset list: HTTP ${list.status}`);
   const rulesets = []; const history = {};
   for (const s of list.body) {
@@ -40,7 +65,7 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
     if (d.status !== 200) return fail(`ruleset ${s.id}: HTTP ${d.status}`);
     if (!Array.isArray(d.body.bypass_actors)) return fail(`ruleset ${s.id}: bypass_actors is not visible (Administration write missing, MIP-GIT-19)`);
     const org_ = s.source_type === 'Organization';
-    const h = await app.call('GET', org_ ? `/orgs/${org}/rulesets/${s.id}/history` : `${base}/rulesets/${s.id}/history`);
+    const h = await listAll(app, org_ ? `/orgs/${org}/rulesets/${s.id}/history` : `${base}/rulesets/${s.id}/history`);
     if (h.status !== 200) return fail(`ruleset ${s.id} history${org_ ? ' (inherited from organization; Administration (organization, write))' : ''}: HTTP ${h.status}`);
     const versions = [];
     for (const v of h.body) {
@@ -53,11 +78,11 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
   }
   const collab = await readWriteCollaborators(app, { owner, repo });
   if (!collab.ok) return collab;
-  const keys = await app.call('GET', `${base}/keys`);
+  const keys = await listAll(app, `${base}/keys`);
   if (keys.status !== 200) return fail(`deploy keys: HTTP ${keys.status}`);
-  const teams = await app.call('GET', `${base}/teams`);
+  const teams = await listAll(app, `${base}/teams`);
   if (teams.status !== 200) return fail(`teams: HTTP ${teams.status}`);
-  const inst = await app.call('GET', `/orgs/${org}/installations`);
+  const inst = await listAll(app, `/orgs/${org}/installations`, {}, 'installations');
   if (inst.status !== 200) return fail(`organization installations: HTTP ${inst.status}`);
   const head = await app.call('GET', `${base}/git/ref/${ref.replace(/^refs\//, '')}`);
   if (head.status !== 200) return fail(`ref (Contents read): HTTP ${head.status}`);
@@ -84,7 +109,7 @@ export async function readWriters(app, { org, owner, repo, ref, chain: chainScop
 /** The rulesets of the Permit chain repo, the chain ref head and the reserved refs of the work repo (MIP-GIT-7, MIP-GIT-8, U-187). */
 async function readChain(app, work, chain) {
   const base = `/repos/${chain.owner}/${chain.repo}`;
-  const list = await app.call('GET', `${base}/rulesets`, { query: { includes_parents: 'true' } });
+  const list = await listAll(app, `${base}/rulesets`, { includes_parents: 'true' });
   if (list.status !== 200) return fail(`Permit chain repo rulesets: HTTP ${list.status}`);
   const rulesets = [];
   for (const s of list.body) {
