@@ -35,6 +35,9 @@ const UID = process.getuid();
 const PUBLIC_URL = 'RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL';
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const journalOf = (m) => JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8'));
+/** ci-flake-2: a provisioning call's exit code against the expected one, the message its err and the last 20 lines of its out. */
+const said = (r) => `exit ${r.code}; err:\n${r.err}\nout (last 20 lines):\n${r.out.split('\n').slice(-21).join('\n')}`;
+const exits = (r, code) => assert.equal(r.code, code, said(r));
 
 /** One run of the provisioning command code; an answer function gets (question, run) and sees the output so far. */
 async function run(gw, m, args, { answers = {}, exec = undefined } = {}) {
@@ -100,7 +103,7 @@ test('installer-1 apps create: five Apps from the manifest flow with exactly the
   const gw = await githubWorld();
   const m = await bareMachine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
     const r = await run(gw, m, ['apps', 'create'], { answers: createAnswers(gw) });
     assert.equal(r.code, 0, r.err);
     assert.equal(r.err, '');
@@ -162,9 +165,9 @@ test('installer-1 apps create fails closed: a callback with another state is ref
   const gw = await githubWorld();
   const m = await bareMachine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
     const wrong = await run(gw, m, ['apps', 'create'], { answers: createAnswers(gw, { state: 'ff'.repeat(16) }) });
-    assert.equal(wrong.code, 1);
+    assert.equal(wrong.code, 1, said(wrong));
     assert.deepEqual(wrong.callbacks, [400]);
     assert.match(wrong.err, /^E_APPS_CREATE: no code arrived at http:\/\/127\.0\.0\.1:\d+\/callback for riftseal-o-check/);
     assert.equal(existsSync(join(m.baseDir, '.coderifts/keys/github-app-check.pem')), false);
@@ -177,14 +180,14 @@ test('installer-1 apps create fails closed: a callback with another state is ref
     rmSync(join(m.baseDir, '.coderifts/keys/github-app-check.pem'));
     // the operator's form edit: merge_queues removed on GitHub's page
     const tampered = await run(gw, m, ['apps', 'create'], { answers: createAnswers(gw, { tamper: (x) => ({ ...x, default_permissions: { ...x.default_permissions, merge_queues: undefined } }) }) });
-    assert.equal(tampered.code, 1);
+    assert.equal(tampered.code, 1, said(tampered));
     assert.match(tampered.err, /^E_APPS_CREATE: riftseal-o-check was registered with other permissions \(missing merge_queues: read \(has none\)\); set them in https:\/\/github\.com\/organizations\/o\/settings\/apps\/riftseal-o-check\/permissions/);
     assert.ok(existsSync(join(m.baseDir, '.coderifts/keys/github-app-check.pem')), 'the key of the created App is kept (the code is spent)');
     assert.equal(journalOf(m).answers.RIFTSEAL_GITHUB_CHECK_APP_ID, String(gw.mock.converted[0].appId));
     // the App is fixed on GitHub (the mock: its permissions); the rerun adopts it and goes on to the installation, here on one repo only
     gw.mock.apps.get(String(gw.mock.converted[0].appId)).permissions = { ...REQUIRED_PERMISSIONS.check };
     const one = await run(gw, m, ['apps', 'create'], { answers: createAnswers(gw, { repos: () => ['o/r'] }) });
-    assert.equal(one.code, 1);
+    assert.equal(one.code, 1, said(one));
     assert.match(one.out, /apps create: check: App \d+ given, adopted/);
     assert.match(one.err, /^E_APPS_CREATE: riftseal-o-check reaches o\/r, not exactly o\/r, o\/r-permits; fix the repository selection in https:\/\/github\.com\/organizations\/o\/settings\/installations\/\d+, then run apps create again/);
     assert.equal(gw.mock.converted.length, 1);
@@ -195,8 +198,8 @@ test('installer-1 apps: with the public URL given the check and the inventory Ap
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
     assert.equal(gw.mock.calls('PATCH', /^\/app\/hook\/config$/).length, 0, 'no public URL: nothing written');
     m.env[PUBLIC_URL] = 'https://hook.example.test/webhook';
     const a = await provision(gw, m, ['apps']);
@@ -206,10 +209,10 @@ test('installer-1 apps: with the public URL given the check and the inventory Ap
     for (const n of ['check', 'inventory']) assert.deepEqual(gw.mock.hooks.get(gw.apps[n].appId), { url: 'https://hook.example.test/webhook', content_type: 'json', secret: 'riftseal-test-webhook-secret', insecure_ssl: '0' });
     const patches = gw.mock.calls('PATCH', /^\/app\/hook\/config$/).length;
     assert.equal(patches, 2);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['apps']), 0);
     assert.equal(gw.mock.calls('PATCH', /^\/app\/hook\/config$/).length, patches, 'the same URL: nothing written');
     m.env[PUBLIC_URL] = 'https://hook2.example.test/webhook';
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['apps']), 0);
     assert.equal(gw.mock.calls('PATCH', /^\/app\/hook\/config$/).length, patches + 2);
     assert.equal(gw.mock.hooks.get(gw.apps.check.appId).url, 'https://hook2.example.test/webhook');
   } finally { m.cleanup(); await gw.close(); }
@@ -222,8 +225,8 @@ test('installer-1 rulesets: an absent work ruleset is created (POST, the invento
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
     gw.mock.repo.rulesets.delete(1);
     const r = await run(gw, m, ['rulesets']);
     assert.equal(r.code, 0, r.err);
@@ -238,13 +241,13 @@ test('installer-1 rulesets: an absent work ruleset is created (POST, the invento
     assert.deepEqual(ours.rules.find((x) => x.type === 'required_status_checks').parameters, { strict_required_status_checks_policy: true, do_not_enforce_on_create: false, required_status_checks: [{ context: 'riftseal', integration_id: gw.apps.check.appId }] });
     const writes = () => gw.mock.calls('POST', /\/rulesets$/).length + gw.mock.calls('PUT', /\/rulesets\/\d+$/).length;
     assert.equal(writes(), 1);
-    assert.equal((await run(gw, m, ['rulesets'])).code, 0);
+    exits(await run(gw, m, ['rulesets']), 0);
     assert.equal(writes(), 1, 'the rerun writes nothing');
     // someone changes riftseal's ruleset: a diff first, "yes" required
     const squash = { ...ours, rules: ours.rules.map((x) => (x.type === 'merge_queue' ? { ...x, parameters: { ...x.parameters, merge_method: 'SQUASH' } } : x)) };
     gw.mock.putRuleset(squash);
     const no = await run(gw, m, ['rulesets'], { answers: { 'Type "yes"': 'no' } });
-    assert.equal(no.code, 1);
+    assert.equal(no.code, 1, said(no));
     assert.match(no.err, /^E_NOT_CONFIRMED: the ruleset of o\/r is not changed/);
     // installer-1c: only the differing field is shown
     assert.match(no.out, /differs in these fields \(- current, \+ written; the others stay as they are\):\n- rules\[merge_queue\]\.parameters\.merge_method: "SQUASH"\n\+ rules\[merge_queue\]\.parameters\.merge_method: "MERGE"\n/);
@@ -270,8 +273,8 @@ test('installer-1 rulesets: an absent work ruleset is created (POST, the invento
   const gw2 = await githubWorld();
   const m2 = await machine(gw2);
   try {
-    assert.equal((await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey])).code, 0);
-    assert.equal((await provision(gw2, m2, ['apps'])).code, 0);
+    exits(await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey]), 0);
+    exits(await provision(gw2, m2, ['apps']), 0);
     gw2.mock.putRuleset({ ...gw2.mock.repo.rulesets.get(1), bypass_actors: [{ actor_id: 5, actor_type: 'Integration', bypass_mode: 'always' }] });
     const r = await run(gw2, m2, ['rulesets'], { answers: { 'Type "yes" to replace the ruleset protect-main-1 of o\\/r': 'yes' } });
     assert.equal(r.code, 0, r.err);
@@ -288,12 +291,12 @@ test('installer-1 rulesets: a refused write (HTTP 403) prints the JSON and the s
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
     gw.mock.repo.rulesets.delete(1);
     gw.mock.faults = { refuse: (e) => (['POST', 'PUT'].includes(e.method) && /\/rulesets/.test(e.path) ? 403 : null) };
     const none = await run(gw, m, ['rulesets'], { answers: { 'Press Enter when the ruleset is saved on o\\/r': '' } });
-    assert.equal(none.code, 1);
+    assert.equal(none.code, 1, said(none));
     assert.match(none.out, /^rulesets: o\/r: save this ruleset by hand on https:\/\/github\.com\/o\/r\/settings\/rules\/new \(Import a ruleset takes this JSON\):$/m);
     assert.match(none.err, /^E_RULESETS: o\/r: the ruleset read back is not the one required \(none names the ref\)/);
     const saved = await run(gw, m, ['rulesets'], { answers: { 'Press Enter when the ruleset is saved on o\\/r': () => { gw.mock.putRuleset({ id: 60, ...workDesired(gw), source_type: 'Repository', source: 'o/r' }); return ''; } } });
@@ -324,12 +327,12 @@ test('installer-1 tunnel: the config.yml (http2, the hostname, the listen addres
   try {
     const publicPort = await freePort();
     m.env[PUBLIC_URL] = `https://127.0.0.1:${publicPort}/webhook`;
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
     const calls = [];
     const exec = (cmd, args = []) => { calls.push([cmd, ...args]); return cmd === 'cloudflared' ? { status: 0, stdout: 'cloudflared version 2026.11.0 (built 2026-11-01)\n', stderr: '' } : macTrustExec()(cmd, args); };
     const down = await run(gw, m, ['tunnel'], { exec, answers: { 'Cloudflare Tunnel name': 'riftseal-hook', 'Press Enter when the tunnel runs': '' } });
-    assert.equal(down.code, 1);
+    assert.equal(down.code, 1, said(down));
     assert.match(down.err, /^E_TUNNEL: /);
     const hookPort = m.env.RIFTSEAL_GITHUB_WEBHOOK_LISTEN.split(':')[1];
     const up = await run(gw, m, ['tunnel'], { exec, answers: { 'Press Enter when the tunnel runs': async () => { stop = await forwarder(publicPort, Number(hookPort)); return ''; } } });
@@ -352,11 +355,11 @@ test('installer-1 the RP ID: credentials registered for another RP ID are E_CRED
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
     const old = Object.values(m.creds).map((c) => ({ ...c.entry, rp_id: 'approve.old.invalid' }));
     writeFileSync(join(m.baseDir, 'credentials-old.json'), JSON.stringify(old));
     const r = await provision(gw, m, ['run', '--credentials', 'credentials-old.json'], { answers: { 'Type "yes"': 'yes' } });
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 1, said(r));
     assert.match(r.err, /^E_CREDENTIALS_RP_ID: credentials \[0\] \(approve\.old\.invalid\), \[1\] \(approve\.old\.invalid\), \[2\] \(approve\.old\.invalid\) are registered for another RP ID than approve\.riftseal\.invalid; a WebAuthn key signs only for the RP ID it was registered for: enroll the keys again \(riftseal-provision approver, then riftseal-provision env, then node bin\/riftseal-approver\.js serve --env runtime\/riftseal\.env \(restarted with the new environment\), then node bin\/riftseal-approver\.js enroll --env runtime\/riftseal\.env/);
     // signed for the D2 RP ID (the entries name none: the RP ID it is signed with)
     const ok = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
@@ -367,7 +370,7 @@ test('installer-1 the RP ID: credentials registered for another RP ID are E_CRED
     Object.assign(m.env, { RIFTSEAL_RP_ID: 'approve.example.test', RIFTSEAL_APPROVAL_ORIGIN: `https://approve.example.test:${port}` });
     appendFileSync(m.hostsFile, '127.0.0.1 approve.example.test\n::1 approve.example.test\n');
     const stale = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
-    assert.equal(stale.code, 1);
+    assert.equal(stale.code, 1, said(stale));
     assert.match(stale.err, /^E_CREDENTIALS_RP_ID: the mandate is signed with credentials registered for approve\.riftseal\.invalid, and the RP ID is now approve\.example\.test; /);
     const ap = await provision(gw, m, ['approver']);
     assert.equal(ap.code, 0, ap.err);
@@ -403,12 +406,12 @@ test('installer-1b the RP ID: an entry without rp_id inherits nothing (E_CREDENT
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
     // an enrollment from before installer-1: entries [0] and [2] without rp_id
     const list = Object.values(m.creds).map((c, i) => (i === 1 ? c.entry : Object.fromEntries(Object.entries(c.entry).filter(([k]) => k !== 'rp_id'))));
     writeFileSync(join(m.baseDir, 'credentials-pre.json'), JSON.stringify(list));
     const pre = await provision(gw, m, ['run', '--credentials', 'credentials-pre.json'], { answers: { 'Type "yes"': 'yes' } });
-    assert.equal(pre.code, 1);
+    assert.equal(pre.code, 1, said(pre));
     assert.match(pre.err, /^E_CREDENTIALS_RP_ID: credentials \[0\], \[2\] name no RP ID \("rp_id", written by the enrollment since installer-1\); a WebAuthn key signs only for the RP ID it was registered for, and an entry without it is not taken for approve\.riftseal\.invalid: once, for each entry without "rp_id": if the key was enrolled at the approver page of approve\.riftseal\.invalid, add "rp_id": "approve\.riftseal\.invalid" to its entry in the credentials file; otherwise enroll it again \(riftseal-provision approver, then /);
     assert.equal(journalOf(m).steps.sign, undefined, 'nothing signed');
     // the migration as printed: rp_id added by hand, then the same command signs
@@ -422,7 +425,7 @@ test('installer-1b the RP ID: an entry without rp_id inherits nothing (E_CREDENT
     assert.equal(dropped, 'approve.riftseal.invalid');
     writeFileSync(path, JSON.stringify({ ...j, steps: { ...j.steps, sign: { ...j.steps.sign, result } } }));
     const legacy = await provision(gw, m, ['sign', '--credentials', 'credentials-pre.json']);
-    assert.equal(legacy.code, 1);
+    assert.equal(legacy.code, 1, said(legacy));
     assert.match(legacy.err, /^E_CREDENTIALS_RP_ID: the journal's record of the signed mandate names no RP ID \(signed before the RP ID was recorded\), so it is not known that its credentials are for approve\.riftseal\.invalid; once, for each entry without "rp_id": /);
     assert.doesNotMatch(legacy.out, /adopting the existing result/);
   } finally { m.cleanup(); await gw.close(); }
@@ -431,8 +434,8 @@ test('installer-1b the RP ID: an entry without rp_id inherits nothing (E_CREDENT
   const m2 = await machine(gw2);
   const stateDir = mkdtempSync(join(tmpdir(), 'rs-authenticator-'));
   try {
-    assert.equal((await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey])).code, 0);
-    assert.equal((await provision(gw2, m2, ['credentials', '--software-authenticator', '--state', join(stateDir, 'sa.json')])).code, 0);
+    exits(await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey]), 0);
+    exits(await provision(gw2, m2, ['credentials', '--software-authenticator', '--state', join(stateDir, 'sa.json')]), 0);
     const sw = await provision(gw2, m2, ['run'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(sw.code, 0, sw.err);
     assert.match(sw.out, /^approver credentials: software authenticator, not a passkey; a software key signs for any RP ID, so no RP ID is checked \(the RP ID recorded for this signature: approve\.riftseal\.invalid\)$/m);
@@ -478,8 +481,8 @@ test('installer-1c rulesets: the other required checks of the repo stay: two for
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
     const writes = () => gw.mock.calls('POST', /\/rulesets$/).length + gw.mock.calls('PUT', /\/rulesets\/\d+$/).length;
     workWith(gw, FOREIGN);
     const r = await run(gw, m, ['rulesets'], { answers: { 'Type "yes" to replace the ruleset protect-main-1 of o\\/r with the form above: $': 'yes' } });
@@ -571,10 +574,10 @@ test('installer-2 keys: a new provisioning asked without an answer records 127.0
   try {
     const port = await freePort();
     Object.assign(m2.env, { RIFTSEAL_ISSUER_LISTEN: `0.0.0.0:${port}`, RIFTSEAL_ISSUER_SAN: 'issuer.example.test, 192.0.2.10' });
-    assert.equal((await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey])).code, 0);
+    exits(await provision(gw2, m2, ['keys', '--owner-key', m2.ownerKey]), 0);
     assert.deepEqual(journalOf(m2).issuer.san, ['issuer.example.test', '192.0.2.10']);
     assert.deepEqual(certNames(m2), ['IP:127.0.0.1', 'DNS:localhost', 'DNS:issuer.example.test', 'IP:192.0.2.10']);
-    assert.equal((await provision(gw2, m2, ['apps'])).code, 0);
+    exits(await provision(gw2, m2, ['apps']), 0);
     const e = await enroll(m2);
     const ok = await provision(gw2, m2, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m2.agentHome]);
     assert.equal(ok.code, 0, ok.err);
@@ -585,12 +588,12 @@ test('installer-2 keys: a new provisioning asked without an answer records 127.0
     try {
       Object.assign(bare.env, { RIFTSEAL_ISSUER_LISTEN: `0.0.0.0:${port}` });
       const w = await provision(gw2, bare, ['keys', '--owner-key', bare.ownerKey]);
-      assert.equal(w.code, 1);
+      assert.equal(w.code, 1, said(w));
       assert.match(w.err, /^E_OPERATOR_INPUT: RIFTSEAL_ISSUER_LISTEN 0\.0\.0\.0:\d+ is a wildcard address: RIFTSEAL_ISSUER_SAN names the address the agents use/);
       for (const listen of ['[::1]:8443', '[::]:8443']) {
         bare.env.RIFTSEAL_ISSUER_LISTEN = listen;
         const v6 = await provision(gw2, bare, ['keys', '--owner-key', bare.ownerKey]);
-        assert.equal(v6.code, 1);
+        assert.equal(v6.code, 1, said(v6));
         assert.match(v6.err, new RegExp(`^E_OPERATOR_INPUT: RIFTSEAL_ISSUER_LISTEN: ${listen.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is an IPv6 address: the certificate carries IPv4 addresses and DNS names; an IPv6 listen address is not supported`));
       }
       assert.equal(journalOf(bare).issuer, undefined);
@@ -603,8 +606,8 @@ test('installer-2 env: an earlier journal without the issuer record adopts its l
   addPrApp(gw);
   const m = await machine(gw);
   try {
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } }), 0);
     // the journal of an earlier version: no issuer record
     const path = join(m.runtimeDir, JOURNAL_FILE);
     const { issuer: _dropped, ...earlier } = journalOf(m);
@@ -628,7 +631,7 @@ test('installer-2 env: an earlier journal without the issuer record adopts its l
     // another name: the difference, "no" leaves the certificate and the record as they are
     m.env.RIFTSEAL_ISSUER_SAN = 'issuer.example.test';
     const no = await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'no' } });
-    assert.equal(no.code, 1);
+    assert.equal(no.code, 1, said(no));
     assert.match(no.out, /names IP:127\.0\.0\.1, DNS:localhost; the record needs \(- in the certificate only, \+ to add\):\n\+ DNS:issuer\.example\.test\n/);
     assert.match(no.err, /^E_NOT_CONFIRMED: the issuer endpoint certificate is not issued again/);
     assert.deepEqual(readFileSync(join(m.baseDir, '.coderifts/keys/issuer-tls.cert.pem')), certBefore);
@@ -642,7 +645,7 @@ test('installer-2 env: an earlier journal without the issuer record adopts its l
     assert.equal(certKey(m), keyBefore, 'the same TLS key');
     delete m.env.RIFTSEAL_ISSUER_SAN;
     const dropped = await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'no' } });
-    assert.equal(dropped.code, 1);
+    assert.equal(dropped.code, 1, said(dropped));
     assert.match(dropped.out, /- DNS:issuer\.example\.test/);
     assert.deepEqual(readFileSync(path), journalBefore);
     m.env.RIFTSEAL_ISSUER_SAN = 'issuer.example.test';
@@ -693,11 +696,11 @@ test('installer-2 agent over the network: the issuer listens on every address, i
   try {
     const port = await freePort();
     Object.assign(m.env, { RIFTSEAL_ISSUER_LISTEN: `0.0.0.0:${port}`, RIFTSEAL_ISSUER_SAN: lan });
-    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
-    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
     const e = await enroll(m);
-    assert.equal((await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome])).code, 0);
-    assert.equal((await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } })).code, 0);
+    exits(await provision(gw, m, ['agent', 'approve', '--request', e.request, '--code', e.pairing, '--out', m.agentHome]), 0);
+    exits(await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } }), 0);
     assert.equal(JSON.parse(readFileSync(join(m.agentHome, 'agent.json'), 'utf8')).issuer, `${lan}:${port}`);
     // serve without the approver service: the agent's first call (the deployment) is answered, then it stops on the approver
     const env = Object.fromEntries(Object.entries(envFile(m)).filter(([k]) => !k.startsWith('RIFTSEAL_RUNTIME_APPROVER_')));
@@ -708,22 +711,28 @@ test('installer-2 agent over the network: the issuer listens on every address, i
       line = await issuerEndpointCheck(env, m.baseDir);
     });
     assert.equal(s1.code, 0, s1.err);
-    assert.equal(through.code, 1);
+    assert.equal(through.code, 1, said(through));
     assert.match(through.err, /^request: the deployment has no approver service/m, 'the deployment call was answered over the network address');
     assert.doesNotMatch(through.err, /E_ISSUER_SAN/);
     assert.equal(line.ok, true, line.detail);
     assert.match(line.detail, new RegExp(`^0\\.0\\.0\\.0:${port} is the journal's; the certificate of the endpoint listening on 0\\.0\\.0\\.0:${port} \\(branch: the running endpoint presented a certificate\\) names IP:127\\.0\\.0\\.1, DNS:localhost, IP:${lan.replace(/\./g, '\\.')}$`));
     // the network address taken out of the certificate (another name instead); agent.json still names the address
     m.env.RIFTSEAL_ISSUER_SAN = 'issuer.example.test';
-    assert.equal((await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'yes' } })).code, 0);
+    exits(await provision(gw, m, ['env'], { answers: { 'Type "yes" to issue the issuer endpoint certificate again': 'yes' } }), 0);
     const env2 = Object.fromEntries(Object.entries(envFile(m)).filter(([k]) => !k.startsWith('RIFTSEAL_RUNTIME_APPROVER_')));
     let refused = null;
     const s2 = await runner(gw, m, ['serve', '--runtime', RUNTIME_MODULE], env2, async () => { refused = await agent(); });
     assert.equal(s2.code, 0, s2.err);
-    assert.equal(refused.code, 1);
+    assert.equal(refused.code, 1, said(refused));
     assert.match(refused.err, new RegExp(`^request: E_ISSUER_SAN: the issuer endpoint's certificate does not name ${lan.replace(/\./g, '\\.')} `, 'm'));
     assert.doesNotMatch(refused.out, /^deployment: /m);
   } finally { m.cleanup(); await gw.close(); }
+});
+
+test('ci-flake-2 said(): an exit-code assert names the call\'s err and the last 20 lines of its out', () => {
+  const out = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+  const r = { code: 1, err: 'E_SOMETHING: the reason\n', out };
+  assert.throws(() => exits(r, 0), (e) => e.message.startsWith('exit 1; err:\nE_SOMETHING: the reason') && e.message.includes('line 11\n') && !e.message.includes('line 10\n') && e.message.includes('line 30'));
 });
 
 test('installer-2 preflight issuer-endpoint: an environment listen address other than the journal\'s, and a certificate that lacks a recorded name, fail by name', async () => {

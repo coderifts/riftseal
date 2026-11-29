@@ -24,6 +24,8 @@ import { appendCredential, creationOptions, newChallenge, readCredentials, Regis
 
 export const REQUEST_TTL_S = 900;
 export const MAX_BODY = 1 << 20;
+/** ci-flake-2: how long the stop waits for a connection that still holds a request before it closes it. */
+export const CLOSE_GRACE_MS = 5000;
 const MAX_COUNT = 8;
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -78,7 +80,7 @@ export class RequestBook {
  * @param o { config (approverConfig), tls { key, cert } (the page; the agent API serves the same certificate), agentCa (the
  *   deployment CA, the issuer of the agents' client certificates),
  *   issuer (issuerClient of the service's own mTLS client), owner { policy, mandate } (payloads, ownerObjects), translators, now,
- *   log (free text, no secret), mode ('serve' | 'enroll'), enroll { mds, credentialsPath } }
+ *   log (free text, no secret), mode ('serve' | 'enroll'), enroll { mds, credentialsPath }, closeGraceMs (a test's shorter stop grace) }
  */
 export function approverService(o) {
   const { config, now, log = () => {} } = o;
@@ -246,7 +248,21 @@ export function approverService(o) {
   }
   let fatalNow;
   const fatal = new Promise((r) => { fatalNow = r; });
-  const close = () => Promise.all(servers.map((s) => new Promise((r) => (s.listening ? s.close(() => r()) : r()))));
+  // ci-flake-2: the stop is bounded. server.close() waits for every connection to end; one that holds its request open (a body that
+  // never ends, a peer that is gone) held it without a limit (CI run 46250596397: the test's stop of this service held 600 s). The
+  // idle connections are closed at once, the open ones after CLOSE_GRACE_MS (o.closeGraceMs: a test's shorter grace, the
+  // function's option only), named in the log, as the issuer's webhook check and the provisioning's callback server close theirs
+  const graceMs = o.closeGraceMs ?? CLOSE_GRACE_MS;
+  const closeOne = (s) => new Promise((r) => {
+    if (!s.listening) { r(); return; }
+    const where = `${s.address().address}:${s.address().port}`;
+    const timer = setTimeout(() => {
+      s.getConnections((e, n) => { log(`stop: ${e ? 'the' : n} connection(s) still open ${graceMs} ms after the stop on ${where}; closed`); s.closeAllConnections(); });
+    }, graceMs);
+    s.close(() => { clearTimeout(timer); r(); });
+    s.closeIdleConnections();
+  });
+  const close = () => Promise.all(servers.map(closeOne));
 
   return { listen, close, book, servers, fatal };
 }

@@ -87,8 +87,9 @@ CI (`.github/workflows/ci.yml`): a push to `main` and a pull request run Node 24
 schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). Every action is pinned to a commit SHA, with its tag (`v4`,
 `v5`) in the line's comment. The swtpm install step has no `continue-on-error`, so a failed install fails the test job instead of
 skipping the TPM tests. On Node 24 the test job ends with `npm run fixtures` and `git diff --exit-code`, so a generated file that
-is not its generator's output fails the job. `npm test` runs `node --test` with `--test-timeout=600000`
-(10 minutes per test); every job has a timeout (test 14 minutes, twice its longest green run; e2e and python 5 minutes, room for
+is not its generator's output fails the job. `npm test` runs `node --test` with `--test-timeout=180000`
+(3 minutes per test, because the runner's longest green test takes 48 s and a test that holds then fails by name after 3 minutes
+instead of running into the job's limit); every job has a timeout (test 14 minutes, twice its longest green run; e2e and python 5 minutes, room for
 the runner-side setup). The test script does not use `--test-force-exit`, because on Node 20 the switch cuts the reported result
 short: `test/verifier.test.js` reports between 193 and 208 of its 208 tests with `fail 0` and exit 0 (fewer than 208 in nine of
 ten measured runs), and the exit does not need the switch, since the run exits without it. The `test:e2e` script does not use the
@@ -505,7 +506,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 784 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 202 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1611 (`npm test`, the run of 2026-11-29, mip-window-1, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1613 (`npm test`, the run of 2026-11-29, ci-flake-2, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 894 (`pytest python/tests`, the run of 2026-11-29; a run count, not generated) |
 
 ## What it does NOT prove

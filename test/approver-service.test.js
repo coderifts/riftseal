@@ -53,7 +53,7 @@ function browserAssertion(cred, publicKey, { origin, rpId = RP, flags = 0x05, cl
   return { id, rawId: id, type: 'public-key', response: { clientDataJSON: b64u(clientDataJSON), authenticatorData: b64u(authenticatorData), signature: b64u(signature) } };
 }
 
-async function world({ mode = 'serve', ttl, enroll } = {}) {
+async function world({ mode = 'serve', ttl, enroll, closeGraceMs } = {}) {
   const port = await freePort(); const agentPort = await freePort();
   const origin = `https://${RP}:${port}`;
   const w = xltWorld({ config: { profile: 'solo', approvalOrigin: origin, rpId: RP } });
@@ -64,7 +64,7 @@ async function world({ mode = 'serve', ttl, enroll } = {}) {
   const config = { origin, rpId: RP, profile: 'solo', port, agentPort, hosts: ['127.0.0.1', '::1'] };
   const issuer = issuerClient({ host: '127.0.0.1', port: issuerSrv.address().port, tls: { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem'), ca: pem('ca.cert.pem') } });
   const logs = [];
-  const svc = approverService({ config, tls: { key: privatePem(page.privateKey), cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now: w.now, log: (m) => logs.push(m), mode, ttl, enroll });
+  const svc = approverService({ config, tls: { key: privatePem(page.privateKey), cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now: w.now, log: (m) => logs.push(m), mode, ttl, enroll, closeGraceMs });
   await svc.listen();
   const pageTls = { tls: { ca: cert } };
   const agentTls = { tls: { ca: cert, key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') } };
@@ -245,6 +245,24 @@ test('live-pr-app-1 approver agent API: a TCP connection closed at once, a half 
     const put = await t.agent('POST', '/v1/requests', { package_hex: Buffer.from(encode(s.pkg)).toString('hex'), binding_index: 0, material: MATERIALS.git, count: 2 });
     assert.equal(put.status, 201, put.text);
   } finally { await t.close(); }
+});
+
+test('ci-flake-2 approver service: the stop is bounded: a connection that holds its request open (the agent API body never ends) does not hold svc.close(); after closeGraceMs the open connections are closed and the log names them', async () => {
+  const t = await world({ closeGraceMs: 300 });
+  const sock = tlsConnect({ host: '127.0.0.1', port: t.agentPort, servername: RP, ca: t.cert, key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') });
+  try {
+    await new Promise((r, j) => { sock.once('secureConnect', r); sock.once('error', j); });
+    sock.write(`POST /v1/requests HTTP/1.1\r\nHost: ${RP}:${t.agentPort}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{`);
+    await new Promise((r) => setTimeout(r, 200));
+    const started = Date.now();
+    const outcome = await Promise.race([t.svc.close().then(() => 'closed'), new Promise((r) => { setTimeout(() => r('held'), 3000).unref(); })]);
+    assert.equal(outcome, 'closed', 'svc.close() ended within 3 s');
+    assert.ok(Date.now() - started >= 250, 'the open request had its grace');
+    assert.ok(t.logs.some((l) => /^stop: \d+ connection\(s\) still open 300 ms after the stop on 127\.0\.0\.1:\d+; closed$/.test(l)), t.logs.join('\n'));
+  } finally {
+    sock.destroy();
+    await t.close();
+  }
 });
 
 test('live-pr-app-1 approver: a server error after the listen resolves the service\'s fatal with its line (the CLI then exits 1), never silently', async () => {
