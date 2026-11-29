@@ -2,6 +2,7 @@
 // command and control ports on 127.0.0.1, and shutdown. swtpm is test material only: the "TPM" state lives in the temporary
 // directory, it does not touch the machine's TPM or system state.
 import { spawn, spawnSync } from 'node:child_process';
+import { EXEC_TIMEOUT_MS } from '../../timed-exec.js';
 import { mkdtempSync, rmSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,8 @@ import { createServer, connect } from 'node:net';
 import { boundedStop } from '../../bounded-stop.js';
 
 export function swtpmVersion() {
-  const r = spawnSync('swtpm', ['--version'], { encoding: 'utf8' });
+  // hygiene-2 (7): with a time limit; a swtpm that does not answer counts as no swtpm (status null)
+  const r = spawnSync('swtpm', ['--version'], { encoding: 'utf8', timeout: EXEC_TIMEOUT_MS });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 

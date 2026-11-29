@@ -9,6 +9,13 @@ import { createHash } from 'node:crypto';
 import { ChainError, PUBLISH_RETRIES, RECEIPT_BRANCH, gitBlobOid } from './permit-chain.js';
 import { httpOf } from '../../issuer/github/rest.js';
 
+/**
+ * hygiene-2 (1): a refusal that does not change on its own (a 4xx answer other than 408, 409, 422 and 429; another bundle for the
+ * jti) is `final`: the observer does not retry it on every poll. Any other failure stays transient.
+ */
+const finalStatus = (status) => Number.isInteger(status) && status >= 400 && status < 500 && ![408, 409, 422, 429].includes(status);
+const failed = (message, r) => Object.assign(new ChainError(message), { httpStatus: r?.status, final: finalStatus(r?.status) });
+
 /** The receipt ref, a branch of the Permit repository (GitHub rulesets protect refs/heads/ patterns only, U-187). */
 export const RECEIPT_REF = RECEIPT_BRANCH;
 export const receiptPath = (jtiHex) => `receipts/${jtiHex}/bundle.cbor`;
@@ -47,11 +54,11 @@ async function carrier(app, base, head, path, blob) {
   let oid = head;
   for (let n = 0; n < 1000; n += 1) {
     const c = await app.call('GET', `${base}/git/commits/${oid}`);
-    if (c.status !== 200) throw new ChainError(`the commit ${oid} of ${RECEIPT_REF} cannot be read (${httpOf(c)}): the commit that carries ${path} is not known`);
+    if (c.status !== 200) throw failed(`the commit ${oid} of ${RECEIPT_REF} cannot be read (${httpOf(c)}): the commit that carries ${path} is not known`, c);
     const parent = c.body.parents?.[0]?.sha;
     if (!parent) return oid;
     const p = await app.call('GET', `${base}/contents/${path}`, { query: { ref: parent } });
-    if (![200, 404].includes(p.status)) throw new ChainError(`${path} at ${parent} cannot be read (${httpOf(p)}): the commit that carries it is not known`);
+    if (![200, 404].includes(p.status)) throw failed(`${path} at ${parent} cannot be read (${httpOf(p)}): the commit that carries it is not known`, p);
     if (p.status !== 200 || p.body?.sha !== blob) return oid;
     oid = parent;
   }
@@ -63,30 +70,30 @@ async function publishOnce(app, repo, { jti, bytes }) {
   const path = receiptPath(jti);
   const blob = gitBlobOid(bytes);
   const cur = await app.call('GET', `${base}/git/ref/${refName}`);
-  if (![200, 404].includes(cur.status)) throw new ChainError(`the receipt ref cannot be read (${httpOf(cur)})`);
+  if (![200, 404].includes(cur.status)) throw failed(`the receipt ref cannot be read (${httpOf(cur)})`, cur);
   const head = cur.status === 200 ? cur.body.object.sha : null;
   let baseTree = null;
   if (head) {
     const at = await app.call('GET', `${base}/contents/${path}`, { query: { ref: head } });
     if (at.status === 200) {
       if (at.body?.sha === blob) return { commit: await carrier(app, base, head, path, blob), blob, path, existing: true };
-      throw new ChainError(`${RECEIPT_REF} already carries another receipt bundle for jti ${jti} (${path}: blob ${at.body?.sha}, not ${blob}); a jti has one receipt bundle`);
+      throw Object.assign(new ChainError(`${RECEIPT_REF} already carries another receipt bundle for jti ${jti} (${path}: blob ${at.body?.sha}, not ${blob}); a jti has one receipt bundle`), { final: true });
     }
-    if (at.status !== 404) throw new ChainError(`${path} on ${RECEIPT_REF} cannot be read (${httpOf(at)})`);
+    if (at.status !== 404) throw failed(`${path} on ${RECEIPT_REF} cannot be read (${httpOf(at)})`, at);
     const c = await app.call('GET', `${base}/git/commits/${head}`);
-    if (c.status !== 200) throw new ChainError(`the receipt ref head (${head}) cannot be read (${httpOf(c)})`);
+    if (c.status !== 200) throw failed(`the receipt ref head (${head}) cannot be read (${httpOf(c)})`, c);
     baseTree = c.body.tree.sha;
   }
   const b = await app.call('POST', `${base}/git/blobs`, { body: { content: Buffer.from(bytes).toString('base64'), encoding: 'base64' } });
-  if (b.status !== 201) throw new ChainError(`blob ${path}: ${httpOf(b)}`);
+  if (b.status !== 201) throw failed(`blob ${path}: ${httpOf(b)}`, b);
   const entry = [{ path, mode: '100644', type: 'blob', sha: b.body.sha }];
   const t = await app.call('POST', `${base}/git/trees`, { body: baseTree ? { base_tree: baseTree, tree: entry } : { tree: entry } });
-  if (t.status !== 201) throw new ChainError(`tree: ${httpOf(t)}`);
+  if (t.status !== 201) throw failed(`tree: ${httpOf(t)}`, t);
   const c = await app.call('POST', `${base}/git/commits`, { body: { message: `receipt ${jti}\n\nbundle.cbor sha256 ${sha256(bytes)}`, tree: t.body.sha, parents: head ? [head] : [] } });
-  if (c.status !== 201) throw new ChainError(`commit: ${httpOf(c)}`);
+  if (c.status !== 201) throw failed(`commit: ${httpOf(c)}`, c);
   const r = head
     ? await app.call('PATCH', `${base}/git/refs/${refName}`, { body: { sha: c.body.sha, force: false } })
     : await app.call('POST', `${base}/git/refs`, { body: { ref: RECEIPT_REF, sha: c.body.sha } });
-  if (![200, 201].includes(r.status)) throw Object.assign(new ChainError(`receipt ref update: ${httpOf(r)}${r.status === 422 ? '' : `: ${RECEIPT_REF} did not move; this attempt created its blob, its tree and its commit ${c.body.sha} in the repository, without a ref`}`), { status: r.status });
+  if (![200, 201].includes(r.status)) throw Object.assign(new ChainError(`receipt ref update: ${httpOf(r)}${r.status === 422 ? '' : `: ${RECEIPT_REF} did not move; this attempt created its blob, its tree and its commit ${c.body.sha} in the repository, without a ref`}`), { status: r.status, final: finalStatus(r.status) });
   return { commit: c.body.sha, blob, path, existing: false };
 }

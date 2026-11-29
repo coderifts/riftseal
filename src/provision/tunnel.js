@@ -7,13 +7,16 @@
 // App's webhook URL is the public URL, and the public URL reaches this deployment (the preflight's webhook probe: an unsigned POST
 // answered 401 with the echo only a holder of the webhook secret gives). On a failed probe it waits for the operator's Enter and
 // probes once more; a second failure is E_TUNNEL.
-import { spawnSync } from 'node:child_process';
+import { EXEC_TIMEOUT_MS, timedOut, timedSpawn } from '../timed-exec.js';
 import { join } from 'node:path';
 import { publicUrlIssue } from '../issuer/github/config.js';
 import { appClients } from '../issuer/github/live.js';
 import { webhookCheck } from '../issuer/github/webhook-check.js';
 import { ProvisionError } from './journal.js';
 import { PUBLIC_URL, WEBHOOK_TLS, provisionConfig, put, value } from './steps.js';
+
+/** The tunnel step's code (hygiene-2 (7): its cloudflared timeout too). */
+const E_TUNNEL = 'E_TUNNEL';
 
 export const TUNNEL_CONFIG = 'cloudflared/config.yml';
 const TUNNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -27,8 +30,10 @@ export function tunnelConfig({ name, hostname, listen, caPool }) {
 }
 
 /** cloudflared's version line, or null when it is not on the PATH (measured with `cloudflared --version`, nothing installed). */
-export function cloudflaredVersion(exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' })) {
+export function cloudflaredVersion(exec = timedSpawn(EXEC_TIMEOUT_MS)) {
   const r = exec('cloudflared', ['--version']);
+  // hygiene-2 (7): a cloudflared that does not answer within the limit stops the step by name (not "not on the PATH")
+  if (timedOut(r)) throw new ProvisionError(E_TUNNEL, `cloudflared --version gave no answer within ${EXEC_TIMEOUT_MS / 1000} s (the time limit, then SIGTERM): it is on the PATH but does not answer; check the binary`);
   return r?.status === 0 ? String(r.stdout ?? '').trim().split('\n')[0] || 'cloudflared' : null;
 }
 
@@ -64,7 +69,7 @@ export async function tunnelStep(ctx) {
     ctx.out(`tunnel: not reached yet: ${r.detail}\n`);
     await ctx.ask(`Press Enter when the tunnel runs (the public URL ${url} is probed again): `);
     r = await probe();
-    if (!r.ok) throw new ProvisionError('E_TUNNEL', r.detail);
+    if (!r.ok) throw new ProvisionError(E_TUNNEL, r.detail);
   }
   const entry = { config: configPath, hostname, service: `https://${listen.host}:${listen.port}`, cloudflared: version, measured_at: ctx.now() };
   journal.recordTunnel(entry);

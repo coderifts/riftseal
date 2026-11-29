@@ -4,6 +4,7 @@
 // (src/issuer/github/config.js); the placement, mode and owner of every file get the P4a measurement (secretFileIssues), and the
 // owner signing key gets the MIP-DIV-21 / MIP-CONF-768 measurement (ownerKeyIssues) before the step is done.
 import { execFileSync } from 'node:child_process';
+import { EXEC_TIMEOUT_MS, timedOut } from '../timed-exec.js';
 import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -382,11 +383,17 @@ export const OWNER_LIST_TOKEN = 'a GitHub App user access token (Metadata: read)
 /** The owner's own GitHub token: GH_TOKEN, else the output of `gh auth token`; never printed, never stored. */
 function ownerToken(ctx) {
   if (ctx.env.GH_TOKEN) return ctx.env.GH_TOKEN;
+  // hygiene-2 (7): `gh auth token` with a time limit (EXEC_TIMEOUT_MS, or the test's ghTimeoutMs); its expiry is named
+  const limit = ctx.ghTimeoutMs ?? EXEC_TIMEOUT_MS;
+  let why = 'no owner GitHub token: set GH_TOKEN, or log in with `gh auth login` (the token is read once and never stored)';
   try {
-    const t = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...ctx.env, GH_PROMPT_DISABLED: '1' } }).trim();
+    const t = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...ctx.env, GH_PROMPT_DISABLED: '1' }, timeout: limit }).trim();
     if (t) return t;
-  } catch { /* no gh, or not logged in: the message below */ }
-  throw new ProvisionError('E_WRITER_BASELINE', 'no owner GitHub token: set GH_TOKEN, or log in with `gh auth login` (the token is read once and never stored)');
+  } catch (e) {
+    // no gh, or not logged in: the message above; a gh that does not answer: named
+    if (timedOut(e)) why = `no owner GitHub token: \`gh auth token\` gave no answer within ${limit} ms (the time limit, then SIGTERM); set GH_TOKEN, or check \`gh auth status\``;
+  }
+  throw new ProvisionError('E_WRITER_BASELINE', why);
 }
 
 /** Every page of a GitHub list (per_page 100) under `key`; a non-200 page is returned as { status }. */

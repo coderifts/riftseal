@@ -417,8 +417,7 @@ Install list for the self-test and the hosted service:
   restarted `serve` resumes them with the rest of their window; the store's ATTEMPTED and COMMITTED records decide what goes on,
   the file only carries the receipt ingredients. A COMMITTED record without its receipt goes on at the receipt, also after a crash
   between the store's commit and the file's write; while a receipt directory cannot be read (it may hold that receipt), such a
-  record is not resumed and the log names it with that directory. A receipt that fails to write after COMMITTED stays `receipt_pending` and is
-  retried on every poll and after a restart; a receipt whose own verifier verdict is not exit 0 is not published: the entry stops
+  record is not resumed and the log names it with that directory. A receipt that fails to write after COMMITTED stays `receipt_pending`: a transient failure is retried on the next poll, then after a growing wait, at most eight times; a named refusal (an `E_` code, or a publication answered with a 4xx that does not change on its own) is not retried, and the entry stops as `receipt_stopped` (or `ref_stopped`), named in the log; a restart tries a stopped entry once more; a receipt whose own verifier verdict is not exit 0 is not published: the entry stops
   as `receipt_invalid` and the receipt directory stays. The `receipt_seq` and the chain head come from `receipt-chain.json` in the
   store directory (a receipt directory that does not continue it stops the receipts, `E_RECEIPT_DIR_DAMAGED`); while the file
   is missing (an older deployment), they come from the receipt directory. The consuming check activates only when its check run
@@ -506,7 +505,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 782 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 196 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1581 (`npm test`, the run of 2026-11-28, issuer-sweep-1, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1595 (`npm test`, the run of 2026-11-29, hygiene-2, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 875 (`pytest python/tests`, the run of 2026-11-28; a run count, not generated) |
 
 ## What it does NOT prove

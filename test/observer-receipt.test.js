@@ -125,5 +125,56 @@ test('live-5 restart with an unreadable observations.json: logged, the ATTEMPTED
   });
 });
 
+/** The receipt writer of the world, always failing with `err()`; the count of its calls. */
+function alwaysFailing(gw, err) {
+  const calls = { n: 0 };
+  gw.hook.writeReceipt = async () => { calls.n += 1; throw err(); };
+  return calls;
+}
+
+test('hygiene-2 (1) a determinate receipt failure (a named refusal, E_RECEIPT_DIR_DAMAGED) is not retried on every poll: the entry stops as receipt_stopped at the first attempt, named once; a restart tries it once more', async () => {
+  await withFile({}, async (gw, file) => {
+    const named = () => Object.assign(new Error('E_RECEIPT_DIR_DAMAGED: the receipt directory x is damaged (injected)'), { code: 'E_RECEIPT_DIR_DAMAGED' });
+    const calls = alwaysFailing(gw, named);
+    const { head, jtiHex } = await activate(gw);
+    for (let i = 0; i < 4; i += 1) { gw.clock.t += 3600; await gw.hook.observer.poll(); }
+    assert.equal(calls.n, 1, `${calls.n} receipt attempts`);
+    assert.deepEqual(entries(file).map((e) => [e.jti, e.phase, e.receipt_attempts]), [[jtiHex, 'receipt_stopped', 1]]);
+    const stops = gw.observeLog.filter((l) => l.includes('receipt_stopped'));
+    assert.deepEqual(stops, [`transition: the receipt of ${jtiHex} (${head}) not written (attempt 1): E_RECEIPT_DIR_DAMAGED: the receipt directory x is damaged (injected); stopped as receipt_stopped (a named refusal does not change on its own); COMMITTED stands, a restart of the runtime tries it once more`]);
+    assert.ok(gw.observeSteps.includes('transition.receipt_stopped'));
+    // the restart: one more attempt
+    const next = again(gw, file, { writeReceipt: async () => { calls.n += 1; throw named(); } });
+    const logs = []; next.log = (l) => logs.push(l);
+    next.load();
+    assert.ok(logs.includes(`transition: the receipt of ${jtiHex} (${head}) stopped as receipt_stopped after 1 attempt(s) (E_RECEIPT_DIR_DAMAGED: the receipt directory x is damaged (injected)); the restart tries it once more`), logs.join('\n'));
+    await next.retryReceipts(); await next.retryReceipts();
+    assert.equal(calls.n, 2);
+    assert.deepEqual(entries(file).map((e) => [e.phase, e.receipt_attempts]), [['receipt_stopped', 2]]);
+  });
+});
+
+test('hygiene-2 (1) a transient receipt failure is retried a bounded number of times with a growing wait: the next poll, then not before 30 s, 60 s, 120 s, ...; after RECEIPT_MAX_ATTEMPTS the entry stops as receipt_stopped, named', async () => {
+  const { RECEIPT_MAX_ATTEMPTS, receiptRetryWait } = await import('../src/executor/github-hook/observer.js');
+  assert.deepEqual([1, 2, 3, 4, 8, 20].map(receiptRetryWait), [0, 30, 60, 120, 1920, 3600]);
+  await withFile({}, async (gw, file) => {
+    const calls = alwaysFailing(gw, () => new Error('injected: the disk is full'));
+    const { head, jtiHex } = await activate(gw);
+    assert.equal(calls.n, 1);
+    await gw.hook.observer.poll(); // the first retry: the next poll
+    assert.equal(calls.n, 2);
+    assert.ok(gw.observeLog.includes(`transition: the receipt of ${jtiHex} (${head}) not written (attempt 2): injected: the disk is full; COMMITTED stands, retried in 30 s (attempt 3 of ${RECEIPT_MAX_ATTEMPTS})`), gw.observeLog.join('\n'));
+    await gw.hook.observer.poll(); // within the wait: no attempt
+    gw.clock.t += 29; await gw.hook.observer.poll();
+    assert.equal(calls.n, 2, 'not before the wait');
+    gw.clock.t += 1; await gw.hook.observer.poll();
+    assert.equal(calls.n, 3);
+    for (let i = 0; i < 20; i += 1) { gw.clock.t += 3600; await gw.hook.observer.poll(); }
+    assert.equal(calls.n, RECEIPT_MAX_ATTEMPTS, 'bounded');
+    assert.deepEqual(entries(file).map((e) => [e.phase, e.receipt_attempts]), [['receipt_stopped', RECEIPT_MAX_ATTEMPTS]]);
+    assert.ok(gw.observeLog.includes(`transition: the receipt of ${jtiHex} (${head}) not written (attempt ${RECEIPT_MAX_ATTEMPTS}): injected: the disk is full; stopped as receipt_stopped (${RECEIPT_MAX_ATTEMPTS} attempts); COMMITTED stands, a restart of the runtime tries it once more`));
+  });
+});
+
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
 boundedAfter();

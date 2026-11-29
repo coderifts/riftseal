@@ -949,9 +949,19 @@ export class GithubMock {
     return [204, null];
   }
 
-  /** GraphQL: only `enqueuePullRequest(input: { pullRequestId })`; the group is the merge of the PR head onto the base tip. */
+  /**
+   * GraphQL: `enqueuePullRequest(input: { pullRequestId })`, the group is the merge of the PR head onto the base tip; hygiene-2 (3):
+   * and the PR's queue state, `node(id) { ... on PullRequest { state merged isInMergeQueue } }` (in the queue while a group of it is
+   * neither merged nor destroyed).
+   */
   graphql({ body }) {
     const id = body?.variables?.pullRequestId;
+    if (/isInMergeQueue/.test(body?.query ?? '') && typeof id === 'string') {
+      const pr = [...this.repo.pulls.values()].find((x) => x.node_id === id);
+      if (!pr) return [200, { errors: [{ message: 'Could not resolve to a PullRequest' }] }];
+      const queued = [...this.mergeGroups.values()].some((g) => g.prs.includes(pr.number) && !g.merged && !g.destroyed);
+      return [200, { data: { node: { state: pr.merged ? 'MERGED' : pr.state.toUpperCase(), merged: Boolean(pr.merged), isInMergeQueue: queued } } }];
+    }
     if (!/enqueuePullRequest/.test(body?.query ?? '') || typeof id !== 'string') return [200, { errors: [{ message: 'mock: only enqueuePullRequest' }] }];
     const r = this.repo;
     const pr = [...r.pulls.values()].find((x) => x.node_id === id);

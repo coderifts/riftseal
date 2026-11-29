@@ -87,3 +87,31 @@ test('sweep-1b the two codes stay apart: other Permit bytes for the jti are E_RE
     assert.throws(() => earlierReceipt(r2.root, other), (e) => e.code === E_RECEIPT_DUPLICATE && /with other Permit bytes/.test(e.message));
   } finally { rmSync(r2.root, { recursive: true, force: true }); }
 });
+
+test('hygiene-2 (2) earlierReceipt with the receipt index: an indexed directory is not read (its jti from the index); a directory the index does not name (a copy put there by hand) is read and named, so the duplicate is still E_RECEIPT_DUPLICATE; without an index every directory is read', () => {
+  const r = receiptDir();
+  try {
+    const decoded = [];
+    const onDecoded = (n, j) => decoded.push([n, j]);
+    // indexed: taken over without reading permit.cose for the jti (the index says it)
+    const t = earlierReceipt(r.root, permit, { index: { [NAME]: jti }, onDecoded });
+    assert.equal(t.name, NAME);
+    assert.deepEqual(decoded, [], 'nothing read for the jti');
+    // another jti's indexed directory with an unreadable permit.cose is not read either (the index names it)
+    const other = `00000001-${'b'.repeat(64)}`;
+    mkdirSync(join(r.root, other));
+    assert.equal(earlierReceipt(r.root, { ...permit, payload: new Map([[7, new Uint8Array(16).fill(9)]]) }, { index: { [NAME]: jti, [other]: '0a'.repeat(16) }, onDecoded }), null);
+    assert.deepEqual(decoded, []);
+    rmSync(join(r.root, other), { recursive: true });
+    // a copy the index does not name: read, named, and the duplicate refused
+    const copy = `00000099-${NAME.slice(9)}`;
+    mkdirSync(join(r.root, copy));
+    for (const f of readdirSync(r.dir)) writeFileSync(join(r.root, copy, f), readFileSync(join(r.dir, f)));
+    assert.throws(() => earlierReceipt(r.root, permit, { index: { [NAME]: jti }, onDecoded }), (e) => e instanceof RuntimeError && e.code === E_RECEIPT_DUPLICATE);
+    assert.deepEqual(decoded, [[copy, jti]]);
+    // without an index: every directory read
+    decoded.length = 0;
+    assert.throws(() => earlierReceipt(r.root, permit, { onDecoded }), (e) => e.code === E_RECEIPT_DUPLICATE);
+    assert.deepEqual(decoded.map(([n]) => n).sort(), [NAME, copy].sort());
+  } finally { rmSync(r.root, { recursive: true, force: true }); }
+});

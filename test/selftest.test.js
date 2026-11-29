@@ -168,7 +168,8 @@ test('selftest: provisioned with the software authenticator and a generated webh
       results.mergeTimeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '3', '--poll', '0.05']);
       gw.mock.faults = {};
       gw.mock.automation = null;
-      results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05']);
+      // hygiene-2 (4): the limit covers the agent child of (a) too, so it leaves (a) its time and runs out in (c)
+      results.timeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '8', '--poll', '0.05']);
       // live-7: the Permit's activation window passes while the PR head waits: the self-test clock jumps 400 s once it waits on the
       // PR head (after that it only uses the PR App token it already holds; an App JWT from the future would be refused)
       // agent-auth-3: from the first check-run read of (c) on (the Permit is read back from the chain with the check App in (b))
@@ -180,7 +181,7 @@ test('selftest: provisioned with the software authenticator and a generated webh
       await new Promise((r) => edge.listen(0, '127.0.0.1', r));
       results.edgeUrl = `https://127.0.0.1:${edge.address().port}/webhook`;
       writeFileSync(join(m.baseDir, 'edge.env'), readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8').replace(/^RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=.*$/m, `RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL=${results.edgeUrl}`));
-      try { results.edge = await selftest(gw, m, statePath, ['--yes', '--timeout', '1', '--poll', '0.05'], { env: 'edge.env' }); } finally { await new Promise((r) => { edge.closeAllConnections?.(); edge.close(r); }); }
+      try { results.edge = await selftest(gw, m, statePath, ['--yes', '--timeout', '8', '--poll', '0.05'], { env: 'edge.env' }); } finally { await new Promise((r) => { edge.closeAllConnections?.(); edge.close(r); }); }
     }), { webhookCa: readFileSync(join(m.baseDir, WEBHOOK_TLS.cert)) });
     assert.equal(serve.code, 0, serve.err);
     assert.match(serve.err, /runtime: writer baseline: signed by the owner, 1 installation\(s\), digest [0-9a-f]{64}/);
@@ -241,9 +242,9 @@ test('selftest: provisioned with the software authenticator and a generated webh
     // no webhooks: the hosted check never runs; the wait times out and fails closed
     assert.equal(results.timeout.code, 1);
     // live-7: the FAIL names the cause from the probe of the public webhook URL: serve answers (401), the delivery is missing
-    assert.match(results.timeout.out, /^FAIL \(c\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head \(the self-test waits at most 1 s in all\): no riftseal check on the PR head after \d+ s; the public webhook URL https:\/\/127\.0\.0\.1:\d+\/webhook answered 401: the runtime is reachable, the delivery is missing or late \(see the App's Recent Deliveries\)$/m);
+    assert.match(results.timeout.out, /^FAIL \(c\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head \(the self-test waits at most 8 s in all\): no riftseal check on the PR head after \d+ s; the public webhook URL https:\/\/127\.0\.0\.1:\d+\/webhook answered 401: the runtime is reachable, the delivery is missing or late \(see the App's Recent Deliveries\)$/m);
     assert.match(results.timeout.out, /^SKIP \(d\) receipt verified$/m);
-    assert.match(results.edge.out, new RegExp(`^FAIL \\(c\\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head \\(the self-test waits at most 1 s in all\\): no riftseal check on the PR head after \\d+ s; the public webhook URL ${results.edgeUrl.replace(/[./]/g, '\\$&')} answered 530 \\(expected 401\\): the deliveries did not reach the runtime$`, 'm'));
+    assert.match(results.edge.out, new RegExp(`^FAIL \\(c\\) PR, the hosted check on the PR head: timeout waiting for the hosted check on the PR head \\(the self-test waits at most 8 s in all\\): no riftseal check on the PR head after \\d+ s; the public webhook URL ${results.edgeUrl.replace(/[./]/g, '\\$&')} answered 530 \\(expected 401\\): the deliveries did not reach the runtime$`, 'm'));
     // live-7: the activation window, printed with the Permit, ends the wait before the global timeout
     assert.match(ok.out, /^PASS \(b\) approvals and the Permit over mTLS: jti [0-9a-f]{32}, display_digest [0-9a-f]{64}, activation window 5 min \(not after \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, the issuer's leeway 30 s\)$/m);
     assert.match(results.window.out, /^FAIL \(c\) PR, the hosted check on the PR head: the Permit's activation window has passed \(activation window 5 min \(not after [^)]+, the issuer's leeway 30 s\)\): no riftseal check on the PR head after \d+ s; the public webhook URL https:\/\/127\.0\.0\.1:\d+\/webhook answered 401: the runtime is reachable, the delivery is missing or late \(see the App's Recent Deliveries\)$/m);
@@ -340,7 +341,7 @@ test('approver-2 selftest through the approver service: the provision approver s
  * request as a child process. `prApp: false` provisions without the PR App; `after(gw, m)` runs once the provisioning is done;
  * `runs` self-tests in one session; `refuse` is the mock's faults.refuse; `onOut(gw, m, text)` sees the self-test's output as it grows.
  */
-async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null, visiblePaths = null, onOut: watch = null } = {}) {
+async function prAppThroughApprover({ refuse = null, prApp = true, after = null, runs = 1, interrupt = null, now = null, visiblePaths = null, onOut: watch = null, timeoutS = 30 } = {}) {
   const gw = await githubWorld();
   if (prApp) addPrApp(gw);
   const port = await freeTcpPort();
@@ -379,7 +380,7 @@ async function prAppThroughApprover({ refuse = null, prApp = true, after = null,
           } };
         }
         // live-9: `now(gw)` → the self-test's clock (the Permit's activation window is read on it)
-        const r = await selftest(gw, m, statePath, ['--yes', '--timeout', '30', '--poll', '0.05'], { signals, onOut, exit: (c) => { exited = c; }, ...(now ? { now: () => now(gw) } : {}) });
+        const r = await selftest(gw, m, statePath, ['--yes', '--timeout', String(timeoutS), '--poll', '0.05'], { signals, onOut, exit: (c) => { exited = c; }, ...(now ? { now: () => now(gw) } : {}) });
         results.push({ ...r, ms: Date.now() - t0, exited, openPrs: [...gw.mock.repo.pulls.values()].filter((p) => p.state === 'open').map((p) => p.number) });
       }
       calls = gw.mock.log.slice(from);
@@ -748,6 +749,43 @@ test('path-scope-1 (MIP-PROTO-48) selftest: the canary file goes inside the mand
   assert.match(outside.result.out, /a canary file riftseal-selftest\.txt \(outside the mandate's path scope README\.md: the agent and the issuer refuse it\)/);
   assert.match(outside.result.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): .*E_MANDATE_SCOPE: 1 changed path outside the mandate scope\.visible_paths \(README\.md\): riftseal-selftest\.txt \(added\) \(MIP-PROTO-48\)$/m);
   assert.equal(outside.calls.filter((c) => c.method === 'POST' && c.path === '/repos/o/r/pulls').length, 0, 'no PR opened');
+});
+
+test('hygiene-2 (3) selftest: a PR closed without a merge while the self-test waits for the merge stops the wait by name, long before the timeout', async () => {
+  let closed = false;
+  const r = (await prAppThroughApprover({ after: (gw) => {
+    gw.mock.faults = { ...(gw.mock.faults ?? {}), delay: (e) => {
+      // right after the enqueue: the PR is closed and its group never merges
+      if (!closed && e.method === 'POST' && e.path === '/graphql' && e.status === 200 && gw.mock.mergeGroups.size > 0) {
+        closed = true;
+        gw.mock.faults.neverMerge = true;
+        for (const pr of gw.mock.repo.pulls.values()) if (pr.state === 'open' && !/replay/.test(pr.title ?? '')) pr.state = 'closed';
+      }
+      return 0;
+    } };
+  } })).results[0];
+  assert.ok(closed, 'the fault ran');
+  assert.match(r.out, /^FAIL \(c\) merge queue and merge: the pull request #\d+ was closed without a merge \(state closed\) while the self-test waited for the merge; nothing was merged$/m, r.out);
+  assert.ok(r.ms < 20000, `${r.ms} ms: not the 30 s timeout`);
+});
+
+test('hygiene-2 (3) selftest: a PR that leaves the merge queue without a merge (its group destroyed, dequeued) stops the wait by name, long before the timeout', async () => {
+  const r = (await prAppThroughApprover({ after: (gw) => { gw.mock.faults = { ...(gw.mock.faults ?? {}), destroyReason: 'dequeued' }; } })).results[0];
+  assert.match(r.out, /^FAIL \(c\) merge queue and merge: the pull request #\d+ left the merge queue without a merge \(not in the merge queue on two reads in a row, state open\) while the self-test waited for the merge; nothing was merged$/m, r.out);
+  assert.ok(r.ms < 20000, `${r.ms} ms: not the 30 s timeout`);
+});
+
+test('hygiene-2 (4) selftest --timeout reaches the agent child: an agent request still waiting for the issuer\'s preparation (the executor App\'s GitHub calls held 3 s each, as test/agent-request.test.js holds them) is stopped at the self-test\'s limit (SIGTERM; it revokes its tokens and exits 143), and the (a) line says so', async () => {
+  let held = 0;
+  const r = (await prAppThroughApprover({ timeoutS: 8, after: (gw) => {
+    gw.mock.faults = { ...(gw.mock.faults ?? {}), delay: (e) => {
+      if (e.installationId !== gw.apps.executor.installationId || held >= 60000) return 0;
+      held += 3000; return 3000;
+    } };
+  } })).results[0];
+  assert.ok(held > 0, 'the preparation was held');
+  assert.match(r.out, /^FAIL \(a\) the agent's PR \(riftseal-agent request\): riftseal-agent request did not end within the self-test's time limit \(8 s in all\): stopped with SIGTERM \(exited 143\)/m, r.out);
+  assert.ok(r.ms < 25000, `${r.ms} ms: not the preparation's 60 s of holds`);
 });
 
 // hygiene-1 (3): what the PASS of (c), (d) and (e) rests on. The replay PR's head carries the commit message "... replay".

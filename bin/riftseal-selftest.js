@@ -5,6 +5,7 @@
 // as a child process with the agent directory only, with the PR App token the executor issues to it (no account token).
 import { createInterface } from 'node:readline';
 import { runSelftestCli } from '../src/selftest/cli.js';
+import { exitAfterOutput } from '../src/exit-after-output.js';
 
 const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY === true });
 const lines = rl[Symbol.asyncIterator]();
@@ -13,7 +14,8 @@ const code = await runSelftestCli(process.argv.slice(2), {
   baseDir: process.cwd(), now: () => Math.floor(Date.now() / 1000),
   out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t), ask,
   // live-8b: Ctrl+C / SIGTERM: the open PR closed and the branch deleted before the exit (130 / 143)
-  signals: process, exit: (c) => { rl.close(); process.exit(c); },
+  signals: process, exit: (c) => { rl.close(); exitAfterOutput(c); },
 });
 rl.close();
-process.exit(code);
+// hygiene-2 (6): the exit after the output has left the process (a pipe on macOS takes it asynchronously)
+exitAfterOutput(code);

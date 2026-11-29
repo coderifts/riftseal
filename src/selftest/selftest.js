@@ -33,6 +33,7 @@ import { permitTrailers, parseTrailers } from '../executor/github-hook/trailers.
 import { findPermit } from '../executor/github-hook/permit-chain.js';
 import { RECEIPT_REF, receiptPath } from '../executor/github-hook/receipt-ref.js';
 import { loadBundleFile, BUNDLE_FILE_NAME } from '../verifier/bundle-file.js';
+import { boundedStop } from '../bounded-stop.js';
 import { pythonVerify } from './python-verifier.js';
 import { fetchTree, treeSha256 } from '../executor/github-hook/tree.js';
 import { covered } from '../issuer/path-scope.js';
@@ -149,7 +150,7 @@ const keyPin = (k) => ({ kid: thumbprint(coseKeyFromKeyObject(k)), coseKey: cose
  */
 function clock({ timeoutS, pollS, sleep, now, stopped = () => null }) {
   const deadline = Date.now() + timeoutS * 1000;
-  return async function until(what, probe, { notAfter = null, expired = null } = {}) {
+  const until = async function until(what, probe, { notAfter = null, expired = null } = {}) {
     for (;;) {
       // live-8b: a SIGINT / SIGTERM ends the wait; the handler cleans up
       if (stopped()) throw new SelftestError(`interrupted (${stopped()}) while waiting for ${what}`);
@@ -160,6 +161,8 @@ function clock({ timeoutS, pollS, sleep, now, stopped = () => null }) {
       await sleep(pollS * 1000);
     }
   };
+  // hygiene-2 (4): the deadline of the whole run, for the agent child (it gets what is left of it)
+  return Object.assign(until, { deadline, timeoutS });
 }
 
 /** The Permit's activation window: not_after − issued_at (the issuer's Permit lifetime), and the last instant the issuer accepts. */
@@ -477,11 +480,18 @@ export const childEnded = (code, signal) => (code === null ? `was stopped by ${s
  * canary tree, the message, the branch; its environment: PATH only). The self-test approves on the
  * page API as soon as the child names its approval request. @returns the child's stdout and the parsed lines
  */
-function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {} }) {
+function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {}, deadline = null, timeoutS = null }) {
   // the GitHub API comes from the agent directory's agent.json (the provisioning wrote it), not from the environment
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
   const child = spawn(process.execPath, [AGENT_BIN, 'request', '--agent-dir', d.agentDir, '--tree', tree, '--message', message, '--branch', branch], { cwd: d.agentDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = ''; let stderr = ''; let approving = null; let approvalError = null; let killTimer = null;
+  // hygiene-2 (4): the child gets the time left of the self-test's limit; at its end it is stopped (SIGTERM: it revokes its tokens
+  // and exits 143), SIGKILL after AGENT_STOP_S (src/bounded-stop.js), and the FAIL line says so
+  let timedOut = null;
+  const limit = deadline === null ? null : setTimeout(() => {
+    timedOut = { killed: false };
+    boundedStop(child, { graceMs: AGENT_STOP_S * 1000, onKill: () => { timedOut.killed = true; } });
+  }, Math.max(0, deadline - Date.now()));
   // live-8b: the child is the self-test's to stop on a signal, and a failure carries what it printed (its pr and permit lines)
   ctx.child = child;
   return new Promise((done, failWith) => {
@@ -504,9 +514,11 @@ function runAgentRequest(d, o, { tree, message, branch, approver, ctx = {} }) {
     child.on('error', (e) => fail(new SelftestError(`riftseal-agent request did not start: ${e.message}`)));
     child.on('close', async (code, signal) => {
       ctx.child = null;
+      clearTimeout(limit);
       await approving;
       clearTimeout(killTimer);
       const last = stderr.trim().split('\n').at(-1) ?? '';
+      if (timedOut) { fail(new SelftestError(`riftseal-agent request did not end within the self-test's time limit (${timeoutS} s in all): stopped with SIGTERM${timedOut.killed ? `, then SIGKILL after ${AGENT_STOP_S} s (its tokens may not be revoked)` : ` (${childEnded(code, signal)})`}${last ? `: ${last}` : ''}`)); return; }
       if (approvalError) { fail(new SelftestError(`${approvalError.message}; riftseal-agent request stopped (${signal === 'SIGKILL' ? `SIGKILL after ${AGENT_STOP_S} s: its tokens may not be revoked` : `exit ${code}: ${last}`})`)); return; }
       if (code !== 0) { fail(new SelftestError(`riftseal-agent request ${childEnded(code, signal)}: ${last}`)); return; }
       const got = Object.fromEntries(Object.entries(AGENT_LINES).map(([k, re]) => [k, re.exec(stdout)]));
@@ -619,7 +631,7 @@ export async function runSelftest(o) {
       const canary = await canaryDirectory(d, stamp);
       let r;
       try {
-        r = await runAgentRequest(d, o, { tree: canary.dir, message: `riftseal selftest ${stamp}`, branch: ctx.branch, approver, ctx });
+        r = await runAgentRequest(d, o, { tree: canary.dir, message: `riftseal selftest ${stamp}`, branch: ctx.branch, approver, ctx, deadline: until.deadline, timeoutS: until.timeoutS });
       } catch (e) { noteAgent(ctx, e.stdout); throw e; } finally { rmSync(canary.dir, { recursive: true, force: true }); }
       noteAgent(ctx, r.stdout);
       const [, treeOid, parent, treeHex] = r.got.tree;
@@ -666,9 +678,18 @@ export async function runSelftest(o) {
     }],
     ['(c) merge queue and merge', async () => {
       const attempts = await enqueueWithin(d, o, until, ctx, pause);
+      // hygiene-2 (3): a PR closed without a merge, or one that left the merge queue (not in it on two reads in a row: one read may
+      // lag the enqueue), ends the wait by name instead of the timeout
+      let outOfQueue = 0;
       const merged = await until('the merge (GitHub may build the merge group minutes after the enqueue; measured once 12 minutes)', async () => {
         const p = ok(await d.agentGh.call('GET', `${base}/pulls/${ctx.pr.number}`), 'pull request');
-        return p.merged ? p : undefined;
+        if (p.merged) return p;
+        if (p.state === 'closed') throw new SelftestError(`the pull request #${ctx.pr.number} was closed without a merge (state closed) while the self-test waited for the merge; nothing was merged`);
+        const q = await d.agentGh.call('POST', '/graphql', { body: { query: 'query($pullRequestId: ID!) { node(id: $pullRequestId) { ... on PullRequest { state merged isInMergeQueue } } }', variables: { pullRequestId: ctx.pr.node_id } } });
+        const node = q.status === 200 ? q.body?.data?.node : null;
+        if (node && node.merged !== true && node.isInMergeQueue === false) outOfQueue += 1; else outOfQueue = 0;
+        if (outOfQueue >= 2) throw new SelftestError(`the pull request #${ctx.pr.number} left the merge queue without a merge (not in the merge queue on two reads in a row, state ${String(node.state).toLowerCase()}) while the self-test waited for the merge; nothing was merged`);
+        return undefined;
       });
       ctx.mergeSha = merged.merge_commit_sha;
       const run = await checkRun(d, until, ctx.mergeSha, 'the hosted check on the merge group');

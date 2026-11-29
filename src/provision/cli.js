@@ -77,7 +77,7 @@ function parse(args) {
  *   terminal: the approver step waits for the operator's Enter; default true), transport (tests only: the GitHub mock), faults (tests
  *   only) } @returns the exit code
  */
-export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, ask, askSecret = undefined, transport = null, faults = null, hosts = undefined, platform = undefined, exec = undefined, interactive = true }) {
+export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, ask, askSecret = undefined, transport = null, faults = null, hosts = undefined, platform = undefined, exec = undefined, interactive = true, ghTimeoutMs = undefined }) {
   let parsed;
   try { parsed = parse(args); } catch (e) { err(`${e.message}\n${USAGE}`); return 2; }
   const { o, words } = parsed;
@@ -92,7 +92,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   if (cmd === 'owner-key rotate' && (!KEY_CHANGE_REASONS.includes(o.reason) || !o.out)) { err(`owner-key rotate needs --reason ${KEY_CHANGE_REASONS.join('|')} and --out\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
-    const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, askSecret: askSecret ?? ask, transport, faults, hosts, platform, exec, interactive, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
+    const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, askSecret: askSecret ?? ask, transport, faults, hosts, platform, exec, interactive, ghTimeoutMs, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
     const sign = () => signStep(ctx, { credentialsPath: o.credentials, m: o.m ? Number(o.m) : undefined });
     if (cmd === 'keys') await keysStep(ctx);
     else if (cmd === 'apps create') await appsCreate(ctx);

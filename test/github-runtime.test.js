@@ -306,6 +306,10 @@ test('sweep-1 receipt retry after the disk write: a failure between the receipt 
       await svc.hook.observer.poll();
       results.push(svc.hook.observer.resultOfHead(head));
       rmSync(join(d.receiptDir, copy), { recursive: true });
+      // hygiene-2 (1): the named refusal stopped the entry (receipt_stopped); after the operator's repair a restart tries it once
+      // more (here the restart's load of the observer)
+      assert.equal(svc.hook.observer.byHead(head)?.phase, 'receipt_stopped');
+      svc.hook.observer.load();
       // sweep-1b: a stored verifier output that is not the verifier's current one (a planted exit 9): E_RECEIPT_DIR_DAMAGED, the
       // directory stays and no second receipt is written
       const outFile = join(d.receiptDir, written[0], 'verifier-output.json');
@@ -315,6 +319,7 @@ test('sweep-1 receipt retry after the disk write: a failure between the receipt 
       results.push(svc.hook.observer.resultOfHead(head));
       assert.deepEqual(readdirSync(d.receiptDir), written, 'no second receipt beside the damaged directory');
       writeFileSync(outFile, stored);
+      svc.hook.observer.load(); // hygiene-2 (1): the restart after the repair
       await svc.hook.observer.poll(); // the retry: the directory taken over, only the publication repeated
       results.push(svc.hook.observer.resultOfHead(head));
     }, faults);
@@ -331,7 +336,8 @@ test('sweep-1 receipt retry after the disk write: a failure between the receipt 
     assert.ok(last.receiptRef?.commit, 'published on the receipt ref');
     assert.match(run.err, new RegExp(`receipt ${dirs[0]}: taken over \\(written before for jti ${jti}, the same Permit bytes\\); no second receipt`));
     const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step).filter((x) => /^transition\.receipt/.test(x));
-    assert.deepEqual(steps, ['transition.receipt_pending', 'transition.receipt_pending', 'transition.receipt_pending', 'transition.receipt_written', 'transition.receipt_published']);
+    // hygiene-2 (1): the first failure is transient (receipt_pending); the two named refusals stop the entry (receipt_stopped)
+    assert.deepEqual(steps, ['transition.receipt_pending', 'transition.receipt_stopped', 'transition.receipt_stopped', 'transition.receipt_written', 'transition.receipt_published']);
     assert.equal(crashes, 1, 'the failure point is passed once; the takeover returns before the write');
   } finally {
     d?.cleanup();
@@ -1092,6 +1098,30 @@ test('hosted-sweep-1 (8) a deployment without the recorded chain (written before
     assert.notEqual(readFileSync(chainFile, 'utf8'), ahead, 'the record moved on');
     const p = receiptPayload(d, receiptDirs(d)[2]);
     assert.equal(p.get('receipt_seq'), 2);
+  });
+});
+
+test('hygiene-2 (2) the receipt index next to the store: written with each receipt (directory name to jti); a deployment without it (from before hygiene-2) reads every receipt directory once, says so in the log, and writes the index from that read', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const indexFile = join(d.storeDir, 'receipt-index.json');
+    const a = await pendingActivation(gw, d, 81);
+    const one = await commitRun(gw, d, a.head);
+    assert.equal(one.result.receiptPending, false);
+    const dirsOf = () => JSON.parse(readFileSync(indexFile, 'utf8')).dirs;
+    assert.deepEqual(Object.keys(dirsOf()), receiptDirs(d));
+    assert.equal(Object.values(dirsOf())[0], a.jti);
+    assert.doesNotMatch(one.run.err, /receipt index /, 'the first receipt: an empty directory needs no read');
+    unlinkSync(indexFile); // a deployment from before this round: no index
+    const b = await pendingActivation(gw, d, 82);
+    const two = await commitRun(gw, d, b.head);
+    assert.equal(two.result.receiptPending, false);
+    assert.match(two.run.err, new RegExp(`^runtime: receipt index ${indexFile.replace(/[/.]/g, '\\$&')}: missing \\(a deployment from before hygiene-2\\); every receipt directory's permit\\.cose was read \\(1\\), and the index is written from that read$`, 'm'));
+    assert.deepEqual(Object.keys(dirsOf()).sort(), receiptDirs(d));
+    assert.deepEqual(Object.values(dirsOf()).sort(), [a.jti, b.jti].sort());
+    const c = await pendingActivation(gw, d, 83);
+    const three = await commitRun(gw, d, c.head);
+    assert.doesNotMatch(three.run.err, /receipt index /, 'with the index: no full read, no line');
+    assert.equal(Object.keys(dirsOf()).length, 3);
   });
 });
 

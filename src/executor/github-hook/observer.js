@@ -50,6 +50,20 @@ const RECEIPT_PENDING = 'receipt_pending';
 const REF_PENDING = 'ref_pending';
 /** hosted-sweep-1: a written receipt whose own verifier verdict is not exit 0: not published, not retried, kept for inspection. */
 const RECEIPT_INVALID = 'receipt_invalid';
+/**
+ * hygiene-2 (1): a receipt (or its bundle's publication) that is not retried any more: a determinate failure (a named refusal, an
+ * `E_` code, or a `final` publication refusal: a 4xx that does not change on its own) at once, a transient one after
+ * RECEIPT_MAX_ATTEMPTS. The entry stays in the file; a restart of the runtime tries it once more.
+ */
+const RECEIPT_STOPPED = 'receipt_stopped';
+const REF_STOPPED = 'ref_stopped';
+export const RECEIPT_MAX_ATTEMPTS = 8;
+export const RECEIPT_RETRY_BASE_S = 30;
+export const RECEIPT_RETRY_CAP_S = 3600;
+/** The wait after the failed attempt `n`: none after the first (the next poll), then RECEIPT_RETRY_BASE_S doubling, capped. */
+export const receiptRetryWait = (n) => (n <= 1 ? 0 : Math.min(RECEIPT_RETRY_BASE_S * 2 ** (n - 2), RECEIPT_RETRY_CAP_S));
+/** A failure that does not change on its own: a named refusal (an E_ code) or a publication refusal marked final. */
+export const determinateFailure = (err) => err?.final === true || (typeof err?.code === 'string' && /^E_[A-Z0-9_]+$/.test(err.code));
 
 export class TransitionObserver {
   /**
@@ -133,6 +147,16 @@ export class TransitionObserver {
     for (const e of this.pending.values()) if (e.phase === RECEIPT_PENDING) this.log(`transition: the receipt of ${e.jti} (${e.head}) is still missing after ${e.receipt_attempts ?? 0} attempt(s); ${e.permit ? 'retried' : 'its ingredients are missing'}`);
     for (const e of this.pending.values()) if (e.phase === REF_PENDING) this.log(`transition: the receipt bundle of ${e.jti} is not on ${RECEIPT_REF} yet after ${e.ref_attempts ?? 0} attempt(s); retried with the same bytes`);
     for (const e of this.pending.values()) if (e.phase === RECEIPT_INVALID) this.log(`transition: the receipt of ${e.jti} stays receipt_invalid (verifier exit ${e.verifier_exit}): not published; it is in the receipt directory for inspection`);
+    // hygiene-2 (1): a stopped entry is tried once more after a restart (the operator may have repaired what stopped it)
+    for (const e of [...this.pending.values()]) {
+      if (e.phase === RECEIPT_STOPPED) {
+        this.log(`transition: the receipt of ${e.jti} (${e.head}) stopped as receipt_stopped after ${e.receipt_attempts ?? 0} attempt(s) (${e.receipt_error}); the restart tries it once more`);
+        this.#put({ ...e, phase: RECEIPT_PENDING, retry_at: undefined, resumed_once: true });
+      } else if (e.phase === REF_STOPPED) {
+        this.log(`transition: the receipt bundle of ${e.jti} stopped as ref_stopped after ${e.ref_attempts ?? 0} attempt(s) (${e.ref_error}); the restart tries it once more`);
+        this.#put({ ...e, phase: REF_PENDING, retry_at: undefined, resumed_once: true });
+      } else if (e.retry_at !== undefined) this.#put({ ...e, retry_at: undefined }); // a restart retries without the wait
+    }
     return { resumed, receipts, missing, file: f.state };
   }
 
@@ -224,7 +248,8 @@ export class TransitionObserver {
     } else if (state === 'COMMITTED') {
       lines.push(r.receiptDigest
         ? `Receipt sha256 ${r.receiptDigest}. Verify it offline: riftseal-verify --pin <your pin.json> --bundle <the bundle of this receipt and the issuer snapshots> (riftseal-selftest assembles it from the runtime's receipt directory).`
-        : 'Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.');
+        : r.receiptStopped ? `Receipt: not written (receipt_stopped): ${r.receiptError}; the runtime does not retry it, a restart of the runtime tries it once more.`
+          : 'Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.');
       if (this.publishReceipt) lines.push(r.receiptRef?.url ? receiptRefLine(r.receiptRef.url) : RECEIPT_REF_MISSING);
     } else lines.push('No receipt.');
     lines.push('The receipt is the evidence; this summary is a display only, since any App with checks: write can change it.');
@@ -281,13 +306,25 @@ export class TransitionObserver {
       const result = this.#committedResult(e, { receipt, enforce, receiptDigest, receiptPending: false });
       if (!this.publishReceipt || !receipt.bundleBytes) return this.#record(e, result, { done: true });
       // receipt-ref-2: the bundle is kept with the entry, so that a retry publishes these bytes and writes no second receipt
-      const p = this.#put({ ...e, phase: REF_PENDING, receipt_attempts: attempt, receipt_digest: receiptDigest, bundle: hex(receipt.bundleBytes), ref_attempts: 0 });
+      // hygiene-2 (1): the one attempt after a restart was the receipt's; the publication starts with its own bounded attempts
+      const p = this.#put({ ...e, phase: REF_PENDING, receipt_attempts: attempt, receipt_digest: receiptDigest, bundle: hex(receipt.bundleBytes), ref_attempts: 0, retry_at: undefined, resumed_once: undefined });
       this.#record(p, result, { done: false });
       return this.#publishRef(p);
     } catch (err) {
-      this.#put({ ...e, receipt_attempts: attempt, receipt_error: err.message });
+      // hygiene-2 (1): a determinate failure stops at once; a transient one waits longer each time and stops after the maximum (and an
+      // entry resumed once after a restart stops at its next failure)
+      const named = determinateFailure(err);
+      if (named || attempt >= RECEIPT_MAX_ATTEMPTS || e.resumed_once) {
+        const why = named ? 'a named refusal does not change on its own' : e.resumed_once ? 'the one attempt after the restart' : `${RECEIPT_MAX_ATTEMPTS} attempts`;
+        this.#put({ ...e, phase: RECEIPT_STOPPED, receipt_attempts: attempt, receipt_error: err.message, retry_at: undefined, resumed_once: undefined });
+        this.step('transition.receipt_stopped');
+        this.log(`transition: the receipt of ${e.jti} (${e.head}) not written (attempt ${attempt}): ${err.message}; stopped as receipt_stopped (${why}); COMMITTED stands, a restart of the runtime tries it once more`);
+        return this.#record(e, this.#committedResult(e, { receipt: null, enforce, receiptPending: true, receiptStopped: true, receiptError: err.message }), { done: false });
+      }
+      const wait = receiptRetryWait(attempt);
+      this.#put({ ...e, receipt_attempts: attempt, receipt_error: err.message, retry_at: wait ? this.now() + wait : undefined });
       this.step('transition.receipt_pending');
-      this.log(`transition: the receipt of ${e.jti} (${e.head}) not written (attempt ${attempt}): ${err.message}; COMMITTED stands, retried on the next poll`);
+      this.log(`transition: the receipt of ${e.jti} (${e.head}) not written (attempt ${attempt}): ${err.message}; COMMITTED stands, retried ${wait ? `in ${wait} s (attempt ${attempt + 1} of ${RECEIPT_MAX_ATTEMPTS})` : 'on the next poll'}`);
       return this.#record(e, this.#committedResult(e, { receipt: null, enforce, receiptPending: true, receiptError: err.message }), { done: false });
     }
   }
@@ -302,9 +339,19 @@ export class TransitionObserver {
       this.log(`transition: the receipt bundle of ${e.jti} on ${RECEIPT_REF} (attempt ${attempt}): ${ref.url}`);
       return this.#record(e, { ...before, receiptRef: { url: ref.url, commit: ref.commit } }, { done: true });
     } catch (err) {
-      this.#put({ ...e, ref_attempts: attempt, ref_error: err.message });
+      // hygiene-2 (1): as for the receipt: a final refusal stops at once, a transient failure waits longer each time, bounded
+      const named = determinateFailure(err);
+      if (named || attempt >= RECEIPT_MAX_ATTEMPTS || e.resumed_once) {
+        const why = named ? 'a refusal that does not change on its own' : e.resumed_once ? 'the one attempt after the restart' : `${RECEIPT_MAX_ATTEMPTS} attempts`;
+        this.#put({ ...e, phase: REF_STOPPED, ref_attempts: attempt, ref_error: err.message, retry_at: undefined, resumed_once: undefined });
+        this.step('transition.receipt_ref_stopped');
+        this.log(`transition: the receipt bundle of ${e.jti} not published on ${RECEIPT_REF} (attempt ${attempt}): ${err.message}; stopped as ref_stopped (${why}); the receipt stands, a restart of the runtime tries it once more`);
+        return this.#record(e, { ...before, receiptRef: null, receiptRefError: err.message, receiptRefStopped: true }, { done: false });
+      }
+      const wait = receiptRetryWait(attempt);
+      this.#put({ ...e, ref_attempts: attempt, ref_error: err.message, retry_at: wait ? this.now() + wait : undefined });
       this.step('transition.receipt_ref_pending');
-      this.log(`transition: the receipt bundle of ${e.jti} not published on ${RECEIPT_REF} (attempt ${attempt}): ${err.message}; the receipt stands, retried with the same bytes on the next poll`);
+      this.log(`transition: the receipt bundle of ${e.jti} not published on ${RECEIPT_REF} (attempt ${attempt}): ${err.message}; the receipt stands, retried with the same bytes ${wait ? `in ${wait} s (attempt ${attempt + 1} of ${RECEIPT_MAX_ATTEMPTS})` : 'on the next poll'}`);
       return this.#record(e, { ...before, receiptRef: null, receiptRefError: err.message }, { done: false });
     }
   }
@@ -427,11 +474,13 @@ export class TransitionObserver {
   retryReceipts() {
     return this.#serial(async () => {
       for (const e of [...this.pending.values()]) {
+        // hygiene-2 (1): an entry within its wait is not retried on this poll (the one-time summary patch below still runs)
+        const due = e.retry_at === undefined || this.now() >= e.retry_at;
         // hosted-sweep-1 (1): a resumed COMMITTED entry that names no observation source reads the ref first
-        if (e.phase === RECEIPT_PENDING && e.permit && !e.observed_by && !(await this.#observedAgain(e))) continue;
+        if (due && e.phase === RECEIPT_PENDING && e.permit && !e.observed_by && !(await this.#observedAgain(e))) continue;
         // receipt-ref-2: a retry that gets further patches the summary again (until it is final)
-        if (e.phase === RECEIPT_PENDING && e.permit) await this.#display(this.pending.get(e.jti) ?? e, await this.#receipt(this.pending.get(e.jti) ?? e));
-        else if (e.phase === REF_PENDING && this.publishReceipt) await this.#display(e, await this.#publishRef(e));
+        if (due && e.phase === RECEIPT_PENDING && e.permit) await this.#display(this.pending.get(e.jti) ?? e, await this.#receipt(this.pending.get(e.jti) ?? e));
+        else if (due && e.phase === REF_PENDING && this.publishReceipt) await this.#display(e, await this.#publishRef(e));
         // sweep-1 (5): an entry written before receipt-ref-2b has no summary_text; when no retry above patches it, it is patched once
         // with its state and the field is written, after which the usual rule holds (a PATCH only when the text changes)
         else if (e.phase !== OBSERVING && e.check_run_id && !('summary_text' in e)) await this.#display(e, this.results.get(e.jti) ?? this.#committedResult(e, { receiptDigest: e.receipt_digest, receiptPending: e.phase === RECEIPT_PENDING }));

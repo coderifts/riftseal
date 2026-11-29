@@ -21,9 +21,15 @@ export function pythonVerify(bytes, { python = process.env.RIFTSEAL_PYTHON ?? 'p
   return new Promise((done) => {
     execFile(python, ['-m', 'riftseal_verifier.cli', '--bundle-file', file, ...pinArgs], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', PYTHONPATH: PYTHON_DIR }, timeout: timeoutMs, encoding: 'utf8' }, (err, stdout, stderr) => {
       rmSync(dir, { recursive: true, force: true });
+      // hygiene-2 (5): a run a signal ended (the time limit's SIGTERM, or a signal of its own) has no exit code: whatever it printed
+      // is not a verdict, so it is "not run" with the signal named (never "exit null"); a start error is "not run" below
+      if (err?.signal) {
+        done({ ran: false, reason: `${python}: stopped by ${err.signal}${err.killed ? ` at the ${timeoutMs} ms time limit` : ''}; its output is not a verdict` });
+        return;
+      }
       let json = null;
       try { json = stdout ? JSON.parse(stdout) && stdout : null; } catch { json = null; }
-      if (json) { done({ ran: true, exitCode: err ? err.code : 0, json, stderr }); return; }
+      if (json && (!err || Number.isInteger(err.code))) { done({ ran: true, exitCode: err ? err.code : 0, json, stderr }); return; }
       const last = (stderr || err?.message || 'no output').trim().split('\n').at(-1);
       done({ ran: false, reason: `${python}: ${last}` });
     });

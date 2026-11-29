@@ -9,7 +9,7 @@
 //   (d) the service's client certificate from the deployment CA (SPIFFE URI SAN), as the agent approve step issues the agents';
 //   (e) the environment variables come in the env step (approverVars), after the four files.
 import { X509Certificate, createPrivateKey } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { EXEC_TIMEOUT_MS, SECURITY_TIMEOUT_MS, timedOut, timedSpawn } from '../timed-exec.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { lookup as dnsLookup } from 'node:dns/promises';
@@ -147,8 +147,11 @@ export function macTrustSetting(certPath, exec) {
   try {
     const file = join(dir, 'trust-settings.plist');
     const ex = exec('security', ['trust-settings-export', file]);
+    // hygiene-2 (7): a security command past its time limit is named, not read as an answer
+    if (timedOut(ex)) return { state: 'not_measured', detail: `security trust-settings-export gave no answer within ${SECURITY_TIMEOUT_MS / 1000} s (the time limit; a keychain dialog left open?)` };
     if (ex.error?.code === 'ENOENT' || ex.status !== 0) return { state: 'not_measured', detail: `security trust-settings-export: ${outputLine(`${ex.stdout ?? ''}${ex.stderr ?? ''}`) || `exit ${ex.status}`}` };
     const r = exec('plutil', ['-extract', `trustList.${sha1}.trustSettings`, 'xml1', '-o', '-', file]);
+    if (timedOut(r)) return { state: 'not_measured', detail: `plutil gave no answer within ${SECURITY_TIMEOUT_MS / 1000} s (the time limit)` };
     if (r.error?.code === 'ENOENT') return { state: 'not_measured', detail: 'the plutil command is not available' };
     if (r.status !== 0) return { state: 'none', detail: 'no user trust setting for this certificate' };
     return /<key>kSecTrustSettingsPolicyString<\/key>/.test(r.stdout ?? '')
@@ -162,16 +165,18 @@ export function macTrustSetting(certPath, exec) {
  * @returns { state: 'verified' | 'restricted' | 'not_trusted' | 'not_measured', detail }; `restricted` (macOS): verify-cert passes,
  *   but the user trust setting carries a host-name restriction, which Chrome does not take
  */
-export function measureTrust(platform, certPath, rpId, exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' }), { nss = null } = {}) {
+export function measureTrust(platform, certPath, rpId, exec = timedSpawn(SECURITY_TIMEOUT_MS), { nss = null } = {}) {
   const run = (cmd, args) => {
     const r = exec(cmd, args);
+    // hygiene-2 (7): past its time limit (a keychain dialog may wait for the user): named, and not trusted
+    if (timedOut(r)) return { status: null, text: `${cmd} gave no answer within ${SECURITY_TIMEOUT_MS / 1000} s (the time limit; a keychain dialog left open?)`, timedOut: true };
     if (r.error?.code === 'ENOENT') return null;
     return { status: r.status, text: outputLine(`${r.stdout ?? ''}${r.stderr ?? ''}`) };
   };
   if (platform === 'darwin') {
     const r = run('security', ['verify-cert', '-c', certPath, '-p', 'ssl', '-s', rpId]);
     if (!r) return { state: 'not_measured', detail: 'the security command is not available' };
-    if (r.status !== 0) return { state: 'not_trusted', detail: `security verify-cert: ${r.text || `exit ${r.status}`}` };
+    if (r.timedOut || r.status !== 0) return { state: 'not_trusted', detail: `security verify-cert: ${r.text || `exit ${r.status}`}` };
     const setting = macTrustSetting(certPath, exec);
     if (setting.state === 'restricted') return { state: 'restricted', detail: `security verify-cert: ${r.text}; ${setting.detail}` };
     return { state: 'verified', detail: `security verify-cert: ${r.text}; ${setting.state === 'not_measured' ? `${setting.detail}: Chrome's acceptance is measured only in the browser` : setting.detail}` };
@@ -317,7 +322,7 @@ export function openCommands(platform, origin) {
  * Whether a port is free on 127.0.0.1 and ::1; a port in use names its listening process (lsof) where it can.
  * @returns { free, owner (null or the English description) }
  */
-export async function portUse(port, exec = (c, a) => spawnSync(c, a, { encoding: 'utf8' })) {
+export async function portUse(port, exec = timedSpawn(EXEC_TIMEOUT_MS)) {
   const { createServer } = await import('node:net');
   const tryHost = (host) => new Promise((resolve) => {
     const s = createServer();
@@ -326,6 +331,7 @@ export async function portUse(port, exec = (c, a) => spawnSync(c, a, { encoding:
   });
   if ((await tryHost('127.0.0.1')) && (await tryHost('::1'))) return { free: true, owner: null };
   const r = exec('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc']);
+  if (timedOut(r)) return { free: false, owner: `its process is not known (lsof gave no answer within ${EXEC_TIMEOUT_MS / 1000} s, the time limit)` };
   if (r.error?.code === 'ENOENT' || r.status !== 0) return { free: false, owner: 'its process is not known (lsof is not available or gave nothing)' };
   const pid = /^p(\d+)$/m.exec(r.stdout ?? '')?.[1]; const cmd = /^c(.+)$/m.exec(r.stdout ?? '')?.[1];
   return { free: false, owner: pid ? `process ${pid} (${cmd ?? 'unknown command'}) listens on it` : 'its process is not known' };

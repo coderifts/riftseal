@@ -176,17 +176,22 @@ function readKey(baseDir, path) {
  * than one directory for the jti, or one with other Permit bytes, is E_RECEIPT_DUPLICATE (a jti has one receipt). sweep-1b: a receipt
  * directory that cannot be read (its permit.cose, so its jti is unknown; or, for this jti, a missing or undecodable file, a bundle
  * that does not carry its receipt, a stored output that is not the verifier's) is E_RECEIPT_DIR_DAMAGED: fail-closed, the directory
- * stays where it is, no second receipt is written, and the decision is the operator's. @returns { name, result } | null
+ * stays where it is, no second receipt is written, and the decision is the operator's. hygiene-2 (2): `index` ({ directory name → jti
+ * hex }, RECEIPT_INDEX_FILE) gives the jti of the directories it names without reading them; a directory it does not name (written
+ * before the index, a crash between the directory and the index, a copy put there by hand) is read as before, and `onDecoded(name,
+ * jti)` is told of it. Without an index every directory is read (the deployment before hygiene-2). @returns { name, result } | null
  */
-export function earlierReceipt(receiptDir, permit) {
+export function earlierReceipt(receiptDir, permit, { index = null, onDecoded = () => {} } = {}) {
   const jti = hex(permit.payload.get(7));
   if (!existsSync(receiptDir)) return null;
   const damaged = (name, why) => new RuntimeError(E_RECEIPT_DIR_DAMAGED, `the receipt directory ${join(receiptDir, name)} ${why}; it stays where it is and no second receipt is written for jti ${jti}: repair it or move it out of ${receiptDir} by hand (a decision of the operator)`);
   const mine = readdirSync(receiptDir).filter((n) => /^[0-9]{8}-[0-9a-f]{64}$/.test(n)).filter((n) => {
+    if (index && typeof index[n] === 'string') return index[n] === jti;
     let of;
     try { of = hex(decode(decode(new Uint8Array(readFileSync(join(receiptDir, n, 'permit.cose'))))[2]).get(7)); } catch (e) {
       throw damaged(n, `has no readable permit.cose (${e.code ?? e.message}), so its jti is unknown and it may be this jti's receipt`);
     }
+    onDecoded(n, of);
     return of === jti;
   }).sort();
   if (mine.length === 0) return null;
@@ -230,6 +235,26 @@ const coreDigestOf = (receiptDir, name) => digest('receipt-core', decode(new Uin
 
 /** hosted-sweep-1 (8): the runtime's record of its receipt chain, next to the store (the head after the last receipt it wrote). */
 export const RECEIPT_CHAIN_FILE = 'receipt-chain.json';
+
+/**
+ * hygiene-2 (2): the runtime's index of its receipt directories, next to the store: { format: 1, dirs: { directory name → jti hex } },
+ * written after each receipt directory, so that earlierReceipt reads only the directories it does not name. A missing or unreadable
+ * index is null: every directory is read (as before), the log says so, and the index is written from that read.
+ */
+export const RECEIPT_INDEX_FILE = 'receipt-index.json';
+export function readReceiptIndex(file) {
+  if (!existsSync(file)) return { index: null, why: 'missing (a deployment from before hygiene-2)' };
+  try {
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    if (doc?.format !== 1 || typeof doc.dirs !== 'object' || doc.dirs === null || Object.entries(doc.dirs).some(([n, j]) => !RECEIPT_DIR_NAME.test(n) || !/^[0-9a-f]{32}$/.test(j))) return { index: null, why: 'not a receipt index (format 1)' };
+    return { index: doc.dirs, why: null };
+  } catch (e) { return { index: null, why: `unreadable (${e.message})` }; }
+}
+export function writeReceiptIndex(file, dirs) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify({ format: 1, dirs }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, file);
+}
 
 /**
  * The receipt chain of the consumption point: { seq, previousCoreDigest } of the next receipt. hosted-sweep-1 (8): from the runtime's
@@ -541,10 +566,19 @@ export default async function runtime({ config, clients, env = process.env, base
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
   const chainFile = join(rc.storeDir, RECEIPT_CHAIN_FILE);
+  const indexFile = join(rc.storeDir, RECEIPT_INDEX_FILE);
   const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
     // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
     // written again: one receipt directory per jti; the publication alone is the step that is repeated
-    const earlier = earlierReceipt(rc.receiptDir, permit);
+    // hygiene-2 (2): the index names the directories' jtis; the ones it does not name are read, and added to it
+    const { index, why } = readReceiptIndex(indexFile);
+    const decoded = {};
+    const earlier = earlierReceipt(rc.receiptDir, permit, { index, onDecoded: (n, j) => { decoded[n] = j; } });
+    // a missing index over an empty receipt directory is a new deployment (nothing to read); an unreadable one is always named
+    const readAll = Object.keys(decoded).length;
+    if (!index && (readAll > 0 || existsSync(indexFile))) log(`receipt index ${indexFile}: ${why}; every receipt directory's permit.cose was read (${readAll}), and the index is written from that read`);
+    const indexed = { ...(index ?? {}), ...decoded };
+    if (!index || Object.keys(decoded).length) writeReceiptIndex(indexFile, indexed);
     if (earlier) {
       log(`receipt ${earlier.name}: taken over (written before for jti ${hex(permit.payload.get(7))}, the same Permit bytes); no second receipt`);
       return earlier.result;
@@ -601,6 +635,8 @@ export default async function runtime({ config, clients, env = process.env, base
       rmSync(tmp, { recursive: true, force: true });
       throw e;
     }
+    // hygiene-2 (2): the new directory into the index (a crash before this leaves it unindexed: the next lookup reads it)
+    writeReceiptIndex(indexFile, { ...indexed, [`${String(chain.seq).padStart(8, '0')}-${sha}`]: hex(permit.payload.get(7)) });
     // hosted-sweep-1 (8): the chain head is recorded after the receipt directory (a crash between the two is the one-step-ahead case)
     recordReceiptChain(chainFile, { seq: chain.seq + 1, previousCoreDigest: digest('receipt-core', decode(bytes)[2]), last: `${String(chain.seq).padStart(8, '0')}-${sha}` });
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)

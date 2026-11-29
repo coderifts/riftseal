@@ -203,11 +203,19 @@ test('MIP-CONF-336: releasing a lease within the veto window: error', () => {
   assert.equal(q.position('d', 'a'), -1);
 });
 
-test('MIP-CONF-656: a second Permit request for the same binding while a Permit is live: issuance rejected', () => {
+test('MIP-CONF-656: a second Permit request for the same binding while a Permit is live: issuance rejected', async () => {
   const w = makeWorld();
   const s = seal(w);
-  assert.ok(issue(w, s).payload);
+  const first = issue(w, s);
+  assert.ok(first.payload);
   rejected(issue(w, s), 'E_BINDING_HELD', 'binding_index');
+  // hygiene-2 (8): the first Permit is live and not consumed (no store record); the refusal names the live Permit (MIP-PROTO-13), no
+  // second jti is issued, and the first Permit is still the one that consumes the binding
+  assert.equal(w.store.lastStateOf(first.payload.get(7)) ?? null, null, 'not consumed when the second request comes');
+  const again = issue(w, s);
+  assert.equal(again.rejection?.hint, 'a live Permit holds the binding (MIP-PROTO-13)');
+  assert.equal(w.iss.permits.size, 1, 'no second jti');
+  assert.equal((await consume(w, first)).result.state, 'COMMITTED');
 });
 
 test('MIP-CONF-670: expired Permit, with no ATTEMPTED / RECONCILING record and no activated, unanchored jti: a new Permit for the same binding is issued', () => {

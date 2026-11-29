@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, SCOPE } from './p3/github-world.js';
 import { publishReceiptBundle, RECEIPT_REF, receiptPath, receiptUrl } from '../src/executor/github-hook/receipt-ref.js';
 import { ChainError, CHAIN_REF, PUBLISH_RETRIES, gitBlobOid, workRepoReservedRefs } from '../src/executor/github-hook/permit-chain.js';
-import { RECEIPT_REF_MISSING, receiptRefLine } from '../src/executor/github-hook/observer.js';
+import { RECEIPT_REF_MISSING, RECEIPT_RETRY_BASE_S, receiptRefLine } from '../src/executor/github-hook/observer.js';
 import { boundedAfter } from './bounded-after.js';
 
 const CHAIN = SCOPE.chain;
@@ -141,6 +141,10 @@ test('MIP-CONF-886 a failed first publication: the summary says the bundle is no
     await gw.hook.observer.poll(); // the second attempt fails as well
     assert.equal(patches(), afterFirst, 'the same summary text: no PATCH');
     assert.equal(gw.hook.observer.byHead(h)?.phase, 'ref_pending');
+    // hygiene-2 (1): after the second failed attempt the next one waits RECEIPT_RETRY_BASE_S (the first retry is the next poll)
+    await gw.hook.observer.poll();
+    assert.equal(gw.hook.observer.byHead(h)?.ref_attempts, 2, 'within the wait: no third attempt');
+    gw.clock.t += RECEIPT_RETRY_BASE_S;
     await gw.hook.observer.poll(); // the third attempt publishes
     const done = gw.hook.observer.resultOfHead(h);
     assert.match(done.receiptRef.url, /\/blob\/[0-9a-f]{40}\/receipts\/[0-9a-f]{32}\/bundle\.cbor$/);
@@ -154,6 +158,51 @@ test('MIP-CONF-886 a failed first publication: the summary says the bundle is no
     await gw.hook.observer.poll();
     assert.equal(patches(), afterFirst + 1, 'closed: not patched again');
     assert.deepEqual(gw.observeSteps.filter((s) => s.startsWith('transition.receipt_')), ['transition.receipt_written', 'transition.receipt_ref_pending', 'transition.receipt_ref_pending', 'transition.receipt_published']);
+  });
+});
+
+test('hygiene-2 (1) a publication refused for good (HTTP 403 on the receipt ref read: final) is not retried on every poll: ref_stopped at the first attempt, named; the receipt stands', async () => {
+  let calls = 0; let w = null;
+  // the publisher's client answers 403 to the receipt ref read (only this client: the rest of the world is untouched)
+  const refusing = () => ({ call: (m, path, o) => (m === 'GET' && path.endsWith('/git/ref/heads/coderifts/receipts') ? Promise.resolve({ status: 403, body: { message: 'mock: refused' } }) : w.gh.executor.call(m, path, o)) });
+  const publishReceipt = async (o) => { calls += 1; return publishReceiptBundle(refusing(), CHAIN, o); };
+  await withGw({ observe: { publishReceipt } }, async (gw) => {
+    w = gw;
+    const { head: h } = await settledRun(gw);
+    for (let i = 0; i < 3; i += 1) { gw.clock.t += 3600; await gw.hook.observer.poll(); }
+    assert.equal(calls, 1, `${calls} publication attempts`);
+    assert.equal(gw.hook.observer.byHead(h)?.phase, 'ref_stopped');
+    assert.ok(gw.observeLog.some((l) => /not published on refs\/heads\/coderifts\/receipts \(attempt 1\): the receipt ref cannot be read \(HTTP 403\); stopped as ref_stopped \(a refusal that does not change on its own\); the receipt stands, a restart of the runtime tries it once more$/.test(l)), gw.observeLog.join('\n'));
+    assert.ok(gw.observeSteps.includes('transition.receipt_ref_stopped'));
+    assert.equal(gw.observeSteps.filter((x) => x === 'transition.receipt_written').length, 1, 'the receipt written once');
+  });
+});
+
+test('hygiene-2 (1) a stopped receipt resumed once after a restart that then succeeds: its publication gets its own bounded attempts (a transient failure stays ref_pending, not ref_stopped)', async () => {
+  let w = null; let refFails = true;
+  const publishReceipt = async (o) => { if (refFails) throw new ChainError('injected: the receipt ref cannot be read (HTTP 502)'); return publishReceiptBundle(w.gh.executor, CHAIN, o); };
+  await withGw({ observe: { publishReceipt } }, async (gw) => {
+    w = gw;
+    let named = true;
+    gw.hook.writeReceipt = async (x) => {
+      if (named) throw Object.assign(new Error('E_RECEIPT_DIR_DAMAGED: injected'), { code: 'E_RECEIPT_DIR_DAMAGED' });
+      return { ...(await writeHostedReceipt(gw, x)), bundleBytes: A };
+    };
+    gw.mock.automation = { installationId: gw.apps.check.installationId };
+    const pr = openPr(gw);
+    assert.equal((await deliverPr(gw, pr)).status, 200);
+    const h = mergeGroup(gw, pr);
+    await deliverMergeGroup(gw, h, pr.parent);
+    await gw.mock.idle();
+    assert.equal(gw.hook.observer.byHead(h)?.phase, 'receipt_stopped');
+    named = false;
+    gw.hook.observer.load(); // the restart: one more attempt
+    await gw.hook.observer.retryReceipts(); // the receipt is written; its first publication fails (transient)
+    const e = gw.hook.observer.byHead(h);
+    assert.deepEqual([e?.phase, e?.ref_attempts, e?.resumed_once], ['ref_pending', 1, undefined], JSON.stringify(e));
+    refFails = false;
+    await gw.hook.observer.poll(); // the next poll publishes
+    assert.ok(gw.hook.observer.resultOfHead(h).receiptRef?.url);
   });
 });
 

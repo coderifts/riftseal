@@ -3,6 +3,7 @@
 // during pre-receive the pushed objects are still in quarantine). The environment is a closed list: no other variable reaches git.
 // The tree is the input of the canonical tree encoding (src/executor/github-hook/tree.js, MIP-GIT-9): the git tree object form is not the tree encoding.
 import { execFileSync } from 'node:child_process';
+import { GIT_TIMEOUT_MS, timedOut } from '../timed-exec.js';
 
 export const OID = /^[0-9a-f]{40}$/;
 export const ZERO_OID = '0'.repeat(40);
@@ -14,15 +15,17 @@ export class GitError extends Error {
 }
 
 /** Runs git with argv; @returns Buffer (stdout). */
-export function runGit(args, { gitDir, env = {}, input } = {}) {
+export function runGit(args, { gitDir, env = {}, input, timeoutMs = GIT_TIMEOUT_MS } = {}) {
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) throw new GitError('the git argv is a string array');
   const pass = Object.fromEntries(GIT_ENV.filter((k) => typeof env[k] === 'string').map((k) => [k, env[k]]));
   try {
     return execFileSync('git', args, {
       env: { PATH: process.env.PATH, HOME: process.env.HOME ?? '/', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', ...pass, ...(gitDir ? { GIT_DIR: gitDir } : {}) },
-      input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
+      input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs,
     });
   } catch (e) {
+    // hygiene-2 (7): a git that does not answer within the limit is named (killed with SIGTERM), not a hook that waits forever
+    if (timedOut(e)) throw new GitError(`git ${args[0]}: no answer within ${timeoutMs} ms (the time limit, then SIGTERM)`);
     throw new GitError(`git ${args[0]}: ${String(e.stderr ?? e.message).trim()}`);
   }
 }

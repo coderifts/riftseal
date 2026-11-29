@@ -4,6 +4,7 @@
 // https://api.github.com (the command never takes a test transport).
 import { runProvisionCli } from '../src/provision/cli.js';
 import { terminalQuestions } from '../src/provision/ask.js';
+import { exitAfterOutput } from '../src/exit-after-output.js';
 
 // hygiene-1 (1): `askSecret` reads the recovery key without showing it on a terminal (src/provision/ask.js)
 const { ask, askSecret, rl } = terminalQuestions({ input: process.stdin, output: process.stderr });
@@ -15,4 +16,5 @@ const code = await runProvisionCli(process.argv.slice(2), {
   out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t), ask, askSecret, interactive: process.stdin.isTTY === true,
 });
 rl.close();
-process.exit(code);
+// hygiene-2 (6): the exit after the output has left the process (a pipe on macOS takes it asynchronously)
+exitAfterOutput(code);
