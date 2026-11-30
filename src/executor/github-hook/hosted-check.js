@@ -295,7 +295,13 @@ export class HostedCheck {
         this.log?.(`consumption: the record stays ATTEMPTED; whether the group head carries a check run cannot be read (${run.error}), the next run asks again`);
         return { ok: null, state: 'ATTEMPTED', targetRetry: true, jti: x.t.jti, detail: run.error, prCount, inventory };
       }
-      if (!run.has) return this.#resumeTarget(ctx, st);
+      // audit-5 (H7c, MIP 1.2at U-214): a check run on the head with the record ATTEMPTED and no observer entry is a stop after the
+      // check run was created and before the observer took the entry; that run is no decision either. The target check runs again
+      // and its measurement decides: a tree that reads and matches posts its own success run and goes to the observer, one that reads
+      // and differs is the failure report (its failure run is the head's latest), an unread one stays ATTEMPTED until the window's
+      // expiry (REJECTED other, no report, no revocation)
+      if (run.has) this.log?.(`consumption: the group head carries a ${CHECK_NAME} check run, but the record is ATTEMPTED without an observer entry; the target check runs again and decides, not that check run`);
+      return this.#resumeTarget(ctx, st);
     }
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect: () => this.#effect(ctx, st) });
     // MIP 1.2ap U-74 (MIP-CONF-437): a rerun for an already consumed jti is an idempotent read of the stored record, without a new activation
@@ -364,6 +370,20 @@ export class HostedCheck {
     else if (outcome.reconciling) { this.cp.store.reconcile(jti, lease); r = { activated: true, state: 'RECONCILING', reason: outcome.reason ?? null }; }
     else { this.cp.store.commit(jti, { outcome: outcome.outcome }, lease); r = { activated: true, state: 'COMMITTED', outcome: outcome.outcome }; }
     return this.#afterEffect(ctx, st, r);
+  }
+
+  /**
+   * audit-5 (H7c, MIP 1.2at U-214): whether a group head that carries a riftseal check run still has its consumption undecided: the
+   * observer has no entry for the head and the record of the jti its PR head names is ATTEMPTED (a stop after the check run, before
+   * the observer). The poll runs such a head again; another head with a check run is left alone. Reads the head and the PR head commit
+   * and the Permit chain only when the observer has no entry; a head that cannot be read is not undecided (the next tick asks again).
+   */
+  async unsettledGroupHead(head) {
+    if (this.observer.byHead(head)) return false;
+    const prHead = (await this.#commit(head))?.parents?.[1]?.sha;
+    if (!prHead) return false;
+    const x = await this.#proofOf(prHead);
+    return !x.error && this.cp.store.lastStateOf(raw(x.t.jti)) === 'ATTEMPTED';
   }
 
   /** audit-3 F1 (H7b): whether `head` carries a riftseal check run of the check App, in any status; { error } when it cannot be read. */

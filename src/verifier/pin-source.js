@@ -10,6 +10,7 @@ import { decode } from '../cbor.js';
 import { verifyBundle } from './index.js';
 import { loadBundleDir } from './bundle.js';
 import { loadBundleFile } from './bundle-file.js';
+import { parseJsonBytes } from './json-bytes.js';
 
 export const TRUST_ROOT_FIELDS = Object.freeze(['owner_keys', 'issuer_keys', 'recovery_keys']);
 export const PIN_USAGE_NONE = 'a bundle verdict needs the pin: --pin <pin.json> (the configured pin; the bundle\'s pin.json is not read) or --trust-bundle-pin (the bundle\'s own pin.json, which makes the verdict self-consistency only)';
@@ -53,7 +54,8 @@ export function rootKids(pin) {
   return TRUST_ROOT_FIELDS.map((f) => `${f} [${(Array.isArray(pin?.[f]) ? pin[f] : []).map((e) => keyText(e?.kid)).sort().join(', ')}]`).join(', ');
 }
 
-const parseJson = (bytes) => { try { return JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { return undefined; } };
+// audit-5 (M19): the strict reading of src/verifier/json-bytes.js (UTF-8, no NaN or Infinity), the Python pin source's too
+const parseJson = (bytes) => { try { return parseJsonBytes(bytes); } catch { return undefined; } };
 
 /** The raw bytes of the bundle's pin.json (directory or bundle.cbor form), or null. */
 function embeddedPinBytes({ dir, file }) {

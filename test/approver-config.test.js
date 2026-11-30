@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
+import { freePort, listenZero } from './free-port.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,7 +28,7 @@ const base = (port = 8444) => ({
   RIFTSEAL_RUNTIME_APPROVER_ISSUER: '127.0.0.1:1', RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT: 'client.cert.pem', RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY: 'client.key.pem',
   RIFTSEAL_RUNTIME_APPROVER_MANDATE: 'runtime/mandate.cose',
 });
-const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+// audit-5 F1 (M23): the blocker listens on port 0 (test/free-port.js); the agent port, which the service must be given, from freePort
 
 test('approver-2 config: the origin is https://<RP ID>:<port of the service>; the agent API is another port; every rule exits with a reason', () => {
   assert.deepEqual([approverConfig(base()).origin, approverConfig(base()).port, approverConfig(base()).agentPort], [`https://${RP}:8444`, 8444, 8445]);
@@ -104,9 +105,8 @@ test('approver-2 riftseal-approver: usage and configuration errors exit 2; a por
     writeFileSync(join(dir, 'approver.key.pem'), privatePem(k.privateKey));
     writeFileSync(join(dir, 'client.cert.pem'), pem('client-in-scope.cert.pem'));
     writeFileSync(join(dir, 'client.key.pem'), pem('client-in-scope.key.pem'));
-    const port = await freePort();
     const blocker = createServer();
-    await new Promise((r) => blocker.listen(port, '127.0.0.1', r));
+    const port = await listenZero(blocker);
     try {
       const busy = await run(['serve'], { ...base(port), RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: String(await freePort()) });
       assert.equal(busy.code, 2, busy.err);

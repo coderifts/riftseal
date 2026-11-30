@@ -58,7 +58,11 @@ def _tst_info(data: bytes):
 def _attributes(signed_attrs):
     out = {}
     for a in signed_attrs.children:
-        t, vals = der.sequence(a)
+        # audit-5 (H11): an Attribute is exactly two elements (RFC 5652 §5.3), the JS attributes(); before, a ValueError escaped
+        c = der.sequence(a)
+        if len(c) != 2:
+            _fail("E_ANCHOR_FORMAT", "signedAttrs: an Attribute is a SEQUENCE of attrType and attrValues (RFC 5652 §5.3)")
+        t, vals = c
         values = der.set_of(vals)
         typ = der.oid(t)
         if typ in out or len(values) != 1:
@@ -67,15 +71,21 @@ def _attributes(signed_attrs):
     return out
 
 
+def _at(children, i):
+    """audit-5 (H11): the JS array read: an index outside the list is nothing (None), which the DER reader refuses as "got nothing"
+    (a DerError, so E_ANCHOR_FORMAT), never an IndexError that escapes the verifier."""
+    return children[i] if -len(children) <= i < len(children) else None
+
+
 def _parse_token(token: bytes):
     ci = der.sequence(der.parse(token))
     if len(ci) != 2 or der.oid(ci[0]) != OID_SIGNED_DATA:
         _fail("E_ANCHOR_FORMAT", "ContentInfo: id-signedData required")
     sd = der.sequence(der.explicit(ci[1], 0))
-    signer_infos = der.set_of(sd[-1])
+    signer_infos = der.set_of(_at(sd, -1))
     if len(signer_infos) != 1:
         _fail("E_ANCHOR_FORMAT", "exactly one SignerInfo")
-    eci = der.sequence(sd[2])
+    eci = der.sequence(_at(sd, 2))
     if len(eci) != 2 or der.oid(eci[0]) != OID_TST_INFO:
         _fail("E_ANCHOR_FORMAT", "eContentType ≠ id-ct-TSTInfo")
     e_content = der.octets(der.explicit(eci[1], 0))
@@ -101,7 +111,7 @@ def verify_tsa_token(token: bytes, receipt_signature_field: bytes, anchor_source
     if hash_alg != OID_SHA256 or hashed != anchor_leaf_data(receipt_signature_field):
         _fail("E_TSA_IMPRINT", "the messageImprint is not SHA-256 over the receipt signature field (MIP-OBJ-28)")
     src = None
-    for s in anchor_sources or []:
+    for s in anchor_sources if isinstance(anchor_sources, list) else []:  # audit-5 (H11): the JS Array.isArray
         if isinstance(s, dict) and s.get("kind") == "tsa":
             e = key_entry(s.get("public_key"))
             if e is not None and e.kid == kid:

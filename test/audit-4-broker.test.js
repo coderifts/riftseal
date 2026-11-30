@@ -5,10 +5,14 @@
 // eight hex digits of the secret's SHA-256);
 // M18: the forward without a Permit checks what goes out: no `..` in an `id` parameter, the inference rules on the bytes sent, no
 // query hidden in the path.
+// audit-5 F1 (MIP 1.2at U-213): a prepared dispatch goes out once: a second send of the same prep is E_NOT_PREPARED, nothing new on
+// the target, the store record unchanged (MIP-MCP-2); the response's set-cookie and secret headers are handles of the broker's own
+// vault (this.handles), resolvable there, not of a vault that is dropped after the send.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { brokerWorld, bindingRequest, evidenceFor, transformMap, SECRET, HOST } from './p5a/broker-world.js';
+import { json } from './p5a/mock-server.js';
 import { seal, issue, M } from './p2a/world.js';
 import { encode } from '../src/cbor.js';
 import { digest } from '../src/digest.js';
@@ -158,5 +162,53 @@ test('audit-4 M18 (MIP-MCP-15) a query hidden in the path of a forward (outside 
     try { r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search/abc?evil=1', query: [], body: new Uint8Array(0) }); } catch (e) { r = e; }
     assert.equal(r?.code, 'E_PATH', `forwarded: ${JSON.stringify(r)}; ${bw.mock.log.length} request(s), the first line ${JSON.stringify(bw.mock.log.map((x) => firstLine(x.raw)))}`);
     assert.equal(bw.mock.log.length, 0);
+  });
+});
+
+/** prepare and consume with the broker's send as the effect; the send's own result is kept (the consumption point returns its record). */
+async function sentOnce(bw) {
+  const w = bw.w;
+  const s = seal(w);
+  const p = issue(w, s);
+  const evidence = evidenceFor(w, p);
+  const prep = await bw.broker.prepare({ permitBytes: p.bytes, evidence, pkg: s.pkg, request: bindingRequest(0) });
+  let sent = null;
+  const result = await w.cp.consume({ permitBytes: p.bytes, permit: p.payload, evidence, targetScopeHash: targetScopeHash(w.cp.targetScope), targetKind: 'provider', effect: async () => { sent = await bw.broker.send(prep, { ledger: w.cp.store }); return sent; } });
+  return { p, prep, result, sent };
+}
+
+test('audit-5 F1 (MIP-MCP-2, MIP 1.2at U-213) a prep already sent is not sent again: the second send is E_NOT_PREPARED, no new request on the target, the store record unchanged', async () => {
+  await withBroker({}, async (bw) => {
+    const { p, prep, result } = await sentOnce(bw);
+    assert.equal(result.state, 'COMMITTED');
+    const jti = p.payload.get(7);
+    const requests = bw.mock.log.length;
+    const record = Buffer.from(encode(bw.w.store.recordOf(jti))).toString('hex');
+    const frames = bw.broker.framesSent;
+    let second;
+    try { second = await bw.broker.send(prep, { ledger: bw.w.store }); } catch (e) { second = e; }
+    assert.equal(second?.code, 'E_NOT_PREPARED', `the second send: ${second?.code ?? (second?.sent === true ? 'sent again' : JSON.stringify(Object.keys(second ?? {})))}; ${bw.mock.log.length - requests} new request(s) on the target`);
+    assert.equal(bw.mock.log.length - requests, 0, 'no new request on the target');
+    assert.equal(bw.broker.framesSent, frames, 'no new frame');
+    assert.equal(Buffer.from(encode(bw.w.store.recordOf(jti))).toString('hex'), record, 'the store record unchanged');
+  });
+});
+
+test('audit-5 F1 (MIP-MCP-10, MIP-MCP-14) the set-cookie and the declared secret response header of a send are handles of the broker\'s vault: each resolves there to the value the target sent (the body stays as sent)', async () => {
+  const COOKIE = 'sid=a5-cookie-not-a-secret';
+  const TOKEN = 'a5-response-token-not-a-secret';
+  const routes = (req) => (req.target.startsWith('/repos/') ? json(200, { ok: true }, [['set-cookie', COOKIE], ['x-token', TOKEN]]) : undefined);
+  await withBroker({ routes, target: { secretResponseHeaders: ['x-token'] } }, async (bw) => {
+    const { result, sent } = await sentOnce(bw);
+    assert.equal(result.state, 'COMMITTED');
+    const header = (n) => sent.response.headers.find(([k]) => k === n)?.[1];
+    for (const [name, value] of [['set-cookie', COOKIE], ['x-token', TOKEN]]) {
+      const h = header(name);
+      assert.match(h, /^rsh_[0-9a-f]{32}$/, `${name} is a handle`);
+      let got;
+      try { got = bw.broker.handles.substitute(h, 'http_header'); } catch (e) { got = e.code; }
+      assert.equal(got, value, `${name}: the handle resolves in the broker's vault`);
+    }
+    assert.deepEqual(JSON.parse(Buffer.from(sent.response.body).toString('utf8')), { ok: true }, 'the body is not redacted');
   });
 });

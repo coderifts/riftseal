@@ -3,19 +3,43 @@
 import { V, ACCEPTING } from './constants.js';
 import { sameBytes } from './keys.js';
 
+/**
+ * audit-5 (M20, MIP 1.2at U-214): the depth of every chain element, the number of distinct elements on its `previous` walk (a
+ * circular reference counted once: each element of a cycle has the cycle's length), without recursion and with each element
+ * walked once: linear in the chain, no depth limit (a call-stack recursion stopped near 9 000 elements with a RangeError, and the
+ * walk per element was quadratic). python/riftseal_verifier/verifier/status.py chain_depths is the same walk.
+ */
+export function chainDepths(byId) {
+  const depth = new Map();
+  for (const start of byId.values()) {
+    if (depth.has(start.id)) continue;
+    const path = []; const at = new Map();
+    let e = start;
+    while (e && !depth.has(e.id) && !at.has(e.id)) {
+      at.set(e.id, path.length);
+      path.push(e);
+      e = e.previous !== null ? byId.get(e.previous) : undefined;
+    }
+    let base = e && depth.has(e.id) ? depth.get(e.id) : 0;
+    let end = path.length;
+    if (e && at.has(e.id)) { // the walk came back to itself: the elements from there on are the cycle
+      end = at.get(e.id);
+      base = path.length - end;
+      for (let i = end; i < path.length; i += 1) depth.set(path[i].id, base);
+    }
+    for (let i = end - 1; i >= 0; i -= 1) { base += 1; depth.set(path[i].id, base); }
+  }
+  return depth;
+}
+
 /** The newest of the chain elements {id, previous, iat, payload, own} (the end of the longest chain; on a tie, the own one). */
 export function newestOfChain(elements) {
   const byId = new Map();
   for (const e of elements) if (!byId.has(e.id) || e.own) byId.set(e.id, e);
-  const depth = (e, seen = new Set()) => {
-    if (seen.has(e.id)) return 0; // circular reference: not a chain
-    seen.add(e.id);
-    const p = e.previous !== null ? byId.get(e.previous) : undefined;
-    return 1 + (p ? depth(p, seen) : 0);
-  };
+  const depths = chainDepths(byId);
   let best = null; let bestDepth = -1;
   for (const e of byId.values()) {
-    const d = depth(e);
+    const d = depths.get(e.id);
     if (d > bestDepth || (d === bestDepth && e.own && !best.own)) { best = e; bestDepth = d; }
   }
   return { newest: best, byId };

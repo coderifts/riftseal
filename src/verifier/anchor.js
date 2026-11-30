@@ -75,7 +75,7 @@ export function verifyAnchor(bytes, receiptSignatureField, anchorSources) {
   }
   const kid = a.ph.get(4);
   const alg = a.ph.get(1);
-  const src = (anchorSources || []).map((s) => (s instanceof Map ? s : null)).filter(Boolean)
+  const src = (Array.isArray(anchorSources) ? anchorSources : []).map((s) => (s instanceof Map ? s : null)).filter(Boolean)
     .map((s) => ({ kind: s.get('kind'), name: s.get('name'), entry: keyEntry(s.get('public_key')) }))
     .find((s) => s.kind === 'log' && s.entry && sameBytes(s.entry.kid, kid));
   if (!src) throw new AnchorError('E_ANCHOR_SOURCE', 'the anchor was not issued by a log on the policy anchor_sources list');

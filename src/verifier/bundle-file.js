@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { decode, encode } from '../cbor.js';
 import { BUNDLE_FILES, BUNDLE_LISTS, BUNDLE_LIST_EXT } from './bundle.js';
+import { parseJsonBytes } from './json-bytes.js';
 
 /** The name of the single-file form. */
 export const BUNDLE_FILE_NAME = 'bundle.cbor';
@@ -24,7 +25,7 @@ function fromFiles(files, pin) {
     const key = FIXED.get(name);
     if (key === undefined || (key === 'pin' && pin !== undefined)) continue;
     if (name.endsWith('.json')) {
-      try { b[key] = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { throw new BundleFileError(`${BUNDLE_FILE_NAME}: ${name} is not JSON`); }
+      try { b[key] = parseJsonBytes(bytes); } catch { throw new BundleFileError(`${BUNDLE_FILE_NAME}: ${name} is not JSON`); }
     } else b[key] = bytes;
   }
   for (const [k, re] of LIST_RE) {

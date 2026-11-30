@@ -34,6 +34,7 @@ import { attestWith } from '../src/fixtures/webauthn-attestation.js';
 import { createHash } from 'node:crypto';
 import { encode, decode } from '../src/cbor.js';
 import { boundedStop, killGroup } from '../src/bounded-stop.js';
+import { listenZero } from '../test/free-port.js';
 
 const RP = 'approve.riftseal.invalid';
 const OTHER = `sub.${RP}`; // a page on another origin (its host has the RP ID as a suffix, so WebAuthn lets it assert)
@@ -138,9 +139,9 @@ async function browserFor() {
 
 /** The virtual authenticator's attestation root: a registration on a scratch https page with the same RP ID (the D2 measurement too). */
 async function measureAttestation(b, cert, key) {
-  const port = await freePort();
+  // audit-5 F1 (M23): a server of the test listens on port 0 and takes its port from address()
   const srv = createServer({ key, cert }, (q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); s.end('<!doctype html><title>scratch</title>'); });
-  await new Promise((r) => srv.listen(port, '127.0.0.1', r));
+  const port = await listenZero(srv);
   OPEN.servers.push(srv);
   const id = await b.add();
   try {
@@ -294,9 +295,8 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     const s3 = sealMaterials(w, [MATERIALS.git], { domain: 'github:o/r#e2e-origin' });
     const put3 = await agent.submit({ package_hex: Buffer.from(encode(s3.pkg)).toString('hex'), binding_index: 0, material: MATERIALS.git, count: 1 });
     const opts = await pageApi.options(put3.json.id);
-    const otherPort = await freePort();
     const otherSrv = createServer({ key, cert }, (q, sres) => { sres.writeHead(200, { 'content-type': 'text/html' }); sres.end('<!doctype html><title>other</title>'); });
-    await new Promise((res) => otherSrv.listen(otherPort, '127.0.0.1', res));
+    const otherPort = await listenZero(otherSrv);
     OPEN.servers.push(otherSrv);
     const id3 = await b.add({ ...cred1, signCount: 5000 });
     await b.page.goto(`https://${OTHER}:${otherPort}/`);

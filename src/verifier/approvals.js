@@ -3,6 +3,7 @@
 import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { keyFromCose, sameBytes } from './keys.js';
+import { parseJsonBytes } from './json-bytes.js';
 
 const sha256 = (...parts) => createHash('sha256').update(Buffer.concat(parts.map((p) => Buffer.from(p)))).digest();
 const RECORD_KEYS = ['assertion', 'content', 'iat', 'nonce'];
@@ -29,7 +30,7 @@ function checkRecord(rec, i, { mandate, permit, receipt }) {
   if (!['A', 'B'].includes(cred.get('key_class'))) return { issue: issue('E_APPROVAL_KEY_CLASS', 'the credential key_class is missing or not A/B (MIP-OBJ-19)') };
   if (ad.length < 37 || (ad[32] & UV) === 0) return { issue: issue('E_APPROVAL_UV', 'the UV bit is not set (MIP-OBJ-18)') };
   let cd;
-  try { cd = JSON.parse(Buffer.from(cdj).toString('utf8')); } catch { cd = null; }
+  try { cd = parseJsonBytes(cdj); } catch { cd = null; } // audit-5 (M19): strict UTF-8, no NaN, as the Python verifier
   const challenge = sha256(nonce, encode(content)).toString('base64url');
   if (!cd || cd.type !== 'webauthn.get' || cd.challenge !== challenge) {
     return { issue: issue('E_APPROVAL_CHALLENGE', 'the clientDataJSON challenge is not SHA-256(nonce ‖ content CBOR) (MIP-DEF-20)') };

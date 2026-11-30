@@ -50,7 +50,11 @@ export function tstInfo(bytes) {
 export function attributes(signedAttrsNode) {
   const out = new Map();
   for (const a of signedAttrsNode.children) {
-    const [t, vals] = sequence(a);
+    // audit-5 (H11): an Attribute is SEQUENCE { attrType, attrValues } (RFC 5652 §5.3), exactly two elements; a third is no
+    // longer ignored, and none or one is this format error on both sides (the Python verifier raised an unpacking error)
+    const c = sequence(a);
+    if (c.length !== 2) fail('E_ANCHOR_FORMAT', 'signedAttrs: an Attribute is a SEQUENCE of attrType and attrValues (RFC 5652 §5.3)');
+    const [t, vals] = c;
     const values = set(vals);
     const type = oid(t);
     if (out.has(type) || values.length !== 1) fail('E_ANCHOR_FORMAT', `signedAttrs: ${type} exactly once, with one value`);
@@ -98,7 +102,8 @@ export function verifyTsaToken(token, receiptSignatureField, anchorSources) {
   if (info.hashAlg !== OID.sha256 || !sameBytes(info.hashed, anchorLeafData(receiptSignatureField))) {
     fail('E_TSA_IMPRINT', 'the messageImprint is not SHA-256 over the receipt signature field (MIP-OBJ-28)');
   }
-  const src = (anchorSources || []).filter((s) => s instanceof Map && s.get('kind') === 'tsa')
+  // audit-5 (H11): a source list that is not a list is no source (E_ANCHOR_SOURCE), as in the Python verifier, not a TypeError
+  const src = (Array.isArray(anchorSources) ? anchorSources : []).filter((s) => s instanceof Map && s.get('kind') === 'tsa')
     .map((s) => ({ name: s.get('name'), entry: keyEntry(s.get('public_key')) }))
     .find((s) => s.entry && sameBytes(s.entry.kid, t.kid));
   if (!src) fail('E_ANCHOR_SOURCE', 'the token was not issued by a TSA on the policy anchor_sources list');

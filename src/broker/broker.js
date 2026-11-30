@@ -174,7 +174,10 @@ export class Broker {
   /** The effect after the consumption point's ATTEMPTED record (the `effect`). @param ledger { firstAttemptedAt, packageCommitted } */
   async send(prep, { ledger, observe = observeHttp }) {
     const frame = this.#frames.get(prep);
-    if (!frame) throw new BrokerError('E_NOT_PREPARED', 'the dispatch was not prepared by this broker (MIP-MCP-13)');
+    if (!frame) throw new BrokerError('E_NOT_PREPARED', 'the dispatch was not prepared by this broker, or was already sent (MIP-MCP-13, MIP-MCP-2)');
+    // audit-5 F1 (MIP-MCP-2, 1.2at U-213): one send per preparation; the frame leaves the map before anything goes out, so a second
+    // send of the same prep (on any path) is E_NOT_PREPARED and sends nothing
+    this.#frames.delete(prep);
     if (prep.mismatch) return this.#nonDispatch(prep, ledger);
     if (prep.target.kind === 'nonatomic') this.outbox.claim(prep.key, this.now());
     this.dispatched.add(prep.key);
@@ -189,7 +192,8 @@ export class Broker {
       if (prep.target.kind === 'nonatomic') this.outbox.mark(prep.key, 'uncertain');
       return { reconciling: true, reason: 'response_lost', outcome: 'UNCERTAIN', dispatched: r.sent, sent: r.sent, wireDigest: prep.wireDigest };
     }
-    const observed = observe(r.response, { policy: this.policy, target: prep.target, auth: prep.auth, key: prep.key });
+    // audit-5 F1 (MIP-MCP-10): the response's handles go into this broker's vault (this.handles), where they resolve
+    const observed = observe(r.response, { policy: this.policy, target: prep.target, auth: prep.auth, key: prep.key, vault: this.handles });
     let readback = null;
     if (prep.target.kind === 'nonatomic') {
       this.outbox.mark(prep.key, 'dispatched', { status: r.response.status });

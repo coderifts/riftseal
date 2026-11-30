@@ -18,24 +18,43 @@ def accepting(verdict):
 
 # ---- chains (key-status snapshot, mandate history) ----
 
+def chain_depths(by_id):
+    """audit-5 (M20, MIP 1.2at U-214): the depth of every chain element (the distinct elements on its previous walk, a cycle counted
+    once), each element walked once: linear, no depth limit (the walk per element was quadratic: 20 000 elements took 50 s); the JS
+    chainDepths is the same walk."""
+    depth = {}
+    for start in by_id.values():
+        if start["id"] in depth:
+            continue
+        path, at, e = [], {}, start
+        while e is not None and e["id"] not in depth and e["id"] not in at:
+            at[e["id"]] = len(path)
+            path.append(e)
+            e = by_id.get(e["previous"]) if e["previous"] is not None else None
+        base = depth[e["id"]] if e is not None and e["id"] in depth else 0
+        end = len(path)
+        if e is not None and e["id"] in at:  # the walk came back to itself: the elements from there on are the cycle
+            end = at[e["id"]]
+            base = len(path) - end
+            for x in path[end:]:
+                depth[x["id"]] = base
+        for x in reversed(path[:end]):
+            base += 1
+            depth[x["id"]] = base
+    return depth
+
+
 def newest_of_chain(elements):
     """The end of the longest chain; on a tie, the verifier's own element. Element: dict id, previous, own (+ data)."""
     by_id = {}
     for e in elements:
         if e["id"] not in by_id or e["own"]:
             by_id[e["id"]] = e
-
-    def depth(e):
-        seen, n = set(), 0
-        while e is not None and e["id"] not in seen:
-            seen.add(e["id"])
-            n += 1
-            e = by_id.get(e["previous"]) if e["previous"] is not None else None
-        return n
+    depths = chain_depths(by_id)
 
     best, best_depth = None, -1
     for e in by_id.values():
-        d = depth(e)
+        d = depths[e["id"]]
         if d > best_depth or (d == best_depth and e["own"] and not best["own"]):
             best, best_depth = e, d
     return best, by_id

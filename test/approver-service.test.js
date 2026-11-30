@@ -7,7 +7,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:https';
-import { createServer as netServer } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,11 +24,11 @@ import { attestationFixture } from '../src/fixtures/webauthn-attestation.js';
 import { encode, decode } from '../src/cbor.js';
 import { pem } from './p3/github-mock.js';
 import { credentialEntries } from '../src/provision/objects.js';
+import { freePort, listenZero, withFreshPorts } from './free-port.js';
 
 const RP = 'approve.riftseal.invalid';
 const sha = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
 const b64u = (b) => Buffer.from(b).toString('base64url');
-const freePort = () => new Promise((resolve) => { const s = netServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 function call(port, method, path, { body, headers = {}, tls }) {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -53,19 +52,25 @@ function browserAssertion(cred, publicKey, { origin, rpId = RP, flags = 0x05, cl
   return { id, rawId: id, type: 'public-key', response: { clientDataJSON: b64u(clientDataJSON), authenticatorData: b64u(authenticatorData), signature: b64u(signature) } };
 }
 
+/**
+ * The service on two ports it must know in advance (its origin and Host check are built from them): audit-5 F1 (M23), started
+ * again with fresh ports when one was taken in between (withFreshPorts; the CI run of 2026-11-30 met EADDRINUSE here).
+ */
 async function world({ mode = 'serve', ttl, enroll, closeGraceMs } = {}) {
-  const port = await freePort(); const agentPort = await freePort();
-  const origin = `https://${RP}:${port}`;
-  const w = xltWorld({ config: { profile: 'solo', approvalOrigin: origin, rpId: RP } });
-  const issuerSrv = createIssuerServer(w.iss, { key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: pem('ca.cert.pem') }, { routes: ['/v1/permit', '/v1/approval', 'snapshots'] });
-  await new Promise((r) => issuerSrv.listen(0, '127.0.0.1', r));
-  const page = p256();
-  const cert = approverPageCertificate(page.material, RP, w.now());
-  const config = { origin, rpId: RP, profile: 'solo', port, agentPort, hosts: ['127.0.0.1', '::1'] };
-  const issuer = issuerClient({ host: '127.0.0.1', port: issuerSrv.address().port, tls: { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem'), ca: pem('ca.cert.pem') } });
-  const logs = [];
-  const svc = approverService({ config, tls: { key: privatePem(page.privateKey), cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now: w.now, log: (m) => logs.push(m), mode, ttl, enroll, closeGraceMs });
-  await svc.listen();
+  const { port, agentPort, origin, w, issuerSrv, cert, page, logs, svc } = await withFreshPorts(2, async ([port, agentPort]) => {
+    const origin = `https://${RP}:${port}`;
+    const w = xltWorld({ config: { profile: 'solo', approvalOrigin: origin, rpId: RP } });
+    const issuerSrv = createIssuerServer(w.iss, { key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: pem('ca.cert.pem') }, { routes: ['/v1/permit', '/v1/approval', 'snapshots'] });
+    await listenZero(issuerSrv);
+    const page = p256();
+    const cert = approverPageCertificate(page.material, RP, w.now());
+    const config = { origin, rpId: RP, profile: 'solo', port, agentPort, hosts: ['127.0.0.1', '::1'] };
+    const issuer = issuerClient({ host: '127.0.0.1', port: issuerSrv.address().port, tls: { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem'), ca: pem('ca.cert.pem') } });
+    const logs = [];
+    const svc = approverService({ config, tls: { key: privatePem(page.privateKey), cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now: w.now, log: (m) => logs.push(m), mode, ttl, enroll, closeGraceMs });
+    try { await svc.listen(); } catch (e) { await svc.close(); await new Promise((r) => { issuerSrv.close(r); }); throw e; }
+    return { port, agentPort, origin, w, issuerSrv, cert, page, logs, svc };
+  });
   const pageTls = { tls: { ca: cert } };
   const agentTls = { tls: { ca: cert, key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') } };
   const browser = (method, path, body, extra = {}) => call(port, method, path, { body, headers: { host: `${RP}:${port}`, ...(method === 'POST' ? { origin } : {}), ...extra }, ...pageTls });

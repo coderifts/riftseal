@@ -5,7 +5,6 @@ Every function returns a list of reasons, {object, code, message} as the JS veri
 the text are the JS ones (src/verifier/mandate.js, approvals.js, permit.js, receipt.js), measured by python/tests/test_parity.py."""
 import base64
 import hashlib
-import json
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -15,6 +14,7 @@ from ..cbor import encode
 from ..digest import digest
 from ..thumbprint import thumbprint, public_key_from_cose
 from ..cbor import CborError
+from ..json_bytes import JsonBytesError, parse_json_bytes
 from .constants import (
     PROJECTION_VERSIONS, PROVES, PROVES_CEILINGS, OUTCOMES, DECISIONS, ENFORCEMENT, GIT_ENFORCEMENT, OBSERVED_VIA, INVENTORY, SOLO_SUBSTITUTES,
     PRECONDITIONS, ATTESTATION_STATUS, CLAIMS, PERMIT_MAX_TTL, LEEWAY, MAX_TIME_ERROR_BOUND, min_proves, proves_above,
@@ -117,8 +117,8 @@ def _record(rec, mandate, permit, receipt):
     if len(ad) < 37 or not ad[32] & UV:
         return ("E_APPROVAL_UV", "the UV bit is not set (MIP-OBJ-18)"), None
     try:
-        cd = json.loads(cdj.decode("utf-8", errors="replace"))
-    except ValueError:
+        cd = parse_json_bytes(cdj)  # audit-5 (M19): strict UTF-8, no NaN, as the JS verifier
+    except JsonBytesError:
         cd = None
     try:
         challenge = base64.urlsafe_b64encode(hashlib.sha256(nonce + encode(content)).digest()).rstrip(b"=").decode()

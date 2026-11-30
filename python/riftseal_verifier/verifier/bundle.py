@@ -1,7 +1,8 @@
 """Loads a bundle: from a directory (fixed file names) or from individually given paths."""
-import json
 import os
 import re
+
+from ..json_bytes import JsonBytesError, parse_json_bytes
 
 FILES = {
     "receipt": "receipt.cbor", "permit": "permit.cbor", "mandate": "mandate.cbor", "policy": "policy.cbor",
@@ -23,8 +24,11 @@ def _read(path):
 
 
 def _json(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    """audit-5 (M19): pin.json and as-of.json by the strict reading of json_bytes (UTF-8, no NaN or Infinity), as the JS loader."""
+    try:
+        return parse_json_bytes(_read(path))
+    except JsonBytesError as e:
+        raise JsonBytesError(f"{path}: {e}") from None
 
 
 _NO_PIN = object()
@@ -101,8 +105,8 @@ def load_bundle_file(data, pin=_NO_PIN):
                 continue
             if name.endswith(".json"):
                 try:
-                    b[fixed[name]] = json.loads(value.decode("utf-8"))
-                except (ValueError, UnicodeDecodeError):
+                    b[fixed[name]] = parse_json_bytes(value)
+                except JsonBytesError:
                     raise BundleFileError(f"{BUNDLE_FILE_NAME}: {name} is not JSON") from None
             else:
                 b[fixed[name]] = value

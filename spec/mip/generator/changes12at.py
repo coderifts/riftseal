@@ -473,18 +473,42 @@ U_213 = ("MIP-WIRE-4, MIP-WIRE-6, MIP-WIRE-11, MIP-MCP-8, MIP-MCP-11, MIP-MCP-15
          "the transform's secret query fields are added beside it and never merge with the binding's data. An interactive pattern is "
          "no Permit exemption: a request on it without a Permit is held, in interactive and autonomous mode alike; the pattern decides "
          "only whether the issuer's Permit can be automatic (MIP-UI-2). The broker's secrets are in no return value, log or error "
-         "message: the sent log keeps the wire digest, the method, the path, the header names and the first eight hex digits of each "
-         "secret's SHA-256, bounded; the outgoing bytes stay inside the broker. A forward without a Permit applies its rules to what "
+         "message: the sent log keeps the wire digest, the method, the path, the header names and the first eight hex digits of the "
+         "SHA-256 of each secret value as the vault returns it, bounded; the outgoing bytes stay inside the broker. A forward without a Permit applies its rules to what "
          "goes out: an `id` parameter is not `.` or `..`, the inference rules read the JSON of the bytes sent, not a JSON the caller "
          "gives beside them. No new rule, conformance test or field; one new code, E_NOT_PREPARED (a send that is not this broker's "
-         "preparation); code: src/broker/canonical.js, src/broker/wire.js, "
+         "preparation, or one already sent); code: src/broker/canonical.js, src/broker/wire.js, "
          "src/broker/broker.js, src/broker/egress.js, src/adapter/mcp/adapter.js, src/executor/package.js.")
+
+U_214 = ("MIP-VER-25, MIP-VER-19, MIP-OBJ-28, MIP-GIT-17, MIP-GIT-28 (audit-5): the parity of the two verifiers, the hosted check "
+         "after a stop and the environment file. An RFC 3161 token in receipt header 270 whose SignedData lacks one of version, "
+         "digestAlgorithms, encapContentInfo and signerInfos, or whose signed attribute is not exactly attrType and attrValues (RFC "
+         "5652 §5.3), is E_ANCHOR_FORMAT on both verifiers (the receipt is unanchored), never an exception, and an `anchor_sources` "
+         "value that is not a list is no source (E_ANCHOR_SOURCE). A key entry of the pin is an object whose `cose_key` is a hex "
+         "string of whole bytes (either case; no prefix, whitespace or other digit, not empty) and whose `kid` is the RFC 9679 "
+         "thumbprint in lower-case hex, else E_PIN with the same message on both sides; a JSON input of the verifier (pin.json, "
+         "as-of.json, the --pin file, a JSON entry of bundle.cbor, the clientDataJSON) is UTF-8 without NaN or Infinity and nested at "
+         "most 512 deep, else it is no JSON, and the issuer and the approver read the clientDataJSON the same way (else E_CLIENT_DATA). The depth of a MIP-VER-19 or MIP-DEF-21 chain has no limit: both verifiers walk the "
+         "chain without recursion and each element once, so a chain of 100 000 elements gives its newest element (the JS recursion "
+         "stopped near 9 000 with an exception). In the full RFC 8785 number form an integer is its IEEE 754 double (RFC 8785 "
+         "§3.2.2.3: 2^53 + 1 is 9007199254740992); the strict form of the verifier output (safe integers only) is unchanged. A "
+         "riftseal check run on the group head is no decision while the record is ATTEMPTED without a transition observer entry "
+         "(a stop after the check run, before the observer): any run for the head, the poll included, runs the target check again "
+         "and its measurement decides; a tree that reads and matches posts its own success run and goes to the observer, one that "
+         "reads and differs is the REJECTED `diff_mismatch` leaf with the failure report, whose failure run is the head's latest, "
+         "and an unread one stays ATTEMPTED and after the window is the expiry, REJECTED `other` without a failure report and "
+         "without revocation. A value of the environment file does not begin with `=` (zsh expands such a word to a command path) "
+         "and is at most 64 KiB, else E_ENV with its line number, without the value; `[`, `]`, `?` and `&` stay outside the "
+         "grammar, so an IPv6 listen address and a public URL with a query cannot be written into the file and the env step "
+         "refuses them by name. No new rule, conformance test, code or field; code: src/anchor-tsa.js, src/verifier/anchor.js, "
+         "src/verifier/keys.js, src/verifier/json-bytes.js, src/verifier/status.js, src/webauthn/checks.js, python/riftseal_verifier/, "
+         "src/executor/github-hook/hosted-check.js, src/executor/github-hook/fallback.js, src/provision/env-file.js.")
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
               ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208),
               ("U-209", "decision (wording)", U_209), ("U-210", "decision (wording)", U_210),
               ("U-211", "decision (wording)", U_211), ("U-212", "decision (wording)", U_212),
-              ("U-213", "decision (wording)", U_213)]
+              ("U-213", "decision (wording)", U_213), ("U-214", "decision (wording)", U_214)]
 
 EDITS = [
     *EDITS,
@@ -528,7 +552,8 @@ EDITS = [
      "limit, and the persisted epochs (new code E_EPOCH_FILE), and U-209 and U-210, the scope of a break-glass decision and the store "
      "of an activation, and U-211, the observed push and the unread tree of the hosted check, and U-212, the whole body or no "
      "approval, the unread chain, the enrollment invitation and the environment file, and U-213, the broker's request line, "
-     "secrets and forward; the other rules"),
+     "secrets and forward, and U-214, the parity of the two verifiers, the hosted check after a stop and the environment file's "
+     "values; the other rules"),
     ("| MIP-CONF-251 | negative | Request of an interactive mode outside the patterns; held. |",
      "| MIP-CONF-251 | negative | Request of an interactive mode outside the patterns; held. A request on a pattern without a Permit, "
      "in interactive or autonomous mode, is held too: the pattern is no Permit exemption (MIP-UI-2, 1.2at U-213). |"),

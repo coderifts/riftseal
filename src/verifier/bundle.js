@@ -2,6 +2,7 @@
 // The verifier does not read unknown files in the directory (for example expect.json).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseJsonBytes, JsonBytesError } from './json-bytes.js';
 
 export const BUNDLE_FILES = Object.freeze({
   receipt: 'receipt.cbor',
@@ -30,7 +31,8 @@ export const BUNDLE_LISTS = Object.freeze({
 export const BUNDLE_LIST_EXT = Object.freeze({ keyChanges: 'cose' });
 
 const bytes = (p) => new Uint8Array(readFileSync(p));
-const json = (p) => JSON.parse(readFileSync(p, 'utf8'));
+// audit-5 (M19): pin.json and as-of.json by the strict reading of json-bytes.js (UTF-8, no NaN or Infinity), as the Python loader
+const json = (p) => { try { return parseJsonBytes(readFileSync(p)); } catch (e) { if (e instanceof JsonBytesError) throw new Error(`${p}: ${e.message}`); throw e; } };
 
 /**
  * From a directory: the BUNDLE_FILES names and the BUNDLE_LISTS <prefix>.<n>.cbor files. recovery-pin-1b (U-203): with `pin` (the

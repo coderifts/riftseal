@@ -70,7 +70,15 @@ def _num(v, integers_only):
         return _es_number(v)
     if integers_only and abs(v) > SAFE:
         raise JcsError("E_NUMBER", f"not a safe integer: {v}")
-    return str(v)
+    if integers_only:
+        return str(v)
+    # audit-5 (MIP 1.2at U-214): RFC 8785 §3.2.2.3 serializes the IEEE 754 double of the number, so an integer is rounded to its
+    # double first (2^53 + 1 is 9007199254740992, 2^64 is 18446744073709552000, as in the JS JCS); one beyond the double range is
+    # Infinity, which is no JSON number
+    try:
+        return _es_number(float(v))
+    except OverflowError:
+        raise JcsError("E_NUMBER", "NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)") from None
 
 
 def _utf16_key(s):

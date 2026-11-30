@@ -29,10 +29,19 @@ export function keyEntry(coseKey) {
   return { kid: thumbprint(coseKey), coseKey, key };
 }
 
-/** The pin-file key list ([{ kid, cose_key }] in hex) → key entries; the kid must equal the thumbprint, otherwise an error. */
+/** audit-5 (M19): a hex string of whole bytes, either case (the pin's hexList rule); no prefix, no whitespace, not empty. */
+export const HEX_BYTES = /^(?:[0-9a-fA-F]{2})+$/;
+
+/**
+ * The pin-file key list ([{ kid, cose_key }] in hex) → key entries; the kid must equal the thumbprint, otherwise an error. audit-5
+ * (M19): an entry is an object, its cose_key a HEX_BYTES string (a hex that Buffer.from would cut short at its first non-hex digit
+ * is refused, as the Python verifier refuses it), each with the same message as python/riftseal_verifier/keys.py.
+ */
 export function pinnedKeys(list, label) {
   if (!Array.isArray(list)) throw new Error(`pin: the ${label} list is missing`);
   return list.map((e, i) => {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) throw new Error(`pin: ${label}[${i}] is not an object with kid and cose_key`);
+    if (typeof e.cose_key !== 'string' || !HEX_BYTES.test(e.cose_key)) throw new Error(`pin: ${label}[${i}].cose_key is not a hex string of whole bytes`);
     const entry = keyEntry(decode(new Uint8Array(Buffer.from(e.cose_key, 'hex'))));
     if (!entry) throw new Error(`pin: ${label}[${i}] is not a supported COSE_Key`);
     if (Buffer.from(entry.kid).toString('hex') !== e.kid) throw new Error(`pin: ${label}[${i}] kid is not the RFC 9679 thumbprint of the key`);

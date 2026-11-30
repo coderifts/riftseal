@@ -7,6 +7,7 @@ import json
 import os
 
 from ..cbor import decode
+from ..json_bytes import JsonBytesError, parse_json_bytes
 from .bundle import load_bundle_dir, load_bundle_file
 from .core import verify_bundle
 
@@ -70,9 +71,10 @@ _NOT_JSON = object()
 
 
 def _parse_json(data):
+    """audit-5 (M19): the strict reading of json_bytes (UTF-8, no NaN or Infinity), the JS pin source's too."""
     try:
-        return json.loads(data.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+        return parse_json_bytes(data)
+    except JsonBytesError:
         return _NOT_JSON
 
 

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { X509Certificate } from 'node:crypto';
 import { githubWorld } from './p3/github-world.js';
-import { machine, provision, freePort, macTrustExec } from './p5/provisioned.js';
+import { machine, provision, macTrustExec } from './p5/provisioned.js';
 import { APPROVER_FILES } from '../src/approver/config.js';
 import { ENV_FILE } from '../src/provision/steps.js';
 import { decode } from '../src/cbor.js';
@@ -25,6 +25,7 @@ import {
 } from '../src/provision/approver-step.js';
 import { approverPageCertificate, caCertificate, clientCertificate, p256, privatePem } from '../src/provision/material.js';
 import { boundedAfter } from './bounded-after.js';
+import { listenZero } from './free-port.js';
 
 const RP = 'approve.riftseal.invalid';
 const NOW = 1795000000;
@@ -155,13 +156,13 @@ test('approver-3c step: a host-name-restricted trust setting (verify-cert passes
 });
 
 test('approver-3 ports: a free port; a port in use names its listening process (lsof), or says it is not known', async () => {
-  const port = await freePort();
-  assert.deepEqual(await portUse(port, () => ({ status: 1 })), { free: true, owner: null });
-  const s = createServer(); await new Promise((r) => s.listen(port, '127.0.0.1', r));
+  // audit-5 F1 (M23): the listener first, on port 0 (no port taken between a free-port probe and the listen); the free case after it
+  const s = createServer(); const port = await listenZero(s);
   try {
     assert.deepEqual(await portUse(port, () => ({ status: 0, stdout: 'p4242\ncnode\n' })), { free: false, owner: 'process 4242 (node) listens on it' });
     assert.deepEqual(await portUse(port, () => ({ error: { code: 'ENOENT' } })), { free: false, owner: 'its process is not known (lsof is not available or gave nothing)' });
   } finally { await new Promise((r) => s.close(r)); }
+  assert.deepEqual(await portUse(port, () => ({ status: 1 })), { free: true, owner: null });
 });
 
 /** keys, apps and the software authenticator; then `run` with the given answers. */
@@ -350,8 +351,9 @@ test('approver-3 env: a port in use is E_ENV with the measured process; the prov
   const m = await machine(gw);
   const busy = createServer();
   try {
-    const port = Number(m.env.RIFTSEAL_APPROVER_AGENT_PORT);
-    await new Promise((r) => busy.listen(port, '127.0.0.1', r));
+    // audit-5 F1 (M23): the busy listener on port 0 first, and the machine's agent port is that one (not a port chosen before)
+    const port = await listenZero(busy);
+    m.env.RIFTSEAL_APPROVER_AGENT_PORT = String(port);
     m.seams.exec = (cmd) => (cmd === 'lsof' ? { status: 0, stdout: 'p777\ncriftseal-approver\n' } : { status: 0, stdout: 'ok' });
     const run = await provisioned(gw, m);
     assert.equal(run.code, 1);

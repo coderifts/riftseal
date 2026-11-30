@@ -3,6 +3,7 @@
 // (rpIdHash, the UP, UV, BE and AT flags, the sign count). One function each, so the three sides cannot drift (approver-2, the gaps
 // R5, R12 of approver-1). node:crypto only, no dependency (Peter's decision D3).
 import { createHash } from 'node:crypto';
+import { parseJsonBytes } from '../verifier/json-bytes.js';
 
 export const FLAGS = Object.freeze({ UP: 0x01, UV: 0x04, BE: 0x08, AT: 0x40, ED: 0x80 });
 const B64URL = /^[A-Za-z0-9_-]+$/;
@@ -28,7 +29,8 @@ const same = (a, b) => a.length === b.length && Buffer.compare(Buffer.from(a), B
  */
 export function checkClientData(bytes, { type, challenge, origin = null }) {
   let cd = null;
-  try { cd = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { cd = null; }
+  // audit-5 F1 (M19, 1.2at U-214): the verifiers' reading (src/verifier/json-bytes.js, python json_bytes.py): strict UTF-8, no NaN
+  try { cd = parseJsonBytes(bytes); } catch { cd = null; }
   if (!cd || typeof cd !== 'object' || cd.type !== type || typeof cd.challenge !== 'string') fail('E_CLIENT_DATA', `the clientDataJSON is not ${type}`);
   if (!B64URL.test(cd.challenge)) fail('E_CHALLENGE_ENCODING', 'the challenge must be base64url (MIP-OBJ-27), not base64');
   if (cd.challenge !== challenge) fail('E_CHALLENGE', 'the challenge is not SHA-256(nonce ‖ the deterministic CBOR array of the content) (MIP-DEF-20)');

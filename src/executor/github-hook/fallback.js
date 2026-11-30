@@ -97,7 +97,15 @@ export class FallbackPoller {
     if (this.seen.has(`${kind}:${head}`) || this.hook.inFlight(kind, head)) return;
     const has = await this.#hasRun(head);
     if (has.error) { out.errors.push(has.error); return; }
-    if (has.has) { this.seen.add(`${kind}:${head}`); return; }
+    if (has.has) {
+      // audit-5 (H7c, MIP 1.2at U-214): a group head with a check run whose consumption is still ATTEMPTED without an observer entry
+      // (a stop between the check run and the observer) is run again; any other head with a check run is left alone
+      let unsettled = false;
+      if (kind === 'mg') {
+        try { unsettled = (await this.hook.unsettledGroupHead?.(head)) === true; } catch (e) { out.errors.push(`the consumption of ${head} cannot be read: ${e.message}`); return; }
+      }
+      if (!unsettled) { this.seen.add(`${kind}:${head}`); return; }
+    }
     let run;
     if (kind === 'pr') run = () => this.hook.pullRequest({ action: 'synchronize', pull_request: { number: meta.number, head: { sha: head } } });
     else {

@@ -5,10 +5,16 @@
 // `set -a; . riftseal.env`, the instruction the file's first line carried before audit-3) has no character the shell gives a
 // meaning: no whitespace, quote, `$`, backtick, backslash, `;`, `|`, `&`, `<`, `>`, `(`, `)`, `{`, `}`, `[`, `]`, `*`, `?`, `!`,
 // `~`, `#` or `^`. A line that does not follow it is E_ENV with its line number; the value is never in the message.
+// audit-5 (M10b, M10c, MIP 1.2at U-214): a value does not begin with `=` (zsh expands a word that begins with `=` to a command's path:
+// KEY==ls is /bin/ls there; bash and dash keep it literal); an `=` inside the value stays allowed. A value is at most ENV_VALUE_MAX
+// characters (64 KiB). The grammar takes no `[`, `]`, `?` or `&`: an IPv6 listen address and a public URL with a query cannot be
+// written into the file (`publicUrlIssue` and `parseListen` alone would take them; the env step refuses them with E_ENV by name).
 import { readFileSync } from 'node:fs';
 
 /** The characters a value may hold (none of them means anything to a POSIX shell inside an assignment). */
-export const ENV_VALUE = /^[A-Za-z0-9._:/@%+,=-]*$/;
+export const ENV_VALUE = /^(?!=)[A-Za-z0-9._:/@%+,=-]*$/;
+/** The longest value (characters, which are bytes here: the grammar is ASCII), 64 KiB. */
+export const ENV_VALUE_MAX = 64 * 1024;
 const ENV_KEY = /^[A-Z][A-Z0-9_]*$/;
 
 export class EnvFileError extends Error {
@@ -16,8 +22,12 @@ export class EnvFileError extends Error {
 }
 
 /** Why a value cannot be written into the environment file (null: it can). The value itself is not repeated. */
-export const envValueIssue = (value) => (typeof value === 'string' && ENV_VALUE.test(value) ? null
-  : 'the value holds a character outside [A-Za-z0-9._:/@%+,=-] (whitespace, a quote, or a character a shell gives a meaning)');
+export const envValueIssue = (value) => {
+  if (typeof value === 'string' && value.length > ENV_VALUE_MAX) return `the value is longer than ${ENV_VALUE_MAX} characters (64 KiB)`;
+  if (typeof value === 'string' && value.startsWith('=')) return 'the value begins with = (zsh expands a word that begins with = to a command path)';
+  return typeof value === 'string' && ENV_VALUE.test(value) ? null
+    : 'the value holds a character outside [A-Za-z0-9._:/@%+,=-] (whitespace, a quote, or a character a shell gives a meaning)';
+};
 
 /**
  * The variables of an environment file's text. @param name the file's name for the messages

@@ -13,6 +13,7 @@ import { EventEmitter } from 'node:events';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { get } from 'node:http';
 import { createServer, connect } from 'node:net';
+import { listenZero } from './free-port.js';
 import { join } from 'node:path';
 import { runProvisionCli } from '../src/provision/cli.js';
 import { JOURNAL_FILE, Journal } from '../src/provision/journal.js';
@@ -306,27 +307,34 @@ test('installer-1 rulesets: a refused write (HTTP 403) prints the JSON and the s
   } finally { m.cleanup(); await gw.close(); }
 });
 
-/** A TCP forwarder: the "tunnel" from the public port to the webhook listen address. */
-async function forwarder(fromPort, toPort) {
+/**
+ * A TCP forwarder: the "tunnel" from the public port to the webhook listen address. audit-5 F1 (M23): it listens on port 0 from the
+ * start (its port is the public URL's, so nothing takes it in between) and refuses every connection until `run(toPort)` (the tunnel
+ * runs); `stop()` closes it. @returns { port, run, stop }
+ */
+async function forwarder() {
   const open = new Set();
+  let toPort = null;
   const srv = createServer((sock) => {
+    open.add(sock);
+    if (toPort === null) { sock.destroy(); return; }
     const up = connect(toPort, '127.0.0.1');
-    open.add(sock); open.add(up);
+    open.add(up);
     sock.pipe(up).pipe(sock);
     up.on('error', () => sock.destroy()); sock.on('error', () => up.destroy());
   });
-  await new Promise((r, j) => { srv.once('error', j); srv.listen(fromPort, '127.0.0.1', r); });
+  const port = await listenZero(srv);
   // a keep-alive client socket would hold close() open: every piped socket is destroyed
-  return () => new Promise((r) => { for (const x of open) x.destroy(); srv.close(() => r()); });
+  return { port, run: (to) => { toPort = to; }, stop: () => new Promise((r) => { for (const x of open) x.destroy(); srv.close(() => r()); }) };
 }
 
 test('installer-1 tunnel: the config.yml (http2, the hostname, the listen address, the webhook certificate as the origin CA) in the runtime directory; cloudflared only asked its version, the sudo service install printed for the operator; a public URL not reached waits for the Enter and is probed again; a second failure is E_TUNNEL', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);
-  let stop = null;
+  let tunnel = null;
   try {
-    const publicPort = await freePort();
-    m.env[PUBLIC_URL] = `https://127.0.0.1:${publicPort}/webhook`;
+    tunnel = await forwarder();
+    m.env[PUBLIC_URL] = `https://127.0.0.1:${tunnel.port}/webhook`;
     exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
     exits(await provision(gw, m, ['apps']), 0);
     const calls = [];
@@ -335,7 +343,7 @@ test('installer-1 tunnel: the config.yml (http2, the hostname, the listen addres
     assert.equal(down.code, 1, said(down));
     assert.match(down.err, /^E_TUNNEL: /);
     const hookPort = m.env.RIFTSEAL_GITHUB_WEBHOOK_LISTEN.split(':')[1];
-    const up = await run(gw, m, ['tunnel'], { exec, answers: { 'Press Enter when the tunnel runs': async () => { stop = await forwarder(publicPort, Number(hookPort)); return ''; } } });
+    const up = await run(gw, m, ['tunnel'], { exec, answers: { 'Press Enter when the tunnel runs': () => { tunnel.run(Number(hookPort)); return ''; } } });
     assert.equal(up.code, 0, up.err);
     assert.match(up.out, /^tunnel: not reached yet: /m);
     assert.match(up.out, /^tunnel: measured: the public URL reached this runtime \(401 to an unsigned probe\)/m);
@@ -348,7 +356,7 @@ test('installer-1 tunnel: the config.yml (http2, the hostname, the listen addres
     assert.deepEqual(calls.filter(([c]) => c !== 'security' && c !== 'plutil'), [['cloudflared', '--version'], ['cloudflared', '--version']]);
     assert.equal(journalOf(m).tunnel.hostname, '127.0.0.1');
     assert.match((await provision(gw, m, ['status'])).out, new RegExp(`^tunnel: 127\\.0\\.0\\.1 → https://127\\.0\\.0\\.1:${hookPort} measured`, 'm'));
-  } finally { await stop?.(); m.cleanup(); await gw.close(); }
+  } finally { await tunnel?.stop(); m.cleanup(); await gw.close(); }
 });
 
 test('installer-1 the RP ID: credentials registered for another RP ID are E_CREDENTIALS_RP_ID with the re-enrollment; after an RP ID change the mandate signed for the old one is not adopted, the approver step says what moves, and credentials enrolled for the new RP ID are signed', async () => {

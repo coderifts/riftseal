@@ -83,7 +83,7 @@ def verify_anchor(data, receipt_signature_field, anchor_sources):
             tree_size = arr[0]
     kid, alg = ph.get(4), ph.get(1)
     src = None
-    for s in anchor_sources or []:
+    for s in anchor_sources if isinstance(anchor_sources, list) else []:  # audit-5 (H11): the JS Array.isArray
         if isinstance(s, dict) and s.get("kind") == "log":
             e = key_entry(s.get("public_key"))
             if e is not None and e.kid == kid:
