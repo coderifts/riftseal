@@ -8,6 +8,7 @@ import { canonicalBytes, JcsError } from '../jcs.js';
 import { SealError, PreSealError } from '../sealer/errors.js';
 import { checkPackage, checkSalts } from '../sealer/structure.js';
 import { DEFAULT_ADAPTERS } from '../sealer/passport.js';
+import { checkPath } from '../broker/canonical.js';
 
 export { SealError };
 
@@ -15,7 +16,8 @@ const M = (e) => new Map(e);
 
 /** HTTP binding (MIP-WIRE-2 non-MCP array) for a broker target. */
 export function httpBinding({ host, method, path, body, domain, effectClass = 'MUTATE', reversibility = 'none', precondition = 'atomic_on_write' }) {
-  const request = ['https', host, method, path, [], 'application/json', digest('input', new TextEncoder().encode(body))];
+  // audit-4 (C1): the path grammar before the seal (src/broker/canonical.js, E_PATH)
+  const request = ['https', host, method, checkPath(path), [], 'application/json', digest('input', new TextEncoder().encode(body))];
   return M([
     ['form', 'request'], ['atomicity_domain', domain], ['effect_class', effectClass], ['reversibility', reversibility],
     ['precondition', precondition], ['predicates', M([])], ['action_digest', digest('action-digest', encode(request))], ['wire_digest', null],

@@ -42,7 +42,8 @@ export function classify(policy, req) {
 
 const STRICT = {
   int: (v) => /^-?\d{1,18}$/.test(v),
-  id: (v) => /^[A-Za-z0-9_.-]{1,128}$/.test(v),
+  // audit-4 (M18): `.` and `..` are path steps, not ids (a route parameter is decoded before the check, so %2e%2e is `..` too)
+  id: (v) => /^[A-Za-z0-9_.-]{1,128}$/.test(v) && v !== '.' && v !== '..',
   enum: (v, s) => (s.get('values') ?? []).includes(v),
 };
 

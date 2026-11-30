@@ -5,7 +5,7 @@
 // from configuration; the client's raw frame (framing, header order, number and escape forms) never enters (MIP-WIRE-7).
 import { compareBytes, encode } from '../cbor.js';
 import { digest } from '../digest.js';
-import { canonicalBody, canonicalQuery, hostAuthority } from './canonical.js';
+import { canonicalBody, canonicalQuery, checkPath, hostAuthority } from './canonical.js';
 
 export class WireError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'WireError'; this.code = code; }
@@ -17,7 +17,8 @@ const NAME = /^[a-z0-9-]+$/;
 
 function header(name, value) {
   if (!NAME.test(name)) throw new WireError('E_HEADER_NAME', `invalid header name: ${name}`);
-  if (typeof value !== 'string' || !SAFE_VALUE.test(value)) throw new WireError('E_HEADER_VALUE', `the value of ${name} is printable ASCII`);
+  // audit-4 (M14): the message names the header, never its value (a secret's value never enters an error)
+  if (typeof value !== 'string' || !SAFE_VALUE.test(value)) throw new WireError('E_HEADER_VALUE', `the value of ${name} is printable ASCII (the value is not shown)`);
   return [name, value];
 }
 
@@ -44,13 +45,18 @@ export function outboundRequest(r, transform, { secret, time, idempotencyKey = n
   ];
   const names = headers.map(([n]) => n);
   if (new Set(names).size !== names.length) throw new WireError('E_HEADER_DUP', 'duplicate header in the outgoing request');
-  return { method: r.method.toUpperCase(), path: r.path, query, headers, body };
+  // audit-4 (C1, H1): the path by its grammar (no CR, LF, space, ? or #); the query only from the lists above, each pair encoded
+  return { method: r.method.toUpperCase(), path: checkPath(r.path), query, headers, body };
 }
 
 const pct = (s) => encodeURIComponent(s);
 
 /** The fixed serialization: query pairs and headers in deterministic order. */
 export function serialize(o) {
+  // audit-4 (C1): every request line the broker writes, the statement and readback ones too, is one line: a token method and a
+  // path of the grammar; the query is the encoded pairs, never text appended to the path
+  if (typeof o.method !== 'string' || !/^[A-Z]+$/.test(o.method)) throw new WireError('E_METHOD', 'the method is an upper-case token');
+  checkPath(o.path);
   const q = [...o.query].sort((a, b) => compareBytes(encode(a), encode(b))).map(([n, v]) => `${pct(n)}=${pct(v)}`).join('&');
   const hs = [...o.headers].sort((a, b) => compareBytes(utf8.encode(a[0]), utf8.encode(b[0])));
   const head = `${o.method} ${o.path}${q ? `?${q}` : ''} HTTP/1.1\r\n${hs.map(([n, v]) => `${n}: ${v}\r\n`).join('')}\r\n`;

@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { targetScopeHash } from '../../issuer/activation.js';
 import { activationEvidence } from '../../executor/receipt.js';
 import { classify, checkReadParams } from '../../broker/egress.js';
+import { INTERACTIVE_NEEDS_PERMIT } from '../../broker/broker.js';
 import { parseToolsCall } from './frame.js';
 import { checkSurface } from './surface.js';
 import { observeMcp, heldMcpResult } from './outcome.js';
@@ -50,6 +51,8 @@ export class McpAdapter {
     const held = (reason) => ({ id: frame.id, held: true, reason, response: heldMcpResult(frame.id, heldId()) });
     if (o.interactive && kind !== 'interactive') return held('interactive mode request outside the pattern (MIP-MCP-8)');
     if (kind === null) return held('the tool call is in none of the tables; an annotation is not a classification (MIP-MCP-4, MIP-MCP-8)');
+    // audit-4 (H2, MIP-UI-2): an interactive pattern needs a Permit (interactive or autonomous mode); the pattern decides only auto
+    if (kind === 'interactive') return held(INTERACTIVE_NEEDS_PERMIT);
     if (kind === 'read') {
       const query = Object.entries(frame.call.arguments).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
       const bad = checkReadParams(this.broker.policy, { ...req, query });

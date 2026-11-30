@@ -466,10 +466,25 @@ U_212 = ("MIP-XLT-2, MIP-XLT-3, MIP-XLT-10, MIP-GIT-7, MIP-GIT-28 (audit-3): the
          "code: src/xlt/render.js, src/executor/github-hook/permit-chain.js, src/issuer/github/inventory.js, src/provision/agent.js, "
          "src/provision/steps.js, src/provision/env-file.js.")
 
+U_213 = ("MIP-WIRE-4, MIP-WIRE-6, MIP-WIRE-11, MIP-MCP-8, MIP-MCP-11, MIP-MCP-15, MIP-UI-2 (audit-4): the broker's request line, its "
+         "secrets and its forward. The path of a request binding is an absolute RFC 3986 path of pchar and `/` (no CR, LF, space or other "
+         "control character, no `?`, no `#`), checked before the seal and before every request line the broker writes; otherwise "
+         "E_PATH, nothing is sent and the Permit is not consumed. A query comes only from the binding's query list, each pair encoded; "
+         "the transform's secret query fields are added beside it and never merge with the binding's data. An interactive pattern is "
+         "no Permit exemption: a request on it without a Permit is held, in interactive and autonomous mode alike; the pattern decides "
+         "only whether the issuer's Permit can be automatic (MIP-UI-2). The broker's secrets are in no return value, log or error "
+         "message: the sent log keeps the wire digest, the method, the path, the header names and the first eight hex digits of each "
+         "secret's SHA-256, bounded; the outgoing bytes stay inside the broker. A forward without a Permit applies its rules to what "
+         "goes out: an `id` parameter is not `.` or `..`, the inference rules read the JSON of the bytes sent, not a JSON the caller "
+         "gives beside them. No new rule, conformance test or field; one new code, E_NOT_PREPARED (a send that is not this broker's "
+         "preparation); code: src/broker/canonical.js, src/broker/wire.js, "
+         "src/broker/broker.js, src/broker/egress.js, src/adapter/mcp/adapter.js, src/executor/package.js.")
+
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
               ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208),
               ("U-209", "decision (wording)", U_209), ("U-210", "decision (wording)", U_210),
-              ("U-211", "decision (wording)", U_211), ("U-212", "decision (wording)", U_212)]
+              ("U-211", "decision (wording)", U_211), ("U-212", "decision (wording)", U_212),
+              ("U-213", "decision (wording)", U_213)]
 
 EDITS = [
     *EDITS,
@@ -512,7 +527,11 @@ EDITS = [
      "test MIP-CONF-893), `merge_group_size` null as not measured (new test MIP-CONF-894), the interactive budget as an issuance "
      "limit, and the persisted epochs (new code E_EPOCH_FILE), and U-209 and U-210, the scope of a break-glass decision and the store "
      "of an activation, and U-211, the observed push and the unread tree of the hosted check, and U-212, the whole body or no "
-     "approval, the unread chain, the enrollment invitation and the environment file; the other rules"),
+     "approval, the unread chain, the enrollment invitation and the environment file, and U-213, the broker's request line, "
+     "secrets and forward; the other rules"),
+    ("| MIP-CONF-251 | negative | Request of an interactive mode outside the patterns; held. |",
+     "| MIP-CONF-251 | negative | Request of an interactive mode outside the patterns; held. A request on a pattern without a Permit, "
+     "in interactive or autonomous mode, is held too: the pattern is no Permit exemption (MIP-UI-2, 1.2at U-213). |"),
 ]
 
 def apply(as_text):

@@ -39,7 +39,8 @@ test('MIP-CONF-104: the broker applies the declared transformation, the recomput
     assert.equal(r.result.state, 'COMMITTED');
     assert.equal(effectFrames(bw), 1);
     const raw = bw.mock.log[0].raw;
-    assert.ok(same(raw, r.prep.expected), 'the recomputed bytes are on the wire');
+    // audit-4 (M14): the prepare result carries no outgoing bytes (they hold the secret); the wire digest is the measure
+    assert.equal(r.prep.expected, undefined, 'no outgoing bytes in the prepare result');
     assert.ok(same(wireDigest(raw), r.prep.wireDigest));
     assert.match(utf8(raw), /\r\nauthorization: Bearer /, 'the declared secret header is filled');
     assert.ok(!same(r.prep.wireDigest, r.s.pkg.get('bindings')[0].get('action_digest')), 'MIP-DIV-1: the wire_digest is not the action_digest');

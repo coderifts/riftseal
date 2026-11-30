@@ -195,13 +195,22 @@ test('MIP-CONF-232: a tool call classified as a read by readOnlyHint and not in 
   });
 });
 
-test('MIP-CONF-251: interactive mode request outside the pattern; held', async () => {
+test('MIP-CONF-251: interactive mode request outside the pattern; held. audit-4 (H2, MIP-UI-2): a request on the pattern without a Permit is held too (the pattern is no Permit exemption; it decides only whether the Permit can be automatic), interactive or autonomous; with its Permit it goes out', async () => {
   await withMcp({ policy: tables }, async (bw) => {
     const r = await bw.adapter.callTool({ rawFrame: frame('get_issue', { number: '1' }), permit: null, interactive: { pattern: 'ui-confirm', kind: 'dialog' } });
     assert.equal(r.held, true);
     assert.match(r.reason, /outside the pattern/);
-    const ok = await bw.adapter.callTool({ rawFrame: frame('confirm_dialog', {}), permit: null, interactive: { pattern: 'ui-confirm', kind: 'dialog' } });
-    assert.equal(ok.held, false);
+    for (const interactive of [{ pattern: 'ui-confirm', kind: 'dialog' }, undefined]) {
+      const unpermitted = await bw.adapter.callTool({ rawFrame: frame('confirm_dialog', {}), permit: null, interactive });
+      assert.equal(unpermitted.held, true, `an interactive request on the pattern went out without a Permit (${interactive ? 'interactive' : 'autonomous'} mode)`);
+      assert.match(unpermitted.reason, /needs a Permit \(MIP-UI-2\)/);
+    }
+    assert.equal(bw.mcpFrames(), 0, 'nothing reached the MCP server without a Permit');
+    const call = { name: 'confirm_dialog', arguments: {} };
+    const s = sealMcp(bw.w, [call]);
+    const ok = await bw.adapter.callTool({ rawFrame: frame('confirm_dialog', {}), permit: issueMcp(bw.w, s), pkg: s.pkg });
+    assert.equal(ok.result.state, 'COMMITTED', 'with its Permit the interactive request goes out');
+    assert.equal(bw.mcpFrames(), 1);
   });
 });
 

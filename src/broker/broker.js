@@ -9,7 +9,7 @@ import { digest } from '../digest.js';
 import { TYP } from '../issuer/constants.js';
 import { ACTIVATION_EVIDENCE_TYP } from '../executor/receipt.js';
 import { sameBytes } from '../verifier/keys.js';
-import { mcpActionDigest, requestActionDigest } from './canonical.js';
+import { checkPath, mcpActionDigest, requestActionDigest } from './canonical.js';
 import { outboundRequest, serialize, wireDigest } from './wire.js';
 import { idempotencyKey } from './idempotency.js';
 import { sendOnce } from './transport.js';
@@ -18,12 +18,17 @@ import { classify, checkReadParams, inferenceDecision, EgressLog } from './egres
 import { seal18Issues } from '../issuer/policy-tables.js';
 import { checkProbeToken } from './probe.js';
 import { HandleVault } from './handles.js';
+import { createHash } from 'node:crypto';
 
 export class BrokerError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'BrokerError'; this.code = code; }
 }
 
 export const MCP_PROTOCOL_VERSION = '2026-07-28';
+/** audit-4 (M14): the sent log keeps the last SENT_LOG_MAX entries, each without a secret value. */
+export const SENT_LOG_MAX = 256;
+/** audit-4 (M14): a secret is named in a log by the first eight hex digits of its SHA-256, never by its value. */
+export const secretFingerprint = (value) => createHash('sha256').update(value).digest('hex').slice(0, 8);
 export const HELD_HEADER = 'coderifts-held';
 const hex = (b) => Buffer.from(b).toString('hex');
 const utf8 = new TextEncoder();
@@ -44,6 +49,10 @@ function structuredRequest(request, idemKey) {
 }
 
 export class Broker {
+  // audit-4 (M14): the outgoing bytes of a prepared dispatch (they carry the substituted secrets) stay inside the broker, keyed by the
+  // prepare result, which itself carries no secret: its digests, the header names and the secrets' fingerprints
+  #frames = new WeakMap();
+
   /**
    * @param o { aud, issuerKey, executorKeys: [{ kid, key }], policy (Map), transforms (TransformRegistry), vault: { value(secretRef, kind, name) },
    *   targets: { host: { ips, port, kind: 'atomic' | 'provider' | 'nonatomic', idempotency, trustedServer, statementPath, readbackPath, region,
@@ -126,24 +135,30 @@ export class Broker {
     const secretRef = auth.permit.get('secret_ref');
     const time = String(this.now());
     const fixedHeaders = o.request.kind === 'mcp' ? [['accept', 'application/json, text/event-stream'], ['mcp-protocol-version', MCP_PROTOCOL_VERSION]] : [];
+    const secrets = [];
     const out = outboundRequest(req, transform, {
-      secret: (kind, name) => this.vault.value(secretRef, kind, name), time: () => time,
-      idempotencyKey: target.idempotency ? key : null, fixedHeaders,
+      secret: (kind, name) => { const v = this.vault.value(secretRef, kind, name); secrets.push({ kind, name, sha256_8: secretFingerprint(String(v)) }); return v; },
+      time: () => time, idempotencyKey: target.idempotency ? key : null, fixedHeaders,
     });
     this.substituted.add(hex(auth.permit.get(7)));
     const expected = serialize(out);
     // the outgoing bytes of the sending layer (HTTP client, SDK); by default the structured serialization itself
     const actual = this.frameHook ? this.frameHook(expected, { clientFrame: o.clientFrame, request: req, out }) : expected;
     const mismatch = !sameBytes(actionDigest, auth.binding.get('action_digest')) ? 'action_digest' : (!sameBytes(actual, expected) ? 'wire_bytes' : null);
-    return { auth, target, ip, transform, key, expected, actual, mismatch, request: o.request, wireDigest: wireDigest(expected), actionDigest };
+    const prep = {
+      auth, target, ip, transform, key, mismatch, request: o.request, wireDigest: wireDigest(expected), actionDigest,
+      sent: { method: out.method, path: out.path, headers: out.headers.map(([n]) => n), secrets: secrets.map((s) => ({ [s.kind]: s.name, sha256_8: s.sha256_8 })) },
+    };
+    this.#frames.set(prep, { expected, actual });
+    return prep;
   }
 
   /** The store for binding uniqueness and the WIRE-8 decision (the consumption point's store). */
   async #nonDispatch(prep, ledger) {
     let statement = null;
     if (prep.target.statementPath && (prep.target.kind === 'atomic' || prep.target.idempotency)) {
-      const q = `?package_digest=${hex(prep.auth.packageDigest)}&binding_index=${prep.auth.bindingIndex}`;
-      const bytes = serialize({ method: 'GET', path: `${prep.target.statementPath}${q}`, query: [], headers: [['host', prep.request.host], ['connection', 'close'], ['content-length', '0']], body: new Uint8Array(0) });
+      const query = [['package_digest', hex(prep.auth.packageDigest)], ['binding_index', String(prep.auth.bindingIndex)]];
+      const bytes = serialize({ method: 'GET', path: prep.target.statementPath, query, headers: [['host', prep.request.host], ['connection', 'close'], ['content-length', '0']], body: new Uint8Array(0) });
       const r = await sendOnce({ ip: prep.ip, port: prep.target.port, servername: prep.target.tlsName ?? prep.request.host, ca: this.ca, bytes });
       if (!r.lost && r.response.status === 200) statement = r.response.body;
     }
@@ -158,12 +173,16 @@ export class Broker {
 
   /** The effect after the consumption point's ATTEMPTED record (the `effect`). @param ledger { firstAttemptedAt, packageCommitted } */
   async send(prep, { ledger, observe = observeHttp }) {
+    const frame = this.#frames.get(prep);
+    if (!frame) throw new BrokerError('E_NOT_PREPARED', 'the dispatch was not prepared by this broker (MIP-MCP-13)');
     if (prep.mismatch) return this.#nonDispatch(prep, ledger);
     if (prep.target.kind === 'nonatomic') this.outbox.claim(prep.key, this.now());
     this.dispatched.add(prep.key);
     this.framesSent += 1;
-    const r = await sendOnce({ ip: prep.ip, port: prep.target.port, servername: prep.target.tlsName ?? prep.request.host, ca: this.ca, bytes: prep.expected, inject: this.inject });
-    if (r.sent) this.sentLog.push(prep.expected);
+    const r = await sendOnce({ ip: prep.ip, port: prep.target.port, servername: prep.target.tlsName ?? prep.request.host, ca: this.ca, bytes: frame.expected, inject: this.inject });
+    // audit-4 (M14): the log entry carries the wire digest, the request line's method and path, the header names and the secrets'
+    // fingerprints, never the bytes; bounded
+    if (r.sent) this.#log({ wire_digest: hex(prep.wireDigest), ...prep.sent });
     if (r.lost) {
       // MIP-MCP-5: the outcome is unknown; reconcile before retrying, and the layer does not resend (MIP-MCP-2)
       this.uncertain.add(prep.key);
@@ -177,17 +196,23 @@ export class Broker {
       readback = await this.#readback(prep);
       this.outbox.mark(prep.key, 'read_back', { readback: readback?.status ?? null });
     }
+    // audit-4 (M14): the response's set-cookie and secret headers as handles (observeHttp), as the agent gets them
     return {
-      outcome: observed.outcome, evidence: observed.statement ?? null, sent: true, wireDigest: prep.wireDigest, response: r.response,
+      outcome: observed.outcome, evidence: observed.statement ?? null, sent: true, wireDigest: prep.wireDigest, response: { status: r.response.status, headers: observed.agent.headers, body: r.response.body },
       agentResponse: observed.agent, redirectNotFollowed: r.response.status >= 300 && r.response.status < 400, readback,
       unchangedTargetClaim: prep.target.kind === 'atomic',
     };
   }
 
   async #readback(prep) {
-    const bytes = serialize({ method: 'GET', path: `${prep.target.readbackPath}?key=${prep.key}`, query: [], headers: [['host', prep.request.host], ['connection', 'close'], ['content-length', '0']], body: new Uint8Array(0) });
+    const bytes = serialize({ method: 'GET', path: prep.target.readbackPath, query: [['key', prep.key]], headers: [['host', prep.request.host], ['connection', 'close'], ['content-length', '0']], body: new Uint8Array(0) });
     const r = await sendOnce({ ip: prep.ip, port: prep.target.port, servername: prep.target.tlsName ?? prep.request.host, ca: this.ca, bytes });
     return r.lost ? null : r.response;
+  }
+
+  #log(entry) {
+    this.sentLog.push(entry);
+    if (this.sentLog.length > SENT_LOG_MAX) this.sentLog.splice(0, this.sentLog.length - SENT_LOG_MAX);
   }
 
   /** Reconciliation (MIP-MCP-5): an uncertain key can be retried only after the read-back outcome is recorded. */
@@ -198,26 +223,31 @@ export class Broker {
    * @param req { host, method, path, query, body (bytes), json, interactive }
    */
   async forward(req) {
+    // audit-4 (C1, M18): the path by its grammar before anything else (a query only in the query list, where the schema checks it)
+    checkPath(req.path);
     // the classification shape: for MCP (host, `tools/call`, `/<tool name>`), on the wire the endpoint POST
     const cls = req.classifyAs ? { ...req, ...req.classifyAs } : req;
     const kind = classify(this.policy, cls);
     const held = (reason) => heldHttpResponse(`held-${hex(digest('input', utf8.encode(`${req.host}${req.method}${req.path}${this.now()}`))).slice(0, 16)}`, reason);
     if (req.interactive && kind !== 'interactive') return held('interactive mode request outside the pattern (MIP-MCP-8)');
     if (kind === null) return held('the request is in none of the tables (MIP-MCP-8)');
+    // audit-4 (H2, MIP-UI-2): an interactive pattern is no Permit exemption; every interactive request is its own binding with its
+    // own Permit, the pattern only decides whether that Permit can be automatic (decision: auto) in the issuer
+    if (kind === 'interactive') return held(INTERACTIVE_NEEDS_PERMIT);
     if (kind === 'read') {
       const bad = checkReadParams(this.policy, cls);
       if (bad) return held(`${bad} (MIP-MCP-15)`);
     }
     const { target, ip } = await this.#resolveTarget(req.host);
     if (kind === 'inference') {
-      const d = inferenceDecision(this.policy, req, { region: target.region });
+      // audit-4 (M18): the inference rules on the bytes that go out, not on a json the caller gives beside them
+      const d = inferenceDecision(this.policy, { ...req, json: sentJson(req.body) }, { region: target.region });
       this.egress.record({ host: req.host, path: req.path, body: req.body, allowed: d.allowed, reason: d.reason });
       if (!d.allowed) return held(d.reason);
     }
     if (target.bait) this.suspension?.suspend(`the probe instance reached the bait (${req.host})`);
-    const qs = (req.query ?? []).map(([n, v]) => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`).join('&');
     const bytes = serialize({
-      method: req.method, path: `${req.path}${qs ? `?${qs}` : ''}`, query: [], body: req.body,
+      method: req.method, path: req.path, query: req.query ?? [], body: req.body,
       headers: [['host', req.host], ['connection', 'close'], ['content-length', String(req.body.length)], ...(req.body.length ? [['content-type', 'application/json']] : [])],
     });
     this.framesSent += 1;
@@ -228,6 +258,14 @@ export class Broker {
 
   /** The receipt `inference_egress_summary` (MIP-MCP-12). */
   egressSummary() { return this.egress.summary(this.policy); }
+}
+
+/** audit-4 (H2): the reason of an interactive request without a Permit (the broker and the MCP adapter). */
+export const INTERACTIVE_NEEDS_PERMIT = 'an interactive request needs a Permit (MIP-UI-2): the pattern is no Permit exemption, it decides only whether the Permit can be automatic';
+
+/** audit-4 (M18): the JSON of the bytes a forward sends (null if they are not JSON). */
+function sentJson(body) {
+  try { return body?.length ? JSON.parse(Buffer.from(body).toString('utf8')) : null; } catch { return null; }
 }
 
 /** Observes an HTTP response: 2xx → REQUEST_DISPATCHED, with a valid DEF-18 statement (`riftseal-server-statement`) TRANSITION_OBSERVED. */

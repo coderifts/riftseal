@@ -13,6 +13,17 @@ export class CanonicalError extends Error {
 
 export const DEFAULT_PORT = Object.freeze({ https: 443, http: 80 });
 const TOKEN = /^[A-Za-z]+$/;
+/**
+ * audit-4 (C1, H1): an absolute path of RFC 3986 segments: each `/` is followed by pchar only (unreserved, sub-delims, `:`, `@`, and
+ * %XX), so no CR, LF, space, other control or non-ASCII character, no `?` (a query comes only from the query list) and no `#`.
+ */
+export const PATH = /^(?:\/(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)+$/;
+
+/** The path, or E_PATH (before the seal and before the send, MIP-WIRE-4). */
+export function checkPath(path) {
+  if (typeof path !== 'string' || !PATH.test(path)) throw new CanonicalError('E_PATH', 'the path is an absolute RFC 3986 path of pchar and / (no CR, LF, space, control character, ? or #)');
+  return path;
+}
 const HOST = /^[a-z0-9.-]+$/;
 
 /** The canonical body before the transform (MIP-WIRE-11): JCS for a JSON value, unchanged for bytes, empty for null. */
@@ -50,7 +61,7 @@ export function canonicalQuery(query, transform) {
  */
 export function requestArray(r, transform) {
   if (!TOKEN.test(r.method ?? '')) throw new CanonicalError('E_METHOD', `invalid method: ${r.method}`);
-  if (typeof r.path !== 'string' || !r.path.startsWith('/')) throw new CanonicalError('E_PATH', 'the path is a tstr starting with /');
+  checkPath(r.path);
   const ct = r.contentType ?? null;
   if (ct !== null && typeof ct !== 'string') throw new CanonicalError('E_CONTENT_TYPE', 'the content-type is a tstr or null');
   return [
