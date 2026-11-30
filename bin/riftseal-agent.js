@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// The agent machine's commands (src/provision/agent-cli.js): `enroll --dir <dir> --spiffe <id>` writes the agent key and the
-// enrollment request and prints the pairing code for `riftseal-provision agent approve` (no network call); agent-auth-3:
+// The agent machine's commands (src/provision/agent-cli.js): `enroll --dir <dir> --invite <file>` writes the agent key and the
+// enrollment request for an invitation of `riftseal-provision agent invite` and prints the pairing code for `agent approve`
+// (no network call; audit-3 H10: the code sealed to the invitation key, checked online by approve); agent-auth-3:
 // `request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]` opens a PR of the directory's tree with a PR App token
 // the executor issues to the enrolled agent over mTLS (src/agent/request.js). The agent holds no GitHub credential of its own.
 import { runAgentCli } from '../src/provision/agent-cli.js';

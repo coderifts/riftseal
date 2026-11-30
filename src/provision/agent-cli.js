@@ -1,6 +1,8 @@
 // The commands of bin/riftseal-agent.js (on the agent's machine) as a function.
-//   enroll --dir <dir> --spiffe <spiffe://…>   the agent key (<dir>/agent.key.pem, 0600) and the enrollment request
-//                                              (<dir>/enroll-request.json); prints the six-digit pairing code the operator types into
+//   enroll --dir <dir> --invite <file>        the agent key (<dir>/agent.key.pem, 0600) and the enrollment request
+//                                              (<dir>/enroll-request.json) for the invitation of `riftseal-provision agent invite`
+//                                              (audit-3, H10: the code sealed to the invitation key); prints the invitation key's
+//                                              fingerprint and the six-digit pairing code the operator types into
 //                                              `riftseal-provision agent approve`; the code is shown once and written nowhere
 //   request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]
 //                                              agent-auth-3: a PR of the directory's tree on the work repo (src/agent/request.js):
@@ -9,14 +11,14 @@
 //                                              end of the activation window. No enqueue, no merge.
 // Exit: 0 done, 1 a check or a request failed (named), 2 usage or an unreadable agent directory; request: 130 SIGINT, 143 SIGTERM
 // (the tokens revoked first, one line on stderr).
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { enrollRequest } from './agent.js';
 import { ProvisionError, writeAtomic } from './journal.js';
 import { AgentError, agentRequest } from '../agent/request.js';
 
-export const AGENT_USAGE = 'usage: riftseal-agent.js enroll --dir <dir> --spiffe <spiffe://trust-domain/path> | request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]\n';
-const OPTIONS = { enroll: ['--dir', '--spiffe'], request: ['--agent-dir', '--tree', '--message', '--branch'] };
+export const AGENT_USAGE = 'usage: riftseal-agent.js enroll --dir <dir> --invite <file> | request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]\n';
+const OPTIONS = { enroll: ['--dir', '--invite'], request: ['--agent-dir', '--tree', '--message', '--branch'] };
 
 export async function runAgentCli(args, { baseDir, out, err, signals = null, exit = null }) {
   const [cmd, ...rest] = args;
@@ -36,15 +38,17 @@ export async function runAgentCli(args, { baseDir, out, err, signals = null, exi
       return 1;
     }
   }
-  if (cmd !== 'enroll' || !o['--dir'] || !o['--spiffe']) { err(AGENT_USAGE); return 2; }
+  if (cmd !== 'enroll' || !o['--dir'] || !o['--invite']) { err(AGENT_USAGE); return 2; }
   const dir = resolve(baseDir, o['--dir']);
   try {
     if (existsSync(join(dir, 'agent.key.pem'))) throw new ProvisionError('E_AGENT_KEY_EXISTS', `${join(dir, 'agent.key.pem')} exists; an agent enrolls once per key`);
-    const e = enrollRequest({ spiffeId: o['--spiffe'] });
+    let invitation;
+    try { invitation = JSON.parse(readFileSync(resolve(baseDir, o['--invite']), 'utf8')); } catch { throw new ProvisionError('E_ENROLL_REQUEST', `${o['--invite']} is not a readable JSON invitation`); }
+    const e = enrollRequest({ invitation });
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeAtomic(join(dir, 'agent.key.pem'), e.privateKeyPem, 0o600);
     writeAtomic(join(dir, 'enroll-request.json'), `${JSON.stringify(e.request, null, 2)}\n`, 0o644);
-    out(`enrollment request: ${join(dir, 'enroll-request.json')} (${o['--spiffe']})\npairing code: ${e.code}\n`);
+    out(`enrollment request: ${join(dir, 'enroll-request.json')} (${e.request.spiffe_id})\ninvitation key: ${e.fingerprint} (compare it with the one riftseal-provision agent invite printed)\npairing code: ${e.code}\n`);
     return 0;
   } catch (e) {
     if (e instanceof ProvisionError) { err(`${e.message}\n`); return 1; }

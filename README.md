@@ -270,6 +270,13 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   only the binding; the service renders it itself through the owner-pinned translator and shows the sentence, the details and the
   display_digest. One touch per key; the service asks the issuer for a fresh nonce, builds the assertion record, checks it, and
   hands the records to the agent once. A nonce is used once, a request is handed over once, an expired request disappears.
+- A binary or multipart http-api body is approved whole or not at all (audit-3). The core names every field outside the rendered
+  ones (`binary` and `rendered_sha256`; `multipart`, and `name`, `data` and `rendered_sha256` in each part) unrendered, whatever
+  translator renders the body, so the render is not approvable: `approverRequest` refuses it with `E_NOT_APPROVABLE`, the issuer
+  with `E_NO_TRANSLATOR`, and the display_digest covers the unrendered list. Measured: with the pinned schemas a body with `role`
+  and `delete_all` beside one part was approvable before and is refused now. The approver service and the hosted runtime pass no
+  operation schemas, so on their path every http-api binding was already unrendered (`no operation schema`); there the agent
+  API answered 422 `E_NOT_APPROVABLE` before the change too.
 - The origin is `https://approve.riftseal.invalid:PORT` (PORT 8444 by default), the RP ID `approve.riftseal.invalid`. The
   `.invalid` name is reserved (RFC 2606) and never resolves in DNS: the hosts file points it at 127.0.0.1 and ::1, and the page
   has a self-signed leaf certificate for that name, not a CA. The service refuses to start (exit 2) unless the origin is https,
@@ -327,11 +334,25 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   (`RIFTSEAL_GITHUB_*`), `RIFTSEAL_ISSUER_LISTEN`, `RIFTSEAL_APPROVAL_ORIGIN`, `RIFTSEAL_RP_ID`, `RIFTSEAL_WORKLOAD_ID` and
   `RIFTSEAL_APPROVER_AGENT_PORT`. The environment file carries the last four as `RIFTSEAL_RUNTIME_APPROVAL_ORIGIN`,
   `RIFTSEAL_RUNTIME_RP_ID`, `RIFTSEAL_RUNTIME_WORKLOAD_ID` and `RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT`, the names the runtime and the
-  approver service read. A runtime name in the operator's environment (for example from a sourced environment file) is
+  approver service read. A runtime name in the operator's environment (for example exported by hand from the environment file) is
   `E_OPERATOR_INPUT` naming the operator's name, never taken silently. The env step writes the file again when one of its inputs
   changed: every value it writes, the two header markers, and the sha256 of the files it names or the runtime reads by their fixed
   names (the four approver files, the issuer endpoint certificate and client CA, the mandate, the store re-attestation, the
   approver credentials and MDS files). It names the changed inputs, never their values, and adopts the file when nothing changed.
+- The environment file is data, never sourced (audit-3). `riftseal-github preflight` and `serve`, `riftseal-approver serve` and
+  `enroll`, and `riftseal-selftest` read it with `--env <file>` by a strict grammar: a line is empty, a `#` comment or
+  `KEY=value`, the key of `A-Z`, `0-9` and `_`, the value of `A-Za-z0-9._:/@%+,=-` only, so a shell that reads the file after
+  all (the old first line of the file said to source it) finds no character it gives a meaning. The env step refuses such a value
+  before it writes, and a line of a file edited by hand that does not follow the grammar is `E_ENV` with its line number, without
+  the value. Measured: a value with `$(...)`, `;`, `|` or a backtick was read as a value before and is `E_ENV` now.
+- An agent enrolls from an invitation (audit-3). `riftseal-provision agent invite --spiffe <id> --out <file>` makes a P-256
+  invitation key whose private key stays next to the deployment CA key; the invitation file (no secret) goes to the agent machine.
+  `riftseal-agent enroll --dir <dir> --invite <file>` writes the agent key and the request and prints the six-digit pairing
+  code; the request carries the code sealed to the invitation key, so the request file is no offline oracle of the code (before,
+  the code was the key of a MAC the request carried: the full code space took seconds). `riftseal-provision agent approve` checks
+  the code online: three failed pairings or one hour, then the invitation is refused for good (`E_PAIRING_CODE`). Both commands
+  print the invitation key fingerprint; compare them, since an invitation swapped on the way to the agent is the one swap the code
+  does not catch. A request of the old format is `E_ENROLL_REQUEST`: enroll again from an invitation.
 - The issuer checks every assertion with the same function as the service and the approver tool: the challenge, the origin, the
   RP ID hash, the UP and UV bits, the BE bit in the solo profile, `crossOrigin` false and no `topOrigin`, and the sign count: it
   keeps the last one per credential (`sign-counts.json` next to the store) and accepts only a greater one, unless the
@@ -417,7 +438,14 @@ Install list for the self-test and the hosted service:
   every `POLL_S` seconds). A group destroyed for any other reason is REJECTED; nothing observed within `WINDOW_S` seconds of the
   activation is RECONCILING, never REJECTED. Pending observations are kept in `observations.json` in the store directory, and a
   restarted `serve` resumes them with the rest of their window; the store's ATTEMPTED and COMMITTED records decide what goes on,
-  the file only carries the receipt ingredients. A COMMITTED record without its receipt goes on at the receipt, also after a crash
+  the file only carries the receipt ingredients. A merge result tree that GitHub answered transiently (no answer, 404, 408, 429,
+  5xx) leaves the record ATTEMPTED with no check run (audit-2); that state is not the process's memory (audit-3): an ATTEMPTED
+  record without an observation and without a `riftseal` check run on the group head is read again by the next run for the head,
+  the poll of a restarted `serve` included. Measured on a new hosted check over the same store: the first poll reads the tree
+  again (before, it read nothing and the record stayed ATTEMPTED for good), goes the normal way when the tree reads, and is
+  REJECTED `other` without a failure report or a revocation when it is still unread after the Permit's window. At its start
+  `serve` reads the work repository's id with the check App and refuses to start (`E_ENV`) when the read fails or the id is not
+  `RIFTSEAL_GITHUB_REPOSITORY_ID`; a push is the work repository's only by its full name and that id. A COMMITTED record without its receipt goes on at the receipt, also after a crash
   between the store's commit and the file's write; while a receipt directory cannot be read (it may hold that receipt), such a
   record is not resumed and the log names it with that directory. A receipt that fails to write after COMMITTED stays `receipt_pending`: a transient failure is retried on the next poll, then after a growing wait, at most eight times; a named refusal (an `E_` code, or a publication answered with a 4xx that does not change on its own) is not retried, and the entry stops as `receipt_stopped` (or `ref_stopped`), named in the log; a restart tries a stopped entry once more; a receipt whose own verifier verdict is not exit 0 is not published: the entry stops
   as `receipt_invalid` and the receipt directory stays. The `receipt_seq` and the chain head come from `receipt-chain.json` in the
@@ -507,7 +535,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 784 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1637 (`npm test`, the run of 2026-11-29, audit-2-hosted continuation 1, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1650 (`npm test`, the run of 2026-11-30, audit-3-provision continuation 1, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 897 (`pytest python/tests`, the run of 2026-11-29; a run count, not generated) |
 
 ## What it does NOT prove

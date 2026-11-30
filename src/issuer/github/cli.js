@@ -1,9 +1,12 @@
 // The commands of bin/riftseal-github.js as a function, so that the tests run the same code path against the P3 mock world. The bin
 // passes only process values: the environment, the working directory, the wall clock and SIGINT / SIGTERM; it never passes
 // `transport`, so from the command line the runner always talks to the configured https://api.github.com.
-//   preflight                    the twelve checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
-//   serve --runtime <module>     the webhook service until `stop` resolves; the module's default export builds the runtime
+//   preflight [--env <file>]     the twelve checks (src/issuer/github/preflight.js); exit 0 only if every check passes, otherwise 1
+//   serve --runtime <module> [--env <file>]
+//                                the webhook service until `stop` resolves; the module's default export builds the runtime
 //                                (src/issuer/github/runtime.js is the one in this repository)
+//   --env <file>                 audit-3 (M10): the provisioning's environment file over the process environment, read by the
+//                                strict KEY=value grammar (src/provision/env-file.js; E_ENV with the line, exit 2), never sourced
 // A usage or configuration error exits with 2.
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,8 +15,9 @@ import { githubConfig, GithubConfigError } from './config.js';
 import { appClients, readWebhookSecret, readWebhookTls } from './live.js';
 import { startHostedService, logLine } from '../../executor/github-hook/service.js';
 import { StoreError } from '../../store/soft/store.js';
+import { EnvFileError, readEnvPath } from '../../provision/env-file.js';
 
-export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js serve --runtime <module>\n';
+export const USAGE = 'usage: riftseal-github.js preflight [--env <file>] | riftseal-github.js serve --runtime <module> [--env <file>]\n';
 
 /**
  * @param args the arguments after the script name
@@ -21,8 +25,16 @@ export const USAGE = 'usage: riftseal-github.js preflight | riftseal-github.js s
  *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only), faults (tests only: { at(point) }, the failure points the runtime passes) }
  * @returns the exit code
  */
-export async function runCli(args, { env, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined, faults = null }) {
-  const [cmd, ...rest] = args;
+export async function runCli(args, { env: processEnv, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined, faults = null }) {
+  const [cmd, ...given] = args;
+  // audit-3 (M10): the environment file is read with --env (src/provision/env-file.js: the strict KEY=value grammar), never sourced
+  const at = given.indexOf('--env');
+  if (at !== -1 && (given[at + 1] === undefined || given.indexOf('--env', at + 1) !== -1)) { err(USAGE); return 2; }
+  const rest = at === -1 ? given : [...given.slice(0, at), ...given.slice(at + 2)];
+  let env = processEnv;
+  if (at !== -1) {
+    try { env = { ...processEnv, ...readEnvPath(resolve(baseDir, given[at + 1])) }; } catch (e) { if (e instanceof EnvFileError) { err(`${e.message}\n`); return 2; } throw e; }
+  }
   if (cmd === 'preflight' && rest.length === 0) {
     const r = await preflight({ env, baseDir, uid, now, transport, platform, exec });
     for (const l of r.lines) out(`${formatLine(l)}\n`);

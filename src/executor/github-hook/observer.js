@@ -65,6 +65,20 @@ export const receiptRetryWait = (n) => (n <= 1 ? 0 : Math.min(RECEIPT_RETRY_BASE
 /** A failure that does not change on its own: a named refusal (an E_ code) or a publication refusal marked final. */
 export const determinateFailure = (err) => err?.final === true || (typeof err?.code === 'string' && /^E_[A-Z0-9_]+$/.test(err.code));
 
+/**
+ * audit-2 (H6), audit-3 F1 (H6b): why a push payload is not of the work repository (null: it is): its full name and its id must be
+ * the scope's. A scope without an id matches no push (no check by the name alone; the hosted service reads the id at its start).
+ */
+export function notWorkRepo(scope, payload) {
+  const repo = payload?.repository;
+  const work = `${scope.owner}/${scope.repo}`;
+  const name = typeof repo?.full_name === 'string' ? repo.full_name : 'an unnamed repository';
+  if (!Number.isSafeInteger(scope.repositoryId)) return `a push of ${name} ${payload?.ref}: the scope names no repository id for ${work}, so no push is the work repository's`;
+  const sameName = typeof repo?.full_name === 'string' && repo.full_name.toLowerCase() === work.toLowerCase();
+  if (sameName && repo?.id === scope.repositoryId) return null;
+  return `a push of ${name} ${payload?.ref} is not the work repository ${work} (${scope.repositoryId})`;
+}
+
 export class TransitionObserver {
   /**
    * @param o { app (the check App client), scope { owner, repo, ref }, cp (ConsumptionPoint), writeReceipt (async o), now () => s,
@@ -417,16 +431,13 @@ export class TransitionObserver {
   /**
    * (i) push on the protected ref of the work repository. audit-2 (H6): the check App is installed on the Permit chain repo too, so a
    * push of another repository can arrive with the same ref name; it is a transition only when its repository is the work repo
-   * (full_name, and the id when the scope names it), else it is logged and ignored.
+   * (notWorkRepo: the full name and the id), else it is logged and ignored.
    */
   onPush(payload) {
     if (payload?.ref !== this.scope.ref || typeof payload.after !== 'string') return Promise.resolve([]);
-    const repo = payload.repository;
-    const work = `${this.scope.owner}/${this.scope.repo}`;
-    const sameName = typeof repo?.full_name === 'string' && repo.full_name.toLowerCase() === work.toLowerCase();
-    const sameId = this.scope.repositoryId === undefined || repo?.id === this.scope.repositoryId;
-    if (!sameName || !sameId) {
-      this.log(`transition: a push of ${typeof repo?.full_name === 'string' ? repo.full_name : 'an unnamed repository'} ${payload.ref} is not the work repository ${work}${this.scope.repositoryId === undefined ? '' : ` (${this.scope.repositoryId})`}; ignored`);
+    const other = notWorkRepo(this.scope, payload);
+    if (other) {
+      this.log(`transition: ${other}; ignored`);
       return Promise.resolve([]);
     }
     this.lastPushAfter = payload.after;

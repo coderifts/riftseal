@@ -59,6 +59,21 @@ export function approvalClass(level, unrendered) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// audit-3 (H3, MIP-XLT-10): the fields an http-api binary or multipart body (and a part) is rendered from; the TCB, not the
+// translator, names every other field unrendered, so a render never stands for a body it showed only in part (the digest and the
+// wire carry the whole body) and the binding is not approvable; any translator of the kind is held to it, a loaded one too
+const WHOLE_BODY = Object.freeze({ binary: ['binary', 'rendered_sha256'], multipart: ['multipart'], part: ['name', 'data', 'rendered_sha256'] });
+const outside = (o, fields, path) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).filter((k) => !fields.includes(k)).sort().map((k) => `${path}.${escapeVisible(k)}: field outside the rendered ${path === 'body' ? 'body' : 'part'}, not shown`) : []);
+
+/** The fields of an http-api binary or multipart body that its translator does not render (empty for any other body). */
+export function unrenderedBodyFields(material) {
+  const body = material.kind === 'http-api' ? material.body?.request?.body : null;
+  if (!body || typeof body !== 'object') return [];
+  if ('binary' in body) return outside(body, WHOLE_BODY.binary, 'body');
+  if (!Array.isArray(body.multipart)) return [];
+  return [...body.multipart.flatMap((p, i) => outside(p, WHOLE_BODY.part, `body.multipart[${i}]`)), ...outside(body, WHOLE_BODY.multipart, 'body')];
+}
+
 /**
  * @param o { pkg (EffectPackage Map), bindingIndex, material: { kind, body }, registry (TranslatorRegistry), schemas }
  * @returns { render, level, approvable, humanRequired, autoEligible, translator: { kind, version, type, digest }, displayDigest }
@@ -76,7 +91,9 @@ export function renderBinding({ pkg, bindingIndex, material, registry, schemas =
   const a = t.render(material.body, { schemas: pinned });
   const b = t.render(material.body, { schemas: pinned });
   if (!same(a, b)) throw new XltError('E_TRANSLATOR_NONDETERMINISTIC', 'two runs on the same input give different outputs (MIP-XLT-1)');
-  const out = a.level === 'F2' && a.unrendered.length ? genericF1(material.body, a) : a;
+  const hidden = unrenderedBodyFields(material);
+  const whole = hidden.length ? { ...a, unrendered: [...a.unrendered, ...hidden] } : a;
+  const out = whole.level === 'F2' && whole.unrendered.length ? genericF1(material.body, whole) : whole;
   const render = {
     summary: blastRadiusLine(pkg, bindingIndex),
     sections: [`translator: ${t.kind}/${t.version} (${out.level})`, ...out.sections],

@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { EXEC_TIMEOUT_MS, timedOut } from '../timed-exec.js';
 import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
@@ -27,7 +27,7 @@ import { installationWriter, openWriterBaseline, WRITER_BASELINE_FILE } from '..
 import { ProvisionError, STEPS, writeAtomic } from './journal.js';
 import { caCertificate, clientCertificate, ed25519, ed25519SeedHex, fingerprint, materialOf, p256, privatePem, publicPem, serverCertificate, sha256Hex, webhookCertificate } from './material.js';
 import { SOFTWARE_MARKER, softwareAuthenticator } from './software-authenticator.js';
-import { checkEnrollRequest, SPIFFE_ID } from './agent.js';
+import { checkEnrollRequest, enrollInvitation, PAIRING_ATTEMPTS, requestForm, SPIFFE_ID } from './agent.js';
 import { AGENT_CONFIG_FILE, AGENT_CONFIG_FORMAT, LIVE_GITHUB_API } from '../agent/request.js';
 import { credentialEntries, describe, historyPayload, mandateBase, mandateDigestOf, policyDigestOf, policyPayload, signObject } from './objects.js';
 import { pinEntry } from './rotate.js';
@@ -35,6 +35,7 @@ import { BUILTINS, translatorDigest } from '../xlt/registry.js';
 import { parseVisiblePaths, SYNTAX, WHOLE_TREE } from '../issuer/path-scope.js';
 import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
 import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
+import { envValueIssue } from './env-file.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
 export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
@@ -311,7 +312,30 @@ export async function appsStep(ctx) {
   return result;
 }
 
-// ---- agent approve ----
+// ---- agent invite, agent approve ----
+
+/** audit-3 (H10): the invitation's private key, next to the deployment CA key (0600); it never leaves this machine. */
+export const inviteKeyPath = (id) => `${LIVE_KEY_DIR}/agent-invite-${id}.key.pem`;
+
+/** audit-3 (H10): `agent invite --spiffe <id> --out <file>`: a new invitation (src/provision/agent.js); the file goes to the agent. */
+export function agentInvite(ctx, { spiffeId, outPath }) {
+  const { journal } = ctx;
+  if (!journal.done('keys')) throw new ProvisionError('E_STEP_ORDER', 'agent invite needs keys done first');
+  const now = ctx.now();
+  const inv = enrollInvitation({ spiffeId, now });
+  put(join(ctx.baseDir, inviteKeyPath(inv.id)), inv.privateKeyPem, 0o600);
+  journal.putInvitation({ id: inv.id, spiffe_id: spiffeId, fingerprint: inv.fingerprint, expires_at: inv.invitation.expires_at, failures: 0, state: 'open' });
+  const out = resolve(ctx.baseDir, outPath);
+  put(out, `${JSON.stringify(inv.invitation, null, 2)}\n`, 0o644);
+  ctx.out(`agent invitation: ${out} for ${spiffeId} (it goes to the agent machine: riftseal-agent enroll --invite <file>), valid until ${new Date(inv.invitation.expires_at * 1000).toISOString()}, ${PAIRING_ATTEMPTS} pairing attempts\ninvitation key: ${inv.fingerprint} (the agent prints the key it used: compare the two)\n`);
+  return { id: inv.id };
+}
+
+/** audit-3 (H10): an invitation that is no longer open: its key deleted, its state recorded (used, refused, expired). */
+function closeInvitation(ctx, inv, state, extra = {}) {
+  rmSync(join(ctx.baseDir, inviteKeyPath(inv.id)), { force: true });
+  ctx.journal.putInvitation({ ...inv, ...extra, state });
+}
 
 export async function agentApprove(ctx, { requestPath, code, outDir }) {
   const { journal } = ctx;
@@ -319,8 +343,32 @@ export async function agentApprove(ctx, { requestPath, code, outDir }) {
   if (journal.done('sign') || journal.state('sign') === 'started') throw new ProvisionError('E_MANDATE_SIGNED', 'the mandate is signed: a new agent needs a new mandate version (not in this provisioning)');
   let request;
   try { request = JSON.parse(readFileSync(resolve(ctx.baseDir, requestPath), 'utf8')); } catch { throw new ProvisionError('E_ENROLL_REQUEST', `${requestPath} is not a readable JSON enrollment request`); }
-  const pairing = code ?? (await ctx.ask(`Pairing code shown on the agent for ${request?.spiffe_id ?? 'the request'}: `)).trim();
-  const r = checkEnrollRequest(request, pairing);
+  // audit-3 (H10): the request names its invitation; the code is checked here, online, at most PAIRING_ATTEMPTS times, until expiry
+  const inv = journal.invitations().find((x) => x.id === requestForm(request).invite_id);
+  if (!inv) throw new ProvisionError('E_ENROLL_REQUEST', `the request names the invitation ${request.invite_id}, which this provisioning did not issue (riftseal-provision agent invite)`);
+  if (inv.state !== 'open') throw new ProvisionError('E_PAIRING_CODE', `the invitation ${inv.id} is ${inv.state}: refused for good; a new invitation (riftseal-provision agent invite)`);
+  if (ctx.now() > inv.expires_at) {
+    closeInvitation(ctx, inv, 'expired');
+    throw new ProvisionError('E_PAIRING_CODE', `the invitation ${inv.id} expired at ${new Date(inv.expires_at * 1000).toISOString()}: refused for good; a new invitation (riftseal-provision agent invite)`);
+  }
+  ctx.out(`invitation ${inv.id} for ${inv.spiffe_id}, key ${inv.fingerprint} (the agent printed the key it used: compare the two)\n`);
+  const pairing = code ?? (await ctx.ask(`Pairing code shown on the agent for ${inv.spiffe_id}: `)).trim();
+  let r;
+  try {
+    let keyPem;
+    try { keyPem = readFileSync(join(ctx.baseDir, inviteKeyPath(inv.id)), 'utf8'); } catch { throw Object.assign(new ProvisionError('E_PAIRING_CODE', `the key of the invitation ${inv.id} cannot be read`), { pairing: true }); }
+    r = checkEnrollRequest(request, pairing, { invitationKeyPem: keyPem, spiffeId: inv.spiffe_id });
+  } catch (e) {
+    if (!e.pairing) throw e;
+    const failures = inv.failures + 1;
+    if (failures >= PAIRING_ATTEMPTS) {
+      closeInvitation(ctx, inv, 'refused', { failures });
+      throw new ProvisionError(e.code, `${e.message.slice(e.code.length + 2)}; the invitation ${inv.id} is refused for good after ${failures} failed pairings`);
+    }
+    journal.putInvitation({ ...inv, failures });
+    throw new ProvisionError(e.code, `${e.message.slice(e.code.length + 2)} (${PAIRING_ATTEMPTS - failures} attempt(s) left on the invitation ${inv.id})`);
+  }
+  closeInvitation(ctx, inv, 'used');
   const caKey = createPrivateKey(readFileSync(join(ctx.baseDir, CA_KEY)));
   const now = ctx.now();
   const cert = clientCertificate(materialOf(caKey), r.point, r.spiffeId, now);
@@ -941,7 +989,8 @@ export async function envStep(ctx) {
     if (e instanceof ApproverConfigError) throw new ProvisionError('E_ENV', `approver service: ${e.message}`);
     throw e;
   }
-  for (const [k, v] of vars) if (/[\s"'$`\\]/.test(v)) throw new ProvisionError('E_ENV', `${k}: the value holds a space, quote, $, backtick or backslash`);
+  // audit-3 (M10): the strict value grammar of src/provision/env-file.js, the one every reader applies (the file is never sourced)
+  for (const [k, v] of vars) { const issue = envValueIssue(v); if (issue) throw new ProvisionError('E_ENV', `${k}: ${issue}`); }
   const marker = credentialsMarker(journal);
   const baseline = writerBaselineMarker(ctx);
   const envPath = join(ctx.runtimeDir, ENV_FILE);
@@ -960,7 +1009,7 @@ export async function envStep(ctx) {
   }
   await checkPorts(ctx, approver.ports);
   journal.begin('env', ctx.now());
-  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision (source it with: set -a; . <this file>; set +a)', `# approver credentials: ${marker}`, `# writer baseline: ${baseline}`, ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
+  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision; the commands read it with --env <this file>, it is never sourced', `# approver credentials: ${marker}`, `# writer baseline: ${baseline}`, ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
   writeAtomic(envPath, text, 0o600, { beforeRename: () => crash(ctx, 'env:before-rename') });
   ctx.out(`environment: ${rel(ctx, envPath)} (${vars.length} variables); approver credentials: ${marker}; writer baseline: ${baseline}\n`);
   journal.finish('env', ctx.now(), { file: rel(ctx, envPath), variables: vars.length, inputs_sha256: digest, inputs });
@@ -974,7 +1023,7 @@ export const MANUAL_STEPS = Object.freeze([
   'Apps: riftseal-provision apps create posts each manifest from a local page; on GitHub you confirm "Create GitHub App" and install it with the repositories it names (GitHub has no endpoint for either); Apps whose IDs you give are adopted',
   'Approver keys: in the solo profile the approvers are attested hardware keys: riftseal-approver enroll, then riftseal-provision run --credentials <file> re-signs the mandate',
   'Owner key: move the owner signing key file off this machine (MIP-DIV-21) once the objects are signed and the store is re-attested',
-  'Selftest: node bin/riftseal-github.js preflight (twelve PASS), then serve --runtime with the environment file sourced, and riftseal-approver serve',
+  'Selftest: node bin/riftseal-github.js preflight (twelve PASS), then serve --runtime src/issuer/github/runtime.js, and riftseal-approver serve, each with --env <the environment file> (never sourced)',
 ]);
 
 /**

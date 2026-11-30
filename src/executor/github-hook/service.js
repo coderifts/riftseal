@@ -12,7 +12,7 @@ import { HARNESS_FIELDS, HARNESS_TOKEN } from '../harness-log.js';
 import { HostedCheck } from './hosted-check.js';
 import { createWebhookServer } from './webhook.js';
 import { writerAdvice } from '../../issuer/github/writer-baseline.js';
-import { FALLBACK_DEFAULTS, OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
+import { FALLBACK_DEFAULTS, OBSERVE_DEFAULTS, GithubConfigError } from '../../issuer/github/config.js';
 import { FallbackPoller } from './fallback.js';
 import { probeWebhook } from './probe.js';
 import { CLOSE_GRACE_MS, boundedTask, closeServer } from '../../server-close.js';
@@ -45,6 +45,19 @@ function stepOf(event, r) {
 }
 
 /**
+ * audit-3 F1 (H6b): the work repository's id, read at the start with the check App (GET /repos/{owner}/{repo}): the observer and
+ * the integration compare every push with it, never with the name alone. A configured id that is not the repository's, or a read
+ * that does not answer, stops the start by name (E_ENV); a scope without an id gets the one read. @returns the scope with its id
+ */
+export async function workScope(scope, checkApp) {
+  const r = await checkApp.call('GET', `/repos/${scope.owner}/${scope.repo}`);
+  const id = r.status === 200 && Number.isSafeInteger(r.body?.id) ? r.body.id : null;
+  if (id === null) throw new GithubConfigError(`E_ENV: the work repository ${scope.owner}/${scope.repo} cannot be read with the check App (HTTP ${r.status}); the service does not start without the repository's id (no push is matched by its name alone)`);
+  if (scope.repositoryId !== undefined && scope.repositoryId !== id) throw new GithubConfigError(`E_ENV: RIFTSEAL_GITHUB_REPOSITORY_ID ${scope.repositoryId} is not the id of ${scope.owner}/${scope.repo} (${id})`);
+  return scope.repositoryId === id ? scope : { ...scope, repositoryId: id };
+}
+
+/**
  * @param o { config (githubConfig live shape), clients { check, issuer, inventory, executor: GithubApp }, runtime { iss, cp,
  *   executorKey, attesting, writeReceipt(async o), bind?({ integ }) (the runtime gets the integration for the countersignature),
  *   onPermitIssued?(fn) (live-7c: fn runs after every issued Permit; live-7d: its absence is logged once at start) },
@@ -56,7 +69,8 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   for (const k of ['iss', 'cp', 'executorKey', 'writeReceipt']) if (!runtime?.[k]) throw new Error(`the runtime lacks ${k}`);
   // live-7 (MIP 1.2as U-189): the probe of the public webhook URL has no default and no off switch
   if (!config.webhook?.publicUrl) throw new Error('the configuration lacks the public webhook URL (RIFTSEAL_GITHUB_WEBHOOK_PUBLIC_URL)');
-  const { scope, apps } = config;
+  const { apps } = config;
+  const scope = await workScope(config.scope, clients.check);
   const write = (step) => log(logLine({ at: now(), kind: 'step', step }));
   const integ = new GithubIntegration({
     iss: runtime.iss, issuerApp: clients.issuer, inventoryApp: clients.inventory, checkApp: apps.check, scope,

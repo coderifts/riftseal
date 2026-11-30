@@ -8,6 +8,7 @@ import { verify as coseVerify } from '../../cose.js';
 import { TYP } from '../constants.js';
 import { bindingKey, bindingState, noteFailureReport } from '../bindings.js';
 import { Inventory, listAll } from './inventory.js';
+import { notWorkRepo } from '../../executor/github-hook/observer.js';
 import { reconcile, completenessError } from './reconcile.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -131,10 +132,13 @@ export class GithubIntegration {
     throw new GithubError('E_UNRESOLVED', 'the suspension can only be lifted by a later human-approved receipt or by reverting the commit (MIP-GIT-29)');
   }
 
-  /** Webhook (secondary source): a ruleset event goes to the inventory, a push starts a reconciliation. */
+  /**
+   * Webhook (secondary source): a ruleset event goes to the inventory, a push starts a reconciliation. audit-3 F1 (H6b): only a
+   * push of the work repository (its name and its id, the observer's check), not one of another repository with the same ref name.
+   */
   async onEvent(event, payload) {
     this.inventory.onEvent(event, payload);
-    if (event === 'push' && payload.ref === this.scope.ref) return this.reconcile();
+    if (event === 'push' && payload.ref === this.scope.ref && !notWorkRepo(this.scope, payload)) return this.reconcile();
     return null;
   }
 

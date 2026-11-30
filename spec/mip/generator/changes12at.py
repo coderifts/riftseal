@@ -438,14 +438,38 @@ U_211 = ("MIP-GIT-3, MIP-GIT-17, U-190 (audit-2): what the hosted check observes
          "because of a transient GitHub answer (no answer, a timeout, 404, 408, 429, 5xx) is no decision: the record stays ATTEMPTED, "
          "no check run is posted, and the next run for the group head (the poll, a redelivery) reads it again within the Permit's "
          "window; after the window it is the expiry, REJECTED `other` without a failure report and without revocation. A 404 inside "
-         "the window is transient (an object GitHub has not served yet), after it the expiry. No new rule, conformance test, code or "
+         "the window is transient (an object GitHub has not served yet), after it the expiry. The unread tree is not the executor's "
+         "memory: a record ATTEMPTED without a transition observer entry and without a riftseal check run on the group head is read "
+         "again by any run for the head, a restarted executor's poll included, and the window's expiry runs there too. The work "
+         "repository's id is read at the start of the hosted service (GET /repos/{owner}/{repo} with the check App) and must be the "
+         "configured one, else the service does not start (E_ENV); a push is the work repository's only by its full name and that id, "
+         "for the observer and for the reconciliation alike, never by the name alone. No new rule, conformance test, code or "
          "field; code: src/executor/github-hook/observer.js, src/executor/github-hook/hosted-check.js, "
-         "src/executor/github-hook/tree.js, src/executor/github-hook/fallback.js.")
+         "src/executor/github-hook/tree.js, src/executor/github-hook/fallback.js, src/executor/github-hook/service.js, "
+         "src/issuer/github/integration.js.")
+
+U_212 = ("MIP-XLT-2, MIP-XLT-3, MIP-XLT-10, MIP-GIT-7, MIP-GIT-28 (audit-3): the whole body or no approval, the unread chain, the "
+         "enrollment and the environment file. A binary or multipart http-api body is rendered from its rendered fields only (binary: "
+         "`binary`, `rendered_sha256`; multipart: `multipart`, and in each part `name`, `data`, `rendered_sha256`); any other field of "
+         "the body or of a part is unrendered, named by the consumption point's core and not by the translator, so the render is not "
+         "approvable (the approver refuses with E_NOT_APPROVABLE, the issuer with E_NO_TRANSLATOR) and is never a partial render of a "
+         "body the digest and the wire carry whole; the display_digest covers the unrendered list. A Permit chain read that GitHub "
+         "answers transiently (no answer, 404, 408, 429, 5xx) is no taint: the inventory is unknown (the chain was not read), the head "
+         "is not advanced, the next read walks the same span, and a clean read clears it without reattestation; only a chain read "
+         "and found broken taints. The agent enrollment of the hosted provisioning starts from an owner-side invitation: its P-256 "
+         "private key stays on the owner's machine, the request carries the six-digit pairing code sealed to the invitation key "
+         "(ECDH, HKDF-SHA256, AES-256-GCM over the request's fields), so the request file is no offline oracle of the code; the code "
+         "is checked online by the owner's approve, at most three failed pairings and one hour, then the invitation is refused for "
+         "good (E_PAIRING_CODE); both sides print the invitation key fingerprint for comparison. The provisioning's environment file "
+         "is read by a strict KEY=value grammar with `--env`, never sourced; a value holds only [A-Za-z0-9._:/@%+,=-] and a line "
+         "that does not follow it is E_ENV with its line number, without the value. No new rule, conformance test, code or field; "
+         "code: src/xlt/render.js, src/executor/github-hook/permit-chain.js, src/issuer/github/inventory.js, src/provision/agent.js, "
+         "src/provision/steps.js, src/provision/env-file.js.")
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
               ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208),
               ("U-209", "decision (wording)", U_209), ("U-210", "decision (wording)", U_210),
-              ("U-211", "decision (wording)", U_211)]
+              ("U-211", "decision (wording)", U_211), ("U-212", "decision (wording)", U_212)]
 
 EDITS = [
     *EDITS,
@@ -487,7 +511,8 @@ EDITS = [
      "with the new test MIP-CONF-892, and U-205 to U-208, the Permit window on `attempted_at` (new code E_ATTEMPTED_AFTER_IAT, new "
      "test MIP-CONF-893), `merge_group_size` null as not measured (new test MIP-CONF-894), the interactive budget as an issuance "
      "limit, and the persisted epochs (new code E_EPOCH_FILE), and U-209 and U-210, the scope of a break-glass decision and the store "
-     "of an activation, and U-211, the observed push and the unread tree of the hosted check; the other rules"),
+     "of an activation, and U-211, the observed push and the unread tree of the hosted check, and U-212, the whole body or no "
+     "approval, the unread chain, the enrollment invitation and the environment file; the other rules"),
 ]
 
 def apply(as_text):

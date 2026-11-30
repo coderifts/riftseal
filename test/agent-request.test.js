@@ -19,7 +19,7 @@ import { runApproverCli } from '../src/approver/service-cli.js';
 import { approverConfig } from '../src/approver/config.js';
 import { approverPageClient } from '../src/approver/client.js';
 import { loadSoftwareAuthenticator, softwareAssertion } from '../src/provision/software-authenticator.js';
-import { enrollRequest, checkEnrollRequest } from '../src/provision/agent.js';
+import { enrollInvitation, enrollRequest, checkEnrollRequest } from '../src/provision/agent.js';
 import { clientCertificate, materialOf } from '../src/provision/material.js';
 import { permitTrailers, parseTrailers } from '../src/executor/github-hook/trailers.js';
 import { issuerClient } from '../src/executor/client.js';
@@ -177,8 +177,9 @@ test('MIP-CONF-866 E_EXECUTOR_REFUSED: a workload that is not in the mandate\'s 
     // an agent of the deployment CA that this mandate does not list (issued here, after the mandate was signed)
     const other = mkdtempSync(join(tmpdir(), 'rs-agent-other-'));
     const spiffe = 'spiffe://riftseal.test/agent/not-enrolled';
-    const e = enrollRequest({ spiffeId: spiffe });
-    const point = checkEnrollRequest(e.request, e.code).point;
+    const inv = enrollInvitation({ spiffeId: spiffe, now: gw.now() });
+    const e = enrollRequest({ invitation: inv.invitation });
+    const point = checkEnrollRequest(e.request, e.code, { invitationKeyPem: inv.privateKeyPem, spiffeId: spiffe }).point;
     writeFileSync(join(other, 'agent.key.pem'), e.privateKeyPem, { mode: 0o600 });
     writeFileSync(join(other, 'agent.cert.pem'), clientCertificate(materialOf(createPrivateKey(readFileSync(join(m.baseDir, CA_KEY)))), point, spiffe, gw.now()));
     for (const f of ['issuer-ca.pem', 'agent.json']) writeFileSync(join(other, f), readFileSync(join(m.agentHome, f)));

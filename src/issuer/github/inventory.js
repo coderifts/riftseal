@@ -8,9 +8,11 @@
 // deletion prohibitions on the chain ref, the branch refs/heads/coderifts/permits (CHAIN_REF, U-187), and since receipt-ref-2b on the
 // receipt ref refs/heads/coderifts/receipts (MIP-GIT-30), each by its exact name without a bypass actor, the target is observe), the
 // work repo must not hold `refs/coderifts/*` or a branch with either name (otherwise observe), and if the chain ref moved
-// non-fast-forward between two inventories (or disappeared), the inventory is tainted.
+// non-fast-forward between two inventories (or disappeared), the inventory is tainted. audit-3 (H12): a chain read that GitHub answers
+// transiently (no answer, 404, 408, 429, 5xx) is no taint: the inventory is unknown, the head is not advanced, the next read walks it.
 import { isDeepStrictEqual } from 'node:util';
 import { CHAIN_REF, RESERVED_BRANCHES, walkChain, workRepoReservedRefs } from '../../executor/github-hook/permit-chain.js';
+import { transientStatus } from '../../executor/github-hook/tree.js';
 import { installationWriter } from './writer-baseline.js';
 
 const WRITE_TEAM = ['push', 'maintain', 'admin'];
@@ -253,7 +255,13 @@ export class Inventory {
     const unreported = [...observed.filter((k) => !reported.includes(k)), ...reported.filter((k) => !observed.includes(k))];
     const now = diffSnapshots(rep.snapshot, own.snapshot);
     if (unreported.length || now.length) this.#taint(`unreported difference: ${[...new Set([...unreported, ...now])].join(', ')}`);
-    await this.#chainFastForward(own.snapshot.chain);
+    // audit-3 (H12, MIP-GIT-7): a chain that could not be read is not read: unknown, not tainted; the next read walks it again
+    const chainUnread = await this.#chainFastForward(own.snapshot.chain);
+    if (chainUnread) {
+      this.#set('unknown', `the Permit chain was not read (${chainUnread}); the next read walks it again`);
+      this.writersMeasured = false;
+      return this.current();
+    }
     this.prevReport = rep.snapshot; this.prevOwn = own.snapshot;
     this.pendingEvents = 0;
     const prevProtections = this.protections ?? null;
@@ -270,16 +278,21 @@ export class Inventory {
     return this.current();
   }
 
-  /** Between two inventories the chain ref may only move fast-forward (MIP-GIT-7); disappearance or any other direction: tainted. */
+  /**
+   * Between two inventories the chain ref may only move fast-forward (MIP-GIT-7); disappearance or any other direction: tainted.
+   * audit-3 (H12): a read GitHub answered transiently (no answer, 404, 408, 429, 5xx) is no taint: the walk returns why it did not
+   * read the chain, and the head is not advanced, so the next read walks the same span again; only a chain read and found broken
+   * taints. @returns null when the chain was read, else the reason it was not
+   */
   async #chainFastForward(chain) {
-    if (!chain) return;
+    if (!chain) return null;
     const prev = this.chainHead ?? null;
-    this.chainHead = chain.head;
-    if (prev === chain.head) return;
-    if (!chain.head) { this.#taint(`the chain ref (${CHAIN_REF}) disappeared; previous head ${prev}`); return; }
+    if (prev === chain.head) return null;
+    if (!chain.head) { this.chainHead = chain.head; this.#taint(`the chain ref (${CHAIN_REF}) disappeared; previous head ${prev}`); return null; }
     if (prev) {
       const c = await this.issuerApp.call('GET', `/repos/${this.scope.chain.owner}/${this.scope.chain.repo}/compare/${prev}...${chain.head}`, { query: { per_page: 1 } });
-      if (c.status !== 200 || c.body.status !== 'ahead') { this.#taint(`the chain ref (${CHAIN_REF}) history is not fast-forward: ${prev} → ${chain.head} (${c.status === 200 ? c.body.status : `HTTP ${c.status}`})`); return; }
+      if (c.status !== 200 && transientStatus(c.status)) return `the compare ${prev}...${chain.head}: HTTP ${c.status}`;
+      if (c.status !== 200 || c.body.status !== 'ahead') { this.chainHead = chain.head; this.#taint(`the chain ref (${CHAIN_REF}) history is not fast-forward: ${prev} → ${chain.head} (${c.status === 200 ? c.body.status : `HTTP ${c.status}`})`); return null; }
     }
     // MIP 1.2ao (MIP-GIT-7): on every read, an integrity walk of the new chain elements over the `previous` field; receipt-ref-1b
     // (1.2as U-199): on an indexed head also the jti index (every walked element but the head, and every entry checked before, the
@@ -287,11 +300,14 @@ export class Inventory {
     const known = new Map([...(this.chainIndex ?? new Map()), ...(this.chainHeadEntry ? [[this.chainHeadEntry.jti, this.chainHeadEntry.sha]] : [])]);
     let w = await walkChain(this.issuerApp, this.scope.chain, { from: chain.head, to: prev, index: true, known: this.chainIndexed ? known : new Map() });
     if (w.ok && w.indexed && !this.chainIndexed && prev) w = await walkChain(this.issuerApp, this.scope.chain, { from: chain.head, to: null, index: true });
-    if (!w.ok) { this.#taint(`the chain ref (${CHAIN_REF}) integrity is broken: ${w.reason}`); return; }
+    if (!w.ok && w.transient) return w.reason;
+    this.chainHead = chain.head;
+    if (!w.ok) { this.#taint(`the chain ref (${CHAIN_REF}) integrity is broken: ${w.reason}`); return null; }
     this.chainIndexed = w.indexed;
     this.chainIndex = w.indexed ? w.entries : new Map();
     this.chainHeadEntry = w.head ?? this.chainHeadEntry;
     this.chainIndexNote = w.indexed ? `the Permit chain index holds the ${w.checked} earlier element(s), checked` : 'the Permit chain is not indexed yet (published before MIP 1.2as U-199; its next publication indexes it)';
+    return null;
   }
 
   #set(state, reason) { this.state = state; this.reason = reason; }

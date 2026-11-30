@@ -19,6 +19,7 @@ import { verifyBundle } from '../src/verifier/index.js';
 import { decode } from '../src/cbor.js';
 import { TransitionObserver, OBSERVE_FILE } from '../src/executor/github-hook/observer.js';
 import { FallbackPoller } from '../src/executor/github-hook/fallback.js';
+import { HostedCheck } from '../src/executor/github-hook/hosted-check.js';
 import { boundedAfter } from './bounded-after.js';
 
 async function withFile(o, fn) {
@@ -235,6 +236,55 @@ test('audit-2 H7 (MIP-GIT-17, MIP-OBJ-4) a merge result tree that stays unreadab
     assert.equal(gw.iss.revokedJtis.has(pr.jti), false);
   });
 });
+
+/** audit-3 F1 (H7b): a restarted executor: a new HostedCheck on the same consumption point and store (no memory of the old one). */
+const restartedHook = (gw) => new HostedCheck({
+  app: gw.hook.app, scope: gw.hook.scope, chain: gw.hook.chain, cp: gw.hook.cp, executorKey: gw.hook.executorKey, reportFailure: gw.hook.reportFailure,
+  refreshInventory: gw.hook.refreshInventory, enforceAllowed: gw.hook.enforceAllowed, attesting: gw.hook.attesting, writersAtConsumption: gw.hook.writersAtConsumption,
+  observeAllowed: gw.hook.observeAllowed, writeReceipt: gw.hook.writeReceipt, onPush: gw.hook.onPush, faults: gw.hook.faults, observe: gw.hook.observe,
+});
+
+for (const [name, late] of [['the tree reads, the normal way (the consuming check run success, the observer)', false], ['the tree still unreadable after the Permit\'s window: REJECTED other, no failure report, the jti not revoked', true]]) {
+  test(`audit-3 F1 H7b (MIP-GIT-17) a merge result tree unread (HTTP 503) before a restart: the restarted executor's first poll reads the tree again; ${name}`, async () => {
+    await withFile({}, async (gw) => {
+      gw.mock.automation = { installationId: gw.apps.check.installationId };
+      const pr = openPr(gw);
+      assert.equal((await deliverPr(gw, pr)).status, 200);
+      const head = mergeGroup(gw, pr);
+      gw.mock.faults = { neverMerge: true, refuse: (e) => (e.method === 'GET' && /^\/repos\/o\/r\/git\/blobs\//.test(e.path) ? 503 : null) };
+      await deliverMergeGroup(gw, head, pr.parent, { observe: false });
+      const jti = Buffer.from(pr.jti, 'hex');
+      assert.equal(gw.cp.store.lastStateOf(jti), 'ATTEMPTED');
+      // the restart: a new HostedCheck and a new poller on the same store; the GitHub reads now answer, counted
+      const hook = restartedHook(gw);
+      let treeReads = 0;
+      // the GitHub reads after the restart, counted: they answer (the normal way), or, for the window case, the blobs stay 503
+      gw.mock.faults = { neverMerge: true, refuse: (e) => {
+        if (e.method !== 'GET' || !/^\/repos\/o\/r\/git\/(blobs|trees)\//.test(e.path)) return null;
+        treeReads += 1;
+        return late && /\/blobs\//.test(e.path) ? 503 : null;
+      } };
+      if (late) gw.clock.t = pr.permit.payload.get(4) + 31;
+      const p = new FallbackPoller({ app: gw.gh.check, scope: SCOPE, hook, pollS: 300, probeS: 300, probe: async () => ({ ok: true }), step: () => {}, note: () => {} });
+      const tick = await p.tick();
+      assert.deepEqual(tick.errors, []);
+      assert.ok(treeReads > 0, `the restarted poll reads the merge result tree again (${treeReads} tree and blob GETs)`);
+      if (late) {
+        assert.equal(gw.cp.store.lastStateOf(jti), 'REJECTED');
+        assert.equal(gw.cp.store.recordOf(jti).get('reason'), 'other');
+        assert.equal(gw.integ.failureReports.has(pr.jti), false, 'no failure report');
+        assert.equal(gw.iss.revokedJtis.has(pr.jti), false, 'the jti is not revoked');
+      } else {
+        const run = [...gw.mock.repo.checkRuns.values()].find((x) => x.head_sha === head);
+        assert.equal(run?.conclusion, 'success', 'the consuming check run after the read');
+        assert.equal(gw.cp.store.lastStateOf(jti), 'ATTEMPTED', 'the activation waits for the transition (the observer)');
+        assert.ok(hook.observer.byHead(head), 'the restarted observer has the entry');
+        // the head with its check run is now left alone: a second tick finds nothing to run
+        assert.deepEqual((await p.tick()).found, []);
+      }
+    });
+  });
+}
 
 for (const status of [403, 422]) {
   test(`hosted-sweep-1 (3) the consuming check run is refused (HTTP ${status}): no observer entry and no ATTEMPTED left behind; the Permit's activation stands (single use), the record is REJECTED other and the hosted check's log names the status`, async () => {

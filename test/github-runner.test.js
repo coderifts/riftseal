@@ -273,6 +273,9 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
     const runtime = { iss: gw.iss, cp: gw.cp, executorKey: gw.K.executor.privateKey, attesting: false, writeReceipt: (x) => writeHostedReceipt(gw, x), note: (m) => notes.push(m) };
     svc = await startHostedService({ config, clients, runtime, tls: readWebhookTls(config, d.baseDir), secret: readWebhookSecret(config, d.baseDir), now: gw.now, log: (l) => lines.push(l), probe: { ca: pem('ca.cert.pem') } });
     gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
+    // audit-3 F1 (H6b): the start read the work repository's id with the check App (and the scope carries it)
+    assert.ok(gw.mock.log.some((e) => e.method === 'GET' && e.path === '/repos/o/r' && e.installationId === gw.apps.check.installationId), 'GET /repos/o/r by the check App at the start');
+    assert.equal(svc.hook.scope.repositoryId, config.scope.repositoryId);
     const pr = openPr(gw);
     const read = await deliverPr(gw, pr);
     assert.equal(read.status, 200);
@@ -339,11 +342,17 @@ test('P4a bin: usage errors exit 2; preflight without a live configuration print
   const cwd = mkdtempSync(join(tmpdir(), 'rs-bin-'));
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
   try {
-    for (const args of [[], ['nope'], ['preflight', 'extra'], ['serve'], ['serve', '--runtime']]) {
+    for (const args of [[], ['nope'], ['preflight', 'extra'], ['serve'], ['serve', '--runtime'], ['preflight', '--env']]) {
       const r = run(args);
       assert.equal(r.status, 2, args.join(' '));
-      assert.match(r.stderr, /usage: riftseal-github\.js preflight \| riftseal-github\.js serve --runtime <module>/);
+      assert.match(r.stderr, /usage: riftseal-github\.js preflight \[--env <file>\] \| riftseal-github\.js serve --runtime <module> \[--env <file>\]/);
     }
+    // audit-3 (M10): the environment file is read by the strict grammar: a value a shell would execute is E_ENV with the line, exit 2
+    writeFileSync(join(cwd, 'bad.env'), '# header\nRIFTSEAL_GITHUB_PUBLIC_URL=https://hook.example/a;pwd\n');
+    const bad = run(['preflight', '--env', 'bad.env']);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /^E_ENV: .*bad\.env line 2 \(RIFTSEAL_GITHUB_PUBLIC_URL\): .*the value is not shown$/m);
+    assert.equal(bad.stderr.includes('pwd'), false);
     const p = run(['preflight']);
     assert.equal(p.status, 1);
     const out = p.stdout.trim().split('\n');

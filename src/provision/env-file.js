@@ -1,0 +1,47 @@
+// audit-3 (M10): the runtime environment file (riftseal.env) as data. riftseal-provision writes it, and every command that uses it
+// reads it with `--env <file>` through readEnvText: riftseal-github preflight and serve, riftseal-approver serve and enroll,
+// riftseal-selftest. It is never sourced. The grammar is strict: a line is empty, a `#` comment, or KEY=value with KEY of
+// [A-Z][A-Z0-9_]* and a value of ENV_VALUE characters only, so a file that a shell reads after all (an operator who still runs
+// `set -a; . riftseal.env`, the instruction the file's first line carried before audit-3) has no character the shell gives a
+// meaning: no whitespace, quote, `$`, backtick, backslash, `;`, `|`, `&`, `<`, `>`, `(`, `)`, `{`, `}`, `[`, `]`, `*`, `?`, `!`,
+// `~`, `#` or `^`. A line that does not follow it is E_ENV with its line number; the value is never in the message.
+import { readFileSync } from 'node:fs';
+
+/** The characters a value may hold (none of them means anything to a POSIX shell inside an assignment). */
+export const ENV_VALUE = /^[A-Za-z0-9._:/@%+,=-]*$/;
+const ENV_KEY = /^[A-Z][A-Z0-9_]*$/;
+
+export class EnvFileError extends Error {
+  constructor(message) { super(`E_ENV: ${message}`); this.name = 'EnvFileError'; this.code = 'E_ENV'; }
+}
+
+/** Why a value cannot be written into the environment file (null: it can). The value itself is not repeated. */
+export const envValueIssue = (value) => (typeof value === 'string' && ENV_VALUE.test(value) ? null
+  : 'the value holds a character outside [A-Za-z0-9._:/@%+,=-] (whitespace, a quote, or a character a shell gives a meaning)');
+
+/**
+ * The variables of an environment file's text. @param name the file's name for the messages
+ * @throws EnvFileError E_ENV naming the line (a line that is not KEY=value, a value with a character outside ENV_VALUE, a key twice)
+ */
+export function readEnvText(text, name) {
+  if (typeof text !== 'string') throw new EnvFileError(`${name} is not text`);
+  const env = {};
+  for (const [i, line] of text.split('\n').entries()) {
+    if (line === '' || line.startsWith('#')) continue;
+    const at = line.indexOf('=');
+    const key = at > 0 ? line.slice(0, at) : null;
+    if (!key || !ENV_KEY.test(key)) throw new EnvFileError(`${name} line ${i + 1} is not KEY=value (a key of A-Z, 0-9 and _); the line is not shown`);
+    const issue = envValueIssue(line.slice(at + 1));
+    if (issue) throw new EnvFileError(`${name} line ${i + 1} (${key}): ${issue}; the value is not shown`);
+    if (Object.hasOwn(env, key)) throw new EnvFileError(`${name} line ${i + 1}: ${key} is set twice`);
+    env[key] = line.slice(at + 1);
+  }
+  return env;
+}
+
+/** The variables of the environment file at `path` (readEnvText); a file that cannot be read is E_ENV too. */
+export function readEnvPath(path) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch (e) { throw new EnvFileError(`the environment file ${path} cannot be read (${e.code ?? e.message})`); }
+  return readEnvText(text, path);
+}

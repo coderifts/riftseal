@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { decode, encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
 import { httpOf } from '../../issuer/github/rest.js';
+import { transientStatus } from './tree.js';
 
 /** The single definition of the chain ref (the inventory, the preflight and the self-hosted hook import it). */
 export const CHAIN_REF = 'refs/heads/coderifts/permits';
@@ -58,8 +59,12 @@ const jtiOrNull = (permitBytes) => {
 const hex = (b) => Buffer.from(b).toString('hex');
 
 export class ChainError extends Error {
-  constructor(message) { super(message); this.name = 'ChainError'; }
+  /** audit-3 (H12): `transient` marks a GitHub answer that can be read again (no answer, 404, 408, 429, 5xx): the chain is not read, not broken. */
+  constructor(message, { transient = false } = {}) { super(message); this.name = 'ChainError'; this.transient = transient; }
 }
+
+/** A read of the chain that GitHub did not answer with 200: transient by its status (audit-3, H12). */
+const unread = (what, r) => new ChainError(`${what} (${httpOf(r)})`, { transient: transientStatus(r.status) });
 
 /** The Permit digest: SHA-256 over the 2.2 `permit-digest` prefix and the bytes of the Permit payload (the CWT claims map). */
 export function permitDigest(permitBytes) {
@@ -139,9 +144,9 @@ async function publishOnce(app, repo, { permitBytes, packagePayload }) {
 async function element(app, repo, oid) {
   const base = `/repos/${repo.owner}/${repo.repo}`;
   const c = await app.call('GET', `${base}/git/commits/${oid}`);
-  if (c.status !== 200) throw new ChainError(`the chain element (${oid}) cannot be read (${httpOf(c)})`);
+  if (c.status !== 200) throw unread(`the chain element (${oid}) cannot be read`, c);
   const t = await app.call('GET', `${base}/git/trees/${c.body.tree.sha}`);
-  if (t.status !== 200) throw new ChainError(`the chain element tree cannot be read (${httpOf(t)})`);
+  if (t.status !== 200) throw unread('the chain element tree cannot be read', t);
   // receipt-ref-1: the three files, and (since U-199) the index directory of the earlier elements
   const names = t.body.tree.filter((e) => !isIndexEntry(e)).map((e) => e.path).sort();
   if (names.join(',') !== [CHAIN_FILES.package, CHAIN_FILES.permit, CHAIN_FILES.previous].sort().join(',')) throw new ChainError(`the chain element (${oid}) does not carry the three files`);
@@ -149,7 +154,7 @@ async function element(app, repo, oid) {
   const blob = async (name) => {
     const e = t.body.tree.find((x) => x.path === name);
     const b = await app.call('GET', `${base}/git/blobs/${e.sha}`);
-    if (b.status !== 200) throw new ChainError(`blob ${name}: ${httpOf(b)}`);
+    if (b.status !== 200) throw new ChainError(`blob ${name}: ${httpOf(b)}`, { transient: transientStatus(b.status) });
     return Buffer.from(b.body.content, 'base64');
   };
   const previous = (await blob(CHAIN_FILES.previous)).toString('utf8') || null;
@@ -166,7 +171,7 @@ async function indexOf(app, repo, e) {
   const dir = e.entries.find((x) => x.path === INDEX_DIR && x.type === 'tree');
   if (dir) {
     const t = await app.call('GET', `/repos/${repo.owner}/${repo.repo}/git/trees/${dir.sha}`);
-    if (t.status !== 200) throw new ChainError(`the index tree of the head cannot be read (${httpOf(t)})`);
+    if (t.status !== 200) throw unread('the index tree of the head cannot be read', t);
     if (t.body.truncated) throw new ChainError('the index tree of the head was listed truncated');
     return new Map(t.body.tree.map((x) => [x.path, x.sha]));
   }
@@ -212,7 +217,7 @@ export async function walkChain(app, repo, { from, to = null, max = CHAIN_WALK_M
       oid = e.previous; count += 1;
     }
   } catch (e) {
-    if (e instanceof ChainError) return { ok: false, count, reason: e.message };
+    if (e instanceof ChainError) return { ok: false, count, reason: e.message, transient: e.transient };
     throw e;
   }
   if (to && oid !== to) return { ok: false, count, reason: 'the chain does not reach back to the earlier head' };

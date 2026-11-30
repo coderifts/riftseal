@@ -45,6 +45,7 @@ export class Journal {
     let d;
     try { d = JSON.parse(text); } catch { throw new ProvisionError('E_JOURNAL', `${path} is not JSON`); }
     if (d?.format !== JOURNAL_FORMAT || typeof d.steps !== 'object' || !Array.isArray(d.agents) || typeof d.answers !== 'object') throw new ProvisionError('E_JOURNAL', `${path} is not a ${JOURNAL_FORMAT} journal`);
+    if (d.invitations !== undefined && !Array.isArray(d.invitations)) throw new ProvisionError('E_JOURNAL', `${path}: invitations is not a list`);
     return d;
   }
 
@@ -146,6 +147,16 @@ export class Journal {
   agents() { return this.data.agents; }
   addAgent(entry) {
     this.data = { ...this.data, agents: [...this.data.agents.filter((a) => a.spiffe_id !== entry.spiffe_id), entry] };
+    this.#save();
+  }
+
+  /**
+   * audit-3 (H10): the agent invitations (src/provision/agent.js): { id, spiffe_id, fingerprint, expires_at, failures, state (open,
+   * used, refused, expired) }. No secret: the invitation's private key is a 0600 file next to the deployment CA key.
+   */
+  invitations() { return this.data.invitations ?? []; }
+  putInvitation(entry) {
+    this.data = { ...this.data, invitations: [...this.invitations().filter((x) => x.id !== entry.id), entry] };
     this.#save();
   }
 

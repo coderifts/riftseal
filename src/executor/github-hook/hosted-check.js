@@ -57,9 +57,6 @@ export class HostedCheck {
     this.audit = [];
     this.runs = [];
     this.inflight = new Map(); // live-7: `${kind}:${head}` → the run in flight (kind: pr, mg)
-    // audit-2 (H7): jti hex → the consumption whose target check could not read its trees yet (a transient GitHub error): the record
-    // stays ATTEMPTED and the next run for the group head (the poll, a redelivery) reads them again, within the Permit's window
-    this.targetRetry = new Map();
     this.observer = new TransitionObserver({
       app: o.app, scope: o.scope, cp: o.cp, writeReceipt: (r) => this.writeReceipt(r), now: () => o.cp.now(), ...(o.observe ?? {}),
       enforceFor: (e) => this.attesting === true && e.pr_count === 1 && this.enforceAllowed(),
@@ -288,8 +285,18 @@ export class HostedCheck {
     const prCount = pc.count;
     const ctx = { mg, head, x, prCount, inventory, w, writersNote, sizeNote, sizeUnknown };
     const st = { reason: null, merged: null, failureReport: null, firstSha: null, targetPending: null };
-    // audit-2 (H7): a consumption whose trees could not be read yet goes on here, with the same activation (no second one)
-    if (this.targetRetry.has(x.t.jti) && this.cp.store.lastStateOf(raw(x.t.jti)) === 'ATTEMPTED') return this.#resumeTarget(ctx, st);
+    // audit-2 (H7), audit-3 F1 (H7b): a consumption whose trees could not be read yet goes on here, with the same activation (no
+    // second one). The state is not this process's memory: it follows from the store (the jti's record ATTEMPTED), the observer
+    // (no entry: the check run success was not reached) and GitHub (no riftseal check run on the group head), so a restarted
+    // executor reads the tree again too, and the window's expiry runs there as well
+    if (this.cp.store.lastStateOf(raw(x.t.jti)) === 'ATTEMPTED' && !this.observer.byHead(mg.head_sha)) {
+      const run = await this.#hasCheckRun(mg.head_sha);
+      if (run.error) {
+        this.log?.(`consumption: the record stays ATTEMPTED; whether the group head carries a check run cannot be read (${run.error}), the next run asks again`);
+        return { ok: null, state: 'ATTEMPTED', targetRetry: true, jti: x.t.jti, detail: run.error, prCount, inventory };
+      }
+      if (!run.has) return this.#resumeTarget(ctx, st);
+    }
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect: () => this.#effect(ctx, st) });
     // MIP 1.2ap U-74 (MIP-CONF-437): a rerun for an already consumed jti is an idempotent read of the stored record, without a new activation
     if (r.idempotent) return { ok: r.record.get('state') === 'COMMITTED', idempotent: true, state: r.record.get('state'), reason: r.record.get('reason') ?? null };
@@ -309,17 +316,14 @@ export class HostedCheck {
     const tc = await this.#targetCheck(head, x);
     if (tc.transient) {
       if (this.cp.now() > x.permit.payload.get(4) + LEEWAY) {
-        this.targetRetry.delete(jti);
         st.reason = `the merge result tree could not be read within the Permit's window (${tc.transient}); the Permit expired, no failure report`;
         this.log?.(`consumption: ${st.reason}`);
         return { rejected: true, reason: 'other' };
       }
-      this.targetRetry.set(jti, { since: this.targetRetry.get(jti)?.since ?? this.cp.now(), last: tc.transient });
       st.targetPending = tc.transient;
       this.log?.(`consumption: the merge result tree cannot be read yet (${tc.transient}); the record stays ATTEMPTED, the next run for the head reads it again within the Permit's window`);
       return { deferred: true };
     }
-    this.targetRetry.delete(jti);
     st.reason = tc.reason;
     if (st.reason) {
       st.failureReport = await this.#failureReport(mg, head, x, tc);
@@ -360,6 +364,13 @@ export class HostedCheck {
     else if (outcome.reconciling) { this.cp.store.reconcile(jti, lease); r = { activated: true, state: 'RECONCILING', reason: outcome.reason ?? null }; }
     else { this.cp.store.commit(jti, { outcome: outcome.outcome }, lease); r = { activated: true, state: 'COMMITTED', outcome: outcome.outcome }; }
     return this.#afterEffect(ctx, st, r);
+  }
+
+  /** audit-3 F1 (H7b): whether `head` carries a riftseal check run of the check App, in any status; { error } when it cannot be read. */
+  async #hasCheckRun(head) {
+    const r = await this.app.call('GET', `${this.#base()}/commits/${head}/check-runs`, { query: { check_name: CHECK_NAME, app_id: this.app.appId, filter: 'all', per_page: 1 } });
+    if (r.status !== 200 || typeof r.body?.total_count !== 'number') return { error: `GET check-runs of ${head}: HTTP ${r.status}` };
+    return { has: r.body.total_count > 0 };
   }
 
   /** The result of a consuming check after its effect: the observer for a deferred one, the readback's COMMITTED, or the refusal. */

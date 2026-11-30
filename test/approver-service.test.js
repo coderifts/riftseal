@@ -74,6 +74,19 @@ async function world({ mode = 'serve', ttl, enroll, closeGraceMs } = {}) {
   return { w, svc, port, agentPort, origin, cert, pageKey: privatePem(page.privateKey), browser, agent, logs, close };
 }
 
+test('audit-3 H3 the approver service\'s http-api path (the agent API, POST /v1/requests): a multipart body with role and delete_all outside the parts gets no approval request: 422 E_NOT_APPROVABLE, and the service logs no request', async () => {
+  const t = await world();
+  try {
+    const b64 = (x) => Buffer.from(x).toString('base64');
+    const material = { ...MATERIALS.multipart_match, body: { ...MATERIALS.multipart_match.body, request: { ...MATERIALS.multipart_match.body.request, body: { multipart: [{ name: 'a.txt', data: b64('hello'), rendered_sha256: createHash('sha256').update('hello').digest('hex') }], role: 'admin', delete_all: true } } } };
+    const s = sealMaterials(t.w, [material]);
+    const r = await t.agent('POST', '/v1/requests', { package_hex: Buffer.from(encode(s.pkg)).toString('hex'), binding_index: 0, material, count: 1 });
+    assert.equal(r.status, 422, r.text);
+    assert.match(r.text, /E_NOT_APPROVABLE/);
+    assert.equal(t.logs.some((l) => /^approval request /.test(l)), false, t.logs.join('\n'));
+  } finally { await t.close(); }
+});
+
 test('issuer-sweep-1 (4) approver service: the same security key with the same sign count on a second request is refused at once (E_SIGN_COUNT, the issuer\'s rule checkSignCount); a greater sign count is accepted; the issuer\'s table stays the deciding one', async () => {
   const t = await world();
   try {

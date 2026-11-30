@@ -17,7 +17,10 @@
 //                                                 token) and sign the writer baseline (U-188); run again after narrowing one; a
 //                                                 `selected` installation's repositories need a GitHub App user access token or a
 //                                                 personal access token (classic) of the owner in GH_TOKEN (not the gh OAuth token)
-//   agent approve --request <file> --out <dir> [--code <6 digits>]   check the pairing code, issue the agent client certificate
+//   agent invite --spiffe <id> --out <file>       audit-3 (H10): an invitation for one SPIFFE ID (its key stays here, 0600; the file
+//                                                 goes to the agent machine; one hour, three pairing attempts)
+//   agent approve --request <file> --out <dir> [--code <6 digits>]   check the pairing code against the request's invitation (online
+//                                                 here, three attempts, then refused for good), issue the agent client certificate
 //                                                 and write the agent's configuration (agent.json: the issuer address, the work repo)
 //   agent config --out <dir>                      agent-auth-3: agent.json for an agent approved earlier (its certificate in <dir>)
 //   owner-key removed                             hygiene-1 (MIP-DIV-21): measures that the owner signing key file is no longer on this
@@ -44,18 +47,18 @@
 // Exit: 0 done, 1 a provisioning check failed (ProvisionError), 2 usage.
 import { resolve } from 'node:path';
 import { Journal, ProvisionError } from './journal.js';
-import { agentApprove, agentConfig, ownerKeyRemoved, ownerSigner, workdirsOf, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
+import { agentApprove, agentConfig, agentInvite, ownerKeyRemoved, ownerSigner, workdirsOf, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
 import { ownerKeyRotate, KEY_CHANGE_REASONS } from './rotate.js';
 import { appsCreate } from './apps-create.js';
 import { rulesetsStep } from './rulesets.js';
 import { tunnelStep } from './tunnel.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
 
-const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason' };
+const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason', '--spiffe': 'spiffe' };
 const FLAGS = { '--software-authenticator': 'softwareAuthenticator' };
 
 function parse(args) {
@@ -85,8 +88,9 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
   const cmd = words.join(' ');
-  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run'];
+  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
+  if (cmd === 'agent invite' && (!o.spiffe || !o.out)) { err(`agent invite needs --spiffe and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
   if (cmd === 'owner-key rotate' && (!KEY_CHANGE_REASONS.includes(o.reason) || !o.out)) { err(`owner-key rotate needs --reason ${KEY_CHANGE_REASONS.join('|')} and --out\n${USAGE}`); return 2; }
@@ -99,6 +103,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'apps') await appsStep(ctx);
     else if (cmd === 'rulesets') await rulesetsStep(ctx);
     else if (cmd === 'tunnel') await tunnelStep(ctx);
+    else if (cmd === 'agent invite') agentInvite(ctx, { spiffeId: o.spiffe, outPath: o.out });
     else if (cmd === 'agent approve') await agentApprove(ctx, { requestPath: o.request, code: o.code, outDir: o.out });
     else if (cmd === 'agent config') agentConfig(ctx, { outDir: o.out });
     else if (cmd === 'owner-key removed') ownerKeyRemoved(ctx);

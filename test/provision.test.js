@@ -81,11 +81,12 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, twelv
     assert.equal(bad.code, 1);
     assert.match(bad.err, /^E_PAIRING_CODE: the pairing code does not match this request/);
     assert.equal(existsSync(join(m.agentHome, 'agent.cert.pem')), false);
-    // a request swapped for another agent's (with that agent's own code) does not match the code shown for the first
+    // a request swapped for another agent's (with that agent's own code) does not match the code shown for the first; audit-3
+    // (H10): the other key enrolls from the same invitation file (it is not secret), its sealed code is its own
     const other = mkdtempSync(join(tmpdir(), 'rs-other-'));
     try {
       let o2 = '';
-      await runAgentCli(['enroll', '--dir', other, '--spiffe', 'spiffe://riftseal.test/workload/wl-other'], { baseDir: m.baseDir, out: (t) => { o2 += t; }, err: () => {} });
+      await runAgentCli(['enroll', '--dir', other, '--invite', e.invite], { baseDir: m.baseDir, out: (t) => { o2 += t; }, err: () => {} });
       const swapped = await provision(gw, m, ['agent', 'approve', '--request', join(other, 'enroll-request.json'), '--code', e.pairing, '--out', m.agentHome]);
       assert.equal(swapped.code, 1);
       assert.match(swapped.err, /E_PAIRING_CODE/);

@@ -13,7 +13,7 @@ import { ownerObjects, ApproverError } from './approval.js';
 import { loadMds, RegistrationError } from './registration.js';
 import { issuerClient } from '../executor/client.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES } from '../issuer/github/runtime.js';
-import { readEnvFile } from '../selftest/selftest.js';
+import { EnvFileError, readEnvPath } from '../provision/env-file.js';
 
 export const APPROVER_USAGE = 'usage: riftseal-approver.js serve|enroll [--env <file>]\n';
 
@@ -26,7 +26,7 @@ export async function runApproverCli(args, { env: processEnv = {}, baseDir, now,
   if (!['serve', 'enroll'].includes(cmd) || !(rest.length === 0 || (rest.length === 2 && rest[0] === '--env'))) { err(APPROVER_USAGE); return 2; }
   let svc;
   try {
-    const env = rest.length ? { ...processEnv, ...readEnvFile(resolve(baseDir, rest[1])) } : processEnv;
+    const env = rest.length ? { ...processEnv, ...readEnvPath(resolve(baseDir, rest[1])) } : processEnv;
     const config = approverConfig(env, { enroll: cmd === 'enroll' });
     const read = (p) => { try { return readFileSync(resolve(baseDir, p)); } catch { throw new ApproverConfigError(`${p} cannot be read`); } };
     const runtimeDir = resolve(baseDir, config.runtimeDir);
@@ -44,6 +44,7 @@ export async function runApproverCli(args, { env: processEnv = {}, baseDir, now,
     out(`approver ${cmd}: ${config.origin} (RP ID ${config.rpId}) on ${config.hosts.join(' and ')} port ${config.port}${cmd === 'serve' ? `, agent API port ${config.agentPort}` : ''}\n`);
   } catch (e) {
     if (e instanceof ApproverConfigError) { err(`configuration: ${e.message}\n`); return 2; }
+    if (e instanceof EnvFileError) { err(`${e.message}\n`); return 2; }
     if (e instanceof ApproverError || e instanceof RegistrationError) { err(`${e.message}\n`); return 2; }
     if (e?.syscall === 'listen') { err(`${e.message}: the approver service did not start (it never moves to another port)\n`); return 2; }
     throw e;

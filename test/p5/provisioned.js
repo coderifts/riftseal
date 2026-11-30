@@ -114,7 +114,7 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     exec: macTrustExec(),
   };
   const m = {
-    seams, hostsFile,
+    seams, hostsFile, now: gw.now,
     baseDir, ownerKey: join(ownerDir, 'owner-signing.pem'), agentHome, env, creds, runtimeDir: join(baseDir, 'runtime'),
     cleanup: () => { for (const d of [baseDir, ownerDir, agentWork, agentHome]) rmSync(d, { recursive: true, force: true }); },
   };
@@ -144,11 +144,20 @@ export async function provision(gw, m, args, { answers = {}, faults = null, exec
   return { code, out, err, asked };
 }
 
+/**
+ * audit-3 (H10): the owner's invitation (riftseal-provision agent invite, on the provisioning's clock), then the agent's enrollment
+ * from it. @returns { pairing, request, invite (the invitation file), fingerprints: { owner, agent } }
+ */
 export async function enroll(m, spiffe = SPIFFE) {
+  const invite = join(m.agentHome, 'invite.json');
+  let iout = ''; let ierr = '';
+  const ic = await runProvisionCli(['agent', 'invite', '--spiffe', spiffe, '--out', invite], { baseDir: m.baseDir, env: m.env, now: m.now, uid: UID, out: (t) => { iout += t; }, err: (t) => { ierr += t; }, ask: async (q) => { throw new Error(`unexpected question: ${q}`); } });
+  assert.equal(ic, 0, ierr);
   let out = ''; let err = '';
-  const code = await runAgentCli(['enroll', '--dir', m.agentHome, '--spiffe', spiffe], { baseDir: m.baseDir, out: (t) => { out += t; }, err: (t) => { err += t; } });
+  const code = await runAgentCli(['enroll', '--dir', m.agentHome, '--invite', invite], { baseDir: m.baseDir, out: (t) => { out += t; }, err: (t) => { err += t; } });
   assert.equal(code, 0, err);
-  return { pairing: /pairing code: ([0-9]{6})/.exec(out)[1], request: join(m.agentHome, 'enroll-request.json') };
+  const fp = (t) => /invitation key: ([0-9a-f ]+) \(/.exec(t)?.[1];
+  return { pairing: /pairing code: ([0-9]{6})/.exec(out)[1], request: join(m.agentHome, 'enroll-request.json'), invite, fingerprints: { owner: fp(iout), agent: fp(out) } };
 }
 
 /** The environment file as the operator sources it. */

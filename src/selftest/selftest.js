@@ -46,6 +46,7 @@ import { approverPageClient } from '../approver/client.js';
 import { probeWebhook } from '../executor/github-hook/probe.js';
 import { LEEWAY } from '../issuer/constants.js';
 import { SIGNAL_EXIT, INFLIGHT_WAIT_MS } from '../agent/request.js';
+import { EnvFileError, readEnvText } from '../provision/env-file.js';
 
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
 export const DEFAULT_TIMEOUT_S = 1800;
@@ -92,11 +93,11 @@ export class SelftestError extends Error {
   constructor(message, { summary = null, independent = false } = {}) { super(message); this.name = 'SelftestError'; this.summary = summary; this.independent = independent; }
 }
 
-/** The environment file of the provisioning (KEY=value lines, `#` comments). */
+/** The environment file of the provisioning: audit-3 (M10) the strict KEY=value grammar (src/provision/env-file.js), never sourced. */
 export function readEnvFile(path) {
   let text;
   try { text = readFileSync(path, 'utf8'); } catch { throw new SelftestError(`the environment file ${path} cannot be read`); }
-  return Object.fromEntries(text.split('\n').filter((l) => l && !l.startsWith('#') && l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  try { return readEnvText(text, path); } catch (e) { if (e instanceof EnvFileError) throw new SelftestError(e.message); throw e; }
 }
 
 /** The deployment as the agent and the executor on this machine see it. */
