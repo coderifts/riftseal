@@ -129,7 +129,7 @@ test('path-scope-1 provision: RIFTSEAL_VISIBLE_PATHS is asked without a default;
     writeFileSync(file, encode([cose[0], cose[1], encode(payload), cose[3]]));
     const pins = await provision(gw, m, ['sign', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
     assert.equal(pins.code, 0, pins.err);
-    assert.match(pins.out, /^sign: the signed mandate pins other translator digests than this code's translators \(file-diff\/1, git\/2, dependency\/1, http-api\/1, sql\/1\); the policy and the mandate are signed again with the next mandate_version$/m);
+    assert.match(pins.out, /^sign: the signed mandate pins other translator digests than this code's translators \(file-diff\/1, git\/2, dependency\/1, http-api\/1, sql\/1, file-diff\/2, git\/3, sql\/2\); the policy and the mandate are signed again with the next mandate_version$/m);
     assert.equal(mandateOf().get('mandate_version'), 4);
     assert.ok(mandateOf().get('translator_digests').some((d) => Buffer.from(d).toString('hex') === Buffer.from(translatorDigest(BUILTINS.find((t) => t.kind === 'git'))).toString('hex')));
     // path-scope-1b: neither the variable nor the journal answer: the list recorded at the last signature, without a question

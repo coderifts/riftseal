@@ -500,9 +500,11 @@ U_214 = ("MIP-VER-25, MIP-VER-19, MIP-OBJ-28, MIP-GIT-17, MIP-GIT-28 (audit-5): 
          "without revocation. A value of the environment file does not begin with `=` (zsh expands such a word to a command path) "
          "and is at most 64 KiB, else E_ENV with its line number, without the value; `[`, `]`, `?` and `&` stay outside the "
          "grammar, so an IPv6 listen address and a public URL with a query cannot be written into the file and the env step "
-         "refuses them by name. No new rule, conformance test, code or field; code: src/anchor-tsa.js, src/verifier/anchor.js, "
-         "src/verifier/keys.js, src/verifier/json-bytes.js, src/verifier/status.js, src/webauthn/checks.js, python/riftseal_verifier/, "
-         "src/executor/github-hook/hosted-check.js, src/executor/github-hook/fallback.js, src/provision/env-file.js.")
+         "refuses them by name. The code is in src/anchor-tsa.js, src/verifier/anchor.js, src/verifier/keys.js, "
+         "src/verifier/json-bytes.js, src/verifier/status.js, src/webauthn/checks.js, python/riftseal_verifier/, "
+         "src/executor/github-hook/hosted-check.js, src/executor/github-hook/fallback.js, src/provision/env-file.js. No new "
+         "conformance test, code or field; one new input bound, the JSON nesting of the verifier's inputs at most 512 (a text "
+         "deeper than that is no JSON).")
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-205", "decision (wording, test)", U_205), ("U-206", "decision (wording, test)", U_206),
               ("U-207", "decision (wording)", U_207), ("U-208", "decision (wording)", U_208),
@@ -559,6 +561,71 @@ EDITS = [
      "in interactive or autonomous mode, is held too: the pattern is no Permit exemption (MIP-UI-2, 1.2at U-213). |"),
 ]
 
+# render-hardening-1 (U-215): the translator render hardening, the sealer's HTTP frame, one SQL action_digest, the recoverable sign
+XLT_16 = ("| MIP-XLT-16 | MUST | A translator version that renders text from the material (the file diff version 2, the git version 3, the "
+          "SQL version 2) shows every code point of General_Category Cc, Cf, Zl and Zp, Default_Ignorable_Code_Point and Bidi_Control of "
+          "Unicode 16.0 (a fixed list in the translator, not the runtime's tables) as `<U+XXXX>` in its place, and a `<` that begins `U+` "
+          "in the text as `<U+003C>`; the first line after the translator line counts the bidi and invisible ones (`bidi and invisible "
+          "characters: N in M lines, files: <paths>`, the C0 and C1 controls escaped and not counted), and the display_digest covers it. "
+          "These translators are F1, so a binding whose render carries such a character is approved only by a human and gets no "
+          "automatic Permit (MIP-XLT-2, MIP-UI-1). Homoglyphs are not handled. | internal rationale; Trojan Source (CVE-2021-42574), "
+          "N. Boucher, R. Anderson, https://trojansource.codes/trojan-source.pdf; 1.2at U-215 |")
+RENDER_CONF = ("| MIP-CONF-895 | negative | Every code point of the render-hardening-1 corpus (the bidi controls U+202A to U+202E and "
+               "U+2066 to U+2069, the zero-width and invisible U+200B, U+200C, U+200D, U+2060, U+FEFF, U+00AD, U+034F, U+180E, U+061C, the "
+               "Hangul fillers U+115F, U+1160, U+3164, U+FFA0, the variation selectors and the tags U+E0000 to U+E007F) in a path, a hunk "
+               "header, a line and a sentence of a file diff, and in a path of a git binding: `<U+XXXX>` in place, never raw, counted in "
+               "the first line, the binding F1 without an automatic Permit. | T12 | 1.2at U-215 |")
+U_215 = ("MIP-XLT-2, MIP-XLT-5, MIP-XLT-7, MIP-XLT-10, MIP-XLT-14, MIP-XLT-16, MIP-WIRE-2, MIP-WIRE-3, MIP-PROTO-36, MIP-DEF-21 "
+         "(render-hardening-1): the render of the translators, the HTTP frame at the sealer, one SQL action_digest and the recoverable "
+         "sign. (1) The file diff version 2 and the git version 3 show the bidi, invisible and control characters per the new "
+         "MIP-XLT-16 and count them in their first line; the http-api translator (F2) version 1 is unchanged, so an F2 http-api render "
+         "with such a character keeps its class and its automatic Permit (the render.v1 vector `http-api-control-chars`). (2) A Git "
+         "LFS pointer (kind lfs, or a text file whose lines carry `version https://git-lfs.github.com/spec/v1`) is rendered as the "
+         "pointer file's text, and a head line says that the object is not read: the approval covers the pointer change, not the "
+         "object; an LFS pointer without its text is unrendered. (3) The hunk header is its range and its context, the context escaped "
+         "like the lines and labelled `context:`, so a header never draws a line; a header outside the `@@ -a,b +c,d @@` form, or a "
+         "line without its +, -, space or \\ marker, is unrendered. (4) The sealer matches a recorded HTTP/1.1 frame to the binding's "
+         "`action_digest` (MIP-WIRE-3, as for an MCP frame): the host and port (the Host header or an absolute-form target), the "
+         "method, the path, the query pairs percent-decoded and without the transform's secret and time fields, the content-type and "
+         "the body; an origin-form target carries no scheme, which only the binding binds; the frame's other headers are no MIP-WIRE-2 "
+         "field and never go out (MIP-WIRE-6, MIP-WIRE-7); a seal request without a frame is unchanged (the SealRequest vector). (5) The "
+         "DB adapter computes the SQL `action_digest` with the translator's function, [kind, material] with the material as the "
+         "array's item (the adapter wrapped its encoding in a byte string, so no DB binding matched its material: E_MATERIAL_MISMATCH), "
+         "and the SQL translator version 2 renders the DB material whole: the statements and their parameters, the tables, the "
+         "declared sequences, the intent, the row diff, the session, the base state, the isolation and the transaction. (6) The "
+         "provisioning signs the policy, the mandate and its history as one recoverable change (an open journal entry, staged files, "
+         "backups, renames, closed with the step); an interrupted sign is rolled back at the next sign, the mandate signed before stays "
+         "the valid one, the serve's preflight names the open sign, and the next `mandate_version` is the signed mandate's plus one, "
+         "chained to its history head (a re-sign cut short signed version 1 again, with a second history root). (7) The head lines "
+         "mark each opaque file (a line over 1000 characters, a `.min.js`, `.min.css` or `.map` name, a lock file, a `vendor/`, "
+         "`node_modules/` or `third_party/` path) and the diff size, large over 2000 lines or 262144 bytes; every line is still shown "
+         "(U-212). (8) A test pairing block, not normative: `test/<name>.test.js` with `src/**/<name>.js`, "
+         "`python/tests/test_<name>.py` with `python/**/<name>.py`, each file without a pair named. The git translator version 3 lists "
+         "every changed path (version 2 listed 50 and the count of the rest, a partial render). The older translator versions stay byte "
+         "for byte (the render.v1 vectors); the provisioning signs the new translator digests into the policy and the mandate with the "
+         "next `mandate_version`. New rule MIP-XLT-16, new test MIP-CONF-895; no new code or field; code: src/xlt/visible.js, "
+         "src/xlt/file-diff-2.js, src/xlt/git-3.js, src/xlt/sql-2.js, src/xlt/registry.js, src/xlt/material.js, src/db/adapter.js, "
+         "src/sealer/http-frame.js, src/sealer/index.js, src/provision/sign-staged.js, src/provision/steps.js, "
+         "src/issuer/github/preflight.js, src/agent/request.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-215", "decision (wording, rule, test)", U_215)]
+
+EDITS = [
+    *EDITS,
+    ("| MIP-XLT-14 | MUST | Hidden Unicode, binary, huge file, symlink, file mode, submodule and LFS appear visibly in the file diff. | internal rationale |",
+     "| MIP-XLT-14 | MUST | Hidden Unicode, binary, huge file, symlink, file mode, submodule and LFS appear visibly in the file diff. | internal rationale |\n" + XLT_16),
+    ("| MIP-XLT-14 | MUST | MIP-CONF-277 | — | — | T12, T52 | other |",
+     "| MIP-XLT-14 | MUST | MIP-CONF-277 | — | — | T12, T52 | other |\n| MIP-XLT-16 | MUST | MIP-CONF-895 | — | — | T12 | other |"),
+    (SIZE_CONF, SIZE_CONF + "\n" + RENDER_CONF),
+    ("| T12 | translator manipulation, rendering ≠ signed hash | ", "append:MIP-CONF-895"),
+    ("secrets and forward, and U-214, the parity of the two verifiers, the hosted check after a stop and the environment file's "
+     "values; the other rules",
+     "secrets and forward, and U-214, the parity of the two verifiers, the hosted check after a stop and the environment file's "
+     "values, and U-215, the render hardening of the translators (new rule MIP-XLT-16, new test MIP-CONF-895), the HTTP frame at the "
+     "sealer, one SQL action_digest and the recoverable sign; the other rules"),
+]
+
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text
@@ -583,11 +650,12 @@ def apply(as_text):
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), all MUST, and twenty-four tests (U-203 to U-206: one each)."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), MIP-XLT-16 (U-215), all MUST, and
+    twenty-five tests (U-203 to U-206 and U-215: one each)."""
     kw = dict(stats["keywords"])
-    kw["MUST"] = kw.get("MUST", 0) + 4
+    kw["MUST"] = kw.get("MUST", 0) + 5
     area = dict(stats["per_area"])
-    for a in ("OBJ", "GIT", "VER", "PROTO"):
+    for a in ("OBJ", "GIT", "VER", "PROTO", "XLT"):
         area[a] = area.get(a, 0) + 1
-    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 5,
-                must_total=stats["must_total"] + 4, version=VERSION)
+    return dict(stats, rules=stats["rules"] + 5, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 6,
+                must_total=stats["must_total"] + 5, version=VERSION)

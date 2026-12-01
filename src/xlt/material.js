@@ -7,12 +7,20 @@ import { digest } from '../digest.js';
 import { requestActionDigest } from '../broker/canonical.js';
 import { gitActionDigest } from '../executor/package.js';
 
-/** JSON-like value → CBOR-encodable (object → Map; the key order is fixed by the deterministic encoding). */
+/** JSON-like value → CBOR-encodable (object → Map; a Map stays a Map; the key order is fixed by the deterministic encoding). */
 export function toCbor(v) {
   if (Array.isArray(v)) return v.map(toCbor);
   if (v instanceof Uint8Array || v === null || typeof v !== 'object') return v;
+  if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, toCbor(x)]));
   return new Map(Object.entries(v).map(([k, x]) => [k, toCbor(x)]));
 }
+
+/**
+ * audit M17 (render-hardening-1, 1.2at U-215): the one action_digest of a diff, dependency or SQL material, for the translator side
+ * (materialDigest) and the DB adapter alike: the 2.2 `action-digest` of the deterministic CBOR array [kind tstr, material] (MIP-WIRE-2,
+ * "[kind tstr, CBOR(material)]": the material is the array's second item, not a byte string wrapping its encoding).
+ */
+export const kindActionDigest = (kind, m) => digest('action-digest', encode([kind, toCbor(m)]));
 
 const hexBytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
@@ -23,7 +31,7 @@ export function materialDigest(kind, m) {
     return requestActionDigest({ ...m.request, body });
   }
   if (kind === 'git') return gitActionDigest({ repositoryId: m.repository_id, ref: m.ref, parentOid: hexBytes(m.parent_oid), treeSha256: hexBytes(m.tree_sha256) });
-  return digest('action-digest', encode([kind, toCbor(m)]));
+  return kindActionDigest(kind, m);
 }
 
 /** The binding from the renderable material (MIP-OBJ-10): the action_digest is the material digest; the wire_digest is null at sealing. */

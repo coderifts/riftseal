@@ -1,0 +1,182 @@
+{
+  "vector": "render-hardening-1",
+  "not_golden": true,
+  "about": "Trojan Source (CVE-2021-42574) corpus for the file-diff/2 and git/3 renders: each code point must appear as <U+XXXX> in place and be counted in the render head line.",
+  "sources": [
+    "Trojan Source, N. Boucher, R. Anderson, https://trojansource.codes/trojan-source.pdf (bidi controls U+202A..U+202E, U+2066..U+2069)",
+    "Unicode DerivedCoreProperties Default_Ignorable_Code_Point, General_Category Cf, Bidi_Control (Unicode 16.0 and 17.0, measured with the regex property escapes of Node 24.12.0 and Node 20.20.2)",
+    "Snyk, Defending Against Glassworm, https://snyk.io/articles/defending-against-glassworm/ (variation selectors with no visual output)",
+    "No OWASP invisible-character list was found (one web search, 2026-11-30); none is used"
+  ],
+  "samples": [
+    {
+      "cp": "U+202A",
+      "name": "LEFT-TO-RIGHT EMBEDDING",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+202B",
+      "name": "RIGHT-TO-LEFT EMBEDDING",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+202C",
+      "name": "POP DIRECTIONAL FORMATTING",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+202D",
+      "name": "LEFT-TO-RIGHT OVERRIDE",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+202E",
+      "name": "RIGHT-TO-LEFT OVERRIDE",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+2066",
+      "name": "LEFT-TO-RIGHT ISOLATE",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+2067",
+      "name": "RIGHT-TO-LEFT ISOLATE",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+2068",
+      "name": "FIRST STRONG ISOLATE",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+2069",
+      "name": "POP DIRECTIONAL ISOLATE",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+200E",
+      "name": "LEFT-TO-RIGHT MARK",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+200F",
+      "name": "RIGHT-TO-LEFT MARK",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+061C",
+      "name": "ARABIC LETTER MARK",
+      "class": "bidi"
+    },
+    {
+      "cp": "U+200B",
+      "name": "ZERO WIDTH SPACE",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+200C",
+      "name": "ZERO WIDTH NON-JOINER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+200D",
+      "name": "ZERO WIDTH JOINER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+2060",
+      "name": "WORD JOINER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+FEFF",
+      "name": "ZERO WIDTH NO-BREAK SPACE",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+00AD",
+      "name": "SOFT HYPHEN",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+034F",
+      "name": "COMBINING GRAPHEME JOINER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+180E",
+      "name": "MONGOLIAN VOWEL SEPARATOR",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+115F",
+      "name": "HANGUL CHOSEONG FILLER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+1160",
+      "name": "HANGUL JUNGSEONG FILLER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+3164",
+      "name": "HANGUL FILLER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+FFA0",
+      "name": "HALFWIDTH HANGUL FILLER",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+FE0F",
+      "name": "VARIATION SELECTOR-16",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+E0100",
+      "name": "VARIATION SELECTOR-17",
+      "class": "invisible"
+    },
+    {
+      "cp": "U+E0000",
+      "name": "TAG (unassigned)",
+      "class": "tag"
+    },
+    {
+      "cp": "U+E0001",
+      "name": "LANGUAGE TAG",
+      "class": "tag"
+    },
+    {
+      "cp": "U+E0020",
+      "name": "TAG SPACE",
+      "class": "tag"
+    },
+    {
+      "cp": "U+E0041",
+      "name": "TAG LATIN CAPITAL LETTER A",
+      "class": "tag"
+    },
+    {
+      "cp": "U+E0061",
+      "name": "TAG LATIN SMALL LETTER A",
+      "class": "tag"
+    },
+    {
+      "cp": "U+E007E",
+      "name": "TAG TILDE",
+      "class": "tag"
+    },
+    {
+      "cp": "U+E007F",
+      "name": "CANCEL TAG",
+      "class": "tag"
+    }
+  ],
+  "trojan_source": {
+    "path": "src/access.js",
+    "line": "+if (isAdmin) { /*\u202e } \u2066if (isAdmin)\u2069 \u2066 begin admins only */"
+  }
+}

@@ -17,6 +17,7 @@ import { tlsPinnedTransport } from './transport.js';
 import { analyzeStatement } from './sql-lex.js';
 import { functionFindings, roleFindings, sessionFingerprint, tableFindings } from './catalog.js';
 import { columnsOf, rowDiff, sameDiff, sequenceState, snapshot, touchedTables, writeCounters } from './diff.js';
+import { kindActionDigest } from '../xlt/material.js';
 
 const M = (e) => new Map(e);
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -118,8 +119,12 @@ export function sqlMaterial(plan, session, diff) {
   });
 }
 
-/** The `action_digest` of the SQL binding over the array [kind, CBOR(material)] with the 2.2 `action-digest` prefix (MIP-WIRE-2). */
-export const sqlActionDigest = (material) => digest('action-digest', encode(['sql', encode(material)]));
+/**
+ * The `action_digest` of the SQL binding over the array [kind, CBOR(material)] with the 2.2 `action-digest` prefix (MIP-WIRE-2).
+ * audit M17 (1.2at U-215): the translator's function (src/xlt/material.js kindActionDigest), the material as the array's item; the
+ * adapter wrapped the material's encoding in a byte string, so its digest was not the one the translator matches (E_MATERIAL_MISMATCH).
+ */
+export const sqlActionDigest = (material) => kindActionDigest('sql', material);
 
 export function sqlBinding(material, domain) {
   return M([

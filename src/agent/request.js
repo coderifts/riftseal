@@ -28,7 +28,7 @@ import { pathScopeRefusal } from '../issuer/path-scope.js';
 import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { approverAgentClient } from '../approver/client.js';
 import { REQUEST_TTL_S } from '../approver/service.js';
-import { BUILTINS, descriptorOf } from '../xlt/registry.js';
+import { descriptorOf, newestBuiltin } from '../xlt/registry.js';
 import { LEEWAY } from '../issuer/constants.js';
 import { DEFAULT_CONFIG } from '../issuer/issuer.js';
 
@@ -57,7 +57,8 @@ export const PREPARE_TIMEOUT_S = DEFAULT_CONFIG.permitTtl + LEEWAY;
 export const PREPARE_PROGRESS_S = 10;
 /** A token closer than this to its expiry is replaced before the pushes. */
 const TOKEN_MARGIN_S = 300;
-const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
+// render-hardening-1: the newest git translator (version 3), the one the issuer renders with under a mandate that pins it
+const GIT = descriptorOf(newestBuiltin('git'));
 const M = (e) => new Map(e);
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));

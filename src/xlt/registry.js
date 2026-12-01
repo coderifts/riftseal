@@ -18,6 +18,9 @@ import { renderFileDiff } from './file-diff.js';
 import { renderHttpApi } from './http-api.js';
 import { renderDependency, renderSql } from './others.js';
 import { renderGit } from './git.js';
+import { renderFileDiff2 } from './file-diff-2.js';
+import { renderGit3 } from './git-3.js';
+import { renderSql2 } from './sql-2.js';
 
 export class XltError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'XltError'; this.code = code; }
@@ -37,7 +40,15 @@ export const BUILTINS = Object.freeze([
   { kind: 'dependency', version: '1', type: 'F1', forms: ['diff'], render: renderDependency, source: './others.js' },
   { kind: 'http-api', version: '1', type: 'F2', forms: ['request'], render: renderHttpApi, source: './http-api.js' },
   { kind: 'sql', version: '1', type: 'F1', forms: ['request', 'diff'], render: renderSql, source: './others.js' },
+  // render-hardening-1 (1.2at U-215): new versions in their own modules (the older ones stay, byte for byte, for the render.v1
+  // vectors); forKind takes the newest the owner-signed list admits
+  { kind: 'file-diff', version: '2', type: 'F1', forms: ['diff'], render: renderFileDiff2, source: './file-diff-2.js' },
+  { kind: 'git', version: '3', type: 'F1', forms: ['chain', 'request'], render: renderGit3, source: './git-3.js' },
+  { kind: 'sql', version: '2', type: 'F1', forms: ['request', 'diff'], render: renderSql2, source: './sql-2.js' },
 ]);
+
+/** The newest built-in translator of a kind (the version the agent lists and the provisioning signs). */
+export const newestBuiltin = (kind) => BUILTINS.filter((t) => t.kind === kind).sort((a, b) => Number(b.version) - Number(a.version))[0];
 
 /** The module measurements taken at load (translator → hex SHA-256 of the installed module bytes); only measure() writes it. */
 /** The translators TranslatorRegistry.load returned (frozen object → hex SHA-256 of the module bytes it was imported from). */

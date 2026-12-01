@@ -36,6 +36,7 @@ import { parseVisiblePaths, SYNTAX, WHOLE_TREE } from '../issuer/path-scope.js';
 import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
 import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
 import { envValueIssue } from './env-file.js';
+import { recoverSign, writeSignStaged } from './sign-staged.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
 export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
@@ -606,9 +607,19 @@ function credentialsDigest(ctx, path) {
   try { return sha256Hex(readFileSync(resolve(ctx.baseDir, path))); } catch { return null; }
 }
 
-/** The mandate_version of the signed mandate in the runtime directory (owner-signed; its payload read without the issuer). */
-function previousMandateVersion(ctx) {
-  try { return decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]).get('mandate_version'); } catch { return 1; }
+/**
+ * The mandate_version of the signed mandate in the runtime directory (owner-signed; its payload read without the issuer); 0 when
+ * there is none. render-hardening-1 (audit M11): the next signature takes this + 1 whether or not the journal records the sign step
+ * done, so an interrupted re-sign never signs version 1 again; a mandate that cannot be read is refused by name (its version is not
+ * known), never taken as version 1.
+ */
+function signedMandateVersion(ctx) {
+  const file = join(ctx.runtimeDir, RUNTIME_FILES.mandate);
+  if (!existsSync(file)) return 0;
+  let v;
+  try { v = decode(decode(new Uint8Array(readFileSync(file)))[2]).get('mandate_version'); } catch (e) { v = e; }
+  if (!Number.isSafeInteger(v) || v < 1) throw new ProvisionError(E_MANDATE, `the signed mandate ${file} cannot be read or carries no mandate_version: the next version is not known; put the signed mandate back, or move it away to sign again`);
+  return v;
 }
 
 /** ci-hang-1: the current mandate history element of the runtime directory { bytes, digest (its mandate_digest) }, or null. */
@@ -620,6 +631,14 @@ function currentHistoryHead(ctx) {
 
 /** The mandate step's code, for the refusals of the sign step too (issuer-sweep-1 (12)). */
 const E_MANDATE = 'E_MANDATE';
+
+/** render-hardening-1 (audit M11): an open sign of an interrupted run is rolled back first (src/provision/sign-staged.js). */
+function rollBackInterruptedSign(ctx) {
+  const r = recoverSign(ctx);
+  if (!r) return;
+  if (r.diverged) throw new ProvisionError(E_MANDATE, `the interrupted sign (mandate_version ${ctx.journal.signInProgress().mandate_version}) cannot be rolled back: ${r.diverged}; nothing was changed, the open entry stays in the journal`);
+  ctx.out(`sign: an interrupted sign (mandate_version ${r.mandateVersion}) was rolled back: every runtime file it wrote is back at its old content, and the mandate signed before stays the valid one\n`);
+}
 
 /**
  * path-scope-1: whether the signed mandate in the runtime directory pins exactly this code's translator digests. issuer-sweep-1
@@ -643,6 +662,7 @@ function widensPaths(old, next) {
 
 export async function signStep(ctx, { credentialsPath, m } = {}) {
   const { journal } = ctx;
+  rollBackInterruptedSign(ctx);
   // approver-3: a done sign step is signed again when the given credentials file is not the one signed (the hardware keys
   // enrolled after the first signature); otherwise it is adopted
   const fileDigest = credentialsPath ? credentialsDigest(ctx, credentialsPath) : null;
@@ -702,7 +722,8 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
   const agents = journal.agents().map((a) => a.spiffe_id);
   const base = mandateBase({ now, policyDigest: policyDigestOf(policy), credentials: credentialEntries(list, now), m, visiblePaths, mandateId: `solo-${config.scope.owner}-${config.scope.repo}` });
-  if (resign) base.set('mandate_version', previousMandateVersion(ctx) + 1);
+  // render-hardening-1 (audit M11): the version after the signed one in the runtime directory (1 when there is none), re-sign or not
+  base.set('mandate_version', signedMandateVersion(ctx) + 1);
   let mandate;
   try { mandate = await installationMandate(clients.issuer, { scope: config.scope, adminLogin: config.scope.ownerLogin, workloads: [workloadId, ...agents.filter((a) => a !== workloadId)], base }); } catch (e) {
     if (e?.name === 'GithubError') throw new ProvisionError(E_MANDATE, e.message);
@@ -711,27 +732,29 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   // ci-hang-1: signed again, the new history element chains to the current one (previous_mandate_digest: its mandate_digest), and the
   // current element is archived (the rotate's form, src/provision/rotate.js): the history stays one chain under the pin, after an owner
   // key change too (the key change's mandate_history_head stays on it); a first signature starts the history (previous null)
-  const head = resign ? currentHistoryHead(ctx) : null;
+  // render-hardening-1 (audit M11): the head of the runtime directory's history whenever there is one, so a sign after an
+  // interrupted re-sign chains to it too and the history keeps one root
+  const head = currentHistoryHead(ctx);
   const history = historyPayload(mandate, mandateDigestOf(mandate));
   if (head) history.set('previous_mandate_digest', head.digest);
   ctx.out(['The owner signs these three objects (MIP 2.1). Read them in full:', '', 'POLICY', ...describe(policy), '', 'MANDATE', ...describe(mandate), '', `MANDATE HISTORY (${head ? 'the next element, chained to the current one' : 'first element'})`, ...describe(history), ''].join('\n') + '\n');
   if (!agents.length) ctx.out('note: no agent is approved; only the hosted check is in scope.workloads, so no agent can request a Permit with this mandate\n');
   const yes = (await ctx.ask('Type "yes" to sign the policy, the mandate and the mandate history with the owner signing key: ')).trim();
   if (yes !== 'yes') throw new ProvisionError('E_NOT_CONFIRMED', 'not signed: the answer was not "yes"');
-  journal.begin('sign', now);
-  if (head) put(join(ctx.runtimeDir, historyArchiveFile(readHistoryArchive(ctx.runtimeDir).length)), head.bytes, 0o644);
   const policyBytes = signObject(owner, 'policy', policy);
-  put(join(ctx.runtimeDir, RUNTIME_FILES.policy), policyBytes, 0o644);
-  crash(ctx, 'sign:after-policy');
   const mandateBytes = signObject(owner, 'mandate', mandate);
-  put(join(ctx.runtimeDir, RUNTIME_FILES.mandate), mandateBytes, 0o644);
-  put(join(ctx.runtimeDir, RUNTIME_FILES.mandateHistory), signObject(owner, 'mandate-history', history), 0o644);
-  // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile
+  const historyBytes = signObject(owner, 'mandate-history', history);
+  // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile (before anything is written)
   checkPayload('policy', decode(coseVerify(policyBytes, owner.publicKey, { expectedTyp: TYP.policy }).payload));
   openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile: 'solo' });
   const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version'), rp_id: rpId, visible_paths: visiblePaths };
+  // render-hardening-1 (audit M11): the four files as one recoverable change (staged, backed up, renamed, closed with the step)
+  const files = [
+    ...(head ? [[historyArchiveFile(readHistoryArchive(ctx.runtimeDir).length), head.bytes]] : []),
+    [RUNTIME_FILES.policy, policyBytes], [RUNTIME_FILES.mandate, mandateBytes], [RUNTIME_FILES.mandateHistory, historyBytes],
+  ];
+  writeSignStaged(ctx, files, { mandateVersion: result.mandate_version, put, done: () => result });
   ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')}; scope.visible_paths: ${visiblePaths.join(', ')}; mandate_version ${result.mandate_version})\n`);
-  journal.finish('sign', ctx.now(), result);
   return result;
 }
 

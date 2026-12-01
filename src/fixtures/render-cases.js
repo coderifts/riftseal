@@ -73,8 +73,13 @@ export const UNRENDERED = Object.freeze({
   multipart_no_match: req('upload', { multipart: [{ name: 'a.txt', data: b64('alpha'), rendered_sha256: createHashHex(Buffer.from('alpha')) }, { name: 'b.png', data: b64('beta'), rendered_sha256: '11'.repeat(32) }] }, '/v1/upload'),
 });
 
-export const translatorDigests = () => BUILTINS.map(translatorDigest);
-export const translatorsList = () => BUILTINS.map(descriptorOf);
+// render-hardening-1: the render.v1 vectors and these test materials are the render of the translator versions they were made with
+// (file-diff/1, git/2, dependency/1, http-api/1, sql/1); the newer versions (file-diff/2, git/3, sql/2) have their own corpus
+// (test/vectors/render-hardening-1.json), so the vector bytes do not move with them
+export const RENDER_V1_VERSIONS = Object.freeze(['file-diff/1', 'git/2', 'dependency/1', 'http-api/1', 'sql/1']);
+export const RENDER_V1 = Object.freeze(BUILTINS.filter((t) => RENDER_V1_VERSIONS.includes(`${t.kind}/${t.version}`)));
+export const translatorDigests = () => RENDER_V1.map(translatorDigest);
+export const translatorsList = () => RENDER_V1.map(descriptorOf);
 
 /** The test register: the hashes of the built-in translators in the (owner-signed) policy. */
 export const testRegistry = (policy = M([['translator_digests', translatorDigests()]])) => new TranslatorRegistry({ signed: [policy], schemaPins: SCHEMA_PINS });

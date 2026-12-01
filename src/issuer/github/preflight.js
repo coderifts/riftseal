@@ -34,6 +34,7 @@ import { RESERVED_BRANCHES, workRepoReservedRefs } from '../../executor/github-h
 import { webhookCheck } from './webhook-check.js';
 import { JOURNAL_FILE } from '../../provision/journal.js';
 import { openRotationOf } from '../../provision/rotate-staged.js';
+import { openSignOf } from '../../provision/sign-staged.js';
 import { certSan, issuerSan, sanText } from '../../provision/issuer-endpoint.js';
 import { connect as tlsConnect } from 'node:tls';
 import { E_ISSUER_LISTEN, ISSUER_TLS_PUBLIC } from './runtime.js';
@@ -438,6 +439,10 @@ export function mandateHistoryCheck(env, baseDir, now) {
   let open;
   try { open = openRotationOf(join(dir, JOURNAL_FILE)); } catch (e) { return fail('mandate-history', `the provisioning journal of ${env.RIFTSEAL_RUNTIME_DIR} cannot be read (${e.message}): an open owner key rotate cannot be ruled out`); }
   if (open) return fail('mandate-history', `an owner key rotate is open in the provisioning journal (generation ${open.generation}, the new owner signing key ${open.owner_key_path}): the owner chain of the runtime directory may be half replaced; riftseal-provision owner-key rotate completes it or rolls it back`);
+  // render-hardening-1 (audit M11): an interrupted sign may have replaced part of the policy, the mandate and its history
+  let sign;
+  try { sign = openSignOf(join(dir, JOURNAL_FILE)); } catch (e) { return fail('mandate-history', `the provisioning journal of ${env.RIFTSEAL_RUNTIME_DIR} cannot be read (${e.message}): an interrupted sign cannot be ruled out`); }
+  if (sign) return fail('mandate-history', `a sign is open in the provisioning journal (mandate_version ${sign.mandate_version}): the policy, the mandate and its history may be half replaced; riftseal-provision sign rolls it back to the mandate signed before`);
   let input;
   try {
     const at = (f) => join(dir, f);

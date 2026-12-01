@@ -163,9 +163,10 @@ test('MIP-CONF-277: hidden Unicode, binary, huge file, symlink, file mode, submo
 
 test('MIP-CONF-368: any of the five required translators is missing; not conformant', () => {
   assert.deepEqual(testRegistry().conformance(), { conformant: true, missing: [] });
-  for (const t of BUILTINS) {
-    const reg = new TranslatorRegistry({ signed: [M([['translator_digests', BUILTINS.filter((x) => x !== t).map(translatorDigest)]])], schemaPins: SCHEMA_PINS });
-    assert.deepEqual(reg.conformance(), { conformant: false, missing: [t.kind] }, t.kind);
+  // render-hardening-1: a kind is missing when none of its versions is signed (file-diff, git and sql have two)
+  for (const kind of new Set(BUILTINS.map((t) => t.kind))) {
+    const reg = new TranslatorRegistry({ signed: [M([['translator_digests', BUILTINS.filter((x) => x.kind !== kind).map(translatorDigest)]])], schemaPins: SCHEMA_PINS });
+    assert.deepEqual(reg.conformance(), { conformant: false, missing: [kind] }, kind);
   }
 });
 

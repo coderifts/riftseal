@@ -21,7 +21,7 @@ import { issuerClient } from '../src/executor/client.js';
 import { approverRequest } from '../src/approver/approval.js';
 import { assertionRecord } from '../src/fixtures/build.js';
 import { thumbprint, coseKeyFromKeyObject } from '../src/thumbprint.js';
-import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
+import { descriptorOf, newestBuiltin } from '../src/xlt/registry.js';
 import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
 import { machine, provision, enroll, envFile, runner, freePort } from './p5/provisioned.js';
 import { pem } from './p3/github-mock.js';
@@ -29,7 +29,7 @@ import { boundedAfter } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const UID = process.getuid();
-const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
+const GIT = descriptorOf(newestBuiltin('git'));
 
 test('live-5 provision apps: the installation permissions are measured as the preflight does; a check App without Merge queues read is refused with the slug and the owner\'s fix', async () => {
   const gw = await githubWorld({ permissions: { check: { merge_queues: undefined } } });

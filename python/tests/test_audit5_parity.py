@@ -178,3 +178,51 @@ def test_jcs_number_sweep():
         v = float(c["special"].lower().replace("infinity", "inf")) if "special" in c else json.loads(c["text"])
         assert {"strict": run(v, True), "full": run(v, False), "in_array": run([v], False)} == \
             {"strict": c["strict"], "full": c["full"], "in_array": c["in_array"]}, c["name"]
+
+
+# render-hardening-1 F1 (audit-5-review C, E and L; MIP 1.2at U-214): the messages, not only the codes; test/audit-5-parity.test.js
+# expects the same texts of the JS reader, pin loaders and JCS, and compares the two sides' reader and JCS messages directly.
+_RH1F_BYTES = {
+    "bad_utf8_in_string": "7b2261223a22ff227d", "bad_utf8_outside": "7b2261223a317dff", "utf8_surrogate": "7b2261223a22eda080227d",
+    "utf8_cut": "7b2261223a22c3227d", "nan_member": "7b2261223a4e614e7d", "bom": "efbbbf7b7d", "trailing_text": "7b7d2078",
+    "deep_513": "5b" * 513 + "5d" * 513,
+}
+_RH1F_READER = {
+    "bad_utf8_in_string": "not UTF-8", "bad_utf8_outside": "not UTF-8", "utf8_surrogate": "not UTF-8", "utf8_cut": "not UTF-8",
+    "nan_member": "not JSON", "bom": "not JSON", "trailing_text": "not JSON", "deep_513": "nested deeper than 512",
+}
+_RH1F_NUMBERS = ["1e-7", "9007199254740993", "9223372036854775808", "18446744073709551616", "1234567890123456789012345678901234567890",
+                 "1e21", "0.1", "1e400", "1" + "0" * 400]
+_NOT_FINITE = "E_NUMBER: NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)"
+_RH1F_STRICT = ["E_NUMBER: not a safe integer: 1e-7", "E_NUMBER: not a safe integer: 9007199254740992",
+                "E_NUMBER: not a safe integer: 9223372036854776000", "E_NUMBER: not a safe integer: 18446744073709552000",
+                "E_NUMBER: not a safe integer: 1.2345678901234568e+39", "E_NUMBER: not a safe integer: 1e+21",
+                "E_NUMBER: not a safe integer: 0.1", _NOT_FINITE, _NOT_FINITE]
+
+
+def _said(f):
+    try:
+        f()
+        return "read"
+    except ValueError as e:
+        return str(e)
+
+
+def test_rh1f_messages():
+    from riftseal_verifier.json_bytes import parse_json_bytes
+    reader = {k: _said(lambda h=h: parse_json_bytes(bytes.fromhex(h))) for k, h in _RH1F_BYTES.items()}
+    strict = [_said(lambda t=t: canonicalize(json.loads(t), integers_only=True)) for t in _RH1F_NUMBERS]
+    assert {"reader": reader, "strict": strict} == {"reader": _RH1F_READER, "strict": _RH1F_STRICT}
+    bundle_dir = path("conformance", "bundles", V["pin_bytes"]["bundle"])
+    bad = bytes.fromhex(V["pin_bytes"]["bytes"]["bad_utf8_in_string"])
+    with tempfile.TemporaryDirectory(prefix="rs-rh1f-") as tmp:
+        pf = os.path.join(tmp, "pin.json")
+        with open(pf, "wb") as f:
+            f.write(bad)
+        d = os.path.join(tmp, "dir")
+        shutil.copytree(bundle_dir, d)
+        with open(os.path.join(d, "pin.json"), "wb") as f:
+            f.write(bad)
+        got = [_said(lambda: load_with_pin(directory=bundle_dir, pin_path=pf)),
+               _said(lambda: load_with_pin(directory=d, trust_bundle_pin=True))]
+    assert got == [f"{pf} is not JSON", f"{os.path.join(d, 'pin.json')}: not UTF-8"]

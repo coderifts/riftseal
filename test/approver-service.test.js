@@ -232,6 +232,33 @@ test('approver-2 enroll: the creation options (rp.id, the server challenge, excl
   } finally { await t.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('render-hardening-1 F1 (audit-5-review, MIP 1.2at U-214) enroll over HTTP: a clientDataJSON carrying an invalid UTF-8 byte (in a member, in the challenge, in a key, outside the strings) is 422 E_CLIENT_DATA, the message of checkClientData, never an exception or a 500; the enrollment it names stays open', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-enroll-utf8-'));
+  const credentialsPath = join(dir, 'credentials.json');
+  const aaguid = new Uint8Array(16).fill(0x2b);
+  const probe = attestationFixture({ label: 'enroll-utf8', aaguid, rpId: RP, clientDataJSON: new Uint8Array(1) });
+  const t = await world({ mode: 'enroll', enroll: { mds: probe.mds, credentialsPath } });
+  try {
+    const got = {};
+    let last = null;
+    for (const at of ['member', 'challenge', 'key', 'outside']) {
+      const { challenge } = (await t.browser('POST', '/api/enroll/options', { label: 'Key utf8' })).json.publicKey;
+      last = challenge;
+      const text = JSON.stringify({ type: 'webauthn.create', challenge, origin: t.origin, crossOrigin: false, x: 'a' });
+      const cut = { member: text.indexOf('"a"}') + 1, challenge: text.indexOf(challenge) + 1, key: 2, outside: text.length }[at];
+      const cdj = new Uint8Array(Buffer.concat([Buffer.from(text.slice(0, cut)), Buffer.from([0xff]), Buffer.from(text.slice(cut))]));
+      const r = await t.browser('POST', '/api/enroll/verify', attestationFixture({ label: 'enroll-utf8', aaguid, rpId: RP, clientDataJSON: cdj }).response);
+      got[at] = [r.status, r.json?.error ?? r.text];
+    }
+    const want = [422, 'E_CLIENT_DATA: the clientDataJSON is not webauthn.create'];
+    assert.deepEqual(got, { member: want, challenge: want, key: want, outside: want });
+    // the last enrollment was not used up by the refused response: its valid response enrolls
+    const cdj = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.create', challenge: last, origin: t.origin, crossOrigin: false }));
+    const ok = await t.browser('POST', '/api/enroll/verify', attestationFixture({ label: 'enroll-utf8', aaguid, rpId: RP, clientDataJSON: cdj }).response);
+    assert.equal(ok.status, 200, ok.text);
+  } finally { await t.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 // live-pr-app-1 (l14): hand-built client connections to the agent API; each one ends only its own connection, the refused TLS
 // clients are logged, and the service answers the next valid request
 import { connect as tlsConnect } from 'node:tls';

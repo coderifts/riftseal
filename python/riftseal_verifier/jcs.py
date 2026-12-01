@@ -59,26 +59,28 @@ def _es_number(x):
     return sign + s
 
 
-def _num(v, integers_only):
-    if isinstance(v, float):
-        if not math.isfinite(v):
-            raise JcsError("E_NUMBER", "NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)")
-        if integers_only:
-            if not v.is_integer() or abs(v) > SAFE:
-                raise JcsError("E_NUMBER", f"not a safe integer: {v!r}")
-            return str(int(v))
-        return _es_number(v)
-    if integers_only and abs(v) > SAFE:
-        raise JcsError("E_NUMBER", f"not a safe integer: {v}")
-    if integers_only:
-        return str(v)
-    # audit-5 (MIP 1.2at U-214): RFC 8785 §3.2.2.3 serializes the IEEE 754 double of the number, so an integer is rounded to its
-    # double first (2^53 + 1 is 9007199254740992, 2^64 is 18446744073709552000, as in the JS JCS); one beyond the double range is
-    # Infinity, which is no JSON number
+def _double(v):
+    """audit-5 (MIP 1.2at U-214): RFC 8785 §3.2.2.3 serializes the IEEE 754 double of the number, so an integer is rounded to its
+    double first (2^53 + 1 is 9007199254740992, 2^64 is 18446744073709552000, as in the JS JCS); one beyond the double range is
+    Infinity, which is no JSON number."""
     try:
-        return _es_number(float(v))
+        d = float(v)
     except OverflowError:
-        raise JcsError("E_NUMBER", "NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)") from None
+        d = math.inf
+    if not math.isfinite(d):
+        raise JcsError("E_NUMBER", "NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)")
+    return d
+
+
+def _num(v, integers_only):
+    d = _double(v)
+    if integers_only:
+        # render-hardening-1 F1 (audit-5-review): the message names the double in its ES form, the JS JCS's String(n) (1e-7, not
+        # 1e-07; 2^53 + 1 as 9007199254740992), so both verifiers give the same text
+        if not d.is_integer() or abs(d) > SAFE:
+            raise JcsError("E_NUMBER", f"not a safe integer: {_es_number(d)}")
+        return str(int(v))
+    return _es_number(d)
 
 
 def _utf16_key(s):

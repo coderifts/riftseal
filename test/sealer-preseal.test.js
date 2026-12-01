@@ -75,7 +75,8 @@ test('MIP-CONF-145: T34: `Content-Length` and `Transfer-Encoding` together in th
 test('MIP-CONF-146: T34: `Name` and `name` in the same request: as header names (case-insensitive) a collision, rejected; as JSON keys (bytewise) two separate keys, accepted (MIP-SEAL-31)', () => {
   assert.deepEqual(rejection(() => preSeal(httpReq(httpFrame([...H(), 'X-Name: a', 'x-name: b'])), CTX)), ['E_SEAL_REJECTED', 'MIP-SEAL-31', '$.frame.headers.x-name']);
   const body = '{"Name":"a","name":"b"}';
-  assert.ok(preSeal(httpReq(httpFrame(H(body), body)), CTX).digest, 'the JSON keys differ bytewise');
+  // render-hardening-1 (M16): the binding is made from the same body (the frame is matched to the action_digest, MIP-WIRE-3)
+  assert.ok(preSeal(httpReq(httpFrame(H(body), body), { package: pkgOpts([http({ body })]) }), CTX).digest, 'the JSON keys differ bytewise');
 });
 
 test('MIP-CONF-178: control character in an HTTP header value; rejected (MIP-SEAL-11), the horizontal tab is not a control-character attack', () => {

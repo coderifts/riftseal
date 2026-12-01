@@ -23,4 +23,4 @@ export const MIP_AS_SHA256 = 'f8cc5057be83e91b4b31376aa2acf849c07a9961a9cd8a0e05
 // verifier 2.1 schema (its table version 1.2at), the CONF coverage, the known CONF id module, the consume vector and the P11 meta test
 // read it; the 1.2as pin above stays the reproduction target of MIP_LAYER=12as and the source of the 1.2as table.
 export const MIP_AT_FILE = 'spec/mip/riftseal-mip-v1.2at.md';
-export const MIP_AT_SHA256 = 'a7e9d7888be3a869597383261ff867b7be1d28fb0df9f4fa875b4628c398066b';
+export const MIP_AT_SHA256 = 'f4cca986923de739dfc14701e594d78a38eeec49c24ca81445ec2b78bda7a87e';

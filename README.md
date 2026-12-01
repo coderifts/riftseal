@@ -217,7 +217,8 @@ Permit; a tree it cannot read or list completely gives no Permit (under a narrow
 missing material does, and the refusal names the failed read). On the self-hosted path the issuer reads no tree,
 so only `/` gives a Permit there. The receipt does not carry the path check and the verifier does not repeat it: the guarantee is
 the issuer's issuance rule with the hosted check's tree binding. The approver sees the changed paths: the git translator version
-2 lists them after its two lines (sorted, their kind, at most 50, then the count of the rest). Its translator digest is not the
+3 lists every one after its two lines (sorted, their kind), each bidi and invisible character as `<U+XXXX>` in place and counted
+in its first line (render-hardening-1; version 2 listed at most 50 and the count of the rest). Its translator digest is not the
 one an earlier mandate pins, so the sign step signs the policy and the mandate again by itself when the mandate on disk pins other
 translator digests than the code's, with the next `mandate_version` (until then a serve of this code gives no Permit:
 `E_NO_TRANSLATOR`). The agent checks the changed paths against the deployment's mandate before the approvals, with the issuer's
@@ -277,6 +278,29 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   and `delete_all` beside one part was approvable before and is refused now. The approver service and the hosted runtime pass no
   operation schemas, so on their path every http-api binding was already unrendered (`no operation schema`); there the agent
   API answered 422 `E_NOT_APPROVABLE` before the change too.
+- The render of the newest translators (render-hardening-1, MIP 1.2at U-215, MIP-XLT-16). The file diff version 2, the git
+  version 3 and the SQL version 2 show every bidi, invisible and control code point (Cc, Cf, Zl, Zp, Default_Ignorable_Code_Point
+  and Bidi_Control of Unicode 16.0, a fixed list) as `<U+XXXX>` in place, a literal `<U+` as `<U+003C>U+`, and count the bidi and
+  invisible ones in the first line (`bidi and invisible characters: N in M lines, files: ...`); they are F1, so such a binding
+  gets only a human approval, no automatic Permit. Measured on HEAD: 14 of the 33 corpus code points (U+034F, the Hangul fillers,
+  the variation selectors, the tags) went raw into the file diff and git render, and the hunk header went raw, a newline in it
+  drawing a line of its own. The file diff head lines also name the diff size (large over 2000 lines or 262144 bytes), each
+  opaque file (a line over 1000 characters, a `.min.js`, `.min.css` or `.map` name, a lock file, a `vendor/`, `node_modules/` or
+  `third_party/` path), each Git LFS pointer (its text is shown, the object is not read: the approval covers the pointer) and a
+  test pairing block (not normative); no line is left out. The hunk header context is escaped and labelled `context:`; a header
+  outside the `@@` form, a line without its marker and a field the version does not render are unrendered. Homoglyphs are not
+  handled. The http-api translator version 1 (F2) is unchanged: an F2 http-api render with such a character keeps its automatic
+  Permit (the render.v1 vector `http-api-control-chars`). The older versions stay byte for byte for the render.v1 vectors; the
+  sign step signs the new translator digests with the next `mandate_version`.
+- The sealer matches a recorded HTTP frame to the binding's `action_digest` (host, port, method, path, the decoded query
+  without the transform's secret and time fields, content-type, body); a frame that differs is not SEALED (`MIP-WIRE-3`).
+  Measured on HEAD: a frame with another body, path, host, method, query or content-type was SEALED. The DB adapter and the SQL
+  translator compute one SQL `action_digest` ([kind, material]; the adapter wrapped the material's encoding in a byte string, so
+  no DB binding matched its material), and the SQL translator version 2 renders the DB material whole.
+- The sign step writes the policy, the mandate and its history as one recoverable change: an interrupted sign is rolled back at
+  the next sign (the mandate signed before stays valid; the serve's preflight names the open sign until then), and the next
+  `mandate_version` is the signed one's plus one, chained to its history. Measured on HEAD: a re-sign cut short after the policy
+  signed version 1 again at the next sign, with a second history root.
 - The origin is `https://approve.riftseal.invalid:PORT` (PORT 8444 by default), the RP ID `approve.riftseal.invalid`. The
   `.invalid` name is reserved (RFC 2606) and never resolves in DNS: the hosts file points it at 127.0.0.1 and ::1, and the page
   has a self-signed leaf certificate for that name, not a CA. The service refuses to start (exit 2) unless the origin is https,
@@ -533,13 +557,13 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 
 | | |
 |---|---|
-| MIP rules | 317 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 788 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 784 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 318 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 789 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 785 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1679 (`npm test`, the run of 2026-11-30, audit-5-parity, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 905 (`pytest python/tests`, the run of 2026-11-30, audit-5-parity; a run count, not generated) |
+| JS tests | 1693 (`npm test`, the run of 2026-12-01, render-hardening-1 and its continuation, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 906 (`pytest python/tests`, the run of 2026-12-01, render-hardening-1 continuation; a run count, not generated) |
 
 ## What it does NOT prove
 

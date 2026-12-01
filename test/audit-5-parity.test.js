@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decode } from '../src/cbor.js';
@@ -151,4 +152,61 @@ test('audit-5 F1 (M19, MIP 1.2at U-214) the issuer\'s and the approver\'s client
   assert.equal(said(notJson), 'E_CLIENT_DATA: the clientDataJSON is not webauthn.get');
   assert.equal(said(badUtf8), said(notJson), 'an invalid UTF-8 byte: no JSON, not a replacement character');
   assert.equal(said(nan), said(notJson));
+});
+
+// render-hardening-1 F1 (audit-5-review C, E and L; MIP 1.2at U-214): the messages, not only the codes. The texts each verifier must
+// give; test_rh1f_messages in python/tests/test_audit5_parity.py expects the same texts, and the test below runs the Python reader
+// and JCS on the same inputs and compares the two sides' messages directly.
+const RH1F_BYTES = {
+  bad_utf8_in_string: '7b2261223a22ff227d', bad_utf8_outside: '7b2261223a317dff', utf8_surrogate: '7b2261223a22eda080227d', utf8_cut: '7b2261223a22c3227d',
+  nan_member: '7b2261223a4e614e7d', bom: 'efbbbf7b7d', trailing_text: '7b7d2078', deep_513: `${'5b'.repeat(513)}${'5d'.repeat(513)}`,
+};
+const RH1F_READER = {
+  bad_utf8_in_string: 'not UTF-8', bad_utf8_outside: 'not UTF-8', utf8_surrogate: 'not UTF-8', utf8_cut: 'not UTF-8',
+  nan_member: 'not JSON', bom: 'not JSON', trailing_text: 'not JSON', deep_513: 'nested deeper than 512',
+};
+const RH1F_NUMBERS = ['1e-7', '9007199254740993', '9223372036854775808', '18446744073709551616', '1234567890123456789012345678901234567890', '1e21', '0.1', '1e400', `1${'0'.repeat(400)}`];
+const RH1F_STRICT = [
+  'E_NUMBER: not a safe integer: 1e-7', 'E_NUMBER: not a safe integer: 9007199254740992', 'E_NUMBER: not a safe integer: 9223372036854776000',
+  'E_NUMBER: not a safe integer: 18446744073709552000', 'E_NUMBER: not a safe integer: 1.2345678901234568e+39', 'E_NUMBER: not a safe integer: 1e+21',
+  'E_NUMBER: not a safe integer: 0.1', 'E_NUMBER: NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)', 'E_NUMBER: NaN and Infinity are not JSON numbers (RFC 8785 §3.2.2.3)',
+];
+const RH1F_PY = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from riftseal_verifier.json_bytes import parse_json_bytes
+from riftseal_verifier.jcs import canonicalize
+cases = json.loads(sys.argv[2])
+def said(f):
+    try:
+        f(); return "read"
+    except ValueError as e:
+        return str(e)
+print(json.dumps({"reader": {k: said(lambda h=h: parse_json_bytes(bytes.fromhex(h))) for k, h in cases["bytes"].items()},
+                  "strict": [said(lambda t=t: canonicalize(json.loads(t), integers_only=True)) for t in cases["numbers"]]}))
+`;
+
+test('render-hardening-1 F1 (audit-5-review C, E; MIP 1.2at U-214, MIP-VER-25) one message on both verifiers: the JSON reader on invalid UTF-8 (in a string, outside, an encoded surrogate, a cut sequence), NaN, a byte order mark, trailing text and 513 deep; the pin loaders on invalid UTF-8; the strict JCS E_NUMBER on 1e-7, 2^53 + 1, 2^63, 2^64, a long integer and an integer beyond the double range', async (t) => {
+  const { parseJsonBytes } = await import('../src/verifier/json-bytes.js');
+  // the JS JcsError keeps its code beside the message, the Python one in front of it: compared as "code: message"
+  const said = (f) => { try { f(); return 'read'; } catch (e) { return e.code && !e.message.startsWith(`${e.code}: `) ? `${e.code}: ${e.message}` : e.message; } };
+  const js = {
+    reader: Object.fromEntries(Object.entries(RH1F_BYTES).map(([k, h]) => [k, said(() => parseJsonBytes(fromHex(h)))])),
+    strict: RH1F_NUMBERS.map((n) => said(() => canonicalize(JSON.parse(n), { integersOnly: true }))),
+  };
+  assert.deepEqual(js, { reader: RH1F_READER, strict: RH1F_STRICT });
+  // the pin loaders: the --pin file that is not UTF-8 is "<path> is not JSON", the bundle directory's pin.json "<path>: not UTF-8"
+  const tmp = mkdtempSync(join(tmpdir(), 'rs-rh1f-'));
+  try {
+    const dir = bundleDir(V.pin_bytes.bundle);
+    const pf = join(tmp, 'pin.json'); writeFileSync(pf, fromHex(V.pin_bytes.bytes.bad_utf8_in_string));
+    const d = join(tmp, 'dir'); cpSync(dir, d, { recursive: true }); writeFileSync(join(d, 'pin.json'), fromHex(V.pin_bytes.bytes.bad_utf8_in_string));
+    assert.deepEqual([said(() => loadWithPin({ dir, pinPath: pf })), said(() => loadWithPin({ dir: d, trustBundlePin: true }))], [`${pf} is not JSON`, `${join(d, 'pin.json')}: not UTF-8`]);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  // the Python side on the same inputs (its reader and JCS need no dependency beyond the standard library)
+  const python = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean).find((p) => spawnSync(p, ['-c', 'import json'], { stdio: 'ignore' }).status === 0);
+  if (!python) { t.diagnostic('no Python interpreter here: the Python side is measured by python/tests/test_audit5_parity.py only'); return; }
+  const r = spawnSync(python, ['-I', '-c', RH1F_PY, join(ROOT, 'python'), JSON.stringify({ bytes: RH1F_BYTES, numbers: RH1F_NUMBERS })], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), js, 'the Python messages are the JS messages');
 });

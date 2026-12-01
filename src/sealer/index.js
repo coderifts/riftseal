@@ -12,7 +12,8 @@ import { PreSealError } from './errors.js';
 import { checkStructuredText } from './text.js';
 import { checkMcpFrame } from './wire3.js';
 import { checkMcpArguments } from './mcp-args.js';
-import { parseHttpFrame } from './http-frame.js';
+import { frameRequest, parseHttpFrame } from './http-frame.js';
+import { CanonicalError, requestActionDigest } from '../broker/canonical.js';
 import { checkPaths, checkThresholds, privilegedFiles, secretsIn } from './diff.js';
 import { checkClassification, placeholdersIn, checkServerIds, checkDependentPlaceholders } from './context.js';
 import { computePredicates, rejectAgentPredicates } from './predicates.js';
@@ -22,7 +23,7 @@ export { PreSealError, SealError } from './errors.js';
 export { sealRequestFromCbor, SEAL_REQUEST_FIELDS } from './request.js';
 export { checkPackage, checkSalts } from './structure.js';
 export { checkMcpFrame } from './wire3.js';
-export { parseHttpFrame } from './http-frame.js';
+export { frameRequest, parseHttpFrame } from './http-frame.js';
 export { guardEffect, predicateDrift } from './predicates.js';
 
 /** (2) The frames; per-binding content for the placeholder search. */
@@ -42,8 +43,27 @@ function checkFrames(frames, bindings, ctx, content) {
       const h = parseHttpFrame(f.raw);
       if (h.json !== undefined) { checkStructuredText(h.json, `${path}.body`); content[i].push(h.json); }
       content[i].push(h.target);
+      checkHttpDigest(h, bindings[i], ctx, path);
     } else throw new PreSealError('MIP-SEAL-17', `${path}.kind`, `unsupported frame: ${JSON.stringify(f.kind)}`);
   });
+}
+
+const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((x, k) => x === b[k]);
+
+/**
+ * audit M16 (1.2at U-215, MIP-WIRE-3): the WIRE-2 fields of the recorded HTTP frame give the binding's action_digest, else the package
+ * is not SEALED. The transform's secret and time query fields are dropped as in WIRE-2 (`ctx.transform`, when the sealer has one).
+ */
+function checkHttpDigest(h, binding, ctx, path) {
+  const { schemes, request } = frameRequest(h, path);
+  const why = [];
+  for (const scheme of schemes) {
+    try { if (same(requestActionDigest({ ...request, scheme }, ctx.transform), binding.get('action_digest'))) return; } catch (e) {
+      if (!(e instanceof CanonicalError)) throw e;
+      why.push(e.code);
+    }
+  }
+  throw new PreSealError('MIP-WIRE-3', path, `the recorded HTTP frame does not yield the action_digest preimage (scheme, host, method, path, query, content-type, body)${why.length ? `: ${[...new Set(why)].join(', ')}` : ''}`);
 }
 
 /** (3) The diff; the returned reasons exclude an automatic Permit. */

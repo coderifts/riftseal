@@ -79,6 +79,28 @@ export class Journal {
     this.#save();
   }
 
+  /**
+   * render-hardening-1 (audit M11): the open sign { mandate_version, previous_step, targets } (src/provision/sign-staged.js), or null.
+   * It is written before the sign writes anything and closed in the save that records the sign step done.
+   */
+  signInProgress() { return this.data.sign_in_progress ?? null; }
+  openSign(open) {
+    this.data = { ...this.data, sign_in_progress: open };
+    this.#save();
+  }
+  finishSign(at, result) {
+    const { sign_in_progress: _open, ...rest } = this.data;
+    this.data = { ...rest, steps: { ...rest.steps, sign: { state: 'done', at, result } } };
+    this.#save();
+  }
+  /** The rollback: the sign step's record goes back to the one before the open sign (none: the step is pending). */
+  dropSign() {
+    const { sign_in_progress: open, ...rest } = this.data;
+    const { sign: _sign, ...steps } = rest.steps;
+    this.data = { ...rest, steps: open?.previous_step ? { ...steps, sign: open.previous_step } : steps };
+    this.#save();
+  }
+
   /** schema-4 (1.2at U-200): the owner key changes of `owner-key rotate`, in generation order. */
   ownerKeyRotations() { return this.data.owner_key_rotations ?? []; }
 

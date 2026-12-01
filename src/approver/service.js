@@ -18,7 +18,8 @@ import { digest } from '../digest.js';
 import { approverRequest, approvalRecord, ApproverError } from './approval.js';
 import { verifyAssertionRecord, recordSignCount, AssertionError } from '../issuer/webauthn.js';
 import { SignCountBook } from '../issuer/sign-counts.js';
-import { sha256 } from '../webauthn/checks.js';
+import { checkClientData, sha256 } from '../webauthn/checks.js';
+import { parseJsonBytes } from '../verifier/json-bytes.js';
 import { APP_CSS, APP_JS, APPROVE_PAGE, CSP, ENROLL_PAGE } from './pages.js';
 import { appendCredential, creationOptions, newChallenge, readCredentials, RegistrationError, verifyRegistration } from './registration.js';
 
@@ -178,8 +179,14 @@ export function approverService(o) {
     }
     if (req.method === 'POST' && path === '/api/enroll/verify') {
       const b = json(await readBody(req));
+      // render-hardening-1 F1 (audit-5-review, MIP 1.2at U-214): the challenge is read as checkClientData reads the clientDataJSON
+      // (src/verifier/json-bytes.js, strict UTF-8); bytes that reader refuses get checkClientData's own refusal (422), before the
+      // enrollment is looked up, never an exception
+      const cdj = fromB64u(b?.response?.clientDataJSON);
       let challenge = null;
-      try { challenge = JSON.parse(Buffer.from(fromB64u(b?.response?.clientDataJSON) ?? []).toString('utf8')).challenge; } catch { challenge = null; }
+      try { challenge = cdj === null ? null : parseJsonBytes(cdj)?.challenge; } catch {
+        try { checkClientData(cdj, { type: 'webauthn.create', challenge: '' }); } catch (e) { refuse(e.code, e.detail, 422); }
+      }
       const pending = enrolling.get(challenge);
       if (!pending || now() >= pending.expiresAt) refuse('E_REGISTRATION_INPUT', 'no enrollment was started with this challenge, or it expired', 409);
       enrolling.delete(challenge);
