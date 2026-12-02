@@ -1,6 +1,6 @@
 # CONF coverage (789 rows)
 
-Output of `node src/fixtures/conf-coverage.js` (spec/mip/riftseal-mip-v1.2at.md, sha256 e1b217439d9550b57a525f70afa93d29ee58b5ed3972b1f7a32678c8a11fd7b5); do not edit by hand.
+Output of `node src/fixtures/conf-coverage.js` (spec/mip/riftseal-mip-v1.2at.md, sha256 84da81397e2a972c06004cbc4b9b0e03b417f664027639a49dede4aeb5d16560); do not edit by hand.
 
 Covered: **785 / 789**.
 

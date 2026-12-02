@@ -114,8 +114,12 @@ export class Issuer {
     this.keyRegister = new KeyRegister();
     this.keyRegister.add(signer.kid, signer.coseKey);
     for (const e of this.executors) this.keyRegister.add(e.kid, e.coseKey);
-    // audit-6 (M2, U-216): a lease past its Permit's window leaves the queue; the issuer's audit names it
-    this.leases = new LeaseQueue({ now, onExpire: (domain, id) => this.audit.push({ kind: 'lease_expired', domain, package_digest: id, at: now() }) });
+    // audit-6 (M2, U-216): a lease past its Permit's window leaves the queue; the issuer's audit names it; audit-6 Folytatás 2: a lease
+    // that waited past lease_queue_max (MIP-PROTO-1, MIP-PROTO-33) too, by that reason
+    this.leases = new LeaseQueue({
+      now,
+      onExpire: (domain, id, why) => this.audit.push({ kind: 'lease_expired', domain, package_digest: id, at: now(), ...(why === 'lease_queue_max' ? { reason: 'lease_queue_max' } : {}) }),
+    });
     this.timelock = new TimeLock({ now, timelock: this.config.soloTimelock });
     Object.assign(this, {
       packages: new Map(), bindings: new Map(), permits: new Map(), attempts: new Map(), stores: new Map(),

@@ -417,12 +417,38 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
   };
 }
 
+/** audit-6 Folytatás 2: this process's id into the serve's pid file, unless a living other process's id is there. @returns the file, or null */
+function writeServePid(storeDir) {
+  const file = join(storeDir, SERVE_PID_FILE);
+  let held = null;
+  try { held = /^(\d+)\n$/.exec(readFileSync(file, 'utf8'))?.[1] ?? null; } catch { /* none */ }
+  if (held !== null && Number(held) !== process.pid) {
+    try { process.kill(Number(held), 0); return null; } catch (e) { if (e.code === 'EPERM') return null; }
+  }
+  mkdirSync(storeDir, { recursive: true, mode: 0o700 });
+  writeDurable(file, `${process.pid}\n`);
+  return file;
+}
+
+/** The serve's pid file removed, when it still names this process. */
+function removeServePid(file) {
+  try { if (file && readFileSync(file, 'utf8') === `${process.pid}\n`) rmSync(file, { force: true }); } catch { /* not written, or another serve's */ }
+}
+
 /**
  * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log (free text),
  *   step (a short identifier for the harness-shaped log) }
  * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), close(), issuerAddress, store, enforcement, storeFresh }
+ * audit-6 Folytatás 2: the serve writes its pid file at the start, before it opens the store and loads the issued-Permit book, so
+ * that `book sign` sees a starting serve too (the issuer endpoint listened about 21 ms before the pid file of Folytatás 1); a start
+ * that stops after it removes the file again, and the close removes it.
  */
-export default async function runtime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null }) {
+export default async function runtime(o) {
+  const started = { pidFile: null };
+  try { return await startRuntime(o, started); } catch (e) { removeServePid(started.pidFile); throw e; }
+}
+
+async function startRuntime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null }, started) {
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
   const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
@@ -488,6 +514,9 @@ export default async function runtime({ config, clients, env = process.env, base
   iss.config.xlt = hostedMaterialSource({ iss, config, clients, log, now });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
+  // audit-6 Folytatás 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
+  started.pidFile = writeServePid(rc.storeDir);
+  const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
   const { store, fresh } = openFileStore({
     dir: rc.storeDir, storeId: STORE_ID, signingKey: executorKey, now, anchorInterval: LEASE_SECONDS,
@@ -501,6 +530,7 @@ export default async function runtime({ config, clients, env = process.env, base
   }
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
   controller.resume(STORE_ID, store.disk.epoch);
+  await faults?.at?.('start:before-book');
   persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile: join(rc.storeDir, ISSUED_PERMITS_FILE), now, log });
   // live-5: the writer epoch steps only when the service has its listen (startWriter, called by the service after it); a failed
   // listen (EADDRINUSE) leaves the persisted epoch as it was (MIP-PROTO-9: the epoch increases on a writer switch)
@@ -572,10 +602,10 @@ export default async function runtime({ config, clients, env = process.env, base
   step('issuer.listening');
   // ci-flake-3: the issuer endpoint's close is bounded (src/server-close.js): a connection still open is closed after the grace
   // audit-6 Folytatás 1: the serve's process id next to the store while it runs (SERVE_PID_FILE), so that the owner's `book sign`
-  // does not write the issued-Permit book under a running serve; removed at the close, when it is still this process's
-  const pidFile = join(rc.storeDir, SERVE_PID_FILE);
+  // does not write the issued-Permit book under a running serve; written at the start (Folytatás 2), removed at the close, when it
+  // is still this process's
   const closeIssuer = async ({ graceMs } = {}) => {
-    try { if (readFileSync(pidFile, 'utf8') === `${process.pid}\n`) rmSync(pidFile, { force: true }); } catch { /* not written, or another serve's */ }
+    removeServePid(pidFile);
     return closeServer(issuerServer, { what: 'the issuer endpoint', graceMs, note: (m) => log(m) });
   };
 
@@ -672,7 +702,6 @@ export default async function runtime({ config, clients, env = process.env, base
     return r;
   };
 
-  writeDurable(pidFile, `${process.pid}\n`);
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
     startWriter, writerStarted: () => lease !== null, writerEpochNote,

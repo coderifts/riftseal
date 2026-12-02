@@ -494,10 +494,13 @@ Install list for the self-test and the hosted service:
   written before this release (unsigned). With `serve` stopped, the owner signs such a book once with
   `riftseal-provision book sign --runtime <dir>`: every entry is kept as it is (its revocation and its activated bit included),
   chained and signed with the issuer key, and the unsigned file stays as `issued-permits.json.book.v1`; a book signed already is
-  left as it is, and the step refuses to run while a `serve` runs on the store (`E_LEASE_HELD`, the `serve.pid` the serve keeps in
-  the store directory). The book also keeps the retry count per
-  task (`retry_limit`) and the interactive pattern use, so a restart, also one after the Permit's window, gives no new try. A
-  Permit that is never activated holds its domain's lease until its `not_after` plus the 30 s leeway, not longer. The merge
+  left as it is, and the step refuses to run while a `serve` runs on the store (`E_LEASE_HELD`, the `serve.pid` the serve writes in
+  the store directory at its start, before it loads the book; the step reads it before it loads the book and again right before it
+  writes). The book also keeps the retry count per
+  task (`retry_limit`, a count that never goes down) and the interactive pattern use, so a restart, also one after the Permit's
+  window, gives no new try. A Permit that is never activated holds its domain's lease until its `not_after` plus the 30 s leeway,
+  not longer, and a lease waits in its domain's queue at most the policy's `lease_queue_max` seconds after the veto window: one not
+  served by then leaves the queue and its package is refused (`E_PRECONDITION_FAILED`, reseal). The merge
   pairing of a `cas_conflict` release reads every compare page (a compare not read whole keeps the binding held), and the poll
   names an open PR list still full after 10 pages of 100 in the log (`E_POLL`); the preflight's count over that list fails then
   instead of counting part of it.
@@ -583,7 +586,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 785 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1714 (`npm test`, the run of 2026-12-02, m23-ports and its continuation, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1717 (`npm test`, the run of 2026-12-02, audit-6-durability continuation 2, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 906 (`pytest python/tests`, the run of 2026-12-02, audit-6-durability continuation; a run count, not generated) |
 
 ## What it does NOT prove

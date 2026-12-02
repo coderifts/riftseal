@@ -180,8 +180,12 @@ export class PermitBook {
     this.entries = next;
   }
 
-  /** audit-6 (M3): a task's retry count (retry_limit), written before the request goes on (the file first, the memory after it). */
+  /**
+   * audit-6 (M3): a task's retry count (retry_limit), written before the request goes on (the file first, the memory after it).
+   * audit-6 Folytatás 2: the count never goes down: a count not above the book's is not written, the book keeps the larger one.
+   */
   recordAttempt(task, n) {
+    if (n <= (this.counters.attempts.get(task) ?? 0)) return;
     const next = { ...this.counters, attempts: new Map(this.counters.attempts).set(task, n) };
     this.save(this.entries, next);
     this.counters = next;
@@ -225,9 +229,10 @@ export const unsignedBookCopy = (file) => `${file}.book.v1`;
  * chained and signed with the issuer key into the signed form, with no counters (the unsigned form had none). The unsigned bytes are
  * first kept durably as `<file>.book.v1`, then the book is replaced (durable-file), so a stop on the way leaves either form whole.
  * A book already in the signed form is checked (the PermitBook load) and left as it is. @param o { file, signer, openPermit, now,
- * leeway } @returns { state: 'missing' | 'signed-before' | 'signed', entries, revoked, activated }
+ * leeway, beforeWrite (audit-6 Folytatás 2: called right before the first write; it throws to stop the step, nothing written) }
+ * @returns { state: 'missing' | 'signed-before' | 'signed', entries, revoked, activated }
  */
-export function signUnsignedBook({ file, signer, openPermit, now, leeway }) {
+export function signUnsignedBook({ file, signer, openPermit, now, leeway, beforeWrite = () => {} }) {
   if (!statIssuerFile(file, 'issued-Permit book')) return { state: 'missing', entries: 0, revoked: 0, activated: 0 };
   const bytes = readFileSync(file);
   let doc;
@@ -249,6 +254,7 @@ export function signUnsignedBook({ file, signer, openPermit, now, leeway }) {
   if (statIssuerFile(copy, 'unsigned issued-Permit book copy') && !readFileSync(copy).equals(bytes)) {
     throw new EpochFileError(`${copy} exists and holds other bytes than ${file}: nothing was signed (move it away first)`);
   }
+  beforeWrite();
   writeDurable(copy, bytes);
   writeSignedBook(file, signer, new Map(entries), countersForm(new Map(), new Map()));
   new PermitBook({ file, openPermit, signer, now, leeway }); // the written book loads as the serve loads it

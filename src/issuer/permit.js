@@ -250,10 +250,19 @@ function decide(iss, req, d, st) {
     if (r.veto) { st.state = 'VETOED'; throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'approvals', hint: 'veto: no Permit is created (MIP-PROTO-5)' }); }
     if (!r.satisfied) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: auto ? '' : 'human approval required (MIP-UI-1)', retryable: true, nextAction: 'human' });
     Object.assign(st, { decisionAt: now, state: 'WAITING', approvals: r.approvals, auto });
-    iss.leases.enqueue(st.domain, hex(d), { decisionAt: now, vetoUntil: now + iss.config.vetoWindow });
+    iss.leases.enqueue(st.domain, hex(d), { decisionAt: now, vetoUntil: now + iss.config.vetoWindow, waitUntil: now + iss.config.vetoWindow + iss.config.leaseQueueMax });
   }
-  // new Permit for the same package (MIP-PROTO-13): the lease is queued again if the previous activation released it
-  if (iss.leases.position(st.domain, hex(d)) < 0) iss.leases.enqueue(st.domain, hex(d), { decisionAt: st.decisionAt, vetoUntil: st.decisionAt + iss.config.vetoWindow });
+  // audit-6 Folytatás 2 (MIP-PROTO-1, MIP-PROTO-33): a lease that waited in the queue past lease_queue_max after the veto window
+  // left the queue; the package is not served (the deadline invariant it was sealed under no longer holds): reseal
+  if (iss.leases.overWaited(st.domain, hex(d))) {
+    throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'package', hint: `the lease waited in the queue longer than lease_queue_max (${iss.config.leaseQueueMax} s) after the veto window (MIP-PROTO-1, MIP-PROTO-33)`, nextAction: 'reseal' });
+  }
+  // new Permit for the same package (MIP-PROTO-13): the lease is queued again if the previous activation released it (its wait
+  // counts from now, or from the end of the veto window if that is later)
+  if (iss.leases.position(st.domain, hex(d)) < 0) {
+    const vetoUntil = st.decisionAt + iss.config.vetoWindow;
+    iss.leases.enqueue(st.domain, hex(d), { decisionAt: st.decisionAt, vetoUntil, waitUntil: Math.max(now, vetoUntil) + iss.config.leaseQueueMax });
+  }
   if (now < st.decisionAt + iss.config.vetoWindow) {
     throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'package', hint: 'within the veto window (MIP-PROTO-5)', retryable: true, nextAction: 'retry_after', extra: { retry_after: st.decisionAt + iss.config.vetoWindow - now } });
   }

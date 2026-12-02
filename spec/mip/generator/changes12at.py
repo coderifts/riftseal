@@ -641,15 +641,22 @@ U_216 = ("MIP-PROTO-9, MIP-PROTO-19, MIP-PROTO-32, MIP-PROTO-33, MIP-OBJ-27, MIP
          "With the serve stopped, the owner signs a book of the earlier form once with `riftseal-provision book sign --runtime <dir>`: "
          "every entry is kept with its content unchanged, chained and signed with the issuer key, the unsigned file stays as "
          "`issued-permits.json.book.v1`, a book signed already is left as it is, and the step does not run while a serve runs on the "
-         "store (E_LEASE_HELD, by the process id the serve keeps in `serve.pid` in the store directory). "
+         "store (E_LEASE_HELD, by the process id the serve keeps in `serve.pid` in the store directory; the serve writes it at its "
+         "start, before it opens the store and loads the book, and the step reads it before it loads the book and again right before "
+         "it writes). "
          "The whole book removed (an empty book) or put back to an earlier signed book is not detected, and whoever reads the issuer "
          "key file can sign a book. (3) The store writes its two files as one: both new contents as `.next` files, a commit record "
          "with their digests, the two renames, the record removed; the opening rolls an interrupted write forward from the record, so "
          "a stop between the two renames no longer leaves a store that cannot be opened (E_STORE_ROLLBACK, or E_STORE_FILES at its "
          "first write). (4) The lease of a package whose Permit is never activated ends at that Permit's not_after plus the leeway, "
-         "the window of U-205; the next package of the atomicity domain is served after it. (5) The retry count per task "
+         "the window of U-205, and the wording of MIP-PROTO-33 says so (until activation or the end of the Permit's window, whichever "
+         "comes first; a change of the rule's wording, with no golden); a package of the atomicity domain decided after it is served. "
+         "A lease waits in the queue at most `lease_queue_max` seconds after the veto window (the policy field of MIP-PROTO-1 and "
+         "MIP-PROTO-2): one not served by then leaves the queue, the issuer's audit names it by that reason, and its package is refused "
+         "(E_PRECONDITION_FAILED, next action reseal); as `lease_queue_max` is shorter than the Permit's window (MIP-PROTO-2), a "
+         "package waiting behind a Permit that is never activated is refused before that window ends. (5) The retry count per task "
          "(retry_limit) and the MIP-UI-2 interactive use are counters of the signed book; a restart, within the Permit's window or "
-         "beyond it, reads them back. (6) A restarted keys or credentials step does not overwrite an existing owner key or "
+         "beyond it, reads them back, and the retry count never goes down (a count below the book's is not written). (6) A restarted keys or credentials step does not overwrite an existing owner key or "
          "authenticator state file (E_OWNER_KEY_EXISTS, E_AUTHENTICATOR_EXISTS): the owner moves the file away for the step to write "
          "a new one, or names another path; a key already in use is changed with the owner key rotation of U-200, not with the keys "
          "step. (7) The CI fixtures gate already requires an empty `git status --porcelain`, so an untracked file fails it; unchanged. "
@@ -678,6 +685,10 @@ ITEMS_12AT = [*ITEMS_12AT, ("U-216", "decision (wording)", U_216)]
 
 EDITS = [
     *EDITS,
+    # audit-6 Folytatás 2 (U-216 (4)): the wording of MIP-PROTO-33, the lease's end; its trace row is unchanged
+    ("| MIP-PROTO-33 | MUST | The resource lease lasts from APPROVAL_DECIDED until activation, in FIFO order,",
+     "| MIP-PROTO-33 | MUST | The resource lease lasts from APPROVAL_DECIDED until activation or the end of the Permit's window "
+     "(U-205 attempted_at and LEEWAY), whichever comes first, in FIFO order,"),
     ("sealer, one SQL action_digest and the recoverable sign; the other rules",
      "sealer, one SQL action_digest and the recoverable sign, and U-216, the durable writes, the signed issued-Permit book, the "
      "store's two files as one write, the lease and the retry count of a Permit, a restarted keys or credentials step and the "

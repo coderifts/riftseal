@@ -5,6 +5,8 @@
 // lease); a pid file of a process that is gone is named and passed over. The book's entries are kept with their content unchanged,
 // chained and signed with the issuer key (src/issuer/permit-book.js signUnsignedBook); the unsigned bytes stay as
 // `issued-permits.json.book.v1`. A book already signed is checked and left as it is; a missing book is said, nothing is written.
+// audit-6 Folytatás 2: the serve writes its pid file at its start, before it loads the book; this step reads the pid file before it
+// loads the book and again right before it writes (a serve that started in between stops it the same way, nothing written).
 import { createPrivateKey } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -27,10 +29,15 @@ function servePid(file) {
 export function bookSign(ctx, { runtimeDir }) {
   const storeDir = join(runtimeDir, 'store');
   const pidFile = join(storeDir, SERVE_PID_FILE);
-  const pid = servePid(pidFile);
-  if (pid !== null && alive(pid)) {
-    throw new ProvisionError(E_LEASE_HELD, `a serve runs on ${storeDir} (process ${pid}, ${pidFile}): the book is not signed under a running serve; stop it, then run book sign again (nothing was written)`);
-  }
+  /** A living serve's pid in the pid file stops the step (E_LEASE_HELD); @returns the pid named there, or null. */
+  const noServe = () => {
+    const p = servePid(pidFile);
+    if (p !== null && alive(p)) {
+      throw new ProvisionError(E_LEASE_HELD, `a serve runs on ${storeDir} (process ${p}, ${pidFile}): the book is not signed under a running serve; stop it, then run book sign again (nothing was written)`);
+    }
+    return p;
+  };
+  const pid = noServe();
   if (existsSync(pidFile)) ctx.out(`${pidFile} names process ${pid ?? '(unreadable)'}, which is not running: passed over\n`);
   let key;
   try { key = createPrivateKey(readFileSync(resolve(ctx.baseDir, RUNTIME_KEYS.issuer))); } catch {
@@ -40,7 +47,10 @@ export function bookSign(ctx, { runtimeDir }) {
   const file = join(storeDir, ISSUED_PERMITS_FILE);
   let r;
   try {
-    r = signUnsignedBook({ file, signer, openPermit: (b) => openPermit({ signer }, b), now: ctx.now, leeway: LEEWAY });
+    r = signUnsignedBook({
+      file, signer, openPermit: (b) => openPermit({ signer }, b), now: ctx.now, leeway: LEEWAY,
+      beforeWrite: () => { ctx.faults?.at?.('book-sign:before-write'); noServe(); },
+    });
   } catch (e) {
     if (e instanceof EpochFileError) throw new ProvisionError(e.code, e.detail);
     throw e;

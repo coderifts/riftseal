@@ -1474,9 +1474,9 @@ test('mip-window-1 (MIP 1.2at U-205) measurement: the hosted receipt bundle carr
 });
 
 /** audit-6 Folytatás 1: `riftseal-provision book sign --runtime runtime` on the deployment (the owner's step), in this process. */
-async function bookSign(gw, d) {
+async function bookSign(gw, d, faults = null) {
   let out = ''; let err = '';
-  const code = await runProvisionCli(['book', 'sign', '--runtime', 'runtime'], { baseDir: d.baseDir, env: {}, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask: async (q) => { throw new Error(`unexpected question: ${q}`); } });
+  const code = await runProvisionCli(['book', 'sign', '--runtime', 'runtime'], { baseDir: d.baseDir, env: {}, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask: async (q) => { throw new Error(`unexpected question: ${q}`); }, faults });
   return { code, out, err };
 }
 
@@ -1518,6 +1518,38 @@ test('audit-6 Folytatás 1 (U-216) book sign: an issued-Permit book of the earli
       underServe: [1, 'E_LEASE_HELD'], serveUnsigned: [2, true], sign: [0, true, true], again: [0, true, true],
       restored: [true, true, true, 0, false],
     }, `${run3.err}`);
+  });
+});
+
+test('audit-6 Folytatás 2 (U-216) book sign and the serve\'s start: book sign run while a serve starts, before the serve loads the issued-Permit book, stops (E_LEASE_HELD), the serve writes its pid file before that; a start that stops after writing it leaves no pid file, nor does the serve after its close; a serve that starts between book sign\'s load and its write stops it right before the write (E_LEASE_HELD, nothing written)', async () => {
+  await epochWorld(async (gw, d) => {
+    const pidFile = join(d.storeDir, 'serve.pid');
+    const bookFile = join(d.storeDir, 'issued-permits.json');
+    const named = (r) => (/^E_[A-Z_]+/.exec(r.err) ?? [r.err.trim() || 'exit 0'])[0];
+    const got = {};
+    // (1) at the serve's start, before the book is loaded (the runtime's failure point start:before-book)
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async () => {}, { at: async (p) => {
+      if (p !== 'start:before-book') return;
+      const pidThen = existsSync(pidFile);
+      const r = await bookSign(gw, d);
+      got.early = [r.code, named(r), pidThen];
+    } });
+    got.serve = [run.code, existsSync(pidFile)];
+    // (2) a start that stops after the pid file was written (a throw at the same point)
+    let thrown = null;
+    try {
+      await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async () => {}, { at: (p) => { if (p === 'start:before-book') throw new Error('test: the start stops before the book'); } });
+    } catch (e) { thrown = e.message; }
+    got.stopped = [thrown, existsSync(pidFile)];
+    // (3) a serve that starts between book sign's load of the book and its write (book-sign:before-write writes a living pid)
+    writeFileSync(bookFile, '{}\n');
+    const r = await bookSign(gw, d, { at: (p) => { if (p === 'book-sign:before-write') writeFileSync(pidFile, `${process.pid}\n`); } });
+    got.beforeWrite = [r.code, named(r), readFileSync(bookFile, 'utf8') === '{}\n', existsSync(`${bookFile}.book.v1`)];
+    rmSync(pidFile, { force: true });
+    assert.deepEqual(got, {
+      early: [1, 'E_LEASE_HELD', true], serve: [0, false], stopped: ['test: the start stops before the book', false],
+      beforeWrite: [1, 'E_LEASE_HELD', true, false],
+    });
   });
 });
 
