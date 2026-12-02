@@ -171,7 +171,14 @@ export async function keysStep(ctx) {
     if (inside(v, join(ctx.baseDir, LIVE_KEY_DIR))) return 'the owner signing key is not kept with the runtime keys (MIP-DIV-21)';
     return null;
   }));
-  if (existsSync(ownerPath) && !restarting) throw new ProvisionError('E_OWNER_KEY_EXISTS', `${ownerPath} exists; this provisioning does not overwrite a key it did not write (choose another path)`);
+  // audit-6 (M12, U-216): a restarted keys step does not overwrite an existing owner key either (the interrupted run may have
+  // written it, and it may be the only copy of a key in use; the step cannot tell): it stops, and the owner moves the file away
+  // for a new key, or keeps it and changes the owner key with owner-key rotate (U-200) once the keys step is done
+  if (existsSync(ownerPath)) {
+    throw new ProvisionError('E_OWNER_KEY_EXISTS', restarting
+      ? `${ownerPath} exists; the interrupted keys step is not run over it (a restarted step does not overwrite a key file either): move the file away to have this step write a new owner key, or choose another path`
+      : `${ownerPath} exists; this provisioning does not overwrite a key it did not write (choose another path)`);
+  }
   // installer-2: the listen address (default loopback, 127.0.0.1:8443) and the names agents of other machines use
   const issuerEndpoint = await issuerInputs(ctx, value);
   const listen = issuerEndpoint.listen;
@@ -587,7 +594,13 @@ export async function credentialsStep(ctx) {
     if (inside(v, join(ctx.baseDir, LIVE_KEY_DIR))) return 'the authenticator state is not kept with the runtime keys';
     return null;
   }));
-  if (existsSync(statePath) && !restarting) throw new ProvisionError('E_AUTHENTICATOR_EXISTS', `${statePath} exists; this provisioning does not overwrite a state it did not write`);
+  // audit-6 (M12, U-216): a restarted credentials step does not overwrite an existing state either (its private keys may be the
+  // ones a credentials file was made from): it stops, and the owner moves the file away for a new state, or chooses another path
+  if (existsSync(statePath)) {
+    throw new ProvisionError('E_AUTHENTICATOR_EXISTS', restarting
+      ? `${statePath} exists; the interrupted credentials step is not run over it (a restarted step does not overwrite a state file either): move the file away to have this step write a new state, or choose another path`
+      : `${statePath} exists; this provisioning does not overwrite a state it did not write`);
+  }
   journal.begin('credentials', ctx.now());
   const sa = softwareAuthenticator();
   put(statePath, `${JSON.stringify(sa.state, null, 2)}\n`, 0o600);

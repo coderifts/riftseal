@@ -10,6 +10,7 @@ import { bindingKey, bindingState, noteFailureReport } from '../bindings.js';
 import { Inventory, listAll } from './inventory.js';
 import { notWorkRepo } from '../../executor/github-hook/observer.js';
 import { reconcile, completenessError } from './reconcile.js';
+import { COMPARE_PAGE, readComparePages } from '../../executor/github-hook/compare-pages.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 
@@ -192,7 +193,7 @@ export class GithubIntegration {
     if (outside.length) throw new GithubError('E_NOT_PROJECTION', `a field outside the projection cannot be marked issuer_verified: ${outside.join(', ')}`);
     const jti = hex(r.get('permit_ref').get('jti'));
     const p = this.iss.permits.get(jti);
-    const merged = p ? await this.#pairMerge(p) : null;
+    const merged = p ? (await this.#pairMerge(p)).sha : null; // audit-6 (H8): an unread compare pairs nothing (no issuer_verified)
     const tip = r.get('new_tip_oid');
     const verified = Boolean(merged && (tip === null || hex(tip) === merged));
     if (merged) this.receipted.set(merged, jti);
@@ -201,25 +202,31 @@ export class GithubIntegration {
     return { countersignature, issuerVerified: { new_tip_oid: marked }, paired: merged };
   }
 
-  /** The protected branch commit whose first parent is the parent_oid measured at Permit activation and whose tree is tree_oid (own fetch). */
+  /**
+   * The protected branch commit whose first parent is the parent_oid measured at Permit activation and whose tree is tree_oid (own
+   * fetch). audit-6 (H8, U-216): the compare is read on every page (src/executor/github-hook/compare-pages.js, as the hosted check
+   * and the reconciliation read it); a compare that cannot be read whole is `unread` (its reason), never "not reachable".
+   * @returns { sha: the commit or null, unread: null | the reason }
+   */
   async #pairMerge(p) {
     const git = p.git;
-    if (!(git instanceof Map) || !git.get('parent_oid')) return null;
+    if (!(git instanceof Map) || !git.get('parent_oid')) return { sha: null, unread: null };
     const base = `/repos/${this.scope.owner}/${this.scope.repo}`;
     const ref = await this.issuerApp.call('GET', `${base}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
-    if (ref.status !== 200) return null;
+    if (ref.status !== 200) return { sha: null, unread: `the ref cannot be read (HTTP ${ref.status})` };
     const parent = hex(git.get('parent_oid'));
-    const c = await this.issuerApp.call('GET', `${base}/compare/${parent}...${ref.body.object.sha}`, { query: { per_page: 100, page: 1 } });
-    if (c.status !== 200) return null;
+    const c = await readComparePages((page) => this.issuerApp.call('GET', `${base}/compare/${parent}...${ref.body.object.sha}`, { query: { per_page: COMPARE_PAGE, page } }));
+    if (c.failed) return { sha: null, unread: `the compare ${parent}...${ref.body.object.sha} cannot be read (HTTP ${c.failed.status}${c.failed.noList ? ' without a commit list' : ''}, page ${c.failed.page})` };
+    if (c.truncated) return { sha: null, unread: `the compare ${parent}...${ref.body.object.sha} ${c.truncated}` };
     const tree = git.get('tree_oid') ? hex(git.get('tree_oid')) : null;
     const newTip = git.get('new_tip_oid') ? hex(git.get('new_tip_oid')) : null;
     // only on the ref's first-parent chain (the PR head commit builds on the same parent and tree, but is not a member of the protected branch)
-    const by = new Map(c.body.commits.map((x) => [x.sha, x]));
+    const by = new Map(c.commits.map((x) => [x.sha, x]));
     for (let s = ref.body.object.sha; s && s !== parent && by.has(s); s = by.get(s).parents[0]?.sha) {
       const x = by.get(s);
-      if (newTip ? x.sha === newTip : x.parents[0]?.sha === parent && x.commit.tree.sha === tree) return x.sha;
+      if (newTip ? x.sha === newTip : x.parents[0]?.sha === parent && x.commit.tree.sha === tree) return { sha: x.sha, unread: null };
     }
-    return null;
+    return { sha: null, unread: null };
   }
 
   // ---- own fetch for the cas_conflict binding (MIP-DEF-25 ends) ----
@@ -243,7 +250,9 @@ export class GithubIntegration {
     if (ref.status !== 200) return { released: false, reason: `the ref cannot be read (HTTP ${ref.status})` };
     const head = ref.body.object.sha; const parent = hex(git.get('parent_oid'));
     if (head === parent) return { released: false, reason: 'the original precondition (ref = parent_oid) can still hold' };
-    if (await this.#pairMerge(p)) return { released: false, reason: 'the Permit target value is reachable from the ref' };
+    const paired = await this.#pairMerge(p);
+    if (paired.unread) return { released: false, reason: `${paired.unread}: the binding is held` }; // audit-6 (H8): not known unreachable
+    if (paired.sha) return { released: false, reason: 'the Permit target value is reachable from the ref' };
     const prot = await this.#protectionSince(attemptedAt);
     if (prot) return { released: false, reason: prot };
     b.hold = null; b.released = true;

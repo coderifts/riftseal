@@ -32,7 +32,7 @@
 // (mip-window-1b), comes back activated (a second consuming activation is refused); the bindings and the other registers live in
 // the process; the consume records and binding uniqueness persist in the store.
 import { createHash, createPublicKey, createPrivateKey, sign as cryptoSign } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 import { encode, decode } from '../../cbor.js';
@@ -45,6 +45,7 @@ import { activateInProcess, openPermit } from '../activation.js';
 import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
 import { ISSUED_PERMITS_FILE, PermitBook, restoreIssuedPermits } from '../permit-book.js';
 import { closeServer } from '../../server-close.js';
+import { syncDir, writeDurable, writeSynced } from '../../durable-file.js';
 import { LIVE_KEY_DIR, GithubConfigError, appNamesOf, parseListen } from './config.js';
 import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
@@ -240,6 +241,8 @@ const coreDigestOf = (receiptDir, name) => digest('receipt-core', decode(new Uin
 
 /** hosted-sweep-1 (8): the runtime's record of its receipt chain, next to the store (the head after the last receipt it wrote). */
 export const RECEIPT_CHAIN_FILE = 'receipt-chain.json';
+/** audit-6 Folytatás 1: the running serve's process id in the store directory (written after the start, removed at the close). */
+export const SERVE_PID_FILE = 'serve.pid';
 
 /**
  * hygiene-2 (2): the runtime's index of its receipt directories, next to the store: { format: 1, dirs: { directory name → jti hex } },
@@ -256,9 +259,7 @@ export function readReceiptIndex(file) {
   } catch (e) { return { index: null, why: `unreadable (${e.message})` }; }
 }
 export function writeReceiptIndex(file, dirs) {
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify({ format: 1, dirs }, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  writeDurable(file, `${JSON.stringify({ format: 1, dirs }, null, 2)}\n`); // audit-6 (M6, U-216): fsync, rename, directory fsync
 }
 
 /**
@@ -297,9 +298,8 @@ function receiptChain(receiptDir, chainFile) {
 
 /** Writes the recorded chain head after a receipt (a temporary file renamed: the record is whole or the previous one). */
 function recordReceiptChain(chainFile, { seq, previousCoreDigest, last }) {
-  const tmp = `${chainFile}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify({ seq, previous_core_digest: previousCoreDigest ? hex(previousCoreDigest) : null, last })}\n`, { mode: 0o600 });
-  renameSync(tmp, chainFile);
+  // audit-6 (M6, U-216): fsync, rename, directory fsync
+  writeDurable(chainFile, `${JSON.stringify({ seq, previous_core_digest: previousCoreDigest ? hex(previousCoreDigest) : null, last })}\n`);
 }
 
 /**
@@ -571,7 +571,13 @@ export default async function runtime({ config, clients, env = process.env, base
   }
   step('issuer.listening');
   // ci-flake-3: the issuer endpoint's close is bounded (src/server-close.js): a connection still open is closed after the grace
-  const closeIssuer = ({ graceMs } = {}) => closeServer(issuerServer, { what: 'the issuer endpoint', graceMs, note: (m) => log(m) });
+  // audit-6 Folytatás 1: the serve's process id next to the store while it runs (SERVE_PID_FILE), so that the owner's `book sign`
+  // does not write the issued-Permit book under a running serve; removed at the close, when it is still this process's
+  const pidFile = join(rc.storeDir, SERVE_PID_FILE);
+  const closeIssuer = async ({ graceMs } = {}) => {
+    try { if (readFileSync(pidFile, 'utf8') === `${process.pid}\n`) rmSync(pidFile, { force: true }); } catch { /* not written, or another serve's */ }
+    return closeServer(issuerServer, { what: 'the issuer endpoint', graceMs, note: (m) => log(m) });
+  };
 
   let integ = null;
   mkdirSync(rc.receiptDir, { recursive: true, mode: 0o700 });
@@ -634,18 +640,21 @@ export default async function runtime({ config, clients, env = process.env, base
     rmSync(tmp, { recursive: true, force: true });
     try {
       mkdirSync(tmp, { mode: 0o700 });
-      writeFileSync(join(tmp, 'receipt.cose'), bytes, { mode: 0o600 });
-      writeFileSync(join(tmp, 'permit.cose'), permit.bytes, { mode: 0o600 });
-      if (cs.countersignature) writeFileSync(join(tmp, 'countersignature.cose'), cs.countersignature, { mode: 0o600 });
-      writeFileSync(join(tmp, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`, { mode: 0o600 });
-      writeFileSync(join(tmp, BUNDLE_FILE_NAME), bundleBytes, { mode: 0o600 });
+      // audit-6 (M6, U-216): each file fsynced, then the temporary directory, the rename, and the receipt directory's fsync
+      writeSynced(join(tmp, 'receipt.cose'), bytes);
+      writeSynced(join(tmp, 'permit.cose'), permit.bytes);
+      if (cs.countersignature) writeSynced(join(tmp, 'countersignature.cose'), cs.countersignature);
+      writeSynced(join(tmp, 'verifier-output.json'), `${JSON.stringify(v.output)}\n`);
+      writeSynced(join(tmp, BUNDLE_FILE_NAME), bundleBytes);
       // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
-      if (observation) writeFileSync(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`, { mode: 0o600 });
+      if (observation) writeSynced(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`);
+      syncDir(tmp);
       renameSync(tmp, out);
     } catch (e) {
       rmSync(tmp, { recursive: true, force: true });
       throw e;
     }
+    syncDir(rc.receiptDir);
     // hygiene-2 (2): the new directory into the index (a crash before this leaves it unindexed: the next lookup reads it)
     writeReceiptIndex(indexFile, { ...indexed, [`${String(chain.seq).padStart(8, '0')}-${sha}`]: hex(permit.payload.get(7)) });
     // hosted-sweep-1 (8): the chain head is recorded after the receipt directory (a crash between the two is the one-step-ahead case)
@@ -663,6 +672,7 @@ export default async function runtime({ config, clients, env = process.env, base
     return r;
   };
 
+  writeDurable(pidFile, `${process.pid}\n`);
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
     startWriter, writerStarted: () => lease !== null, writerEpochNote,
@@ -693,7 +703,7 @@ function issuerState(f) {
  */
 function persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile, now, log }) {
   issuerState(() => {
-    const book = new PermitBook({ file: permitsFile, openPermit: (b) => openPermit(iss, b), now, leeway: LEEWAY });
+    const book = new PermitBook({ file: permitsFile, openPermit: (b) => openPermit(iss, b), signer: iss.signer, now, leeway: LEEWAY }); // audit-6 (M6b): signed by the issuer key
     const high = book.highestEpochs();
     if (iss.policyEpoch < high.policy || iss.mandateEpoch < high.mandate) {
       throw new EpochFileError(`${epochsFile} gives policy epoch ${iss.policyEpoch} and mandate epoch ${iss.mandateEpoch}, below the ${high.policy} and ${high.mandate} of a Permit this issuer issued (${permitsFile}): the epochs stepped back`);

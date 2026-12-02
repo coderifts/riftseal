@@ -19,7 +19,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 /** A world whose issuer writes the book at `file` (restored from it first, as after a restart). */
 function bookWorld(file, o) {
   const w = xltWorld(o);
-  const book = new PermitBook({ file, openPermit: (b) => openPermit(w.iss, b), now: w.now, leeway: LEEWAY });
+  const book = new PermitBook({ file, openPermit: (b) => openPermit(w.iss, b), signer: w.iss.signer, now: w.now, leeway: LEEWAY });
   book.save();
   w.iss.config = { ...w.iss.config, permitBook: book };
   restoreIssuedPermits(w.iss, book, { recordOf: () => null, storeId: 'exec-store-1' });
@@ -37,7 +37,7 @@ test('mip-window-1b (Grok 2, U-207) the MIP-UI-2 count budget survives a restart
     const s1 = mk(a.w, 1);
     const p1 = issue(a.w, s1, { displayDigest: renderOf(a.w, s1).displayDigest, approvals: [], interactive: it, taskId: 'task-book' });
     assert.ok(p1.payload, p1.rejection?.message);
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8'))[hex(p1.payload.get(7))].interactive, { task_id: 'task-book', pattern: 'ui-confirm' });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).entries[hex(p1.payload.get(7))].interactive, { task_id: 'task-book', pattern: 'ui-confirm' });
     // the restart: a second issuer from the same book
     const b = bookWorld(file, { patterns });
     assert.equal(b.w.iss.permits.size, 1, 'the Permit is kept');
@@ -59,14 +59,14 @@ test('mip-window-1b (Grok 1, U-208) the book\'s activated bit: markActivated wri
     const p1 = issue(a.w, s1, { displayDigest: renderOf(a.w, s1).displayDigest, approvals: [], interactive: it, taskId: 'task-act' });
     assert.ok(p1.payload, p1.rejection?.message);
     const jti = hex(p1.payload.get(7));
-    assert.equal(JSON.parse(readFileSync(file, 'utf8'))[jti].activated, false);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).entries[jti].activated, false);
     a.w.iss.markActivated(jti, { storeId: 'exec-store-1', writerEpoch: 1 });
-    assert.equal(JSON.parse(readFileSync(file, 'utf8'))[jti].activated, true, 'written by markActivated');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).entries[jti].activated, true, 'written by markActivated');
     const b = bookWorld(file, { patterns: [PATTERN] });
     assert.equal(b.w.iss.permits.get(jti).activated, true, 'the bit alone');
     // an entry without the bit (as the book of mip-window-1 wrote it): a store record activates it
     const c = xltWorld({ patterns: [PATTERN] });
-    const book = new PermitBook({ file, openPermit: (x) => openPermit(c.iss, x), now: c.now, leeway: LEEWAY });
+    const book = new PermitBook({ file, openPermit: (x) => openPermit(c.iss, x), signer: c.iss.signer, now: c.now, leeway: LEEWAY });
     restoreIssuedPermits(c.iss, { restored: () => book.restored().map((r) => ({ ...r, activated: false })) }, { recordOf: (j) => (hex(j) === jti ? new Map([['writer_epoch', 2]]) : null), storeId: 'exec-store-1' });
     assert.equal(c.iss.permits.get(jti).activated, true, 'the store record alone');
   } finally { rmSync(dir, { recursive: true, force: true }); }

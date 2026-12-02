@@ -119,6 +119,9 @@ function checkPackage(iss, req) {
 function checkBudget(iss, req) {
   const task = req.get('task_id');
   const n = (iss.attempts.get(task) ?? 0) + 1;
+  // audit-6 (M3, U-216): the count into the issuer's signed book first (the hosted runtime keeps one), so a restart, within the
+  // window or beyond it, reads it back and gives no new try; the memory after it
+  iss.config.permitBook?.recordAttempt(task, n);
   iss.attempts.set(task, n);
   if (n > iss.policy.payload.get('retry_limit')) {
     throw new Rejection('E_BUDGET', { fieldPath: 'task_id', hint: 'the task retry limit is exhausted (MIP-PROTO-32)', nextAction: 'human' });
@@ -194,9 +197,12 @@ export function restoreInteractiveUse(iss, uses) {
 function recordInteractiveUse(iss, req) {
   const found = interactivePattern(iss, req);
   if (!found) return;
-  iss.interactiveUsage ??= new Map();
-  iss.interactiveUsage.set(req.get('task_id'), iss.interactiveUsage.get(req.get('task_id')) ?? { first: iss.now() });
-  iss.interactiveUsage.set(found.key, (iss.interactiveUsage.get(found.key) ?? 0) + 1);
+  const next = new Map(iss.interactiveUsage ?? []);
+  next.set(req.get('task_id'), next.get(req.get('task_id')) ?? { first: iss.now() });
+  next.set(found.key, (next.get(found.key) ?? 0) + 1);
+  // audit-6 (M3, U-216): the use into the issuer's signed book first (it outlives the Permit's window), the memory after it
+  iss.config.permitBook?.recordInteractive(next);
+  iss.interactiveUsage = next;
 }
 
 /** MIP-UI-1 / MIP-UI-3: an automatic Permit only for an idempotent, exact, F2 pattern named in the mandate. */
@@ -269,7 +275,7 @@ function packageState(iss, req, d) {
   return iss.packages.get(key);
 }
 
-/** The Permit of a decision: the package's (decide) or, for a break-glass request, that request's own (audit-1 H5). */
+/** The Permit of a decision: the package's (decide) or, for a break-glass request, that request's own (audit-1 H5). @returns { bytes, notAfter } */
 function buildPermit(iss, req, d, decision) {
   const now = iss.now();
   // MIP-PROTO-35: a break-glass Permit is valid at most for the approved duration (and 15 minutes), regardless of profile
@@ -286,7 +292,7 @@ function buildPermit(iss, req, d, decision) {
   ]);
   const bytes = signWith({ alg: iss.signer.alg, kid: iss.signer.kid, typ: TYP.permit, payload: encode(payload) }, iss.signer.signRaw);
   iss.recordPermit({ jti, payload, bytes, packageDigest: d, bindingIndex: req.get('binding_index'), auto: decision.auto, solo: iss.config.profile === 'solo' ? soloDescriptorFor(decision, iss.mandate?.payload ?? null) : null, interactive: interactiveOf(iss, req) });
-  return bytes;
+  return { bytes, notAfter: payload.get(4) };
 }
 
 /** Handles the Permit request. @param ctx { workloadId } from the client certificate SPIFFE URI SAN. */
@@ -337,7 +343,10 @@ function issueAfterScope(iss, req, ctx) {
   } else {
     decide(iss, req, d, st);
   }
-  const bytes = buildPermit(iss, req, d, decision);
+  const { bytes, notAfter } = buildPermit(iss, req, d, decision);
+  // audit-6 (M2, U-216): the lease this Permit holds ends with its window (not_after + leeway, as the activation's, U-205): a Permit
+  // never activated no longer holds the domain's queue after it (the activation releases it before, as before)
+  if (decision === st) iss.leases.hold(st.domain, hex(d), notAfter + LEEWAY);
   st.state = 'ISSUED';
   recordInteractiveUse(iss, req);
   return bytes;

@@ -2,7 +2,8 @@
 // the store's ATTEMPTED records, which are the truth after a restart (the file only carries the receipt ingredients), and the head
 // discovery for an ATTEMPTED record without a file entry: the merge result commit on the protected ref whose PR head (second
 // parent) carries the record's jti in its CodeRifts-Permit trailer.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writeDurable } from '../../durable-file.js';
 import { permitTrailers } from './trailers.js';
 
 export const OBSERVE_FILE = 'observations.json';
@@ -25,9 +26,7 @@ export function readObservations(file) {
 /** Atomic write of the pending observations (0600). */
 export function writeObservations(file, entries) {
   if (!file) return;
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  writeDurable(file, `${JSON.stringify(entries, null, 2)}\n`); // audit-6 (M6, U-216): fsync, rename, directory fsync
 }
 
 /** The last record per jti in the store: Map jti hex → record. */

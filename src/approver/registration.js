@@ -6,7 +6,8 @@
 // AT, in the solo profile BE = 0) and the attestation through checkRegistration (packed, x5c, the MDS3 root, the AAGUID, in the
 // solo profile a hardware key). The accepted credential is an entry of the credentials JSON file the provision sign step reads.
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writeDurable } from '../durable-file.js';
 import { decode, decodePrefix } from '../cbor.js';
 import { keyFromCose } from '../verifier/keys.js';
 import { checkRegistration, AttestationError } from '../issuer/attestation.js';
@@ -113,9 +114,7 @@ export function readCredentials(path) {
 export function appendCredential(path, entry) {
   const list = readCredentials(path);
   if (list.some((c) => c?.credential_id_hex === entry.credential_id_hex)) throw new RegistrationError('E_REGISTRATION_DUPLICATE', 'this credential is already enrolled');
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify([...list, entry], null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+  writeDurable(path, `${JSON.stringify([...list, entry], null, 2)}\n`); // audit-6 (M6, U-216): fsync, rename, directory fsync
   return list.length + 1;
 }
 

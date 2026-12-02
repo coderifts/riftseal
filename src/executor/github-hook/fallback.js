@@ -63,12 +63,16 @@ export class FallbackPoller {
     if (first.status === 304 && conditional) return { list: this.cache[which] };
     if (first.status !== 200 || !Array.isArray(first.body)) return { error: `GET ${path} ${said(first)}` };
     const list = [...first.body];
-    for (let page = 2, last = first.body; query.per_page && last.length === PER_PAGE && page <= MAX_PAGES; page += 1) {
+    let last = first.body;
+    for (let page = 2; query.per_page && last.length === PER_PAGE && page <= MAX_PAGES; page += 1) {
       const r = await this.app.call('GET', path, { query: { ...query, page } });
       if (r.status !== 200 || !Array.isArray(r.body)) return { error: `GET ${path} page ${page} ${said(r)}` };
       list.push(...r.body);
       last = r.body;
     }
+    // audit-6 (H8, U-216): still a full page at the ceiling: the list is not read in full; the heads read are checked, the poll is
+    // a named error (E_POLL in the log), and the list is not cached as whole
+    if (query.per_page && last.length === PER_PAGE) return { list, error: `GET ${path}: more than ${MAX_PAGES} pages of ${PER_PAGE} (the list is not read in full)` };
     this.etags[which] = first.headers?.etag ?? null;
     this.cache[which] = list;
     return { list };
@@ -220,12 +224,15 @@ export async function openPullsMissingCheck({ app, scope }) {
   const first = await app.call('GET', path, { query });
   if (first.status !== 200 || !Array.isArray(first.body)) return { error: `GET ${path} ${said(first)}`, branch };
   const list = [...first.body];
-  for (let page = 2, last = first.body; last.length === PER_PAGE && page <= MAX_PAGES; page += 1) {
+  let last = first.body;
+  for (let page = 2; last.length === PER_PAGE && page <= MAX_PAGES; page += 1) {
     const r = await app.call('GET', path, { query: { ...query, page } });
     if (r.status !== 200 || !Array.isArray(r.body)) return { error: `GET ${path} page ${page} ${said(r)}`, branch };
     list.push(...r.body);
     last = r.body;
   }
+  // audit-6 (H8, U-216): still a full page at the ceiling is a failed read, not a partial count
+  if (last.length === PER_PAGE) return { error: `GET ${path}: more than ${MAX_PAGES} pages of ${PER_PAGE} (the list is not read in full)`, branch };
   let missing = 0;
   for (const pr of list) {
     const head = pr?.head?.sha;

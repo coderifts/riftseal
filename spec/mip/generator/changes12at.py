@@ -603,7 +603,7 @@ U_215 = ("MIP-XLT-2, MIP-XLT-5, MIP-XLT-7, MIP-XLT-10, MIP-XLT-14, MIP-XLT-16, M
          "`python/tests/test_<name>.py` with `python/**/<name>.py`, each file without a pair named. The git translator version 3 lists "
          "every changed path (version 2 listed 50 and the count of the rest, a partial render). The older translator versions stay byte "
          "for byte (the render.v1 vectors); the provisioning signs the new translator digests into the policy and the mandate with the "
-         "next `mandate_version`. New rule MIP-XLT-16, new test MIP-CONF-895; no new code or field; code: src/xlt/visible.js, "
+         "next `mandate_version`. New rule MIP-XLT-16, new test MIP-CONF-895; no new code or field; code: "
          "src/xlt/file-diff-2.js, src/xlt/git-3.js, src/xlt/sql-2.js, src/xlt/registry.js, src/xlt/material.js, src/db/adapter.js, "
          "src/sealer/http-frame.js, src/sealer/index.js, src/provision/sign-staged.js, src/provision/steps.js, "
          "src/issuer/github/preflight.js, src/agent/request.js.")
@@ -623,6 +623,65 @@ EDITS = [
      "secrets and forward, and U-214, the parity of the two verifiers, the hosted check after a stop and the environment file's "
      "values, and U-215, the render hardening of the translators (new rule MIP-XLT-16, new test MIP-CONF-895), the HTTP frame at the "
      "sealer, one SQL action_digest and the recoverable sign; the other rules"),
+]
+
+
+# audit-6-durability (U-216): durable writes, the signed issued-Permit book, the store's two files, the Permit lifecycle's lease and
+# retry count, a restarted provisioning step, the CI fixtures gate, the remaining list reads
+U_216 = ("MIP-PROTO-9, MIP-PROTO-19, MIP-PROTO-32, MIP-PROTO-33, MIP-OBJ-27, MIP-UI-2, MIP-GIT-20, MIP-DEF-25 (audit-6): the "
+         "durability of the files a decision rests on, the signed issued-Permit book, the store's two files, the lease and the retry "
+         "count of the Permit lifecycle, a restarted provisioning step, the CI fixtures gate and the remaining list reads. (1) A write "
+         "of the store's files, the issued-Permit book, the epochs file, the provisioning journal and every file the provisioning "
+         "writes through it (the policy, the mandate and its history among them), the receipt chain record, the receipt directory and "
+         "its index, the sign counts, the observations, the outbox and the enrolled credentials puts the new content in a temporary "
+         "file, fsyncs it, renames it and fsyncs the directory; the sign and the owner key rotation fsync the directory after their "
+         "links and renames. (2) The issued-Permit book, format `riftseal-issued-permits/2`, chains its entries in jti order, each "
+         "carrying the digest of the entry before it, and the issuer key signs the last digest together with the counters; an entry "
+         "changed, removed or added without the issuer key, or a book of the earlier unsigned form, stops the start (E_EPOCH_FILE). "
+         "With the serve stopped, the owner signs a book of the earlier form once with `riftseal-provision book sign --runtime <dir>`: "
+         "every entry is kept with its content unchanged, chained and signed with the issuer key, the unsigned file stays as "
+         "`issued-permits.json.book.v1`, a book signed already is left as it is, and the step does not run while a serve runs on the "
+         "store (E_LEASE_HELD, by the process id the serve keeps in `serve.pid` in the store directory). "
+         "The whole book removed (an empty book) or put back to an earlier signed book is not detected, and whoever reads the issuer "
+         "key file can sign a book. (3) The store writes its two files as one: both new contents as `.next` files, a commit record "
+         "with their digests, the two renames, the record removed; the opening rolls an interrupted write forward from the record, so "
+         "a stop between the two renames no longer leaves a store that cannot be opened (E_STORE_ROLLBACK, or E_STORE_FILES at its "
+         "first write). (4) The lease of a package whose Permit is never activated ends at that Permit's not_after plus the leeway, "
+         "the window of U-205; the next package of the atomicity domain is served after it. (5) The retry count per task "
+         "(retry_limit) and the MIP-UI-2 interactive use are counters of the signed book; a restart, within the Permit's window or "
+         "beyond it, reads them back. (6) A restarted keys or credentials step does not overwrite an existing owner key or "
+         "authenticator state file (E_OWNER_KEY_EXISTS, E_AUTHENTICATOR_EXISTS): the owner moves the file away for the step to write "
+         "a new one, or names another path; a key already in use is changed with the owner key rotation of U-200, not with the keys "
+         "step. (7) The CI fixtures gate already requires an empty `git status --porcelain`, so an untracked file fails it; unchanged. "
+         "(8) The merge pairing of a cas_conflict release reads every compare page, and a compare it cannot read whole holds the "
+         "binding; the fallback poller names a list still full at its page ceiling as a poll error, and the preflight's forecast "
+         "over that list fails instead of counting part of it; the deploy keys, teams, "
+         "installations and ruleset history lists page as before. (9) The SQL translator version 2 makes its count line after every "
+         "field it renders, so a bidi or invisible character in the tables, sequences, intent, diff, session, base, isolation or "
+         "transactional line is counted too (it counted the statements and their parameters only), and a known field the SQL "
+         "material does not have is unrendered (U-212), not a null line; a field given as null is shown as null. (10) The escape of "
+         "U-215 (MIP-XLT-16) is written out in each of the three new translator modules, the file diff version 2, the git version 3 and "
+         "the SQL version 2, which import no other translator module, so each translator digest, which covers its own module's "
+         "source, covers the escape; the three digests are new, the older versions and the render.v1 vectors are unchanged. A digest "
+         "over a module and its local imports is a topic of the next MIP release. (11) The measurement of U-215 on the earlier tree: "
+         "14 of the 33 corpus code points went raw into the file diff's content lines, all 33 into the hunk header. No new rule, "
+         "conformance test, code or field; code: "
+         "src/durable-file.js, src/store/soft/file-store.js, src/issuer/permit-book.js, src/issuer/permit.js, "
+         "src/issuer/lease-queue.js, src/issuer/issuer.js, src/issuer/epochs.js, src/issuer/sign-counts.js, "
+         "src/issuer/github/runtime.js, src/issuer/github/integration.js, src/executor/github-hook/fallback.js, "
+         "src/executor/github-hook/observer-state.js, src/provision/journal.js, src/provision/steps.js, "
+         "src/provision/sign-staged.js, src/provision/rotate-staged.js, src/provision/software-authenticator.js, "
+         "src/approver/registration.js, src/broker/outbox.js, src/provision/sign-book.js, src/provision/cli.js, "
+         "src/xlt/file-diff-2.js, src/xlt/git-3.js, src/xlt/sql-2.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-216", "decision (wording)", U_216)]
+
+EDITS = [
+    *EDITS,
+    ("sealer, one SQL action_digest and the recoverable sign; the other rules",
+     "sealer, one SQL action_digest and the recoverable sign, and U-216, the durable writes, the signed issued-Permit book, the "
+     "store's two files as one write, the lease and the retry count of a Permit, a restarted keys or credentials step and the "
+     "remaining list reads; the other rules"),
 ]
 
 

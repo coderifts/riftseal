@@ -5,7 +5,8 @@
 // asks for a hardware security key in the solo profile, so a deployment approved with it is not MIP-SOLO-1 conformant, and the
 // receipt's `solo` descriptor shows it (it does not claim `second_hardware_key`, src/issuer/solo.js).
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { writeDurable } from '../durable-file.js';
 import { createHash } from 'node:crypto';
 import { signP256, scalarFromJwk, p1363ToDer } from '../fixtures/ecdsa-p256.js';
 import { ProvisionError } from './journal.js';
@@ -37,9 +38,7 @@ export function loadSoftwareAuthenticator(path) {
   try { doc = JSON.parse(readFileSync(path, 'utf8')); } catch { throw new ProvisionError('E_AUTHENTICATOR', `${path} is not a readable software authenticator state`); }
   if (doc?.format !== STATE_FORMAT || !Array.isArray(doc.credentials)) throw new ProvisionError('E_AUTHENTICATOR', `${path} is not a ${STATE_FORMAT} file`);
   const save = () => {
-    const tmp = `${path}.tmp-${process.pid}`;
-    writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, path);
+    writeDurable(path, `${JSON.stringify(doc, null, 2)}\n`); // audit-6 (M6, U-216): fsync, rename, directory fsync
   };
   return Object.fromEntries(doc.credentials.map((c) => {
     createPrivateKey({ key: c.private_jwk, format: 'jwk' }); // a malformed key fails here, not at the first signature

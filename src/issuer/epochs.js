@@ -8,7 +8,8 @@
 // audit-1 (H4): the file also carries `revoked_writer_epochs` [{ store_id, writer_epoch }] once there is one, the revoked writer
 // epochs of the issuer's revocation snapshot (MIP-PROTO-9, MIP-OBJ-27): part of the same signed snapshot as the epochs, so the
 // same file; the issuer writes it at each revocation, and a restart takes them back (the snapshot after it still names them).
-import { lstatSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { writeDurable } from '../durable-file.js';
 
 export const EPOCHS_FILE = 'epochs.json';
 export const E_EPOCH_FILE = 'E_EPOCH_FILE';
@@ -89,7 +90,5 @@ export function steppedHistory(history, current) {
 }
 
 export function writeEpochs(file, history) {
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(history, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  writeDurable(file, `${JSON.stringify(history, null, 2)}\n`); // audit-6 (M6, U-216): fsync, rename, directory fsync
 }

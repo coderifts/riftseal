@@ -1,10 +1,12 @@
 // The provisioning journal (`provision-journal.json` in the runtime directory): the state of each `riftseal provision` step, so that
 // a rerun adopts what is done and restarts what is not. A step is `started` before it writes anything and `done` only after every
 // file it produces is in place; a rerun skips a done step ("adopt existing") and runs a started one again from its beginning (every
-// step overwrites its own outputs, so a half-written step leaves nothing that the rerun keeps). The journal itself is written
-// atomically (a temporary file in the same directory, then rename) with mode 0600; it holds no secret, only paths, identifiers,
+// step overwrites its own outputs, so a half-written step leaves nothing that the rerun keeps; audit-6 (M12): except the owner key
+// and the authenticator state, which a rerun does not overwrite either). The journal itself is written
+// atomically (a temporary file in the same directory, then rename; audit-6: fsynced) with mode 0600; it holds no secret, only paths, identifiers,
 // fingerprints and the non-secret answers of the operator.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeDurable } from '../durable-file.js';
 import { join } from 'node:path';
 
 export const JOURNAL_FILE = 'provision-journal.json';
@@ -19,17 +21,12 @@ export class ProvisionError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'ProvisionError'; this.code = code; }
 }
 
-/** Writes `data` to `path` atomically: a temporary file next to it (same directory, so the rename is atomic), then rename. */
+/**
+ * Writes `data` to `path` atomically: a temporary file next to it (same directory, so the rename is atomic), then rename.
+ * audit-6 (M6, U-216): durably, through src/durable-file.js (the temporary file fsynced before the rename, the directory after it).
+ */
 export function writeAtomic(path, data, mode = 0o600, { beforeRename = () => {} } = {}) {
-  const tmp = `${path}.tmp-${process.pid}`;
-  try {
-    writeFileSync(tmp, data, { mode });
-    beforeRename(tmp);
-    renameSync(tmp, path);
-  } catch (e) {
-    rmSync(tmp, { force: true }); // nothing partial stays behind: the target is the old file or the new one
-    throw e;
-  }
+  writeDurable(path, data, { mode, beforeRename });
 }
 
 export class Journal {

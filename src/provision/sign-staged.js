@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, linkSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { syncDir } from '../durable-file.js';
 import { RUNTIME_FILES } from '../issuer/github/runtime.js';
 
 export const signStagedName = (file) => `${file}.sign.staged`;
@@ -38,10 +39,12 @@ export function writeSignStaged(ctx, files, { mandateVersion, put, done }) {
     rmSync(at(t.backup), { force: true });
     if (t.old_digest !== null) linkSync(at(t.file), at(t.backup));
   }
+  syncDir(runtimeDir); // audit-6 (M6, U-216): the backups durable before the first rename
   for (const t of open.targets) {
     renameSync(at(t.staged), at(t.file));
     if (t.file === RUNTIME_FILES.policy) faultAt(ctx, 'sign:after-policy');
   }
+  syncDir(runtimeDir); // audit-6 (M6, U-216): the renames durable before the journal records the step done
   faultAt(ctx, 'sign:renamed');
   const result = done();
   journal.finishSign(ctx.now(), result);
@@ -75,6 +78,7 @@ export function recoverSign(ctx) {
   }
   for (const p of plan) p();
   for (const t of open.targets) rmSync(at(t.staged), { force: true });
+  syncDir(runtimeDir); // audit-6 (M6, U-216): the rollback durable before the journal drops the entry
   const back = open.targets.find((t) => sha(at(t.file)) !== t.old_digest);
   if (back) return { diverged: `${back.file} is not its old content after the rollback` };
   journal.dropSign();

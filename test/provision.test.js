@@ -203,7 +203,8 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
   const gw = await githubWorld();
   const m = await machine(gw);
   try {
-    // keys interrupted after the owner key: the journal says started; the rerun runs the step again and finishes it
+    // keys interrupted after the owner key: the journal says started; audit-6 (M12, U-216): the rerun does not overwrite the owner
+    // key it finds (E_OWNER_KEY_EXISTS, the bytes kept); with the file moved away it runs the step again and finishes it
     const k1 = await provision(gw, m, ['keys', '--owner-key', m.ownerKey], { faults: { crashAt: 'keys:after-owner' } });
     assert.equal(k1.code, 'interrupted');
     assert.equal(JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8')).steps.keys.state, 'started');
@@ -213,6 +214,12 @@ test('provision journal: a done step is adopted, an interrupted step is run agai
     assert.equal(early.code, 1);
     assert.match(early.err, /E_STEP_ORDER: env needs keys, apps, writers, sign, store, approver done first/);
     assert.equal(existsSync(join(m.runtimeDir, ENV_FILE)), false);
+    const interrupted = readFileSync(m.ownerKey);
+    const again = await provision(gw, m, ['keys', '--owner-key', m.ownerKey]);
+    assert.equal(again.code, 1);
+    assert.match(again.err, /^E_OWNER_KEY_EXISTS: .* exists; the interrupted keys step is not run over it/);
+    assert.deepEqual(readFileSync(m.ownerKey), interrupted);
+    rmSync(m.ownerKey);
     assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
     const ownerBytes = readFileSync(m.ownerKey);
     assert.equal((await provision(gw, m, ['apps'])).code, 0);

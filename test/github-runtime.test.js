@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { runCli } from '../src/issuer/github/cli.js';
+import { runProvisionCli } from '../src/provision/cli.js';
 import { decodeState, encodeState, openFileStore, STORE_FILES } from '../src/store/soft/file-store.js';
 import { Controller } from '../src/store/soft/controller.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -1307,9 +1308,9 @@ test('mip-window-1 (MIP 1.2at U-208) a damaged or unreadable epochs file, and on
       unlinkSync(at);
       if (keep) writeFileSync(at, keep);
     }
-    // the issued-Permit book next to it: damaged, or an entry that is not a Permit of this issuer, is the same named stop
+    // the issued-Permit book next to it: damaged, or (audit-6, U-216) a book of the earlier unsigned form, is the same named stop
     const book = join(d.storeDir, 'issued-permits.json');
-    for (const [text, re] of [['[', /E_EPOCH_FILE: .*issued-permits\.json is not a readable issued-Permit book/], [JSON.stringify({ ab: { permit: 'ab', auto: false, solo: null } }), /E_EPOCH_FILE: .*the entry ab is not a Permit of this issuer/]]) {
+    for (const [text, re] of [['[', /E_EPOCH_FILE: .*issued-permits\.json is not a readable issued-Permit book/], [JSON.stringify({ ab: { permit: 'ab', auto: false, solo: null } }), /E_EPOCH_FILE: .*issued-permits\.json is not a signed issued-Permit book \(riftseal-issued-permits\/2; a book of the earlier, unsigned form is not taken\)/]]) {
       writeFileSync(book, text);
       const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
       assert.equal(run.code, 2, run.err);
@@ -1371,7 +1372,7 @@ test('mip-window-1b (Grok 1, U-208) the activated bit in the issued-Permit book:
     assert.equal(activated, true, 'activated from the book\'s bit');
     assert.ok(alerts.includes('second_activation'), `alerts: ${alerts.join(', ')}\n${run2.err}`);
     assert.match(run2.err, /activation rejected \(issuer\): \S+ retry none: second consuming activation request for the same jti/);
-    assert.equal(book[pr.jti]?.activated, true, 'the book carried the activated bit before the store was put back');
+    assert.equal(book.entries[pr.jti]?.activated, true, 'the book carried the activated bit before the store was put back');
   });
 });
 
@@ -1389,7 +1390,7 @@ test('mip-window-1b (Grok note 6, U-208) the book is written only after the epoc
     assert.equal(run1.code, 0, run1.err);
     const bookFile = join(d.storeDir, 'issued-permits.json');
     const bookBefore = readFileSync(bookFile, 'utf8');
-    assert.equal(Object.keys(JSON.parse(bookBefore)).length, 2, 'the expired entry and the live one');
+    assert.equal(Object.keys(JSON.parse(bookBefore).entries).length, 2, 'the expired entry and the live one');
     writeFileSync(file, JSON.stringify({ ...epochsOf(file), policy: [{ epoch: 1, digest: policyDigestHex(gw) }] }));
     const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
     assert.equal(run.code, 2, run.err);
@@ -1468,6 +1469,54 @@ test('mip-window-1 (MIP 1.2at U-205) measurement: the hosted receipt bundle carr
     assert.ok(entry.started_at >= permit.get(5) && entry.started_at <= permit.get(4), `attempted_at ${entry.started_at} inside [${permit.get(5)}, ${permit.get(4)}]`);
     assert.ok(receipt.get(6) > permit.get(4) + 30, 'the receipt iat is after not_after + leeway');
     assert.equal(entry.verifier_reason.split(':')[0], 'E_PERMIT_EXPIRED');
+  });
+});
+
+/** audit-6 Folytatás 1: `riftseal-provision book sign --runtime runtime` on the deployment (the owner's step), in this process. */
+async function bookSign(gw, d) {
+  let out = ''; let err = '';
+  const code = await runProvisionCli(['book', 'sign', '--runtime', 'runtime'], { baseDir: d.baseDir, env: {}, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask: async (q) => { throw new Error(`unexpected question: ${q}`); } });
+  return { code, out, err };
+}
+
+test('audit-6 Folytatás 1 (U-216) book sign: an issued-Permit book of the earlier unsigned form (a revoked Permit, an activated one) is refused while a serve runs (E_LEASE_HELD) and by the serve (E_EPOCH_FILE); signed by the owner\'s step with the serve stopped, the serve starts with the revocation and the activated bit, the unsigned bytes stay as .book.v1, and a second run changes nothing', async () => {
+  await epochWorld(async (gw, d) => {
+    const bookFile = join(d.storeDir, 'issued-permits.json');
+    const got = {};
+    const jtis = [];
+    const run1 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      for (const n of [71, 72]) {
+        const { prep } = await approvedPrep(gw, d, shim, n);
+        assert.equal((await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req)).status, 200);
+      }
+      jtis.push(...svc.integ.iss.permits.keys());
+      svc.integ.iss.revoke(jtis[0], 'failure_report');
+      svc.integ.iss.markActivated(jtis[1], { storeId: 'exec-store-1', writerEpoch: 1 });
+      const r = await bookSign(gw, d);
+      got.underServe = [r.code, (/^E_[A-Z_]+/.exec(r.err) ?? [r.err.trim()])[0]];
+    });
+    assert.equal(run1.code, 0, run1.err);
+    assert.equal(jtis.length, 2);
+    // the book as a release before this one wrote it: a map of jti to entry, no format, no chain, no signature
+    const doc = JSON.parse(readFileSync(bookFile, 'utf8'));
+    const unsigned = `${JSON.stringify(doc.format ? Object.fromEntries(Object.entries(doc.entries).map(([k, { prev, ...e }]) => [k, e])) : doc, null, 2)}\n`;
+    writeFileSync(bookFile, unsigned);
+    const refused = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    got.serveUnsigned = [refused.code, /E_EPOCH_FILE: .*issued-permits\.json is not a signed issued-Permit book/.test(refused.err)];
+    const signed = await bookSign(gw, d);
+    got.sign = [signed.code, /signed with the issuer key \(riftseal-issued-permits\/2, 2 entries, 1 revoked, 1 activated, each entry unchanged\)/.test(signed.out), existsSync(`${bookFile}.book.v1`) && readFileSync(`${bookFile}.book.v1`, 'utf8') === unsigned];
+    const signedBytes = existsSync(bookFile) ? readFileSync(bookFile, 'utf8') : null;
+    const again = await bookSign(gw, d);
+    got.again = [again.code, /already a signed book/.test(again.out), readFileSync(bookFile, 'utf8') === signedBytes];
+    const run3 = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      got.restored = [svc.integ.iss.revokedJtis.has(jtis[0]), svc.integ.iss.permits.get(jtis[1])?.activated === true, existsSync(join(d.storeDir, 'serve.pid'))];
+    });
+    got.restored = [...(got.restored ?? []), run3.code, existsSync(join(d.storeDir, 'serve.pid'))];
+    assert.deepEqual(got, {
+      underServe: [1, 'E_LEASE_HELD'], serveUnsigned: [2, true], sign: [0, true, true], again: [0, true, true],
+      restored: [true, true, true, 0, false],
+    }, `${run3.err}`);
   });
 });
 

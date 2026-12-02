@@ -30,6 +30,8 @@
 //                                                 change object (planned: signed with the current owner key; compromise: with the
 //                                                 recovery key, its seed asked for or RIFTSEAL_RECOVERY_SEED), and the owner objects
 //                                                 signed again with the new key (the policy payload unchanged, the mandate's next version)
+//   book sign --runtime <dir>                     audit-6 Folytatás 1 (MIP 1.2at U-216): signs an issued-Permit book of the earlier,
+//                                                 unsigned form with the issuer key (src/provision/sign-book.js); not while a serve runs
 //   credentials --software-authenticator [--state <path>]   two approvers and the owner credential from the software authenticator
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials
 //   sign    [--credentials <file>] [--m <n>]      policy, mandate, mandate history: shown in full, signed after an explicit "yes";
@@ -52,13 +54,14 @@ import { ownerKeyRotate, KEY_CHANGE_REASONS } from './rotate.js';
 import { appsCreate } from './apps-create.js';
 import { rulesetsStep } from './rulesets.js';
 import { tunnelStep } from './tunnel.js';
+import { bookSign } from './sign-book.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
 
-const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason', '--spiffe': 'spiffe' };
+const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason', '--spiffe': 'spiffe', '--runtime': 'bookRuntime' };
 const FLAGS = { '--software-authenticator': 'softwareAuthenticator' };
 
 function parse(args) {
@@ -88,12 +91,15 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
   const cmd = words.join(' ');
-  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run'];
+  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
   if (cmd === 'agent invite' && (!o.spiffe || !o.out)) { err(`agent invite needs --spiffe and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
   if (cmd === 'owner-key rotate' && (!KEY_CHANGE_REASONS.includes(o.reason) || !o.out)) { err(`owner-key rotate needs --reason ${KEY_CHANGE_REASONS.join('|')} and --out\n${USAGE}`); return 2; }
+  // audit-6 Folytatás 1: book sign names its runtime directory (the serve's RIFTSEAL_RUNTIME_DIR), relative to --base
+  if (cmd === 'book sign' && !o.bookRuntime) { err(`book sign needs --runtime <dir>\n${USAGE}`); return 2; }
+  if (cmd !== 'book sign' && o.bookRuntime !== undefined) { err(`--runtime is an option of book sign\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
     const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, askSecret: askSecret ?? ask, transport, faults, hosts, platform, exec, interactive, ghTimeoutMs, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
@@ -115,6 +121,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'approver') await approverStep(ctx);
     else if (cmd === 'env') await envStep(ctx);
     else if (cmd === 'status') status(ctx);
+    else if (cmd === 'book sign') bookSign(ctx, { runtimeDir: resolve(base, o.bookRuntime) });
     else {
       await keysStep(ctx); await appsStep(ctx); await writersStep(ctx); await sign(); await storeStep(ctx); await approverStep(ctx); await envStep(ctx);
       status(ctx);

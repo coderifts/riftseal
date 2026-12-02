@@ -173,6 +173,9 @@ export class GithubMock {
 
   async start() {
     this.srv = createServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem') }, (req, res) => this.#handle(req, res));
+    // audit-6: an idle keep-alive socket stays open 30 s, not node's 5 s: a test process that waits on a synchronous fsync (the durable
+    // writes, src/durable-file.js) closed the client's reused socket under it (read ECONNRESET on the next call)
+    this.srv.keepAliveTimeout = 30_000;
     await new Promise((r) => this.srv.listen(0, '127.0.0.1', r));
     trackServer(this.srv); // ci-flake-1: closed by the file's bounded after hook if a test leaves it open
     this.port = this.srv.address().port;

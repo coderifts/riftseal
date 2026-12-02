@@ -1,5 +1,8 @@
 // The resource lease (MIP-PROTO-33): it lasts from APPROVAL_DECIDED until activation, in FIFO order per atomicity domain, also
 // during the veto window; a FIFO violation and a release during the veto window are errors.
+// audit-6 (M2, MIP 1.2at U-216): a lease whose Permit was issued ends with that Permit's window (`hold`: not_after + leeway, the
+// window the activation holds to, U-205): a Permit that is never activated no longer blocks its domain's queue after it. Such a
+// lease leaves the queue at the next look at the queue, and `onExpire` names it (the issuer's audit).
 
 export class LeaseQueueError extends Error {
   constructor(code, message) {
@@ -10,14 +13,29 @@ export class LeaseQueueError extends Error {
 }
 
 export class LeaseQueue {
-  constructor({ now }) {
+  constructor({ now, onExpire = () => {} }) {
     this.now = now;
-    this.queues = new Map(); // domain → [{ id, decisionAt, vetoUntil }]
+    this.onExpire = onExpire;
+    this.queues = new Map(); // domain → [{ id, decisionAt, vetoUntil, until }]
   }
 
   #q(domain) {
     if (!this.queues.has(domain)) this.queues.set(domain, []);
+    // audit-6 (M2): the leases past the window of their Permit leave the queue
+    const q = this.queues.get(domain);
+    const t = this.now();
+    const live = q.filter((l) => !(Number.isFinite(l.until) && t > l.until));
+    if (live.length !== q.length) {
+      this.queues.set(domain, live);
+      for (const l of q) if (!live.includes(l)) this.onExpire(domain, l.id);
+    }
     return this.queues.get(domain);
+  }
+
+  /** audit-6 (M2): the lease ends at `until` (the issued Permit's not_after + leeway) unless the activation releases it before. */
+  hold(domain, id, until) {
+    const l = this.#q(domain).find((x) => x.id === id);
+    if (l && Number.isFinite(until)) l.until = Math.max(l.until ?? until, until);
   }
 
   /** Enqueues the lease at the moment of APPROVAL_DECIDED (at the end of the queue). */

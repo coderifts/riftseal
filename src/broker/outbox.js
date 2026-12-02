@@ -1,6 +1,7 @@
 // Durable outbox (MIP-MCP-16): on a non-atomic HTTP target, a durable entry before dispatch, single dispatch and provider
 // readback; "unchanged target" can be claimed only for an `atomic_on_write` target. The entry is keyed by the binding's idempotency key.
-import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { writeDurable } from '../durable-file.js';
 
 export class OutboxError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'OutboxError'; this.code = code; }
@@ -15,8 +16,8 @@ export class Outbox {
   }
 
   #persist(next) {
-    writeFileSync(`${this.path}.tmp`, JSON.stringify(next));
-    renameSync(`${this.path}.tmp`, this.path);
+    // audit-6 (M6, U-216): fsync, rename, directory fsync (the temporary name as before)
+    writeDurable(this.path, JSON.stringify(next), { mode: 0o666, tmp: `${this.path}.tmp` });
     this.entries = next;
   }
 

@@ -34,7 +34,7 @@ test('audit-2 F1 (U-208, MIP-OBJ-27) epochs.json with revoked_writer_epochs: nul
 test('audit-2 F2 (U-208, MIP-OBJ-27) a revocation the issued-Permit book cannot write throws and is not made in memory: the jti is not in revokedJtis, the book file keeps its bytes, the next start does not see it revoked', () => withDir((dir) => {
   const w = makeWorld();
   const file = join(dir, 'issued-permits.json');
-  const open = () => new PermitBook({ file, openPermit: () => null, now: w.now, leeway: 30 });
+  const open = () => new PermitBook({ file, openPermit: () => null, signer: w.iss.signer, now: w.now, leeway: 30 }); // audit-6: signed by the issuer key
   const book = open();
   w.iss.config = { ...w.iss.config, permitBook: book };
   w.iss.revoke('11'.repeat(16), 'failure_report'); // a written revocation: the file is there

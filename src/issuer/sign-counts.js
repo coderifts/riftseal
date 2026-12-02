@@ -2,7 +2,8 @@
 // leaves are a closed 2.1 object, consume records only) and not of the mandate (owner-signed, it changes only with a new owner
 // signature): an issuer-side table, in memory, or persisted in the runtime's own file next to the store (`sign-counts.json` in the
 // store directory, as observations.json), so that a restart cannot reset it. The rule is checkSignCount (src/webauthn/checks.js).
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writeDurable } from '../durable-file.js';
 import { checkSignCount } from '../webauthn/checks.js';
 
 export const SIGN_COUNT_FILE = 'sign-counts.json';
@@ -29,9 +30,8 @@ export class SignCountBook {
   record(credentialIdHex, received) {
     this.counts.set(credentialIdHex, received);
     if (!this.file) return;
-    const tmp = `${this.file}.tmp-${process.pid}`;
-    writeFileSync(tmp, `${JSON.stringify(Object.fromEntries([...this.counts].sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, this.file);
+    // audit-6 (M6, U-216): fsync, rename, directory fsync
+    writeDurable(this.file, `${JSON.stringify(Object.fromEntries([...this.counts].sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`);
   }
 
   last(credentialIdHex) { return this.counts.get(credentialIdHex); }

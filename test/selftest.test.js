@@ -165,7 +165,8 @@ test('selftest: provisioned with the software authenticator and a generated webh
       gw.mock.faults = {};
       // live-6: the queue does not build the group in time; the FAIL names the delay, the cleanup closes the queued PR
       gw.mock.faults = { neverMerge: true };
-      results.mergeTimeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '3', '--poll', '0.05']);
+      // audit-6: 8 s, as the timeout case below: the durable writes (src/durable-file.js) made (a) and (b) longer than 3 s in all
+      results.mergeTimeout = await selftest(gw, m, statePath, ['--yes', '--timeout', '8', '--poll', '0.05']);
       gw.mock.faults = {};
       gw.mock.automation = null;
       // hygiene-2 (4): the limit covers the agent child of (a) too, so it leaves (a) its time and runs out in (c)

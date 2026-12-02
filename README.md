@@ -283,8 +283,8 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   and Bidi_Control of Unicode 16.0, a fixed list) as `<U+XXXX>` in place, a literal `<U+` as `<U+003C>U+`, and count the bidi and
   invisible ones in the first line (`bidi and invisible characters: N in M lines, files: ...`); they are F1, so such a binding
   gets only a human approval, no automatic Permit. Measured on HEAD: 14 of the 33 corpus code points (U+034F, the Hangul fillers,
-  the variation selectors, the tags) went raw into the file diff and git render, and the hunk header went raw, a newline in it
-  drawing a line of its own. The file diff head lines also name the diff size (large over 2000 lines or 262144 bytes), each
+  the variation selectors, the tags) went raw into the file diff's content lines and the git render, and all 33 went raw into the
+  hunk header, which was not escaped at all, a newline in it drawing a line of its own. The file diff head lines also name the diff size (large over 2000 lines or 262144 bytes), each
   opaque file (a line over 1000 characters, a `.min.js`, `.min.css` or `.map` name, a lock file, a `vendor/`, `node_modules/` or
   `third_party/` path), each Git LFS pointer (its text is shown, the object is not read: the approval covers the pointer) and a
   test pairing block (not normative); no line is left out. The hunk header context is escaped and labelled `context:`; a header
@@ -301,6 +301,10 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   the next sign (the mandate signed before stays valid; the serve's preflight names the open sign until then), and the next
   `mandate_version` is the signed one's plus one, chained to its history. Measured on HEAD: a re-sign cut short after the policy
   signed version 1 again at the next sign, with a second history root.
+- A keys or credentials step run again after an interruption does not overwrite the owner key file or the authenticator state
+  file it finds (`E_OWNER_KEY_EXISTS`, `E_AUTHENTICATOR_EXISTS`, the step stops, the file keeps its bytes): move the file away
+  for the step to write a new one, or name another path; a key already in use is changed with `owner-key rotate` (MIP 1.2at
+  U-200), not with the keys step (U-216). Measured on HEAD: the rerun wrote a new key over the file.
 - The origin is `https://approve.riftseal.invalid:PORT` (PORT 8444 by default), the RP ID `approve.riftseal.invalid`. The
   `.invalid` name is reserved (RFC 2606) and never resolves in DNS: the hosts file points it at 127.0.0.1 and ::1, and the page
   has a self-signed leaf certificate for that name, not a CA. The service refuses to start (exit 2) unless the origin is https,
@@ -480,6 +484,23 @@ Install list for the self-test and the hosted service:
   is missing (an older deployment), they come from the receipt directory. The consuming check activates only when its check run
   was created (HTTP 201): a 4xx answer is REJECTED, any other RECONCILING, and a failed creation does not give the Permit back (it
   was used at the activation). The writer epoch steps only after the service's listen succeeds.
+- The state files outlive a power cut and a stop (MIP 1.2at U-216, audit-6). Every file a decision rests on (the store's two
+  files, `issued-permits.json`, `epochs.json`, `receipt-chain.json`, the receipt directory and its index, the sign counts, the
+  observations, the provisioning journal and every file the provisioning writes) is written to a temporary file, fsynced, renamed,
+  and its directory fsynced. The store writes its two files as one write around a commit record (`store-commit.json`): a stop
+  between the two renames is finished at the next start; before, it left a store that `serve` could not open (`E_STORE_ROLLBACK`,
+  or `E_STORE_FILES` at the store's first write). `issued-permits.json` is chained and signed with the issuer key: an entry changed
+  or removed without that key (a revocation, an activated bit) stops `serve` by name (`E_EPOCH_FILE`), and so does a book
+  written before this release (unsigned). With `serve` stopped, the owner signs such a book once with
+  `riftseal-provision book sign --runtime <dir>`: every entry is kept as it is (its revocation and its activated bit included),
+  chained and signed with the issuer key, and the unsigned file stays as `issued-permits.json.book.v1`; a book signed already is
+  left as it is, and the step refuses to run while a `serve` runs on the store (`E_LEASE_HELD`, the `serve.pid` the serve keeps in
+  the store directory). The book also keeps the retry count per
+  task (`retry_limit`) and the interactive pattern use, so a restart, also one after the Permit's window, gives no new try. A
+  Permit that is never activated holds its domain's lease until its `not_after` plus the 30 s leeway, not longer. The merge
+  pairing of a `cas_conflict` release reads every compare page (a compare not read whole keeps the binding held), and the poll
+  names an open PR list still full after 10 pages of 100 in the log (`E_POLL`); the preflight's count over that list fails then
+  instead of counting part of it.
 - The webhook is the primary event source, a poll the fallback (MIP 1.2as U-189; measured 2026-11-21: the tunnel process had
   stopped, every delivery got 530 for hours, and nothing noticed). `RIFTSEAL_GITHUB_POLL_S` (default `300`, at least `60`): the
   service lists the open PRs of the protected branch and the merge queue's group branches (`gh-readonly-queue/<branch>/`) with the
@@ -562,8 +583,8 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 785 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1693 (`npm test`, the run of 2026-12-01, render-hardening-1 and its continuation, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 906 (`pytest python/tests`, the run of 2026-12-01, render-hardening-1 continuation; a run count, not generated) |
+| JS tests | 1708 (`npm test`, the run of 2026-12-02, audit-6-durability and its continuation, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 906 (`pytest python/tests`, the run of 2026-12-02, audit-6-durability continuation; a run count, not generated) |
 
 ## What it does NOT prove
 

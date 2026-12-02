@@ -8,7 +8,8 @@
 // refusals are returned, not thrown: the caller (src/provision/rotate.js) names them with its existing codes.
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { syncDir } from '../durable-file.js';
 import { fingerprint } from './material.js';
 
 export const ROTATE_LOCK = 'owner-key-rotate.lock';
@@ -76,8 +77,11 @@ function finishStaged(ctx, open) {
     if (existsSync(join(runtimeDir, t.staged))) renameSync(join(runtimeDir, t.staged), join(runtimeDir, t.file));
     faultAt(ctx, `rotate:rename:${i + 2}`);
   });
+  // audit-6 (M6, U-216): the renames durable before the key's link, the link before the journal closes the entry
+  syncDir(runtimeDir);
   if (!existsSync(open.owner_key_path)) linkSync(open.staged_key_path, open.owner_key_path);
   rmSync(open.staged_key_path, { force: true });
+  syncDir(dirname(open.owner_key_path));
   faultAt(ctx, 'rotate:rename:1');
   journal.closeOwnerKeyRotation(open.entry);
 }
