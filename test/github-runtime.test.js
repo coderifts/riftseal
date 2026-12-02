@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync, unlinkSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
+import { freePort } from './free-port.js';
 import { join } from 'node:path';
 import { runCli } from '../src/issuer/github/cli.js';
 import { runProvisionCli } from '../src/provision/cli.js';
@@ -42,8 +43,8 @@ import { digest } from '../src/digest.js';
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const UID = process.getuid();
 
-/** A free local port for the webhook listen address (the configuration requires a real port, 1–65535). */
-const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+// the free local ports of the webhook and the issuer listen address (the configuration requires a real port): m23-ports, the common
+// helper (test/free-port.js)
 
 /** The deployment files: the P4a files plus the runtime directory and the two runtime keys. */
 async function deployment(gw) {

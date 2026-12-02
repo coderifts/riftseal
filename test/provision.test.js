@@ -366,7 +366,7 @@ test('approver-3b env: adopted when its inputs are unchanged (also while the app
     assert.match(same.out, /^env: done \(\d+\), inputs unchanged, adopting the existing result$/m);
     await new Promise((r) => busy.close(r));
     // the origin on another port: the two variables named, not their values; the file holds the new origin
-    const port = await freePort();
+    const port = await freePort({ ipv6: true });
     const moved = { ...m, env: { ...m.env, RIFTSEAL_APPROVAL_ORIGIN: `https://approve.riftseal.invalid:${port}` } };
     assert.equal((await provision(gw, moved, ['approver'])).code, 0);
     const changed = await provision(gw, moved, ['env']);

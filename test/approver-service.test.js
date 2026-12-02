@@ -24,7 +24,7 @@ import { attestationFixture } from '../src/fixtures/webauthn-attestation.js';
 import { encode, decode } from '../src/cbor.js';
 import { pem } from './p3/github-mock.js';
 import { credentialEntries } from '../src/provision/objects.js';
-import { freePort, listenZero, withFreshPorts } from './free-port.js';
+import { freePort, listenZero, withFreshPorts, START_ATTEMPTS } from './free-port.js';
 
 const RP = 'approve.riftseal.invalid';
 const sha = (...p) => createHash('sha256').update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
@@ -70,7 +70,7 @@ async function world({ mode = 'serve', ttl, enroll, closeGraceMs } = {}) {
     const svc = approverService({ config, tls: { key: privatePem(page.privateKey), cert }, agentCa: pem('ca.cert.pem'), issuer, owner: { policy: w.iss.policy.payload, mandate: w.iss.mandate.payload }, now: w.now, log: (m) => logs.push(m), mode, ttl, enroll, closeGraceMs });
     try { await svc.listen(); } catch (e) { await svc.close(); await new Promise((r) => { issuerSrv.close(r); }); throw e; }
     return { port, agentPort, origin, w, issuerSrv, cert, page, logs, svc };
-  });
+  }, START_ATTEMPTS, { ipv6: true }); // m23-ports: free on 127.0.0.1 and ::1, where the service listens
   const pageTls = { tls: { ca: cert } };
   const agentTls = { tls: { ca: cert, key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem') } };
   const browser = (method, path, body, extra = {}) => call(port, method, path, { body, headers: { host: `${RP}:${port}`, ...(method === 'POST' ? { origin } : {}), ...extra }, ...pageTls });
@@ -193,7 +193,7 @@ test('approver-2 service: the Host and Origin rules of the page, a wrong origin 
     // the agent API without a client certificate: the TLS handshake is refused
     await assert.rejects(() => call(t.agentPort, 'GET', `/v1/requests/${id}`, { tls: { ca: t.cert } }));
     // a port in use: the second service does not start, and does not move to another port
-    const second = approverService({ config: { origin: t.origin, rpId: RP, profile: 'solo', port: t.port, agentPort: await freePort(), hosts: ['127.0.0.1'] }, tls: { key: t.pageKey, cert: t.cert }, agentCa: pem('ca.cert.pem'), issuer: null, owner: { policy: t.w.iss.policy.payload, mandate: t.w.iss.mandate.payload }, now: t.w.now, mode: 'serve' });
+    const second = approverService({ config: { origin: t.origin, rpId: RP, profile: 'solo', port: t.port, agentPort: await freePort({ ipv6: true }), hosts: ['127.0.0.1'] }, tls: { key: t.pageKey, cert: t.cert }, agentCa: pem('ca.cert.pem'), issuer: null, owner: { policy: t.w.iss.policy.payload, mandate: t.w.iss.mandate.payload }, now: t.w.now, mode: 'serve' });
     await assert.rejects(() => second.listen(), (e) => e.syscall === 'listen' && e.code === 'EADDRINUSE');
   } finally { await t.close(); }
 });

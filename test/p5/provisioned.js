@@ -19,7 +19,10 @@ import { pem } from '../p3/github-mock.js';
 
 const UID = process.getuid();
 export const OWNER_TOKEN = 'gho_owner_test_token_for_the_mock';
-export const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+// m23-ports: the common port helper (test/free-port.js); the approver's two ports also free on ::1, where it listens as well
+import { freePort } from '../free-port.js';
+
+export { freePort };
 
 /**
  * A software WebAuthn credential in the form of the conformance test authenticator (P-256, RFC 6979 signatures); installer-1b: its
@@ -98,8 +101,8 @@ export async function machine(gw, { webhook = true, approval = null } = {}) {
     RIFTSEAL_VISIBLE_PATHS: '/',
     // approver-3: the D2 origin and RP ID (the approver step issues the page certificate for them), on free ports; approver-3b:
     // the operator's names (the environment file carries the RIFTSEAL_RUNTIME_ ones)
-    RIFTSEAL_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort()}`, RIFTSEAL_RP_ID: approval?.rpId ?? APPROVER_RP,
-    RIFTSEAL_APPROVER_AGENT_PORT: String(await freePort()),
+    RIFTSEAL_APPROVAL_ORIGIN: approval?.origin ?? `https://${APPROVER_RP}:${await freePort({ ipv6: true })}`, RIFTSEAL_RP_ID: approval?.rpId ?? APPROVER_RP,
+    RIFTSEAL_APPROVER_AGENT_PORT: String(await freePort({ ipv6: true })),
     // U-188: the owner's own GitHub token for `provision writers` (a user token of the mock; the test never runs `gh auth token`)
     GH_TOKEN: OWNER_TOKEN,
   };

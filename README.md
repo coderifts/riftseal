@@ -583,7 +583,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 785 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1708 (`npm test`, the run of 2026-12-02, audit-6-durability and its continuation, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1714 (`npm test`, the run of 2026-12-02, m23-ports and its continuation, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 906 (`pytest python/tests`, the run of 2026-12-02, audit-6-durability continuation; a run count, not generated) |
 
 ## What it does NOT prove

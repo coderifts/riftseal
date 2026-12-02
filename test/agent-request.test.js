@@ -12,6 +12,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as tcpServer } from 'node:net';
+import { freePort } from './free-port.js';
 import { githubWorld, addPrApp } from './p3/github-world.js';
 import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js';
 import { ENV_FILE, WEBHOOK_TLS, CA_KEY } from '../src/provision/steps.js';
@@ -29,7 +30,8 @@ import { CLOSE_GRACE_MS } from '../src/server-close.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
 const AGENT_BIN = new URL('../bin/riftseal-agent.js', import.meta.url).pathname;
-const freeTcpPort = () => new Promise((resolve) => { const s = tcpServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+// m23-ports: the approval origin's port, from the common helper; free on 127.0.0.1 and ::1, where the approver service listens
+const freeTcpPort = () => freePort({ ipv6: true });
 const RP = 'approve.riftseal.invalid';
 const M = (e) => new Map(e);
 

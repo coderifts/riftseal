@@ -108,7 +108,7 @@ test('approver-2 riftseal-approver: usage and configuration errors exit 2; a por
     const blocker = createServer();
     const port = await listenZero(blocker);
     try {
-      const busy = await run(['serve'], { ...base(port), RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: String(await freePort()) });
+      const busy = await run(['serve'], { ...base(port), RIFTSEAL_RUNTIME_APPROVER_AGENT_PORT: String(await freePort({ ipv6: true })) });
       assert.equal(busy.code, 2, busy.err);
       assert.match(busy.err, new RegExp(`^listen 127\\.0\\.0\\.1 port ${port}: EADDRINUSE: the approver service did not start \\(it never moves to another port\\)$`, 'm'));
     } finally { await new Promise((r) => blocker.close(r)); }

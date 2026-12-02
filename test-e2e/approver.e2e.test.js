@@ -14,7 +14,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:https';
-import { createServer as netServer } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,11 +33,10 @@ import { attestWith } from '../src/fixtures/webauthn-attestation.js';
 import { createHash } from 'node:crypto';
 import { encode, decode } from '../src/cbor.js';
 import { boundedStop, killGroup } from '../src/bounded-stop.js';
-import { listenZero } from '../test/free-port.js';
+import { freePort, listenZero } from '../test/free-port.js';
 
 const RP = 'approve.riftseal.invalid';
 const OTHER = `sub.${RP}`; // a page on another origin (its host has the RP ID as a suffix, so WebAuthn lets it assert)
-const freePort = () => new Promise((resolve) => { const s = netServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 /** The bound of each close step in the after hook (the browser's close, a context's close, a server's close), in milliseconds. */
 const CLOSE_MS = 5000;
 /**
@@ -194,7 +192,7 @@ test('approver-2 e2e: Chromium accepts the RP ID approve.riftseal.invalid; two h
     writeFileSync(mdsPath, JSON.stringify(bridge.mds.map((e) => ({ ...e, roots: e.roots.map((r) => Buffer.from(r).toString('base64')) }))));
 
     // ---- enrollment: two keys, the second excludes the first ----
-    const port = await freePort(); const agentPort = await freePort();
+    const port = await freePort({ ipv6: true }); const agentPort = await freePort({ ipv6: true }); // m23-ports: the common helper
     const origin = `https://${RP}:${port}`;
     const config = { origin, rpId: RP, profile: 'solo', port, agentPort, hosts: ['127.0.0.1', '::1'] };
     const credentialsPath = join(dir, 'credentials.json');

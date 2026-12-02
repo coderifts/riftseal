@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
+import { freePort } from './free-port.js';
 import { connect as tlsConnect } from 'node:tls';
 import { createServer as httpsServer } from 'node:https';
 import { createWebhookServer } from '../src/executor/github-hook/webhook.js';
@@ -27,10 +27,10 @@ import { boundedAfter } from './bounded-after.js';
 const BIN = new URL('../bin/riftseal-github.js', import.meta.url).pathname;
 const UID = process.getuid();
 // live-7: the webhook listen port of this file's deployments (the preflight's webhook line listens on it when serve is not running)
-const HOOK_PORT = await new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const HOOK_PORT = await freePort(); // m23-ports: the common helper (test/free-port.js)
 const PUBLIC_URL = `https://127.0.0.1:${HOOK_PORT}/webhook`;
 // installer-2: the issuer endpoint of this file's deployments (the preflight's issuer-endpoint line reads its certificate file)
-const ISSUER_PORT = await new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const ISSUER_PORT = await freePort();
 
 /** A base directory with the files of the live configuration (test App keys, test TLS pair, webhook secret), mode 0600. */
 function deployment(gw, { keyMode = 0o600 } = {}) {

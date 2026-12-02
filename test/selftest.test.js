@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { X509Certificate, generateKeyPairSync } from 'node:crypto';
 import { GithubApp } from '../src/issuer/github/app.js';
 import { restClient } from '../src/issuer/github/rest.js';
-import { createServer as tcpServer } from 'node:net';
+import { freePort } from './free-port.js';
 import { execFileSync } from 'node:child_process';
 import { runSelftestCli } from '../src/selftest/cli.js';
 import { JOURNAL_FILE } from '../src/provision/journal.js';
@@ -30,7 +30,8 @@ import { machine, provision, enroll, envFile, runner } from './p5/provisioned.js
 import { boundedAfter, trackChild } from './bounded-after.js';
 
 const RUNTIME_MODULE = new URL('../src/issuer/github/runtime.js', import.meta.url).pathname;
-const freeTcpPort = () => new Promise((resolve) => { const s = tcpServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+// m23-ports: the approval origin's port, from the common helper; free on 127.0.0.1 and ::1, where the approver service listens
+const freeTcpPort = () => freePort({ ipv6: true });
 /**
  * The two other required checks of the ruleset; `gate` is the contract-gate conclusion, `issuer` the other App's (neutral, as
  * measured live 2026-11-20 on PR #39: "no contract artifacts", and GitHub counted it as satisfied). They finish after
