@@ -726,6 +726,66 @@ EDITS = [
      "rules"),
 ]
 
+# semakor-1 (U-218): the http-api translator version 2 (MIP-XLT-17), and the SealRequest whose request binding has no recorded frame
+XLT_17 = ("| MIP-XLT-17 | MUST | The http-api translator version 2 shows the code points and counts the bidi and invisible ones as "
+          "MIP-XLT-16 says (the same fixed list, `<U+XXXX>` in place, the count line after the translator line); it is F2, and a render "
+          "that counts at least one such character is F1, so that binding is approved only by a human and gets no automatic Permit "
+          "(MIP-XLT-2, MIP-UI-1); a render that counts none stays F2, and a binary body without a rendered hash match stays F0. The "
+          "version 1 stays byte for byte for the render.v1 vectors made with it, and the provisioning signs the newest version. | "
+          "internal rationale; Trojan Source (CVE-2021-42574), N. Boucher, R. Anderson, https://trojansource.codes/trojan-source.pdf; "
+          "1.2at U-218 |")
+HTTP2_CONF = ("| MIP-CONF-896 | negative | An http-api body carrying U+202E rendered by the http-api translator version 2: `<U+202E>` in its "
+              "place, counted in the line after the translator line, the render F1, human approval required and no automatic Permit "
+              "(the render.v1 case `http-api-2-control-chars`; the version 1 case `http-api-control-chars` is unchanged). | T12 | 1.2at "
+              "U-218 |\n"
+              "| MIP-CONF-897 | positive | An http-api body without a bidi or invisible character (an ASCII body, and a body with a C0 "
+              "control only, escaped and not counted) rendered by the http-api translator version 2: the count 0, the render F2 with "
+              "its automatic Permit (the render.v1 cases `http-api-2-f2-full`, `http-api-2-c0-only`). | T12 | 1.2at U-218 |\n"
+              "| MIP-CONF-898 | negative | A SealRequest whose binding of the request form has no recorded frame (`frames: []`, the "
+              "seal-request.v1 case `seal-request-frames-empty`, also with `requested_decision: auto`; a frame for another binding "
+              "only): not SEALED, E_SEAL_REJECTED with the rule MIP-WIRE-3, before any other check and before the seal; a SealRequest of "
+              "diff bindings only carries no frame and is SEALED. | T34 | 1.2at U-218 |")
+U_218 = ("MIP-XLT-2, MIP-XLT-16, MIP-XLT-17, MIP-UI-1, MIP-WIRE-3, MIP-SEAL-17 (semakor-1): the http-api translator version 2 and the "
+         "SealRequest without a recorded frame. (1) The new rule MIP-XLT-17: the http-api translator version 2 escapes and counts the "
+         "bidi and invisible characters as MIP-XLT-16 says, in its own module (the fourth copy of the escape text of the file diff "
+         "version 2, the git version 3 and the SQL version 2); it is F2, and a render that counts at least one such character is F1, so "
+         "an http-api binding with U+202E in its body gets no automatic Permit (U-215 had left the version 1 F2 with its automatic "
+         "Permit); the version 1 and its render.v1 cases stay byte for byte; the render.v1 vector gains three cases of the version 2 "
+         "(new tests MIP-CONF-896, MIP-CONF-897); the provisioning signs the new translator digest with the next `mandate_version`. "
+         "(2) MIP-WIRE-3: a SealRequest carries, for every binding of the request form, at least one recorded frame with that "
+         "binding's index; one with such a binding and no frame for it (`frames: []` among them) is not SEALED (E_SEAL_REJECTED, "
+         "rule MIP-WIRE-3), before any other check and before the seal; a SealRequest of diff bindings only carries no frame. The "
+         "seal-request.v1 vector's valid case carries the recorded frame of its binding and a new case `seal-request-frames-empty` "
+         "names the refusal (new test MIP-CONF-898). The 2.1 `frames` row and the SealRequest schemas are unchanged: a SealRequest of "
+         "diff bindings only has an empty `frames`, so the type stays `array (map)`. New rule MIP-XLT-17, new tests MIP-CONF-896, "
+         "MIP-CONF-897 and MIP-CONF-898; no new code or field; code: src/xlt/http-api-2.js, src/xlt/registry.js, "
+         "src/sealer/index.js, src/sealer/request.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-218", "decision (wording, rule, test)", U_218)]
+
+EDITS = [
+    *EDITS,
+    (XLT_16, XLT_16 + "\n" + XLT_17),
+    ("| MIP-XLT-16 | MUST | MIP-CONF-895 | — | — | T12 | other |",
+     "| MIP-XLT-16 | MUST | MIP-CONF-895 | — | — | T12 | other |\n| MIP-XLT-17 | MUST | MIP-CONF-896, MIP-CONF-897 | — | — | T12 | other |"),
+    (RENDER_CONF, RENDER_CONF + "\n" + HTTP2_CONF),
+    ("| T12 | translator manipulation, rendering ≠ signed hash | ", "append:MIP-CONF-896, MIP-CONF-897"),
+    ("| T34 | preimage mismatch in the dual digest, parser differential | ", "append:MIP-CONF-898"),
+    ("| MIP-WIRE-3 | MUST | The intermediary records the request frame before parsing, and if the frame, after parsing and JCS "
+     "recanonicalization, does not yield the preimage of `action_digest`, the package is not SEALED. | internal rationale |",
+     "| MIP-WIRE-3 | MUST | The intermediary records the request frame before parsing, and if the frame, after parsing and JCS "
+     "recanonicalization, does not yield the preimage of `action_digest`, the package is not SEALED; a SealRequest carries, for "
+     "every binding of the request form, at least one recorded frame with that binding's index, and one without (`frames: []` "
+     "among them) is not SEALED (1.2at U-218). | internal rationale |"),
+    ("| MIP-WIRE-3 | MUST | MIP-CONF-103, MIP-CONF-141 | — | — | T34 | consumption point |",
+     "| MIP-WIRE-3 | MUST | MIP-CONF-103, MIP-CONF-141, MIP-CONF-898 | — | — | T34 | consumption point |"),
+    ("remaining list reads, and U-217, a second serve on one store, the 20-byte git OID and the duplicate JSON key; the other "
+     "rules",
+     "remaining list reads, U-217, a second serve on one store, the 20-byte git OID and the duplicate JSON key, and U-218, the "
+     "http-api translator version 2 (new rule MIP-XLT-17, new tests MIP-CONF-896 and MIP-CONF-897) and the SealRequest without a "
+     "recorded frame (new test MIP-CONF-898); the other rules"),
+]
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text
@@ -750,12 +810,12 @@ def apply(as_text):
 
 
 def adjust_stats(stats):
-    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), MIP-XLT-16 (U-215), all MUST, and
-    twenty-five tests (U-203 to U-206 and U-215: one each)."""
+    """1.2at adds MIP-OBJ-46 (U-200), MIP-GIT-30 and MIP-VER-31 (U-201), MIP-PROTO-48 (U-202), MIP-XLT-16 (U-215), MIP-XLT-17
+    (U-218), all MUST, and twenty-eight tests (U-203 to U-206 and U-215: one each; U-218: three)."""
     kw = dict(stats["keywords"])
-    kw["MUST"] = kw.get("MUST", 0) + 5
+    kw["MUST"] = kw.get("MUST", 0) + 6
     area = dict(stats["per_area"])
-    for a in ("OBJ", "GIT", "VER", "PROTO", "XLT"):
+    for a in ("OBJ", "GIT", "VER", "PROTO", "XLT", "XLT"):
         area[a] = area.get(a, 0) + 1
-    return dict(stats, rules=stats["rules"] + 5, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 6,
-                must_total=stats["must_total"] + 5, version=VERSION)
+    return dict(stats, rules=stats["rules"] + 6, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(REF_CONF) + 9,
+                must_total=stats["must_total"] + 6, version=VERSION)

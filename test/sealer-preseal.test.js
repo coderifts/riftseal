@@ -30,9 +30,11 @@ const http = (o = {}) => httpBinding({ host: 'api.github.com', method: 'PATCH', 
 /** A seal request with an MCP binding and the given arguments (frame and binding from the same source). */
 const mcpReq = (args, o = {}) => ({ package: pkgOpts([mcpBinding({ call: callOf(args), domain: 'github:o/r' })]), frames: [{ kind: 'mcp', raw: frame(args) }], target: { classification: 'internal' }, ...o });
 const httpReq = (raw, o = {}) => ({ package: pkgOpts([http()]), frames: [{ kind: 'http', raw: enc(raw) }], target: { classification: 'internal' }, ...o });
-const diffReq = (files, o = {}) => ({ package: pkgOpts([http()]), diff: { files }, target: { classification: 'internal' }, ...o });
 const httpFrame = (headers, body = '{"sha":"0"}') => `PATCH /repos/o/r/git/refs/heads/b0 HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n${body}`;
 const H = (body = '{"sha":"0"}') => ['Host: api.github.com', 'Content-Type: application/json', `Content-Length: ${enc(body).length}`];
+/** semakor-1 (U-218, MIP-WIRE-3): the recorded frame of an http() binding (the request it was made from), for binding `bindingIndex`. */
+const recorded = (path = '/repos/o/r/git/refs/heads/b0', bindingIndex = 0, body = '{"sha":"0"}') => ({ kind: 'http', raw: enc(`PATCH ${path} HTTP/1.1\r\n${H(body).join('\r\n')}\r\n\r\n${body}`), bindingIndex });
+const diffReq = (files, o = {}) => ({ package: pkgOpts([http()]), frames: [recorded()], diff: { files }, target: { classification: 'internal' }, ...o });
 
 function rejection(fn) {
   try { fn(); } catch (e) {
@@ -172,12 +174,20 @@ test('MIP-CONF-188: for an `id_assignment: server` target the creating call is i
   const comment = mcpBinding({ call: callOf({ body: 'on {{issue}}' }), domain: 'github:o/r', precondition: 'none' });
   const req = {
     package: pkgOpts([new Map([...create, ['reversibility', 'exact']]), new Map([...comment, ['reversibility', 'exact']])]),
+    frames: [{ kind: 'mcp', raw: frame({ title: 'x' }), bindingIndex: 0 }, { kind: 'mcp', raw: frame({ body: 'on {{issue}}' }), bindingIndex: 1 }],
     target: { classification: 'internal' },
     steps: [{ creates: 'issue', id_assignment: 'server' }, { uses: ['issue'] }],
   };
   assert.deepEqual(rejection(() => preSeal(req, CTX)), ['E_SEAL_REJECTED', 'MIP-SEAL-20', '$.steps[1].uses']);
-  // with client-side id assignment this rule imposes no stage boundary
-  assert.equal(ruleOf(() => preSeal({ ...req, steps: [{ creates: 'issue', id_assignment: 'client' }, { uses: ['issue'] }] }, CTX)), null);
+  // with client-side id assignment this rule imposes no stage boundary; the dependent call carries the id the client chose (semakor-1:
+  // the recorded frames are checked, and a placeholder in them is the unresolved handle of MIP-CONF-382)
+  const byClient = mcpBinding({ call: callOf({ body: 'on issue client-1' }), domain: 'github:o/r', precondition: 'none' });
+  const clientReq = {
+    ...req, package: pkgOpts([new Map([...create, ['reversibility', 'exact']]), new Map([...byClient, ['reversibility', 'exact']])]),
+    frames: [{ kind: 'mcp', raw: frame({ title: 'x' }), bindingIndex: 0 }, { kind: 'mcp', raw: frame({ body: 'on issue client-1' }), bindingIndex: 1 }],
+    steps: [{ creates: 'issue', id_assignment: 'client' }, { uses: ['issue'] }],
+  };
+  assert.equal(ruleOf(() => preSeal(clientReq, CTX)), null);
 });
 
 test('MIP-CONF-382: the dependent package carries an unresolved placeholder handle instead of the server-side id; not SEALED, the error names the resolution from the previous receipt or outbox', () => {
@@ -225,20 +235,21 @@ test('MIP-CONF-193: `privileged_exec_later` file with an automatic Permit; rejec
 test('MIP-CONF-194: irreversible step (reversibility: none) with other steps in one package; not SEALED (MIP-SEAL-26)', () => {
   const exact = new Map([...http(), ['reversibility', 'exact']]);
   const none = http({ path: '/repos/o/r/git/refs/heads/b1' });
-  assert.deepEqual(rejection(() => preSeal({ package: pkgOpts([exact, none]), target: { classification: 'internal' } }, CTX)), ['E_SEAL_REJECTED', 'MIP-SEAL-26', '$.bindings[1].reversibility']);
-  assert.ok(preSeal({ package: pkgOpts([none]), target: { classification: 'internal' } }, CTX).digest, 'SEALED alone, in a separate package');
-  assert.ok(preSeal({ package: pkgOpts([exact, new Map([...none, ['reversibility', 'compensating']])]), target: { classification: 'internal' } }, CTX).digest);
+  const both = [recorded(), recorded('/repos/o/r/git/refs/heads/b1', 1)];
+  assert.deepEqual(rejection(() => preSeal({ package: pkgOpts([exact, none]), frames: both, target: { classification: 'internal' } }, CTX)), ['E_SEAL_REJECTED', 'MIP-SEAL-26', '$.bindings[1].reversibility']);
+  assert.ok(preSeal({ package: pkgOpts([none]), frames: [recorded('/repos/o/r/git/refs/heads/b1')], target: { classification: 'internal' } }, CTX).digest, 'SEALED alone, in a separate package');
+  assert.ok(preSeal({ package: pkgOpts([exact, new Map([...none, ['reversibility', 'compensating']])]), frames: both, target: { classification: 'internal' } }, CTX).digest);
 });
 
 test('MIP-CONF-130: predicate value declared by the agent; the sealer rejects it (MIP-OBJ-16), the TCB computes it (MIP-OBJ-15)', () => {
   const agent = new Map([...http(), ['predicates', new Map([['branch_protected', true]])]]);
-  assert.deepEqual(rejection(() => preSeal({ package: pkgOpts([agent]), target: { classification: 'internal' } }, CTX)), ['E_SEAL_REJECTED', 'MIP-OBJ-16', '$.bindings[0].predicates']);
+  assert.deepEqual(rejection(() => preSeal({ package: pkgOpts([agent]), frames: [recorded()], target: { classification: 'internal' } }, CTX)), ['E_SEAL_REJECTED', 'MIP-OBJ-16', '$.bindings[0].predicates']);
   let calls = 0;
   const ctx = { ...CTX, predicateFns: { branch_protected: () => { calls += 1; return false; } } };
-  const s = preSeal({ package: pkgOpts([http()]), predicates: [['branch_protected']], target: { classification: 'internal' } }, ctx);
+  const s = preSeal({ package: pkgOpts([http()]), frames: [recorded()], predicates: [['branch_protected']], target: { classification: 'internal' } }, ctx);
   assert.deepEqual([...s.pkg.get('bindings')[0].get('predicates')], [['branch_protected', false]]);
   assert.equal(calls, 1);
-  assert.equal(ruleOf(() => preSeal({ package: pkgOpts([http()]), predicates: [['unknown_fact']], target: { classification: 'internal' } }, ctx)), 'MIP-SEAL-17', 'name without a TCB function');
+  assert.equal(ruleOf(() => preSeal({ package: pkgOpts([http()]), frames: [recorded()], predicates: [['unknown_fact']], target: { classification: 'internal' } }, ctx)), 'MIP-SEAL-17', 'name without a TCB function');
 });
 
 test('MIP-CONF-131: the predicate value recorded at sealing differs at execution; `state: REJECTED`, `reason: predicate_mismatch`, the target is not touched', async () => {
@@ -248,7 +259,7 @@ test('MIP-CONF-131: the predicate value recorded at sealing differs at execution
   const ctx = { ...CTX, policy: w.iss.policy.payload, predicateFns: fns };
   const sealOnce = (ref) => preSeal({
     package: { ...pkgOpts([http({ path: `/repos/o/r/git/refs/heads/${ref}`, domain: `github:o/${ref}` })]), policyDigest: w.iss.policy.digest, mandateDigest: w.iss.mandate.digest, expiresAt: w.now() + 3600, salt: undefined },
-    predicates: [['branch_protected']], target: { classification: 'internal' },
+    frames: [recorded(`/repos/o/r/git/refs/heads/${ref}`)], predicates: [['branch_protected']], target: { classification: 'internal' },
   }, ctx);
   let effects = 0;
   const real = async () => { effects += 1; return { outcome: 'REQUEST_DISPATCHED' }; };

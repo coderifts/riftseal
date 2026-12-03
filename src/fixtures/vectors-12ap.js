@@ -18,6 +18,13 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const D32 = (n) => new Uint8Array(32).fill(n);
 const source = () => ({ mip: MIP_NEXT_FILE, sha256: MIP_NEXT_SHA256 });
 
+/**
+ * semakor-1 (1.2at U-218, MIP-WIRE-3): the recorded frame of the valid SealRequest's binding, the request the binding was made from; the
+ * bytes are the SEALED frame of the HTTP frame tests (test/render-hardening-1.test.js `frame()`: PATCH, the ref path, api.github.com,
+ * application/json, the body {"sha":"0"}).
+ */
+export const SEAL_REQUEST_FRAME = 'PATCH /repos/o/r/git/refs/heads/b0 HTTP/1.1\r\nHost: api.github.com\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{"sha":"0"}';
+
 /** The valid SealRequest (the eight 2.1 fields) with fixed inputs. */
 export function sealRequestValid() {
   return M([
@@ -27,7 +34,8 @@ export function sealRequestValid() {
       ['expires_at', T0 + 3600], ['commitments', [M([['path', ['base_versions', 'refs/heads/main']], ['value', 'b'.repeat(40)]])]],
     ])],
     ['reads', [M([['id', 'readme'], ['classification', 'public']])]], ['target', M([['classification', 'internal']])],
-    ['steps', []], ['diff', M([['files', []]])], ['frames', []], ['predicates', [[]]], ['requested_decision', 'approve'],
+    ['steps', []], ['diff', M([['files', []]])], ['frames', [M([['kind', 'http'], ['raw', new TextEncoder().encode(SEAL_REQUEST_FRAME)], ['binding_index', 0]])]],
+    ['predicates', [[]]], ['requested_decision', 'approve'],
   ]);
 }
 
@@ -41,6 +49,8 @@ function sealRequestVector() {
     ['seal-request-unknown-field', withKey(v, 'extensions', M([['x', 1]])), 'MIP-SEAL-17', '$.extensions'],
     ['seal-request-bad-decision', withKey(v, 'requested_decision', 'yolo'), 'MIP-SEAL-17', '$.requested_decision'],
     ['seal-request-unlisted-label', withKey(v, 'target', M([['classification', 'secret']])), 'MIP-OBJ-35', '$.target.classification'],
+    // semakor-1 (U-218, MIP-WIRE-3): the request binding without a recorded frame is not SEALED
+    ['seal-request-frames-empty', withKey(v, 'frames', []), 'MIP-WIRE-3', '$.frames'],
   ];
   return {
     vector: 'seal-request', version: 1, source: source(), signed: false,

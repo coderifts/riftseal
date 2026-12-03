@@ -29,6 +29,8 @@ export function sealRequestFromCbor(bytes) {
   for (const [i, s] of m.get('steps').entries()) {
     if (s.has('id_assignment') && !['server', 'client'].includes(s.get('id_assignment'))) fail(`$.steps[${i}].id_assignment`, 'id_assignment ∈ {server, client}');
   }
+  // semakor-1 (U-218, MIP-WIRE-3): `frames` is an array of frame maps; a request binding without a frame is refused by preSeal, first
+  if (!Array.isArray(m.get('frames')) || !m.get('frames').every((f) => f instanceof Map)) fail('$.frames', 'an array of frames ({kind, raw, binding_index})');
   for (const [i, f] of m.get('frames').entries()) {
     if (!['mcp', 'http'].includes(f.get('kind'))) fail(`$.frames[${i}].kind`, 'kind ∈ {mcp, http}');
   }

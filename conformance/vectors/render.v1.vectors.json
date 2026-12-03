@@ -897,6 +897,188 @@
       },
       "text": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write\n  translator: sql/1 (F1)\n  SQL: DELETE FROM public.accounts\n  tables: public.accounts\n! TCB: irreversible\n! DELETE / UPDATE without WHERE\n",
       "display_digest": "615a1dceff87a90069ef9d47f9b2257778fc53bfdaa7deb2e5399c5ac0487a7d"
+    },
+    {
+      "name": "http-api-2-control-chars",
+      "conf": [
+        "MIP-CONF-896"
+      ],
+      "material": {
+        "kind": "http-api",
+        "form": "request",
+        "body": {
+          "operation": "note",
+          "request": {
+            "scheme": "https",
+            "host": "api.bank.test",
+            "method": "POST",
+            "path": "/v1/notes",
+            "query": [],
+            "contentType": "application/json",
+            "body": {
+              "text": "first\u0007line\nsecond‮line"
+            }
+          }
+        }
+      },
+      "package_digest": "bcbe95fe2dcbb235dea38475e70a420c92db2109f30a5ae3583a26e229584544",
+      "binding": {
+        "form": "request",
+        "effect_class": "MUTATE",
+        "reversibility": "none",
+        "precondition": "atomic_on_write",
+        "action_digest": "9088e377f0ed16a410599b6daab431816eb976606d1159d686e3a607bc496c6e"
+      },
+      "translator": {
+        "kind": "http-api",
+        "version": "2",
+        "type": "F2",
+        "digest": "7daad6adcde5f2e0f3f09f98a022dd2cee8559b0bbe8ae6c1046901c7a57a599"
+      },
+      "level": "F1",
+      "approvable": true,
+      "human_required": true,
+      "auto_eligible": false,
+      "render": {
+        "summary": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write",
+        "sections": [
+          "translator: http-api/2 (F1)",
+          "bidi and invisible characters: 1 in 1 line, files: none",
+          "request: POST api.bank.test/v1/notes",
+          "body.text = first<U+0007>line<U+000A>second<U+202E>line"
+        ],
+        "warnings": [
+          "TCB: irreversible"
+        ],
+        "unrendered": []
+      },
+      "text": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write\n  translator: http-api/2 (F1)\n  bidi and invisible characters: 1 in 1 line, files: none\n  request: POST api.bank.test/v1/notes\n  body.text = first<U+0007>line<U+000A>second<U+202E>line\n! TCB: irreversible\n",
+      "display_digest": "fd95f9707adaee4bffa9bf9d8edf1382f713ae80e00f2f916689343d7da4766a"
+    },
+    {
+      "name": "http-api-2-f2-full",
+      "conf": [
+        "MIP-CONF-897"
+      ],
+      "material": {
+        "kind": "http-api",
+        "form": "request",
+        "body": {
+          "operation": "transfer",
+          "request": {
+            "scheme": "https",
+            "host": "api.bank.test",
+            "method": "POST",
+            "path": "/v1/transfers",
+            "query": [],
+            "contentType": "application/json",
+            "body": {
+              "amount": 100,
+              "currency": "EUR",
+              "to": "DE89 3704 0044",
+              "method": {
+                "kind": "sepa",
+                "iban": "DE89370400440532013000"
+              }
+            }
+          }
+        }
+      },
+      "package_digest": "00be44911a42c8d1166b451933b95b34735ccf068bf0fb1adf55cb5265f05e93",
+      "binding": {
+        "form": "request",
+        "effect_class": "MUTATE",
+        "reversibility": "none",
+        "precondition": "atomic_on_write",
+        "action_digest": "bbb76ba7cd594dc1c2dc16ac35c7af075d6fc5bfc17a923b40d1d6f0d231bcf0"
+      },
+      "translator": {
+        "kind": "http-api",
+        "version": "2",
+        "type": "F2",
+        "digest": "7daad6adcde5f2e0f3f09f98a022dd2cee8559b0bbe8ae6c1046901c7a57a599"
+      },
+      "level": "F2",
+      "approvable": true,
+      "human_required": false,
+      "auto_eligible": true,
+      "render": {
+        "summary": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write",
+        "sections": [
+          "translator: http-api/2 (F2)",
+          "bidi and invisible characters: 0 in 0 lines, files: none",
+          "request: POST api.bank.test/v1/transfers",
+          "body.amount = 100",
+          "body.currency = EUR",
+          "body.to = DE89 3704 0044",
+          "body.method: oneOf[branch: sepa]",
+          "body.method.kind = sepa",
+          "body.method.iban = DE89370400440532013000"
+        ],
+        "warnings": [
+          "TCB: irreversible"
+        ],
+        "unrendered": []
+      },
+      "text": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write\n  translator: http-api/2 (F2)\n  bidi and invisible characters: 0 in 0 lines, files: none\n  request: POST api.bank.test/v1/transfers\n  body.amount = 100\n  body.currency = EUR\n  body.to = DE89 3704 0044\n  body.method: oneOf[branch: sepa]\n  body.method.kind = sepa\n  body.method.iban = DE89370400440532013000\n! TCB: irreversible\n",
+      "display_digest": "31c84a1de8ad563cdc1b879412f5ead057d73a9c0d743d843d41aee1f1fb0057"
+    },
+    {
+      "name": "http-api-2-c0-only",
+      "conf": [
+        "MIP-CONF-897"
+      ],
+      "material": {
+        "kind": "http-api",
+        "form": "request",
+        "body": {
+          "operation": "note",
+          "request": {
+            "scheme": "https",
+            "host": "api.bank.test",
+            "method": "POST",
+            "path": "/v1/notes",
+            "query": [],
+            "contentType": "application/json",
+            "body": {
+              "text": "first\u0007line"
+            }
+          }
+        }
+      },
+      "package_digest": "d3dad316f04e09c38a4409777debd8bed2d4ebdca80d5fd5fdba74a619468241",
+      "binding": {
+        "form": "request",
+        "effect_class": "MUTATE",
+        "reversibility": "none",
+        "precondition": "atomic_on_write",
+        "action_digest": "4ff165f7ea43207f98dc40cbcb4b2f48ed7790012f888d9da84e056be14fa0f4"
+      },
+      "translator": {
+        "kind": "http-api",
+        "version": "2",
+        "type": "F2",
+        "digest": "7daad6adcde5f2e0f3f09f98a022dd2cee8559b0bbe8ae6c1046901c7a57a599"
+      },
+      "level": "F2",
+      "approvable": true,
+      "human_required": false,
+      "auto_eligible": true,
+      "render": {
+        "summary": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write",
+        "sections": [
+          "translator: http-api/2 (F2)",
+          "bidi and invisible characters: 0 in 0 lines, files: none",
+          "request: POST api.bank.test/v1/notes",
+          "body.text = first<U+0007>line"
+        ],
+        "warnings": [
+          "TCB: irreversible"
+        ],
+        "unrendered": []
+      },
+      "text": "blast radius: 1 file, 1 hunk, 0 tables, 1 host; binding 1/1 request MUTATE, none, atomic_on_write\n  translator: http-api/2 (F2)\n  bidi and invisible characters: 0 in 0 lines, files: none\n  request: POST api.bank.test/v1/notes\n  body.text = first<U+0007>line\n! TCB: irreversible\n",
+      "display_digest": "82867937422f193dd38fb255372444611cd1b12f7489fb1d33e44cc93aab9c8a"
     }
   ]
 }

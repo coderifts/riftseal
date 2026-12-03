@@ -199,11 +199,13 @@ test('render-hardening-1 (4, audit M16): the sealer matches the recorded HTTP fr
   ], [{ sealed: true }, { sealed: true }, { rule: 'MIP-WIRE-3' }, { sealed: true }, { rule: 'MIP-WIRE-3' }]);
 });
 
-test('render-hardening-1 (4, audit M16): the frame headers outside WIRE-2 never go out; a seal request without frames stays SEALED (the 12ap SealRequest vector)', () => {
+test('render-hardening-1 (4, audit M16): the frame headers outside WIRE-2 never go out; semakor-1 (U-218): a seal request whose request binding has no recorded frame (frames: []) is not SEALED (E_SEAL_REJECTED, MIP-WIRE-3, $.frames), as the 12ap SealRequest vector now says', () => {
   const extra = enc(`PATCH /repos/o/r/git/refs/heads/b0 HTTP/1.1\r\nHost: api.github.com\r\nContent-Type: application/json\r\nX-Admin: true\r\nContent-Length: ${enc(BODY).length}\r\n\r\n${BODY}`);
   assert.deepEqual(sealHttp(extra), { sealed: true }, 'X-Admin is no WIRE-2 field; the broker serializes from the binding (MIP-WIRE-6, -7)');
   const binding = httpBinding({ host: 'api.github.com', method: 'PATCH', path: '/repos/o/r/git/refs/heads/b0', body: BODY, domain: 'github:o/r' });
-  assert.ok(preSeal({ package: pkgOf(binding), frames: [], target: { classification: 'internal' } }, { policy: POLICY }).digest);
+  let e = null;
+  try { preSeal({ package: pkgOf(binding), frames: [], target: { classification: 'internal' } }, { policy: POLICY }); } catch (x) { e = x; }
+  assert.deepEqual([e instanceof PreSealError, e?.code, e?.rule, e?.fieldPath], [true, 'E_SEAL_REJECTED', 'MIP-WIRE-3', '$.frames']);
 });
 
 // ---- 5 (audit M17): one SQL action_digest ----

@@ -52,10 +52,11 @@ test('audit-6 Folytatás 1 (U-216, U-212) sql/2: a known field missing from the 
   assert.deepEqual(got, Object.fromEntries(FIELDS.map((f) => [f, [`${f}: missing from the SQL material, not shown`]])));
 });
 
-const NEW_VERSIONS = [['file-diff', '2', '../src/xlt/file-diff-2.js'], ['git', '3', '../src/xlt/git-3.js'], ['sql', '2', '../src/xlt/sql-2.js']];
+// semakor-1 (U-218): the http-api version 2 is the fourth module with the same escape
+const NEW_VERSIONS = [['file-diff', '2', '../src/xlt/file-diff-2.js'], ['git', '3', '../src/xlt/git-3.js'], ['sql', '2', '../src/xlt/sql-2.js'], ['http-api', '2', '../src/xlt/http-api-2.js']];
 const ESCAPE = /\n\/\/ ---- the escape [\s\S]*?\/\/ ---- end of the escape ----\n/;
 
-test('audit-6 Folytatás 1 (U-216, MIP-XLT-1) file-diff/2, git/3 and sql/2 import no module of src/xlt (the escape is in each module, the same text in all three), src/xlt/visible.js is gone, and each translator digest is over its own module source', () => {
+test('audit-6 Folytatás 1 (U-216, MIP-XLT-1) file-diff/2, git/3, sql/2 and (semakor-1, U-218) http-api/2 import no module of src/xlt (the escape is in each module, the same text in all four), src/xlt/visible.js is gone, and each translator digest is over its own module source', () => {
   const got = {};
   const escapes = new Set();
   for (const [kind, version, path] of NEW_VERSIONS) {
@@ -70,5 +71,5 @@ test('audit-6 Folytatás 1 (U-216, MIP-XLT-1) file-diff/2, git/3 and sql/2 impor
   got.visibleJs = existsSync(new URL('../src/xlt/visible.js', import.meta.url)) ? 'present' : 'gone';
   got.escapeTexts = escapes.size;
   const one = { localImports: [], escapeInModule: true, digestOverOwnSource: true };
-  assert.deepEqual(got, { 'file-diff/2': one, 'git/3': one, 'sql/2': one, visibleJs: 'gone', escapeTexts: 1 });
+  assert.deepEqual(got, { 'file-diff/2': one, 'git/3': one, 'sql/2': one, 'http-api/2': one, visibleJs: 'gone', escapeTexts: 1 });
 });

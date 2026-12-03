@@ -16,6 +16,7 @@ import { digest } from '../digest.js';
 import { canonicalBytes } from '../jcs.js';
 import { renderFileDiff } from './file-diff.js';
 import { renderHttpApi } from './http-api.js';
+import { renderHttpApi2 } from './http-api-2.js';
 import { renderDependency, renderSql } from './others.js';
 import { renderGit } from './git.js';
 import { renderFileDiff2 } from './file-diff-2.js';
@@ -45,6 +46,9 @@ export const BUILTINS = Object.freeze([
   { kind: 'file-diff', version: '2', type: 'F1', forms: ['diff'], render: renderFileDiff2, source: './file-diff-2.js' },
   { kind: 'git', version: '3', type: 'F1', forms: ['chain', 'request'], render: renderGit3, source: './git-3.js' },
   { kind: 'sql', version: '2', type: 'F1', forms: ['request', 'diff'], render: renderSql2, source: './sql-2.js' },
+  // semakor-1 (1.2at U-218, MIP-XLT-17): the http-api version 2 escapes and counts as the three above; F2, and F1 with a counted
+  // bidi or invisible character (no automatic Permit); version 1 stays, byte for byte, for the render.v1 vectors made with it
+  { kind: 'http-api', version: '2', type: 'F2', forms: ['request'], render: renderHttpApi2, source: './http-api-2.js' },
 ]);
 
 /** The newest built-in translator of a kind (the version the agent lists and the provisioning signs). */

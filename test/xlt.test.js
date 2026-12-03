@@ -45,7 +45,8 @@ test('P5b: the render vector is the current generator output; the text and displ
     assert.equal(d, c.display_digest, c.name);
     assert.equal(text(c.render), c.text, c.name);
   }
-  assert.equal(renderVectors().cases.length, 9);
+  // semakor-1 (U-218): the nine cases of the versions they were made with, and three of the http-api version 2
+  assert.equal(renderVectors().cases.length, 12);
 });
 
 test('MIP-CONF-110: F2 translator on a full schema: unrendered is empty, the first line is the blast radius computed by the TCB', () => {

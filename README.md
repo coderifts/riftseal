@@ -305,11 +305,19 @@ The solo profile is one person with two keys. NIST SP 800-53 Rev. 5 (the OSCAL c
   (the pointer format of the Git LFS specification, `docs/spec.md`), so the approval binds the object only through that hash, and
   the head line says that the translator does not read the object (render-hardening-1 (2)). The hunk header context is escaped and labelled `context:`; a header
   outside the `@@` form, a line without its marker and a field the version does not render are unrendered. Homoglyphs are not
-  handled. The http-api translator version 1 (F2) is unchanged: an F2 http-api render with such a character keeps its automatic
-  Permit (the render.v1 vector `http-api-control-chars`). The older versions stay byte for byte for the render.v1 vectors; the
-  sign step signs the new translator digests with the next `mandate_version`.
+  handled. The http-api translator version 2 (semakor-1, MIP 1.2at U-218, MIP-XLT-17) escapes and counts the same way; it is F2,
+  and a render that counts a bidi or invisible character is F1, so an http-api binding with U+202E in its body gets only a human
+  approval, no automatic Permit (the render.v1 case `http-api-2-control-chars`); a body without one keeps F2 and its automatic
+  Permit (`http-api-2-f2-full`, `http-api-2-c0-only`). The version 1 still renders such a body F2 with an automatic Permit (the
+  render.v1 case `http-api-control-chars`), and a deployment whose mandate pins only the version 1 keeps that; the sign step signs
+  the version 2. The older versions stay byte for byte for the render.v1 vectors; the sign step signs the new translator digests
+  with the next `mandate_version`.
 - The sealer matches a recorded HTTP frame to the binding's `action_digest` (host, port, method, path, the decoded query
-  without the transform's secret and time fields, content-type, body); a frame that differs is not SEALED (`MIP-WIRE-3`).
+  without the transform's secret and time fields, content-type, body); a frame that differs is not SEALED (`MIP-WIRE-3`). Every
+  binding of the request form is sealed from its recorded frame: a seal request with such a binding and no frame for it
+  (`frames: []` among them) is `E_SEAL_REJECTED` (`MIP-WIRE-3`, semakor-1, MIP 1.2at U-218) before any other check and before the
+  seal, also with `requested_decision: auto`; a seal request of diff bindings only carries no frame. Measured before the change:
+  the SealRequest vector's valid case sealed an HTTP binding with `frames: []`, with no frame to match.
   Measured on HEAD: a frame with another body, path, host, method, query or content-type was SEALED. The DB adapter and the SQL
   translator compute one SQL `action_digest` ([kind, material]; the adapter wrapped the material's encoding in a byte string, so
   no DB binding matched its material), and the SQL translator version 2 renders the DB material whole.
@@ -605,13 +613,13 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 
 | | |
 |---|---|
-| MIP rules | 318 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 789 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 785 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 319 (`spec/mip/riftseal-mip-v1.2at.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 792 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 788 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1717 (`npm test`, the run of 2026-12-02, audit-6-durability continuation 2, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 906 (`pytest python/tests`, the run of 2026-12-02, audit-6-durability continuation; a run count, not generated) |
+| JS tests | 1727 (`npm test`, the run of 2026-12-03, semakor-1, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 909 (`pytest python/tests`, the run of 2026-12-03, semakor-1; a run count, not generated) |
 
 ## What it does NOT prove
 

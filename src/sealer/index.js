@@ -83,11 +83,27 @@ function checkDiff(diff, ctx, content) {
  * @param ctx (TCB) { policy, toolSchemas: { name: inputSchema }, predicateFns: { name: () => value }, resolved: Map, secretValues: [] }
  * @returns { pkg, digest, decision: { auto, stepUp, stageBoundary, reasons: [{ rule, path, detail }] } }
  */
+/**
+ * semakor-1 (1.2at U-218, MIP-WIRE-3): every binding of the request form is sealed from its recorded request frame, so it has at
+ * least one frame with its binding_index; a seal request with a request binding and no frame for it (`frames: []` among them) is not
+ * SEALED. The check runs first: no other check, no decision and no seal on that path (fail-closed). A package of diff bindings only
+ * carries no frame (its content is the diff).
+ */
+function requireFrames(bindings, frames) {
+  if (!Array.isArray(frames)) throw new PreSealError('MIP-WIRE-3', '$.frames', 'the seal request carries no frames array');
+  const framed = new Set(frames.map((f) => f?.bindingIndex ?? 0));
+  const i = bindings.findIndex((x, k) => x.get('form') === 'request' && !framed.has(k));
+  if (i < 0) return;
+  if (frames.length === 0) throw new PreSealError('MIP-WIRE-3', '$.frames', `no recorded request frame: the request binding ${i} is sealed only from its recorded frame`);
+  throw new PreSealError('MIP-WIRE-3', `$.bindings[${i}]`, `the request binding ${i} has no recorded frame: it is sealed only from its recorded frame`);
+}
+
 export function preSeal(req, ctx = {}) {
   const bindings = req.package.bindings;
+  requireFrames(bindings, req.frames ?? []);
   bindings.forEach((b, i) => rejectAgentPredicates(b, `$.bindings[${i}]`));
   const content = bindings.map(() => []);
-  checkFrames(req.frames ?? [], bindings, ctx, content);
+  checkFrames(req.frames, bindings, ctx, content);
   const reasons = req.diff ? checkDiff(req.diff, ctx, content) : [];
   const { sinkViolations } = checkClassification(req, ctx.policy);
   const stepUp = sinkViolations.length > 0;
