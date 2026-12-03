@@ -36,7 +36,12 @@ Everything in this repository: the MIP and its generator (`spec/mip/`), the issu
 adapters, both verifiers, the conformance bundles and vectors, the schemas and the test suite, under the Apache License 2.0
 (`LICENSE`). The keys under `conformance/keys/` are published test material, not secrets.
 
+The OpenSSF Baseline (version 2026-08-28) and OpenSSF Scorecard (`docs/checks.md`) judge a project's own repository. OSPS-AC-03.01 says that on a direct commit to the primary branch "an enforcement mechanism MUST prevent the change from being applied." and OSPS-BR-06.01 says: "When an official release is created, that release MUST be signed or accounted for in a signed manifest including each asset's cryptographic hashes." Of Scorecard's checks, Branch-Protection says: "This check determines whether a project's default and release branches are protected with GitHub's branch protection or repository rules settings." and Signed-Releases says: "This check tries to determine if the project cryptographically signs release artifacts." This repository has no release yet, and this README states no Baseline or Scorecard result for it. For the work repository of a deployment, the `rulesets` step writes and measures the ruleset ([Install a hosted solo deployment](#install-a-hosted-solo-deployment)).
+
 ## Verify a receipt (3 commands)
+
+The repository `github.com/coderifts/riftseal` opens with the first release; read on 2026-12-01, that address answered HTTP 404,
+so until then the `git clone` line below does not reach it.
 
 ```
 git clone https://github.com/coderifts/riftseal && cd riftseal
@@ -224,6 +229,9 @@ translator digests than the code's, with the next `mandate_version` (until then 
 `E_NO_TRANSLATOR`). The agent checks the changed paths against the deployment's mandate before the approvals, with the issuer's
 own check and text. The self-test's canary file goes under the first directory prefix of the scope (at the root under `/`); with
 exact paths only it stays at the root, outside the scope, and the agent refuses it by name before any approval.
+The scope also keeps configuration out of reach: a path left out of it, such as `.github/workflows/` or an agent's instruction
+file, is refused like every other changed path outside the scope (MIP-CONF-890 measures the refusal: `E_MANDATE_SCOPE`, no Permit,
+no lease).
 
 Manual blocks, counted on the list of the 2026-11-22 process review (18 blocks from an empty organization to the first receipt):
 18 before, 16 after. The two ruleset blocks are gone (written and measured by `rulesets`, a manual form only after a 403). The five
@@ -260,6 +268,10 @@ password manager or a phone) does not approve (MIP-SOLO-3); the phone hybrid pat
 and the code measures the BE bit, not the transport. The software authenticator stays a test and self-test tool, `key_class` B.
 A hardware key and its PIN do not create two independent persons: what the solo substitute does is shut out the cloud recovery
 path of a synced credential, and the `substitutes` field of the receipt's `solo` descriptor shows which substitute was used.
+NIST SP 800-63B-4 (2.3.2) says that "syncable authenticators SHALL NOT be used at AAL3." The solo profile reads that property from
+the BE bit of the credential; it makes no claim of an authentication assurance level.
+
+The solo profile is one person with two keys. NIST SP 800-53 Rev. 5 (the OSCAL catalog, version 5.2.0) names dual authorization in CM-5(4) ("Enforce dual authorization for implementing changes to" the components it names) and in AC-3(2), whose discussion says: "Dual authorization mechanisms require the approval of two authorized individuals to execute." One approving person is not two individuals. In the catalog's LOW, MODERATE and HIGH baseline profiles CM-5(4) and AC-3(2) are in none, and CM-3(1) and AU-10 are only in HIGH; CM-3(1)(d) says "Prohibit changes to the system until designated approvals are received" and AU-10 "Provide irrefutable evidence that an individual (or process acting on behalf of an individual) has performed" the actions it names. These are the catalog's words and its baseline memberships, not a compliance statement. NIST SP 800-204D (5.1.2) says that developers with merge approval permissions "cannot approve their own merges."; OSPS-QA-07.01 of the OpenSSF Baseline (version 2026-08-28) says that a project's version control system "MUST require at least one non-author human approval of the changes before merging."; and the Code-Review check of OpenSSF Scorecard says: "Review by bots, including bots powered by artificial intelligence / machine learning (AI/ML), do not count as code review." Anthropic's SLEIGHT-Bench: Finding Blind Spots in AI Monitors (2026-05-19) says: "LLM monitoring is one layer in a broader defense-in-depth approach to AI safety alongside other interventions like egress boundaries, hardware security and other security measures" (alignment.anthropic.com/2026/sleight-bench); in the solo profile the hardware layer of an approval is the approver's security key.
 
 - `bin/riftseal-approver.js enroll` serves the enrollment page. The creation options come from the server: the configured RP ID, a
   server-held challenge, `excludeCredentials` with the keys already enrolled, a discoverable credential, user verification
@@ -287,7 +299,9 @@ path of a synced credential, and the `substitutes` field of the receipt's `solo`
   hunk header, which was not escaped at all, a newline in it drawing a line of its own. The file diff head lines also name the diff size (large over 2000 lines or 262144 bytes), each
   opaque file (a line over 1000 characters, a `.min.js`, `.min.css` or `.map` name, a lock file, a `vendor/`, `node_modules/` or
   `third_party/` path), each Git LFS pointer (its text is shown, the object is not read: the approval covers the pointer) and a
-  test pairing block (not normative); no line is left out. The hunk header context is escaped and labelled `context:`; a header
+  test pairing block (not normative); no line is left out. A pointer names its object by the SHA-256 of its `oid sha256:` line
+  (the pointer format of the Git LFS specification, `docs/spec.md`), so the approval binds the object only through that hash, and
+  the head line says that the translator does not read the object (render-hardening-1 (2)). The hunk header context is escaped and labelled `context:`; a header
   outside the `@@` form, a line without its marker and a field the version does not render are unrendered. Homoglyphs are not
   handled. The http-api translator version 1 (F2) is unchanged: an F2 http-api render with such a character keeps its automatic
   Permit (the render.v1 vector `http-api-control-chars`). The older versions stay byte for byte for the render.v1 vectors; the
@@ -408,6 +422,9 @@ Install list for the self-test and the hosted service:
   (its client certificate; the runtime issues it only to a workload of the mandate's `scope.workloads`, narrowed to the work
   repository), and it pushes the tree and opens the PR with it; the App's private key stays on the deployment's machine. On one
   machine the path is the same; there is no account token any more (`RIFTSEAL_SELFTEST_GITHUB_TOKEN` is gone, by the code).
+  OWASP's ASI10 (Top 10 for Agentic Applications 2026, Rogue Agents) says: "Keys must never be directly available to agents; instead, orchestrators should mediate signing operations so that a compromised agent cannot simply exfiltrate or misuse long-lived keys."
+  The agent holds its own client key for mutual TLS and no key of the issuer, the executor, the approvers or the Apps: the
+  executor signs the activation evidence, and the App keys stay on the deployment's machine.
   The self-test counts another App's required check as GitHub does (success, skipped or neutral), and the hosted `riftseal`
   check only on success (MIP-GIT-16).
 - `riftseal-agent request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]`: the agent's own command. The
@@ -556,6 +573,11 @@ Since MIP 1.2at U-201 the hosted runtime publishes each receipt's bundle, as one
 executor's publishing App with the `contents: write` it already has on that repository. The merge group check run summary names the
 bundle's URL (or says it is not published yet); its conclusion stays the decision, and the receipt is the evidence.
 
+The receipts of an executor form a hash chain (`receipt_seq` and `previous_receipt_core_digest`, MIP-OBJ-23), and the hosted
+runtime publishes their bundles on this git ref: the receipt chain is a hash chain on a git ref. RFC 9942 (CBOR Object Signing and Encryption (COSE) Receipts, Standards Track, June 2026) says: "This specification enables concise transparency-oriented systems by building on Concise Binary Object Representation"
+(rfc-editor.org/rfc/rfc9942.txt). An entry in a transparency log, with a receipt in the form of RFC 9942, is the planned form of
+the next MIP edition, and this release has none.
+
 The `rulesets` step writes the Permit repository's ruleset with both ref names, `refs/heads/coderifts/permits` and
 `refs/heads/coderifts/receipts` (active, `non_fast_forward` and `deletion`, no bypass actor). After a 403 the manual save remains:
 the step prints the JSON and the settings page, and measures what was saved. The preflight's chain-ruleset line reads the exact
@@ -636,16 +658,50 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - **The approver page against the same OS user.** The integrity of the approver page's display against an agent running as the
   same OS user is not proven; what the hardware key still gives is the physical touch, so there is no silent self-approval. What
   a signer sees is the attack surface of an approval; NCC Group's analysis of the Bybit hack says: "The attack compromised the transaction approval process by altering what Bybit’s signers saw when approving a cold wallet transaction, causing them to unknowingly authorize an transaction that resulted in a loss of funds."
+- **The approver sees the paths, not the code.** On a merge the approval page shows the git translator's render: the binding's
+  two lines and every changed path with its kind (render-hardening-1, U-212), not the contents of the files. The Source track is in
+  SLSA v1.2 (slsa.dev/spec/v1.2/source-requirements); the SLSA v1.0 specification page does not name it. The v1.2 source requirements say: "The primary purpose of the SLSA Source track is to provide producers and consumers with increasing levels of trust in the source code they produce and consume."
+  The v1.2 example controls say under Informed Review: "The reviewer MUST be presented with a full, meaningful content diff between the proposed revision and the previously reviewed revision."
+  The git render is a list of paths, not that diff. OWASP's ASI02 (Top 10 for Agentic Applications 2026) says: "Display a pre-execution plan or dry-run diff before final approval"
+  and the issue slsa-framework/source-tool#450, open with no reply when read on 2026-11-29, is titled "REVIEW_ENFORCED shows the gate was configured, not that the final revision was approved".
+- **The path scope is the issuer's, not the receipt's.** The receipt does not carry the path check and the verifier does not
+  repeat it (see the path scope above), so a verified receipt does not show that the changed paths were inside the mandate's scope.
+- **The published test keys make VALID bundles.** The keys under `conformance/keys/` are published, and the conformance bundles
+  signed with them are VALID under `--trust-bundle-pin` (`test/cli.test.js`); anyone holding those keys can make such a bundle.
+  A VALID under the bundle's own pin is not evidence of origin ([Verify a receipt](#verify-a-receipt-3-commands)).
+- **`--as-of` is the caller's.** The verifier judges the time windows at `as_of`; `--as-of <unix>:<source>` overrides the bundle's
+  `as-of.json`, and the output's `as_of` is the one given, not the bundle's (`test/cli.test.js`).
+- **A render shown is not a render read.** The Technology Radar of Thoughtworks put human-in-the-loop theater in its Caution ring
+  on 2026-11-04 (thoughtworks.com/radar/techniques/human-in-the-loop-theater): "Human-in-the-loop theater is keeping a human in an agent's loop as an empty approval step rather than a real check."
+  "The human approves actions, prompts or diffs they can't realistically evaluate." "The approval step functions as an accountability sink" and "no one truly owns the decision."
+  Cecilia Geraldo writes in The harness is a product (Thoughtworks, 2026-11-04): "An agent acting on someone's behalf needs a clear answer to whose permissions it's using, what it may do without asking and what evidence is left behind."
+  Chris Ford's Macro trends in the tech industry, November 2026 (Thoughtworks) names as the failure mode to watch for "unread code that everyone believes was reviewed."
+  The phrase approval fatigue occurs 12 times on Anthropic's How we built Claude Code auto mode and 4 times on its How we contain
+  Claude across products; the first says: "Over time that leads to approval fatigue, where people stop paying close attention to what they're approving."
+  Section 13.9 (Approver Fatigue) of draft-schrock-ep-authorization-receipts-13 says that "rubber-stamping is the empirical failure mode of every human-in-the-loop control under volume".
+  The OWASP Top 10 for LLM Applications 2025 names LLM06:2025 Excessive Agency: "Excessive Agency is the vulnerability that enables damaging actions to be performed in response to unexpected, ambiguous or manipulated outputs from an LLM, regardless of what is causing the LLM to malfunction."
+  The OWASP Agentic Security Research Initiative (V1, December 2024) lists the task "Analyse the feasibility of human-in-the-loop interventions in critical systems and how to scale in multi-agent settings."
+  and its Agentic AI Threats and Mitigations (version 1.1, December 2025) names T10: "Overwhelming Human-in-the-Loop (HITL) occurs when attackers exploit human oversight dependencies in multi-agent AI systems, overwhelming users with excessive intervention requests, decision fatigue, or cognitive overload."
+  The render shows what the approver decides on; whether the approver reads it is not something this product can measure.
 - **The operator is not a witness against itself.** The operator who runs the issuer, the executor and the store holds every
   key in play except the approvers' keys and the owner's, so a receipt is the operator's own attestation until an outside party
   witnesses it, and this release has no such witness (an RFC 3161 time stamp, where the store is anchored, dates a store head;
-  it does not witness the effect).
+  it does not witness the effect). The time stamp is a token of the RFC 3161 Time-Stamp Protocol; the TSA is an `anchor_sources`
+  entry (`kind: tsa`) of the owner's policy with a pinned key, and the verifier checks the token's signature against that key. The
+  TSA certificate chain, the ESSCertIDv2 of RFC 5816 ("ESSCertIDv2 Update for RFC 3161") and `id-kp-timeStamping` are not checked
+  in this release (`src/anchor-tsa.js`). ETSI EN 319 421 V1.3.1 (2025-07) defines a time-stamp as "data in electronic form which binds other electronic data to a particular time establishing evidence that these data existed at that time" and sets conditional requirements for the case "If a time-stamp is declared by the TSA to be a qualified electronic time-stamp as per Regulation (EU) No 910/2014".
+  Which TSA a deployment uses is configuration; whether it is a qualified trust service provider's (QTSP) is the owner's choice,
+  and since the certificate chain is not checked, this release does not tell a qualified time stamp from another.
 - **Policy and mandate are not a wall against the operator.** The policy and the mandate decide what the issuer issues; they do
   not stop the operator who runs the issuer.
 - **Two verifiers prove parity, not correctness.** The byte-identical output of the JavaScript and the Python verifier proves
   that the two agree; it does not prove that the profile itself is right, and a gap that both share is not caught.
 - **Not the build platform.** A receipt does not prove the integrity of the platform that built the code or ran the executor. In
   OpenSSF's words on the Mini Shai-Hulud attack: "A signed artifact is not necessarily a trustworthy one."
+  In the requirements table of SLSA v1.0 the requirement "Provenance is Unforgeable" belongs to Build L3: "Provenance MUST be strongly resistant to forgery by tenants."
+  A receipt is not SLSA build provenance and names no SLSA level. The OWASP GenAI exploit roundup for Q3 2026 says: "Valid build provenance or attestation alone is not proof that an artifact is safe."
+  NIST SP 800-218 (SSDF version 1.1) keeps the release and the build as practices of their own: PS.2 "Provide a Mechanism for Verifying Software Release Integrity", PS.3 "Archive and Protect Each Software Release" and PW.6 "Configure the Compilation, Interpreter, and Build Processes to Improve Executable Security".
+  A receipt is evidence about one effect, not about a release or a build.
 - **The `solo` descriptor is information, not a verdict.** In the solo profile the receipt may name the substitutes used. That
   field comes from the issuer's deployment configuration, and the verifier only checks its enum and passes it through
   (MIP-SOLO-8, MIP-VER-29).
@@ -658,13 +714,19 @@ approval. Its documentation says: "If you use GitHub auto-merge or a merge queue
 (the plan names are the link text of that sentence), "It works on github.com, including GitHub Enterprise Cloud." (approvals) and
 "GitHub can count Claude’s approving review as one approval." (approvals-github-rules)
 
+Two vendors have published measurements of approval prompts and limits of automatic review. Anthropic's How we built Claude Code auto mode (2026-03-25) says of manual prompts: "in practice users accept 93% of them anyway." (anthropic.com/research/claude-code-auto-mode), and its How we contain Claude across products (2026-05-25) says: "Our telemetry showed users approved roughly 93% of permission prompts." and "any probabilistic defense has a non-zero miss rate." (anthropic.com/research/how-we-contain-claude). OpenAI's Auto-review of agent actions without synchronous human oversight (2026-04-30) says: "we do not expect this class of system to become a source of deterministic guarantees.", "it should not be understood as a mechanism for protecting against model scheming." and "Auto-review should not be treated as a guarantee of security." (openai.com/safety-alignment/auto-review)
+
 RiftSeal is not a policy over who approves. It is an issuer that signs a Permit for one sealed tree only after the approvals the
 owner's signed mandate names, a check the merge queue consumes once, and a receipt two verifiers judge offline. The required
 `riftseal` check is bound to the deployment's check App by its App ID: the ruleset names the App, the rulesets step writes it that
 way and the preflight measures it, so a check with that name from another source does not satisfy the ruleset. The approvals are
 assertions of enrolled keys over the rendered change, not a comment or a review; the pull request's author is the executor PR App,
-which holds no approver key, measured live on 2026-11-22. What a receipt does not prove is the list above, and this section adds
-nothing to it.
+which holds no approver key, measured live on 2026-11-22. OWASP's State of Agentic AI Security and Governance (version 2.01,
+June 2026) says: "Branch protection rules and required-reviewer policies must be enforced at the repository layer, not at the agent's configuration"
+and the `riftseal` check's ruleset is written by the deployment's inventory App, not by the agent. A Permit names the parent it
+was requested on: when the merge group's base has moved, the hosted check refuses it (`diff_mismatch`, MIP-CONF-676), and the new
+base needs a new package and a new Permit. OWASP's Securing Agentic Applications V2 (6.4.3) says: "An approval is only as fresh as the input it was computed against."
+What a receipt does not prove is the list above, and this section adds nothing to it.
 
 ## Next to an in-repo signed policy: gittuf
 
@@ -672,6 +734,10 @@ gittuf keeps the security policy of a repository in the repository itself and ha
 documentation says: "gittuf policy metadata is stored in the repository." (design) and "Each rule can also be configured to specify the minimum number of approvals required to satisfy the rule." (gittuf.dev) Verification is open to every reader of the
 repository: "any developer who can read from the repository can use the gittuf tool to verify the policies were followed for the repository’s changes." (design) It is licensed Apache-2.0 (the GitHub API's license field), and "gittuf is an incubating project at the" OpenSSF (gittuf.dev). On the four documentation pages read on 2026-11-28 (gittuf.dev, policy, global-rules, design) the
 words agent, single-use, one-time, nonce and replay do not occur; that is a count over those pages, not a statement about gittuf.
+Read on 2026-12-01, its latest release in the GitHub API is v0.18.0, published 2026-11-12, and gittuf.dev says: "gittuf is currently in beta."
+Its design document (`docs/design-document.md` in the repository; the term reference state log is not on the four gittuf.dev pages read) says: "when verifying changes in the repository, a workflow may only verify specific references rather than all state updates in the reference state log"
+and "For a change to a branch, `ToTargetID` pre-computes the Git merge tree resulting from the change being approved."
+Its list of gaps names Code Review Tool Attestations as gap 6, whose page says: "Using code review tools or apps reintroduces single points of trust to gittuf verification."
 
 What RiftSeal adds is measured in its tests. The consuming check activates a Permit once in the merge queue, and the same Permit
 on another pull request is refused as consumed. The mandate is the agent's: a Permit request from a workload outside its
