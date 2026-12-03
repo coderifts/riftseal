@@ -696,6 +696,36 @@ EDITS = [
 ]
 
 
+# audit-7 (U-217): a second serve on one store, the 20-byte git OID of the 2.2 exceptions, the duplicate JSON key
+U_217 = ("MIP-PROTO-9, MIP-GIT-2, MIP-GIT-27, MIP-OBJ-23, MIP-VER-25, MIP-DEF-20 (audit-7): a second serve on one store, the git "
+         "OID length and the duplicate JSON key. (1) A serve whose store directory holds the process id of a living other process in "
+         "`serve.pid` stops at its start (E_LEASE_HELD, the pid file and the process named, nothing was written), before it opens the "
+         "store, writes the epochs file or saves the issued-Permit book, and the pid file stays as it is; before, such a start went "
+         "on and wrote the epochs file and the book, and only a taken listen address stopped it. (2) The git OID is the 20-byte SHA-1 "
+         "OID of the 2.2 exceptions (MIP-GIT-2, MIP-GIT-27): the verifier refuses a receipt on a git enforcement whose `new_tip_oid` "
+         "is not 20 bytes (E_NEW_TIP_OID; it took 32 bytes too), on both verifiers; the hosted check turns an OID GitHub names into "
+         "bytes only from its 40 lowercase hex characters and refuses another form (a pull request head, a merge group head or base, "
+         "the tree and the parents of the commits it reads) before its reading or consuming check, and the self-hosted hook does the "
+         "same at its byte conversion (its ref line parse already refused another form). The `new_tip_oid` row of the 2.1 table is "
+         "unchanged. (3) The one JSON reading of both verifiers (pin.json, as-of.json, the --pin file, a JSON entry of bundle.cbor, "
+         "the WebAuthn clientDataJSON of an approval or an enrollment) refuses an object that names a key twice, at any depth, the "
+         "keys compared after their escapes are decoded and case-sensitive (`alg` and `Alg` are two keys): the message is `duplicate "
+         "key` on both, after the UTF-8, the depth and the JSON checks, whose order is unchanged; a clientDataJSON with a duplicate "
+         "key is E_CLIENT_DATA. No new rule, conformance test, error code or field; code: src/issuer/github/runtime.js, "
+         "src/verifier/receipt.js, python/riftseal_verifier/verifier/rules.py, src/executor/github-hook/hosted-check.js, "
+         "src/git-hook/service.js, src/verifier/json-bytes.js, python/riftseal_verifier/json_bytes.py.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-217", "decision (wording)", U_217)]
+
+EDITS = [
+    *EDITS,
+    ("store's two files as one write, the lease and the retry count of a Permit, a restarted keys or credentials step and the "
+     "remaining list reads; the other rules",
+     "store's two files as one write, the lease and the retry count of a Permit, a restarted keys or credentials step and the "
+     "remaining list reads, and U-217, a second serve on one store, the 20-byte git OID and the duplicate JSON key; the other "
+     "rules"),
+]
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text

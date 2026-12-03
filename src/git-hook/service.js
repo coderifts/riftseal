@@ -11,7 +11,7 @@ import { decode } from '../cbor.js';
 import { parseTrailers } from '../executor/github-hook/trailers.js';
 import { treeSha256, TreeError } from '../executor/github-hook/tree.js';
 import { gitActionDigest } from '../executor/package.js';
-import { gitReader, GitError, ZERO_OID } from './git.js';
+import { gitReader, GitError, OID, ZERO_OID } from './git.js';
 import { parseRefLines, pushOptions, proofFromOptions, ReceiveError, CERT_STATUSES } from './receive.js';
 import { findPermitByJti } from './chain.js';
 import { ChainError, CHAIN_REF, RESERVED_NAMESPACE } from '../executor/github-hook/permit-chain.js';
@@ -24,6 +24,11 @@ import { TYP } from '../issuer/constants.js';
 export const RESERVED_PREFIX = RESERVED_NAMESPACE;
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+/** audit-7 (U-217): the bytes of a git OID, only from its 40 lowercase hex characters (a 20-byte SHA-1 OID: MIP-GIT-2, the 2.2 exceptions). */
+const oidRaw = (h) => {
+  if (!OID.test(h)) throw new ReceiveError(`not a git OID of 40 lowercase hex characters: ${JSON.stringify(String(h)).slice(0, 80)} (MIP-GIT-2, the 2.2 exceptions)`);
+  return raw(h);
+};
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 
 /** The proof payload without verification (the issuer verifies): the nonce (40 bytes) and the target_scope_hash. */
@@ -158,7 +163,7 @@ export class HookService {
     };
     const r = await this.cp.consume({
       permitBytes: permit.bytes, permit: permit.payload, evidence: proof, targetScopeHash: ev.tsh, check: 'consume',
-      git: new Map([['parent_oid', raw(parent)], ['new_tip_oid', raw(line.new)]]), targetKind: 'git', precheck, effect,
+      git: new Map([['parent_oid', oidRaw(parent)], ['new_tip_oid', oidRaw(line.new)]]), targetKind: 'git', precheck, effect,
     });
     if (!r.activated) return this.#deny('activation_denied', `activation rejected (${r.reason}, retry: ${r.retry}${r.detail ? `, ${r.detail}` : ''})`, ids);
     if (r.state === 'REJECTED') {
@@ -179,7 +184,7 @@ export class HookService {
     let tsha;
     try { tsha = treeSha256(reader.treeEntries(head.tree)); } catch (e) { if (e instanceof TreeError || e instanceof GitError) return diff(`the tree cannot be tree-encoded: ${e.message}`); throw e; }
     const binding = pkg?.get('bindings')?.[permit.payload.get('binding_index')];
-    const bound = binding && same(binding.get('action_digest'), gitActionDigest({ repositoryId: this.repositoryId, ref: line.ref, parentOid: raw(parent), treeSha256: tsha }));
+    const bound = binding && same(binding.get('action_digest'), gitActionDigest({ repositoryId: this.repositoryId, ref: line.ref, parentOid: oidRaw(parent), treeSha256: tsha }));
     if (!bound) return diff('the tree_sha256 of the pushed tree is not the one bound in the Permit (MIP-GIT-9, MIP-GIT-10)');
     if (line.old !== parent) return { reason: 'cas_conflict', detail: `the current value of the ref (${line.old}) is not the parent_oid (MIP-GIT-13)` };
     return null;
@@ -206,7 +211,7 @@ export class HookService {
       this.cp.store.commit(raw(jti), { outcome: 'TRANSITION_OBSERVED' }, lease);
       this.#write(jti, 'post-receive', 'COMMITTED');
       const enforcement = this.attesting && this.mode.mode === 'enforce' ? 'server_hook' : 'observe';
-      const receipt = this.writeReceipt ? await this.writeReceipt({ permit: p.permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(line.new), observedVia: 'push', enforcement }) : null;
+      const receipt = this.writeReceipt ? await this.writeReceipt({ permit: p.permit, outcome: 'TRANSITION_OBSERVED', newTipOid: oidRaw(line.new), observedVia: 'push', enforcement }) : null;
       out.push({ jti, state: 'COMMITTED', enforcement, receipt });
     }
     this.lastPost = out;

@@ -51,7 +51,7 @@ import { createIssuerServer } from '../server.js';
 import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
 import { loadWriterBaseline, WriterBaselineError, WRITER_BASELINE_FILE } from './writer-baseline.js';
-import { Controller } from '../../store/soft/controller.js';
+import { Controller, E_LEASE_HELD } from '../../store/soft/controller.js';
 import { ConsumptionPoint } from '../../executor/consumption-point.js';
 import { signReceipt } from '../../executor/receipt.js';
 import { assembleBundle } from '../../executor/stub.js';
@@ -417,13 +417,21 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
   };
 }
 
-/** audit-6 Folytatás 2: this process's id into the serve's pid file, unless a living other process's id is there. @returns the file, or null */
+/**
+ * audit-6 Folytatás 2: this process's id into the serve's pid file. audit-7 (U-217, MIP-PROTO-9): a living other process's id there
+ * is a serve on the same store, and this start stops (E_LEASE_HELD), before it opens the store, writes the epochs or saves the
+ * book; the pid file stays as it is. @returns the file
+ */
 function writeServePid(storeDir) {
   const file = join(storeDir, SERVE_PID_FILE);
   let held = null;
   try { held = /^(\d+)\n$/.exec(readFileSync(file, 'utf8'))?.[1] ?? null; } catch { /* none */ }
   if (held !== null && Number(held) !== process.pid) {
-    try { process.kill(Number(held), 0); return null; } catch (e) { if (e.code === 'EPERM') return null; }
+    let alive = true;
+    try { process.kill(Number(held), 0); } catch (e) { alive = e.code === 'EPERM'; }
+    if (alive) {
+      throw new RuntimeError(E_LEASE_HELD, `a serve runs on ${storeDir} (process ${held}, ${file}): a second serve does not start on the same store (MIP-PROTO-9); nothing was written`);
+    }
   }
   mkdirSync(storeDir, { recursive: true, mode: 0o700 });
   writeDurable(file, `${process.pid}\n`);

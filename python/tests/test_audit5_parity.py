@@ -117,6 +117,20 @@ def test_m19_json_nesting_bound():
     assert parse_json_bytes(b'{"a":"[[[["}') == {"a": "[[[["}
 
 
+def test_audit7_json_keys():
+    """audit-7 (U-217): the JSON reader on duplicate keys gives the JS results of json_keys."""
+    from riftseal_verifier.json_bytes import JsonBytesError, parse_json_bytes
+
+    def result(t):
+        try:
+            parse_json_bytes(t.encode("utf-8"))
+            return "ok"
+        except JsonBytesError as e:
+            return str(e)
+
+    assert {n: result(t) for n, t in V["json_keys"]["texts"].items()} == V["json_keys"]["expected"]
+
+
 def _reference_depth(by_id, e):
     seen, n = set(), 0
     while e is not None and e["id"] not in seen:

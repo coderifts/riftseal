@@ -1,5 +1,5 @@
 // The PostgreSQL server of the P10 DB tests: with `RIFTSEAL_PG_URL` (the CI `services: postgres`) that one, otherwise an own,
-// fresh `postgres:16-alpine` container (`docker run -d --rm -p 127.0.0.1:0:5432`), the assigned port from `docker port`,
+// fresh `docker.io/library/postgres:16-alpine` container (`docker run -d --rm -p 127.0.0.1:0:5432`), the assigned port from `docker port`,
 // waiting for the startup response (TCP connection and successful authentication, without `pg_isready`), and `docker stop` at
 // the end. If neither is available (or `RIFTSEAL_NO_DOCKER=1`), the DB tests are skipped (the swtpm pattern, test/p2a/tpm-world.js).
 // The helper does not touch the running `demo-db-1` container: it only starts and stops its own unnamed container.
@@ -8,7 +8,10 @@ import { randomBytes } from 'node:crypto';
 import { PgClient } from '../../src/db/pg-client.js';
 import { plainTransportForTests } from './db-world.js';
 
-export const IMAGE = 'postgres:16-alpine';
+// audit-7: the image by its full reference. On Docker Desktop's containerd image store (Docker 29.1.3, measured 2026-12-03) the
+// short name stopped resolving after a run of the DB tests (`docker image inspect postgres:16-alpine`: No such image, while
+// `docker images` listed it and the full reference resolved), so the detector skipped 43 tests on a machine that had the image.
+export const IMAGE = 'docker.io/library/postgres:16-alpine';
 const URL_ENV = process.env.RIFTSEAL_PG_URL;
 
 export function dockerAvailable() {

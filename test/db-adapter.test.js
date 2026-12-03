@@ -4,7 +4,7 @@
 // `target_scope.tables`, the version-column CAS, the lost COMMIT response, the foreign `cnf` key and the unpinned server, the
 // consumption order at the consumption point (MIP-PROTO-11), and the receipt judged by the verifier (`proves` at most `request`).
 // MIP 1.2aq: no write outside a transaction, neither (b′) nor (c) (U-128); the pin comes from the policy `db_servers` (U-135).
-// The server is a fresh postgres:16-alpine container of this file (or RIFTSEAL_PG_URL); without either the tests are skipped.
+// The server is a fresh docker.io/library/postgres:16-alpine container of this file (or RIFTSEAL_PG_URL); without either the tests are skipped.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { PG_SKIP } from './p10/pg-server.js';

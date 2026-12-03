@@ -93,9 +93,11 @@ schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). Every actio
 `v5`) in the line's comment. The swtpm install step has no `continue-on-error`, so a failed install fails the test job instead of
 skipping the TPM tests. On Node 24 the test job ends with `npm run fixtures`, `git diff --exit-code` and an empty
 `git status --porcelain`, so a generated file that is not its generator's output, or a generated file that is not tracked, fails
-the job. `npm test` runs `node --test` with `--test-timeout=180000`
-(3 minutes per test, because the runner's longest green test takes 48 s and a test that holds then fails by name after 3 minutes
-instead of running into the job's limit); every job has a timeout (test 14 minutes, twice its longest green run; e2e and python 5 minutes, room for
+the job. `npm test` runs `node --test` with `--test-timeout=600000`
+(10 minutes per test: since audit-6 every file a decision rests on is written durably, and on macOS an fsync is an F_FULLFSYNC, about
+45 ms a write (audit-7 measured 42.8 ms, the median of 40 writes of `src/durable-file.js`); the longest green test of the Node 24
+`npm test` of audit-7, on a Mac, is `test/selftest.test.js` "selftest: provisioned with the software authenticator and a generated
+webhook pair" at 88.9 s; a test that holds fails by name after 10 minutes instead of running into the job's limit); every job has a timeout (test 14 minutes, twice its longest green run; e2e and python 5 minutes, room for
 the runner-side setup). The test script does not use `--test-force-exit`, because on Node 20 the switch cuts the reported result
 short: `test/verifier.test.js` reports between 193 and 208 of its 208 tests with `fail 0` and exit 0 (fewer than 208 in nine of
 ten measured runs), and the exit does not need the switch, since the run exits without it. The `test:e2e` script does not use the
@@ -109,7 +111,7 @@ after hook (`test/bounded-after.js`, ci-flake-1): what it opened is closed with 
 the file by name, and as the last resort the file's process exits with 1 after that named failure.
 
 `npm run fixtures` is deterministic: two runs are byte-identical, and `git diff` after it must be empty. The DB adapter tests
-need PostgreSQL 16 (they start their own `postgres:16-alpine` container through Docker, or use `RIFTSEAL_PG_URL`); the TPM store
+need PostgreSQL 16 (they start their own `docker.io/library/postgres:16-alpine` container through Docker, or use `RIFTSEAL_PG_URL`); the TPM store
 tests need `swtpm`. Without them those tests are skipped on a local run, never silently passed; in CI the swtpm install must succeed.
 
 What each part contains:

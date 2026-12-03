@@ -91,6 +91,12 @@ test('audit-5 M19 a JSON text nested 200 000 deep (the Python reader recursed ou
   assert.deepEqual(parseJsonBytes(new Uint8Array(Buffer.from('{"a":"[[[["}'))), { a: '[[[[' }, 'brackets inside a string do not count');
 });
 
+test('audit-7 (U-217, MIP-VER-25) the JSON reader on duplicate keys (json_keys): a key twice at the root, in a nested object, in an object inside an array and after its escapes are decoded is `duplicate key`; alg and Alg are two keys, one key in two objects and key-like string values are JSON; a text that is no JSON stays `not JSON` (python/tests/test_audit5_parity.py gives the same)', async () => {
+  const { parseJsonBytes } = await import('../src/verifier/json-bytes.js');
+  const result = (t) => { try { parseJsonBytes(new Uint8Array(Buffer.from(t))); return 'ok'; } catch (e) { return e.message; } };
+  assert.deepEqual(Object.fromEntries(Object.entries(V.json_keys.texts).map(([n, t]) => [n, result(t)])), V.json_keys.expected);
+});
+
 /** The depth walk before audit-5 (recursive, a cycle counted once): the reference the new walk must equal on every graph. */
 function referenceDepth(byId, e, seen = new Set()) {
   if (seen.has(e.id)) return 0;

@@ -309,7 +309,8 @@ def _binding_issues(r, permit):
     if permit is not None and r["enforcement"] not in (permit["enforcement"], "observe"):
         out.append(_r("E_ENFORCEMENT_ESCALATED", "the enforcement exceeds the one signed in the Permit (MIP-OBJ-23)"))
     tip = r["new_tip_oid"]
-    bad_tip = not (isinstance(tip, bytes) and len(tip) in (20, 32)) if r["enforcement"] in GIT_ENFORCEMENT else tip is not None
+    # audit-7 (U-217): the git OID is the 20-byte SHA-1 OID of the 2.2 exceptions (MIP-GIT-2, MIP-GIT-27); a 32-byte one is refused
+    bad_tip = not (isinstance(tip, bytes) and len(tip) == 20) if r["enforcement"] in GIT_ENFORCEMENT else tip is not None
     if bad_tip:
         out.append(_r("E_NEW_TIP_OID", "new_tip_oid is required in a git receipt and null elsewhere (MIP-OBJ-23)"))
     # MIP 1.2ao DIV-8: required_check_post only for a single-PR merge group

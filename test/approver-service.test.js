@@ -259,6 +259,32 @@ test('render-hardening-1 F1 (audit-5-review, MIP 1.2at U-214) enroll over HTTP: 
   } finally { await t.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('audit-7 (3, MIP 1.2at U-217) enroll over HTTP: a clientDataJSON that names a key twice (type, challenge or origin, the second one in escaped form for challenge) is 422 E_CLIENT_DATA, the message of checkClientData (src/approver/service.js, the parseJsonBytes path); the enrollment it names stays open, and its valid response enrolls', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-enroll-dup-'));
+  const credentialsPath = join(dir, 'credentials.json');
+  const aaguid = new Uint8Array(16).fill(0x2c);
+  const probe = attestationFixture({ label: 'enroll-dup', aaguid, rpId: RP, clientDataJSON: new Uint8Array(1) });
+  const t = await world({ mode: 'enroll', enroll: { mds: probe.mds, credentialsPath } });
+  try {
+    const got = {};
+    let last = null;
+    for (const at of ['type', 'challenge', 'origin']) {
+      const { challenge } = (await t.browser('POST', '/api/enroll/options', { label: 'Key dup' })).json.publicKey;
+      last = challenge;
+      const head = `{"type":"webauthn.create","challenge":${JSON.stringify(challenge)},"origin":${JSON.stringify(t.origin)},"crossOrigin":false`;
+      const again = { type: '"type":"webauthn.create"', challenge: `"\\u0063hallenge":${JSON.stringify(challenge)}`, origin: `"origin":${JSON.stringify(t.origin)}` }[at];
+      const cdj = new TextEncoder().encode(`${head},${again}}`);
+      const r = await t.browser('POST', '/api/enroll/verify', attestationFixture({ label: 'enroll-dup', aaguid, rpId: RP, clientDataJSON: cdj }).response);
+      got[at] = [r.status, r.json?.error ?? r.text];
+    }
+    const want = [422, 'E_CLIENT_DATA: the clientDataJSON is not webauthn.create'];
+    assert.deepEqual(got, { type: want, challenge: want, origin: want });
+    const cdj = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.create', challenge: last, origin: t.origin, crossOrigin: false }));
+    const ok = await t.browser('POST', '/api/enroll/verify', attestationFixture({ label: 'enroll-dup', aaguid, rpId: RP, clientDataJSON: cdj }).response);
+    assert.equal(ok.status, 200, ok.text);
+  } finally { await t.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 // live-pr-app-1 (l14): hand-built client connections to the agent API; each one ends only its own connection, the refused TLS
 // clients are logged, and the service answers the next valid request
 import { connect as tlsConnect } from 'node:tls';

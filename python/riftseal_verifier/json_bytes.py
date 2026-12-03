@@ -46,7 +46,20 @@ def parse_json_bytes(data):
         raise JsonBytesError("not UTF-8") from None
     if json_depth(text) > JSON_MAX_DEPTH:
         raise JsonBytesError(f"nested deeper than {JSON_MAX_DEPTH}")
+    duplicate = []
+
+    def pairs(items):
+        # audit-7 (U-217): an object that names a key twice, at any depth (keys compared after the escapes are decoded,
+        # case-sensitive); refused after the parse, so a text that is no JSON stays `not JSON`, as the JS reader orders it
+        keys = [k for k, _ in items]
+        if len(set(keys)) != len(keys):
+            duplicate.append(True)
+        return dict(items)
+
     try:
-        return json.loads(text, parse_constant=_no_constant)
+        value = json.loads(text, parse_constant=_no_constant, object_pairs_hook=pairs)
     except (ValueError, RecursionError):
         raise JsonBytesError("not JSON") from None
+    if duplicate:
+        raise JsonBytesError("duplicate key")
+    return value

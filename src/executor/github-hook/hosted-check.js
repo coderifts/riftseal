@@ -33,6 +33,11 @@ export { COMPARE_PAGE, MAX_COMPARE_PAGES } from './compare-pages.js';
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+// audit-7 (U-217, MIP-GIT-27, the 2.2 exceptions): a git OID GitHub names is the 40 lowercase hex characters of a 20-byte SHA-1 OID;
+// another form (the 64 of a SHA-256 repository among them) is refused before any OID is turned into bytes
+const OID_HEX = /^[0-9a-f]{40}$/;
+const oidsOk = (...hs) => hs.every((h) => typeof h === 'string' && OID_HEX.test(h));
+const OID_REASON = 'a git OID is not 40 lowercase hex characters (a 20-byte SHA-1 OID: MIP-GIT-27, the 2.2 exceptions)';
 
 /** Reads the evidence (COSE_Sign1) payload without verification: the nonce and the target_scope_hash (the issuer verifies). */
 function evidenceFields(proof) {
@@ -158,8 +163,10 @@ export class HostedCheck {
   /** Reading check (MIP-GIT-17): does not consume, does not write to the store. */
   async pullRequest(payload) {
     const head = payload.pull_request.head.sha;
+    if (!oidsOk(head)) return this.#deny(String(head), OID_REASON);
     const x = await this.#proofOf(head);
     if (x.error) return this.#deny(head, x.error, { jti: x.t?.jti ?? null });
+    if (!oidsOk(x.commit.tree?.sha, ...x.commit.parents.map((p) => p.sha))) return this.#deny(head, OID_REASON, { jti: x.t.jti });
     if (x.commit.parents.length !== 1 || x.commit.parents[0].sha !== x.parent || x.commit.tree.sha !== x.tree) return this.#deny(head, 'the parent list of the PR head commit is not [parent_oid], or its tree is not the tree_oid (MIP-GIT-11)', { jti: x.t.jti });
     const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'read', runId: `pr-${payload.pull_request.number}-${head}`, git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
     // an already consumed jti (the store has its record): the Permit is single-use, a second PR with it is refused by name
@@ -249,8 +256,10 @@ export class HostedCheck {
   /** Consuming check (MIP-GIT-17): the full activation is rerun; the merge follows the check `success`. */
   async mergeGroup(payload) {
     const mg = payload.merge_group;
+    if (!oidsOk(mg.head_sha, mg.base_sha)) return this.#deny(String(mg.head_sha), OID_REASON);
     const inventory = await this.refreshInventory();
     const head = await this.#commit(mg.head_sha);
+    if (head && !oidsOk(head.tree?.sha, ...head.parents.map((p) => p.sha))) return this.#deny(mg.head_sha, OID_REASON);
     const prHead = head?.parents[1]?.sha;
     if (!prHead) return this.#deny(mg.head_sha, 'the merge_group commit has no PR head (second parent)');
     const x = await this.#proofOf(prHead);

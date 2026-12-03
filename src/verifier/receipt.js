@@ -55,7 +55,8 @@ function bindingIssues(r, permit) {
   if (con !== 'clean' && r.get('enforcement') !== 'observe') out.push(issue('E_INVENTORY_ENFORCEMENT', 'a non-clean inventory at consumption requires enforcement: observe (MIP-OBJ-23)'));
   if (permit && ![permit.get('enforcement'), 'observe'].includes(r.get('enforcement'))) out.push(issue('E_ENFORCEMENT_ESCALATED', 'the enforcement exceeds the one signed in the Permit (MIP-OBJ-23)'));
   const tip = r.get('new_tip_oid');
-  if (GIT_ENFORCEMENT.includes(r.get('enforcement')) ? !(tip instanceof Uint8Array && [20, 32].includes(tip.length)) : tip !== null) {
+  // audit-7 (U-217): the git OID is the 20-byte SHA-1 OID of the 2.2 exceptions (MIP-GIT-2, MIP-GIT-27); a 32-byte one is refused
+  if (GIT_ENFORCEMENT.includes(r.get('enforcement')) ? !(tip instanceof Uint8Array && tip.length === 20) : tip !== null) {
     out.push(issue('E_NEW_TIP_OID', 'new_tip_oid is required in a git receipt and null elsewhere (MIP-OBJ-23)'));
   }
   // MIP 1.2ao DIV-8: the PR count of the hosted merge group; exactly 1 with required_check_post
