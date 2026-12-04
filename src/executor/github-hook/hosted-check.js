@@ -23,6 +23,7 @@ import { failureReportPayload, signFailureReport } from './failure-report.js';
 import { TransitionObserver } from './observer.js';
 import { COMPARE_PAGE, readComparePages } from './compare-pages.js';
 import { LEEWAY } from '../../issuer/constants.js';
+import { isOid, oidBytes, OID_REASON } from '../../git-oid.js';
 
 export const CHECK_NAME = 'riftseal';
 /** agent-auth-2a (MIP-GIT-23): a consumption in observe with writers outside the executor, refused by name. */
@@ -34,10 +35,9 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 // audit-7 (U-217, MIP-GIT-27, the 2.2 exceptions): a git OID GitHub names is the 40 lowercase hex characters of a 20-byte SHA-1 OID;
-// another form (the 64 of a SHA-256 repository among them) is refused before any OID is turned into bytes
-const OID_HEX = /^[0-9a-f]{40}$/;
-const oidsOk = (...hs) => hs.every((h) => typeof h === 'string' && OID_HEX.test(h));
-const OID_REASON = 'a git OID is not 40 lowercase hex characters (a 20-byte SHA-1 OID: MIP-GIT-27, the 2.2 exceptions)';
+// another form (the 64 of a SHA-256 repository among them) is refused before any OID is turned into bytes (audit-7-f1: the one gate,
+// src/git-oid.js; `raw` below is for the jti, an OID goes through oidBytes after the gate)
+const oidsOk = isOid;
 
 /** Reads the evidence (COSE_Sign1) payload without verification: the nonce and the target_scope_hash (the issuer verifies). */
 function evidenceFields(proof) {
@@ -168,7 +168,7 @@ export class HostedCheck {
     if (x.error) return this.#deny(head, x.error, { jti: x.t?.jti ?? null });
     if (!oidsOk(x.commit.tree?.sha, ...x.commit.parents.map((p) => p.sha))) return this.#deny(head, OID_REASON, { jti: x.t.jti });
     if (x.commit.parents.length !== 1 || x.commit.parents[0].sha !== x.parent || x.commit.tree.sha !== x.tree) return this.#deny(head, 'the parent list of the PR head commit is not [parent_oid], or its tree is not the tree_oid (MIP-GIT-11)', { jti: x.t.jti });
-    const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'read', runId: `pr-${payload.pull_request.number}-${head}`, git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
+    const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'read', runId: `pr-${payload.pull_request.number}-${head}`, git: new Map([['parent_oid', oidBytes(x.parent)], ['tree_oid', oidBytes(x.tree)]]), effect: async () => ({ outcome: 'REQUEST_DISPATCHED' }) });
     // an already consumed jti (the store has its record): the Permit is single-use, a second PR with it is refused by name
     if (r.idempotent) return this.#deny(head, `the Permit is already consumed (jti ${x.t.jti}, state ${r.record.get('state')}): a Permit is used once (MIP-PROTO-9)`, { jti: x.t.jti, kind: 'activation_denied' });
     if (!r.activated) return this.#deny(head, `reading ${this.#denied(r)}`, { jti: x.t.jti, kind: 'activation_denied' });
@@ -220,7 +220,7 @@ export class HostedCheck {
    */
   async #targetCheck(head, x) {
     const binding = x.pkg?.get('bindings')?.[x.permit.payload.get('binding_index')];
-    const bound = (tsha) => tsha && binding && same(binding.get('action_digest'), gitActionDigest({ repositoryId: this.scope.repositoryId, ref: this.scope.ref, parentOid: raw(x.parent), treeSha256: tsha }));
+    const bound = (tsha) => tsha && binding && same(binding.get('action_digest'), gitActionDigest({ repositoryId: this.scope.repositoryId, ref: this.scope.ref, parentOid: oidBytes(x.parent), treeSha256: tsha }));
     const proofRead = await this.#treeSha(x.tree);
     const proofTree = proofRead.sha;
     const expected = bound(proofTree) ? proofTree : null;
@@ -242,8 +242,8 @@ export class HostedCheck {
   async #failureReport(mg, head, x, tc) {
     const run = await this.#checkRun(mg.head_sha, { status: 'in_progress', title: 'RiftSeal: target check failed', summary: tc.reason });
     const payload = failureReportPayload({
-      jti: x.permit.payload.get(7), iat: this.cp.now(), parentOid: raw(x.parent), measuredHeadOid: raw(mg.head_sha), reason: tc.reason,
-      packageDigest: x.permit.payload.get('package_digest'), parents: head.parents.map((p) => raw(p.sha)),
+      jti: x.permit.payload.get(7), iat: this.cp.now(), parentOid: oidBytes(x.parent), measuredHeadOid: oidBytes(mg.head_sha), reason: tc.reason,
+      packageDigest: x.permit.payload.get('package_digest'), parents: head.parents.map((p) => oidBytes(p.sha)),
       expectedTreeSha256: tc.expected, observedTreeSha256: tc.observed, checkRunId: run.id,
     });
     const bytes = signFailureReport(payload, this.executorKey);
@@ -312,7 +312,7 @@ export class HostedCheck {
       if (run.has) this.log?.(`consumption: the group head carries a ${CHECK_NAME} check run, but the record is ATTEMPTED without an observer entry; the target check runs again and decides, not that check run`);
       return this.#resumeTarget(ctx, st);
     }
-    const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', raw(x.parent)], ['tree_oid', raw(x.tree)]]), targetKind: 'git', effect: () => this.#effect(ctx, st) });
+    const r = await this.cp.consume({ permitBytes: x.permit.bytes, permit: x.permit.payload, evidence: x.t.proof, targetScopeHash: x.ev.tsh, check: 'consume', git: new Map([['parent_oid', oidBytes(x.parent)], ['tree_oid', oidBytes(x.tree)]]), targetKind: 'git', effect: () => this.#effect(ctx, st) });
     // MIP 1.2ap U-74 (MIP-CONF-437): a rerun for an already consumed jti is an idempotent read of the stored record, without a new activation
     if (r.idempotent) return { ok: r.record.get('state') === 'COMMITTED', idempotent: true, state: r.record.get('state'), reason: r.record.get('reason') ?? null };
     if (!r.activated) return this.#deny(mg.head_sha, this.#denied(r), { jti: x.t.jti, packageDigest: x.permit.payload.get('package_digest'), kind: 'activation_denied' });

@@ -11,7 +11,8 @@ import { decode } from '../cbor.js';
 import { parseTrailers } from '../executor/github-hook/trailers.js';
 import { treeSha256, TreeError } from '../executor/github-hook/tree.js';
 import { gitActionDigest } from '../executor/package.js';
-import { gitReader, GitError, OID, ZERO_OID } from './git.js';
+import { gitReader, GitError, ZERO_OID } from './git.js';
+import { oidBytes, OID_REASON } from '../git-oid.js';
 import { parseRefLines, pushOptions, proofFromOptions, ReceiveError, CERT_STATUSES } from './receive.js';
 import { findPermitByJti } from './chain.js';
 import { ChainError, CHAIN_REF, RESERVED_NAMESPACE } from '../executor/github-hook/permit-chain.js';
@@ -26,8 +27,9 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 /** audit-7 (U-217): the bytes of a git OID, only from its 40 lowercase hex characters (a 20-byte SHA-1 OID: MIP-GIT-2, the 2.2 exceptions). */
 const oidRaw = (h) => {
-  if (!OID.test(h)) throw new ReceiveError(`not a git OID of 40 lowercase hex characters: ${JSON.stringify(String(h)).slice(0, 80)} (MIP-GIT-2, the 2.2 exceptions)`);
-  return raw(h);
+  const b = oidBytes(h); // audit-7-f1: the one gate (src/git-oid.js)
+  if (!b) throw new ReceiveError(`not a git OID of 40 lowercase hex characters: ${JSON.stringify(String(h)).slice(0, 80)} (MIP-GIT-2, the 2.2 exceptions; ${OID_REASON})`);
+  return b;
 };
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 

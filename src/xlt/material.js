@@ -6,6 +6,8 @@ import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { requestActionDigest } from '../broker/canonical.js';
 import { gitActionDigest } from '../executor/package.js';
+import { oidBytes, OID_REASON } from '../git-oid.js';
+import { MATERIAL_MISMATCH, XltError } from './registry.js';
 
 /** JSON-like value → CBOR-encodable (object → Map; a Map stays a Map; the key order is fixed by the deterministic encoding). */
 export function toCbor(v) {
@@ -30,7 +32,12 @@ export function materialDigest(kind, m) {
     const body = m.request.body?.binary !== undefined ? new Uint8Array(Buffer.from(m.request.body.binary, 'base64')) : m.request.body;
     return requestActionDigest({ ...m.request, body });
   }
-  if (kind === 'git') return gitActionDigest({ repositoryId: m.repository_id, ref: m.ref, parentOid: hexBytes(m.parent_oid), treeSha256: hexBytes(m.tree_sha256) });
+  if (kind === 'git') {
+    // audit-7-f1 (U-217): the parent_oid of the git material is a 20-byte OID; another form is no preimage of a git action_digest
+    const parentOid = oidBytes(m.parent_oid);
+    if (!parentOid) throw new XltError(MATERIAL_MISMATCH, `the git material's parent_oid: ${OID_REASON} (MIP-XLT-10)`);
+    return gitActionDigest({ repositoryId: m.repository_id, ref: m.ref, parentOid, treeSha256: hexBytes(m.tree_sha256) });
+  }
   return kindActionDigest(kind, m);
 }
 

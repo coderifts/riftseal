@@ -5,6 +5,7 @@
 import { encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
 import { httpOf } from '../../issuer/github/rest.js';
+import { oidBytes, OID_REASON } from '../../git-oid.js';
 
 export const GIT_MODES = Object.freeze({ 100644: 33188, 100755: 33261, 120000: 40960, 160000: 57344 });
 const KIND = { 33188: 'blob', 33261: 'blob', 40960: 'symlink', 57344: 'submodule' };
@@ -79,7 +80,12 @@ export async function fetchTree(app, { owner, repo }, treeOid) {
   const out = [];
   for (const e of t.body.tree.filter((x) => x.type !== 'tree')) {
     // path-scope-1: `object` is the entry's git OID (hex) for the listing (changedPaths); the tree encoding does not read it
-    if (e.mode === '160000') { out.push({ path: e.path, mode: e.mode, oid: new Uint8Array(Buffer.from(e.sha, 'hex')), object: e.sha }); continue; }
+    if (e.mode === '160000') {
+      // audit-7-f1 (U-217): the submodule value of the tree encoding is the 20-byte OID; another form is no encodable tree (not transient)
+      const oid = oidBytes(e.sha);
+      if (!oid) throw new TreeError(`submodule ${e.path}: ${OID_REASON} (MIP-GIT-9)`);
+      out.push({ path: e.path, mode: e.mode, oid, object: e.sha }); continue;
+    }
     const b = await app.call('GET', `/repos/${owner}/${repo}/git/blobs/${e.sha}`);
     if (b.status !== 200) throw new TreeError(`blob ${e.sha}: ${httpOf(b)}`, { transient: transientStatus(b.status) });
     const bytes = Buffer.from(b.body.content, 'base64');

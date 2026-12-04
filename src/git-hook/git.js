@@ -5,7 +5,10 @@
 import { execFileSync } from 'node:child_process';
 import { GIT_TIMEOUT_MS, timedOut } from '../timed-exec.js';
 
-export const OID = /^[0-9a-f]{40}$/;
+// audit-7-f1: the one 40-hex gate of a git OID (src/git-oid.js), under the name this module's users import
+import { OID_HEX } from '../git-oid.js';
+
+export const OID = OID_HEX;
 export const ZERO_OID = '0'.repeat(40);
 /** The variables passed from the receive-pack environment to git (push options and the push certificate belong to the hook logic). */
 export const GIT_ENV = Object.freeze(['GIT_DIR', 'GIT_QUARANTINE_PATH', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']);

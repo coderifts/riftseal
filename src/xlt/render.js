@@ -9,7 +9,7 @@ import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { sameBytes } from '../verifier/keys.js';
 import { materialDigest } from './material.js';
-import { XltError, translatorDigest } from './registry.js';
+import { MATERIAL_MISMATCH, XltError, translatorDigest } from './registry.js';
 import { escapeVisible } from './text.js';
 
 /** The render in the 2.2 `display-digest` preimage form (the four fields, in this order; the encoding is deterministic). */
@@ -86,7 +86,7 @@ export function renderBinding({ pkg, bindingIndex, material, registry, schemas =
   const d = translatorDigest(t);
   const listed = (pkg.get('translators') ?? []).some((x) => x.get('type') === t.type && x.get('version') === t.version && sameBytes(x.get('digest'), d));
   if (!listed) throw new XltError('E_NO_TRANSLATOR', `the ${t.kind}/${t.version} translator is not on the package translators list`);
-  if (!sameBytes(materialDigest(material.kind, material.body), binding.get('action_digest'))) throw new XltError('E_MATERIAL_MISMATCH', 'the material is not the preimage of the binding action_digest (MIP-XLT-10)');
+  if (!sameBytes(materialDigest(material.kind, material.body), binding.get('action_digest'))) throw new XltError(MATERIAL_MISMATCH, 'the material is not the preimage of the binding action_digest (MIP-XLT-10)');
   const pinned = material.kind === 'http-api' ? { ...schemas, operations: Object.fromEntries(Object.entries(schemas.operations ?? {}).map(([k, s]) => [k, registry.schema(s)])) } : schemas;
   const a = t.render(material.body, { schemas: pinned });
   const b = t.render(material.body, { schemas: pinned });

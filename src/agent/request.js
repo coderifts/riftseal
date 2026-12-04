@@ -29,6 +29,7 @@ import { restClient, GITHUB_CALL_TIMEOUT_MS } from '../issuer/github/rest.js';
 import { approverAgentClient } from '../approver/client.js';
 import { REQUEST_TTL_S } from '../approver/service.js';
 import { descriptorOf, newestBuiltin } from '../xlt/registry.js';
+import { isOid, oidBytes, OID_REASON } from '../git-oid.js';
 import { LEEWAY } from '../issuer/constants.js';
 import { DEFAULT_CONFIG } from '../issuer/issuer.js';
 
@@ -62,6 +63,8 @@ const GIT = descriptorOf(newestBuiltin('git'));
 const M = (e) => new Map(e);
 const hex = (b) => Buffer.from(b).toString('hex');
 const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
+/** audit-7-f1 (U-217): an OID GitHub answered, only as 40 lowercase hex characters (a 20-byte SHA-1 OID); another form is refused. */
+const oidOf = (what, h) => { if (!isOid(h)) throw new AgentError(`${what}: ${OID_REASON}: ${JSON.stringify(String(h)).slice(0, 80)}`); return h; };
 const iso = (t) => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 /** installer-2: the issuer endpoint's certificate does not name the address agent.json gives (checked against the pinned CA). */
@@ -368,7 +371,7 @@ async function requestWith(o, a, state) {
   };
   const gh = { call: async (method, path, opts = {}) => rest.call(method, path, { ...opts, auth: `token ${await token()}` }) };
   const ok = (r, what) => { if (r.status < 200 || r.status > 299) throw new AgentError(`${what}: HTTP ${r.status}${r.body?.message ? ` (${r.body.message})` : ''}`); return r.body; };
-  const parent = ok(await gh.call('GET', `${base}/git/ref/${ref.replace(/^refs\//, '')}`), 'the protected ref').object.sha;
+  const parent = oidOf('the protected ref', ok(await gh.call('GET', `${base}/git/ref/${ref.replace(/^refs\//, '')}`), 'the protected ref').object.sha);
   const baseTree = ok(await gh.call('GET', `${base}/git/commits/${parent}`), 'the parent commit').tree.sha;
   const known = new Set((ok(await gh.call('GET', `${base}/git/trees/${baseTree}`, { query: { recursive: 1 } }), 'the parent tree').tree ?? []).filter((e) => e.type === 'blob').map((e) => e.sha));
   const entries = directoryTree(resolve(o.treeDir));
@@ -380,7 +383,7 @@ async function requestWith(o, a, state) {
     if (!known.has(sha)) { ok(await gh.call('POST', `${base}/git/blobs`, { body: { content: Buffer.from(bytes).toString('base64'), encoding: 'base64' } }), `blob ${e.path}`); known.add(sha); }
     rows.push({ path: e.path, mode: e.mode, type: 'blob', sha });
   }
-  const treeOid = ok(await gh.call('POST', `${base}/git/trees`, { body: { tree: rows } }), 'tree').sha;
+  const treeOid = oidOf('the tree GitHub created', ok(await gh.call('POST', `${base}/git/trees`, { body: { tree: rows } }), 'tree').sha);
   const remote = treeSha256(await fetchTree(gh, { owner, repo }, treeOid));
   if (Buffer.compare(Buffer.from(remote), Buffer.from(local)) !== 0) throw new AgentError(`GitHub's tree ${treeOid} does not give the directory's tree_sha256 (${hex(local)})`);
   say(`tree: ${treeOid} on ${parent} (${entries.length} files, tree_sha256 ${hex(local)})`);
@@ -397,7 +400,7 @@ async function requestWith(o, a, state) {
   const stamp = `${now()}-${randomBytes(3).toString('hex')}`;
   const policy = dep.get('policy'); const mandate = dep.get('mandate');
   const sealed = sealPackage({
-    bindings: [gitBinding({ repositoryId, ref, parentOid: raw(parent), treeSha256: local, domain: `github:${work}#agent-${stamp}` })],
+    bindings: [gitBinding({ repositoryId, ref, parentOid: oidBytes(parent), treeSha256: local, domain: `github:${work}#agent-${stamp}` })],
     policyDigest: digest('policy-digest', decode(policy)[2]), mandateDigest: digest('mandate-digest', decode(mandate)[2]), workloadId: a.workloadId, executorId: 'riftseal-agent',
     expiresAt: now() + 3600, commitments: [{ path: ['base_versions', ref], value: parent }], translators: [GIT],
   });
@@ -430,7 +433,7 @@ async function requestWith(o, a, state) {
   const shown = records[0].get('content')[2];
   const checkInstallationId = Number(dep.get('aud').split(':')[1]); // aud is "<check App ID>:<its installation ID>"
   const targetScope = M([['repository_id', repositoryId], ['installation_id', checkInstallationId], ['ref', ref], ['repository_full_name', work]]);
-  const req = permitRequest({ pkg: sealed.pkg, aud: dep.get('aud'), executorKid: dep.get('executor_kid'), targetScope, approvals: records, displayDigest: shown, taskId: `agent-${stamp}`, gitTreeOid: raw(treeOid) });
+  const req = permitRequest({ pkg: sealed.pkg, aud: dep.get('aud'), executorKid: dep.get('executor_kid'), targetScope, approvals: records, displayDigest: shown, taskId: `agent-${stamp}`, gitTreeOid: oidBytes(treeOid) });
   const permitBytes = answer('the Permit request', await call('/v1/permit', req, { timeoutMs: PERMIT_TIMEOUT_S * 1000 })).get('permit');
   const permit = decode(decode(permitBytes)[2]);
   const jti = hex(permit.get(7));
@@ -440,7 +443,7 @@ async function requestWith(o, a, state) {
   say(`activation window ends: ${Number.isSafeInteger(permit.get(4)) ? iso(permit.get(4)) : 'not named (the Permit has no not_after)'} (the Permit's not_after; the issuer's leeway ${LEEWAY} s, ${ttlText(ttl)})`);
 
   // 4. the executor publishes the Permit and signs the evidence; the commit, the branch, the PR. live-8: the wait is the Permit's window
-  const prep = answer('the executor\'s preparation', await prepareCall(o, a, issuer, say, ask([['permit', permitBytes], ['package', sealed.pkg], ['parent_oid', raw(parent)], ['tree_oid', raw(treeOid)]]), { jti, notAfter: permit.get(4), now, state, maxS: prepareCeiling(ttl) }));
+  const prep = answer('the executor\'s preparation', await prepareCall(o, a, issuer, say, ask([['permit', permitBytes], ['package', sealed.pkg], ['parent_oid', oidBytes(parent)], ['tree_oid', oidBytes(treeOid)]]), { jti, notAfter: permit.get(4), now, state, maxS: prepareCeiling(ttl) }));
   say(`chain: the Permit published by the executor (${prep.get('chain_oid')})`);
   const trailers = trailerBlock({ jti, packageDigest: hex(sealed.digest), permitDigest: hex(prep.get('permit_digest')), proof: prep.get('proof') });
   const message = o.message ?? `riftseal agent request ${stamp}`;

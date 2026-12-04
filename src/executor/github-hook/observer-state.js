@@ -5,21 +5,27 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { writeDurable } from '../../durable-file.js';
 import { permitTrailers } from './trailers.js';
+import { isOid } from '../../git-oid.js';
 
 export const OBSERVE_FILE = 'observations.json';
 /** How far back on the first-parent chain of the ref the head of an entry without a file entry is searched. */
 export const HEAD_SEARCH_DEPTH = 50;
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** The pending observations file: { list, state: 'ok' | 'missing' | 'unreadable', error }. */
+/**
+ * The pending observations file: { list, state: 'ok' | 'missing' | 'unreadable', error, dropped }. audit-7-f1 (U-217): an entry's `head`
+ * is the receipt's observed tip, the text of a 20-byte OID; an entry with another head is not taken (its jti in `dropped`), so its
+ * record is observed through the ref, without the file's receipt ingredients.
+ */
 export function readObservations(file) {
-  if (!file || !existsSync(file)) return { list: [], state: 'missing', error: null };
+  if (!file || !existsSync(file)) return { list: [], state: 'missing', error: null, dropped: [] };
   try {
-    const list = JSON.parse(readFileSync(file, 'utf8'));
-    if (!Array.isArray(list) || !list.every((e) => e && typeof e.jti === 'string')) return { list: [], state: 'unreadable', error: 'not a list of observation entries' };
-    return { list, state: 'ok', error: null };
+    const all = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(all) || !all.every((e) => e && typeof e.jti === 'string')) return { list: [], state: 'unreadable', error: 'not a list of observation entries', dropped: [] };
+    const ok = (e) => e.head === undefined || e.head === null || isOid(e.head);
+    return { list: all.filter(ok), state: 'ok', error: null, dropped: all.filter((e) => !ok(e)).map((e) => e.jti) };
   } catch (err) {
-    return { list: [], state: 'unreadable', error: err.message };
+    return { list: [], state: 'unreadable', error: err.message, dropped: [] };
   }
 }
 

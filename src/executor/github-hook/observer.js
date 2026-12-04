@@ -30,6 +30,8 @@ import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
 import { OBSERVE_FILE, findHeadOf, lastRecords, readObservations, writeObservations } from './observer-state.js';
 import { RECEIPT_REF } from './receipt-ref.js';
 import { httpOf } from '../../issuer/github/rest.js';
+import { isOid, oidBytes, OID_REASON } from '../../git-oid.js';
+import { newTipError } from './receipt.js';
 
 /** receipt-ref-2: the summary line while the receipt bundle is not on the receipt ref (fixed). */
 export const RECEIPT_REF_MISSING = `Receipt bundle: not published on ${RECEIPT_REF} yet; the runtime retries the publication and its log names every attempt.`;
@@ -124,6 +126,7 @@ export class TransitionObserver {
   load() {
     const f = readObservations(this.file);
     if (f.state === 'unreadable') this.log(`transition observation: ${this.file} is unreadable (${f.error}); the pending observations come from the store's ATTEMPTED records, without the receipt ingredients`);
+    for (const jti of f.dropped ?? []) this.log(`transition observation: ${newTipError('').code}: the entry of ${jti} in ${this.file} is not taken: its head is not a 20-byte OID (${OID_REASON}); the record is observed through the ref, without the file's receipt ingredients`);
     const records = lastRecords(this.cp.store);
     const byJti = new Map(f.list.map((e) => [e.jti, e]));
     const withReceipt = this.receiptJtis ? this.receiptJtis() : null;
@@ -176,6 +179,8 @@ export class TransitionObserver {
 
   /** A deferred activation: the group head and what the receipt needs. */
   add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], sizeUnknown = null, checkRunId, startedAt, observedBy = undefined }) {
+    // audit-7-f1 (U-217): the group head is the receipt's new tip, a 20-byte OID; another form writes no observation (the receipt's code)
+    if (!isOid(head)) throw newTipError(`the merge group head of ${jti}: ${OID_REASON}`);
     // agent-auth-2a: `writers`, the writer count outside the executor at consumption (the receipt's INVENTORY_CLEAN needs 0), and
     // their keys for the check run summary. hosted-sweep-1 (1): the hosted check's readback path adds the entry before the
     // consumption point's COMMITTED (`observedBy` 'readback'), so that a crash after that commit finds it on the next load
@@ -304,7 +309,9 @@ export class TransitionObserver {
     const enforce = this.enforceFor(e);
     try {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
-      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: raw(e.head), observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
+      const tip = oidBytes(e.head);
+      if (!tip) throw newTipError(`the observed head of ${e.jti}: ${OID_REASON}`);
+      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: tip, observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
       // hosted-sweep-1 (5): a receipt its own verifier does not accept (exit 0) is not published and not retried; it stays where the
       // writer put it, for inspection, and the entry stops as receipt_invalid

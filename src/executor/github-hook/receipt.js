@@ -7,6 +7,9 @@ export class HostedReceiptError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'HostedReceiptError'; this.code = code; }
 }
 
+/** audit-7-f1: the error of a new tip that is not the 20-byte OID: the receipt writer's, and the observer's for a group head (one place). */
+export const newTipError = (detail) => new HostedReceiptError('E_NEW_TIP_OID', detail);
+
 /**
  * @param o the observe/enforced receipt fields, and { enforcement: 'observe' | 'required_check_post', newTipOid (20 bytes), prCount,
  *   observedVia (schema-3: the signal that observed the transition, push | merge_group_destroyed | poll) }
@@ -20,6 +23,6 @@ export function hostedReceiptPayload(o) {
   if (o.enforcement === 'observe') return observeReceiptPayload({ ...o, mergeGroupSize: o.prCount ?? null });
   if (o.enforcement !== 'required_check_post') throw new HostedReceiptError('E_ENFORCEMENT', 'the hosted check enforcement is observe or required_check_post (MIP-GIT-26)');
   if (o.prCount !== 1) throw new HostedReceiptError('E_MERGE_GROUP_PRS', `required_check_post cannot be written for the commit of a merge group with several PRs (${o.prCount}) (MIP-DIV-8, MIP-GIT-17)`);
-  if (!(o.newTipOid instanceof Uint8Array && o.newTipOid.length === 20)) throw new HostedReceiptError('E_NEW_TIP_OID', 'the merge result commit OID is 20 bytes (MIP-OBJ-23)');
+  if (!(o.newTipOid instanceof Uint8Array && o.newTipOid.length === 20)) throw newTipError('the merge result commit OID is 20 bytes (MIP-OBJ-23)');
   return new Map([...enforcedReceiptPayload({ ...o, mergeGroupSize: o.prCount }), ['new_tip_oid', o.newTipOid]]);
 }

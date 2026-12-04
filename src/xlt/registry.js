@@ -23,6 +23,9 @@ import { renderFileDiff2 } from './file-diff-2.js';
 import { renderGit3 } from './git-3.js';
 import { renderSql2 } from './sql-2.js';
 
+/** audit-7-f1: the code of a material that is no preimage of the binding action_digest (MIP-XLT-10): render.js and material.js. */
+export const MATERIAL_MISMATCH = 'E_MATERIAL_MISMATCH';
+
 export class XltError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'XltError'; this.code = code; }
 }
