@@ -1,0 +1,15 @@
+# MIP 1.2au backlog
+
+MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`) is the publication release; every further change goes into 1.2au. One item per line, with the round it came from; no dates, and no order beyond the first item.
+
+- Schema round 4, first: the RFC 9942 inclusion proof on receipts (unprotected header key 396) and the Permit-book checkpoint; on the anchors 396 is already present in 188 of 188 `conformance/bundles/*/anchor.cbor` files (measured in mip-close-1). Source: the schema-round pre-measurement (grok-semakor-pre), candidate 4.
+- Schema round 3: more than one TSA token per receipt; the 270 header (3161-ctt) changes from bstr to array. Source: grok-semakor-pre, candidate 3; crypto-agility-statement-v2, section 5.
+- Cryptographic agility: algorithm retirement on the pattern of the RETIRED_KEY_VALID_AT_ISSUE and RETIRED_KEY_UNANCHORED verdicts; a second algorithm, SLH-DSA, as a hybrid; a counter-signature of existing receipts; the CodeRifts verifier's rejection of ML-DSA-65 (`@coderifts/receipt-verifier` 1.2.1, `unsupported key algorithm`) as a recorded fact. Source: crypto-agility-statement-v2, sections 3 to 5; the crypto inventory (grok-crypto-inventory).
+- The witness, with the witness key on its own rotation path, separate from the signer keys. Source: crypto-agility-statement-v2, section 5.
+- Annex 18: count the throw sites instead of the quoted `E_` tokens (today `spec/mip/generator/changes12aq.py` `CODE` counts every quoted token, in comments and log text too). Source: audit-7-f1 (MIP-CONF-385, MIP-CONF-855).
+- `lease_queue_max` as a count: the field is seconds (MIP 2.1, MIP-PROTO-1, MIP-PROTO-2) and the waiting time is enforced; the length of the queue is not (a 65-item queue builds beside a max of 60). Source: audit-6-durability-f2, item 4.
+- Translator digest over the imports, not only the translator's own module file (`src/xlt/registry.js`, `src`: the sha256 of the module file's bytes). Source: audit-7-f1.
+- store-lock (`src/store-lock.js`): a takeover token `serve.pid.takeover.<pid>` left behind by a taker that died is taken over with the same pattern; the window in which the directory fsync after the link throws; a stale `serve.pid.<pid>.tmp` left by an interrupted `holdPidFile`. Source: audit-7-f2.
+- Texts: the JSON entries of `bundle.cbor` turn every read failure into `bundle.cbor: <name> is not JSON` (`src/verifier/bundle-file.js`, `python/riftseal_verifier/verifier/bundle.py`); the --pin note says `pin.json is not JSON` for an unreadable embedded pin.json (`withPinNote`, `with_pin_note`). Source: audit-7-f2.
+- Node 20 SIGABRT, an observation: a native abort during the full `npm test` on Node 20.20.2, two occurrences with the same stack (EC `KeyGenJob` destructor, `uv_mutex_lock`) in audit-7-f1 and audit-7-f2, not reproduced alone, Node 24 not affected; a third occurrence opens a round. An earlier abort with no stack recorded is in audit-5-parity-f1. Source: audit-7-f1, audit-7-f2.
+- Related work: the EBDP sentence; the positioning against the open AP2 issues. Source: audit-7 pre-measurement (grok-audit-7-pre), section 6; agent-wallet-demand-1.
