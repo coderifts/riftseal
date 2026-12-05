@@ -239,4 +239,25 @@ def test_rh1f_messages():
             f.write(bad)
         got = [_said(lambda: load_with_pin(directory=bundle_dir, pin_path=pf)),
                _said(lambda: load_with_pin(directory=d, trust_bundle_pin=True))]
-    assert got == [f"{pf} is not JSON", f"{os.path.join(d, 'pin.json')}: not UTF-8"]
+    assert got == [f"{pf}: not UTF-8", f"{os.path.join(d, 'pin.json')}: not UTF-8"]  # audit-7-f2: the --pin file names the reason too
+
+
+def test_audit7f2_pin_file_errors():
+    """audit-7-f2 (MIP 1.2at U-219, MIP-VER-25): the Python CLI on a --pin file the strict JSON reader refuses (not UTF-8, nested
+    deeper than 512, not JSON, duplicate key): the vector's one stderr line, which names the reader's reason as the bundle's own
+    pin.json does, its exit code, nothing on the standard output; test/audit-5-parity.test.js measures the JS CLI on the same
+    vectors and compares the two."""
+    p = V["pin_file_errors"]
+    bundle = path("conformance", "bundles", p["bundle"])
+    env = {**os.environ, "PYTHONPATH": path("python")}
+    got, want = {}, {}
+    with tempfile.TemporaryDirectory(prefix="rs-a7f2-pin-") as tmp:
+        for name, c in p["cases"].items():
+            pf = os.path.join(tmp, f"{name}.json")
+            with open(pf, "wb") as f:
+                f.write(bytes.fromhex(c["hex"]))
+            r = subprocess.run([sys.executable, "-m", "riftseal_verifier.cli", "--bundle", bundle, "--pin", pf],
+                               capture_output=True, text=True, env=env, cwd=path(), timeout=60)
+            got[name] = {"exit": r.returncode, "stdout": r.stdout, "stderr": r.stderr.removesuffix("\n")}
+            want[name] = {"exit": c["exit"], "stdout": "", "stderr": c["stderr"].replace("<pin>", pf)}
+    assert got == want

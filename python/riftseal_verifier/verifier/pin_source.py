@@ -99,9 +99,12 @@ def load_with_pin(directory=None, file=None, pin_path=None, trust_bundle_pin=Fal
         return bundle, {"mode": "bundle", "bundle_sha": _sha256(raw) if raw is not None else None, "compared": None}
     with open(pin_path, "rb") as f:
         configured_bytes = f.read()
-    configured = _parse_json(configured_bytes)
-    if configured is _NOT_JSON:
-        raise ValueError(f"{pin_path} is not JSON")
+    # audit-7-f2: the reason of the strict reading (not UTF-8, nested deeper than 512, not JSON, duplicate key), as the bundle
+    # directory's own pin.json names it (verifier/bundle.py), the JS pin source's text too
+    try:
+        configured = parse_json_bytes(configured_bytes)
+    except JsonBytesError as e:
+        raise JsonBytesError(f"{pin_path}: {e}") from None
     # the bundle's pin.json is not parsed for the verdict: the loader is given the configured pin in its place
     bundle = load_bundle_dir(directory, configured) if directory else load_bundle_file(file, configured)
     raw = _embedded_pin_bytes(directory, file)

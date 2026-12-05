@@ -52,6 +52,7 @@ import { agentWorkdirs, secretFileIssues, workdirPlacement } from './live.js';
 import { openFileStore } from '../../store/soft/file-store.js';
 import { loadWriterBaseline, WriterBaselineError, WRITER_BASELINE_FILE } from './writer-baseline.js';
 import { Controller, E_LEASE_HELD } from '../../store/soft/controller.js';
+import { holdPidFile, releasePidFile } from '../../store-lock.js';
 import { ConsumptionPoint } from '../../executor/consumption-point.js';
 import { signReceipt } from '../../executor/receipt.js';
 import { assembleBundle } from '../../executor/stub.js';
@@ -420,28 +421,19 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
 /**
  * audit-6 Folytatás 2: this process's id into the serve's pid file. audit-7 (U-217, MIP-PROTO-9): a living other process's id there
  * is a serve on the same store, and this start stops (E_LEASE_HELD), before it opens the store, writes the epochs or saves the
- * book; the pid file stays as it is. @returns the file
+ * book; the pid file stays as it is. audit-7-f2: the pid file is held exclusively for the serve's run (src/store-lock.js: created
+ * with `wx`; a dead holder's file taken over exclusively), the owner's `book sign` holds the same file, so neither starts while the
+ * other runs. @returns the file
  */
-function writeServePid(storeDir) {
-  const file = join(storeDir, SERVE_PID_FILE);
-  let held = null;
-  try { held = /^(\d+)\n$/.exec(readFileSync(file, 'utf8'))?.[1] ?? null; } catch { /* none */ }
-  if (held !== null && Number(held) !== process.pid) {
-    let alive = true;
-    try { process.kill(Number(held), 0); } catch (e) { alive = e.code === 'EPERM'; }
-    if (alive) {
-      throw new RuntimeError(E_LEASE_HELD, `a serve runs on ${storeDir} (process ${held}, ${file}): a second serve does not start on the same store (MIP-PROTO-9); nothing was written`);
-    }
-  }
-  mkdirSync(storeDir, { recursive: true, mode: 0o700 });
-  writeDurable(file, `${process.pid}\n`);
-  return file;
+function writeServePid(storeDir, faults) {
+  return holdPidFile(storeDir, {
+    name: SERVE_PID_FILE, at: faults?.at ?? null,
+    held: (pid, file) => new RuntimeError(E_LEASE_HELD, `a serve or the owner's book sign runs on ${storeDir} (process ${pid}, ${file}): a second serve does not start on the same store (MIP-PROTO-9); nothing was written`),
+  }).file;
 }
 
 /** The serve's pid file removed, when it still names this process. */
-function removeServePid(file) {
-  try { if (file && readFileSync(file, 'utf8') === `${process.pid}\n`) rmSync(file, { force: true }); } catch { /* not written, or another serve's */ }
-}
+const removeServePid = releasePidFile;
 
 /**
  * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log (free text),
@@ -523,7 +515,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
   // audit-6 Folytatás 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
-  started.pidFile = writeServePid(rc.storeDir);
+  started.pidFile = writeServePid(rc.storeDir, faults);
   const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
   const { store, fresh } = openFileStore({

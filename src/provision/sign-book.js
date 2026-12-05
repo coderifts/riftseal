@@ -5,10 +5,12 @@
 // lease); a pid file of a process that is gone is named and passed over. The book's entries are kept with their content unchanged,
 // chained and signed with the issuer key (src/issuer/permit-book.js signUnsignedBook); the unsigned bytes stay as
 // `issued-permits.json.book.v1`. A book already signed is checked and left as it is; a missing book is said, nothing is written.
-// audit-6 Folytatás 2: the serve writes its pid file at its start, before it loads the book; this step reads the pid file before it
-// loads the book and again right before it writes (a serve that started in between stops it the same way, nothing written).
+// audit-6 Folytatás 2: the serve writes its pid file at its start, before it loads the book. audit-7-f2: this step holds the same pid
+// file for its whole run (src/store-lock.js: created with `wx`, a dead holder's file taken over exclusively, removed at the end), so a
+// serve that starts while it signs stops (E_LEASE_HELD) and the step does not start under a running serve; a sign interrupted after
+// it took the file leaves its dead pid there, which the next serve or sign takes over.
 import { createPrivateKey } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { openPermit } from '../issuer/activation.js';
 import { LEEWAY } from '../issuer/constants.js';
@@ -16,29 +18,22 @@ import { EpochFileError } from '../issuer/epochs.js';
 import { ISSUED_PERMITS_FILE, signUnsignedBook, unsignedBookCopy } from '../issuer/permit-book.js';
 import { RUNTIME_KEYS, SERVE_PID_FILE, signerOf } from '../issuer/github/runtime.js';
 import { E_LEASE_HELD } from '../store/soft/controller.js';
+import { holdPidFile, releasePidFile } from '../store-lock.js';
 import { ProvisionError } from './journal.js';
-
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-
-/** The serve's process id from the pid file, or null (no file, or not a process id). */
-function servePid(file) {
-  try { const m = /^(\d+)\n$/.exec(readFileSync(file, 'utf8')); return m ? Number(m[1]) : null; } catch { return null; }
-}
 
 /** @param ctx { baseDir, now, out } @param o { runtimeDir (absolute) } @returns the result of signUnsignedBook */
 export function bookSign(ctx, { runtimeDir }) {
   const storeDir = join(runtimeDir, 'store');
-  const pidFile = join(storeDir, SERVE_PID_FILE);
-  /** A living serve's pid in the pid file stops the step (E_LEASE_HELD); @returns the pid named there, or null. */
-  const noServe = () => {
-    const p = servePid(pidFile);
-    if (p !== null && alive(p)) {
-      throw new ProvisionError(E_LEASE_HELD, `a serve runs on ${storeDir} (process ${p}, ${pidFile}): the book is not signed under a running serve; stop it, then run book sign again (nothing was written)`);
-    }
-    return p;
-  };
-  const pid = noServe();
-  if (existsSync(pidFile)) ctx.out(`${pidFile} names process ${pid ?? '(unreadable)'}, which is not running: passed over\n`);
+  const lock = holdPidFile(storeDir, {
+    name: SERVE_PID_FILE, at: ctx.faults?.at ?? null,
+    held: (p, f) => new ProvisionError(E_LEASE_HELD, `a serve or another book sign runs on ${storeDir} (process ${p}, ${f}): the book is not signed under a running serve; stop it, then run book sign again (nothing was written)`),
+  });
+  try { return signHeld(ctx, storeDir, lock); } finally { releasePidFile(lock.file); }
+}
+
+/** The step while it holds the store's pid file. */
+function signHeld(ctx, storeDir, lock) {
+  if (lock.tookOver !== null) ctx.out(`${lock.file} named process ${lock.tookOver}, which is not running: taken over\n`);
   let key;
   try { key = createPrivateKey(readFileSync(resolve(ctx.baseDir, RUNTIME_KEYS.issuer))); } catch {
     throw new ProvisionError('E_KEY_PLACEMENT', `the issuer signing key ${RUNTIME_KEYS.issuer} cannot be read: the book is signed with it (nothing was written)`);
@@ -49,7 +44,7 @@ export function bookSign(ctx, { runtimeDir }) {
   try {
     r = signUnsignedBook({
       file, signer, openPermit: (b) => openPermit({ signer }, b), now: ctx.now, leeway: LEEWAY,
-      beforeWrite: () => { ctx.faults?.at?.('book-sign:before-write'); noServe(); },
+      beforeWrite: () => { ctx.faults?.at?.('book-sign:before-write'); },
     });
   } catch (e) {
     if (e instanceof EpochFileError) throw new ProvisionError(e.code, e.detail);

@@ -521,9 +521,11 @@ Install list for the self-test and the hosted service:
   written before this release (unsigned). With `serve` stopped, the owner signs such a book once with
   `riftseal-provision book sign --runtime <dir>`: every entry is kept as it is (its revocation and its activated bit included),
   chained and signed with the issuer key, and the unsigned file stays as `issued-permits.json.book.v1`; a book signed already is
-  left as it is, and the step refuses to run while a `serve` runs on the store (`E_LEASE_HELD`, the `serve.pid` the serve writes in
-  the store directory at its start, before it loads the book; the step reads it before it loads the book and again right before it
-  writes). The book also keeps the retry count per
+  left as it is, and the step refuses to run while a `serve` runs on the store (`E_LEASE_HELD`). The step and `serve` both hold
+  `serve.pid` in the store directory for their whole run: each creates it exclusively with its process id (`serve` at its start,
+  before it loads the book) and removes it at its end, and a start that finds a living process there stops (`E_LEASE_HELD`,
+  nothing written), so a `serve` started while the step signs stops too. A `serve.pid` left by a process that is gone (an
+  interrupted step or start) is taken over by the next `serve` or step, by one of them only. The book also keeps the retry count per
   task (`retry_limit`, a count that never goes down) and the interactive pattern use, so a restart, also one after the Permit's
   window, gives no new try. A Permit that is never activated holds its domain's lease until its `not_after` plus the 30 s leeway,
   not longer, and a lease waits in its domain's queue at most the policy's `lease_queue_max` seconds after the veto window: one not

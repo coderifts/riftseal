@@ -1448,7 +1448,7 @@ test('audit-6 Folytatás 1 (U-216) book sign: an issued-Permit book of the earli
   });
 });
 
-test('audit-6 Folytatás 2 (U-216) book sign and the serve\'s start: book sign run while a serve starts, before the serve loads the issued-Permit book, stops (E_LEASE_HELD), the serve writes its pid file before that; a start that stops after writing it leaves no pid file, nor does the serve after its close; a serve that starts between book sign\'s load and its write stops it right before the write (E_LEASE_HELD, nothing written)', async () => {
+test('audit-6 Folytatás 2 (U-216) book sign and the serve\'s start: book sign run while a serve starts, before the serve loads the issued-Permit book, stops (E_LEASE_HELD), the serve writes its pid file before that; a start that stops after writing it leaves no pid file, nor does the serve after its close; audit-7-f2: book sign holds the pid file for its run (at its write the file names its process, removed at its end), so no serve starts between its load and its write', async () => {
   await epochWorld(async (gw, d) => {
     const pidFile = join(d.storeDir, 'serve.pid');
     const bookFile = join(d.storeDir, 'issued-permits.json');
@@ -1468,14 +1468,14 @@ test('audit-6 Folytatás 2 (U-216) book sign and the serve\'s start: book sign r
       await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async () => {}, { at: (p) => { if (p === 'start:before-book') throw new Error('test: the start stops before the book'); } });
     } catch (e) { thrown = e.message; }
     got.stopped = [thrown, existsSync(pidFile)];
-    // (3) a serve that starts between book sign's load of the book and its write (book-sign:before-write writes a living pid)
+    // (3) audit-7-f2: book sign holds the pid file while it signs (a serve that starts then stops: test/audit-7-f2.test.js)
     writeFileSync(bookFile, '{}\n');
-    const r = await bookSign(gw, d, { at: (p) => { if (p === 'book-sign:before-write') writeFileSync(pidFile, `${process.pid}\n`); } });
-    got.beforeWrite = [r.code, named(r), readFileSync(bookFile, 'utf8') === '{}\n', existsSync(`${bookFile}.book.v1`)];
-    rmSync(pidFile, { force: true });
+    let atWrite = null;
+    const r = await bookSign(gw, d, { at: (p) => { if (p === 'book-sign:before-write') atWrite = existsSync(pidFile) ? readFileSync(pidFile, 'utf8') : null; } });
+    got.beforeWrite = [r.code, named(r), atWrite === `${process.pid}\n`, existsSync(pidFile), existsSync(`${bookFile}.book.v1`)];
     assert.deepEqual(got, {
       early: [1, 'E_LEASE_HELD', true], serve: [0, false], stopped: ['test: the start stops before the book', false],
-      beforeWrite: [1, 'E_LEASE_HELD', true, false],
+      beforeWrite: [0, 'exit 0', true, false, true],
     });
   });
 });

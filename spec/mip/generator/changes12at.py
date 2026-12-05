@@ -786,6 +786,32 @@ EDITS = [
      "recorded frame (new test MIP-CONF-898); the other rules"),
 ]
 
+# audit-7-f2 (U-219): the serve and the owner's book sign hold serve.pid for their run; the reason of a --pin file the JSON reading refuses
+U_219 = ("MIP-PROTO-9, MIP-VER-25 (audit-7-f2): the serve and the owner's book sign on one store, and the reason of a --pin file. "
+         "(1) The owner's `riftseal-provision book sign` and the serve hold `serve.pid` in the store directory for their whole run: "
+         "each creates it exclusively with its process id (the serve at its start, before it opens the store and loads the "
+         "issued-Permit book) and removes it at its end, and a start that finds the process id of a living process there stops "
+         "(E_LEASE_HELD, nothing was written); so a serve that starts while the step signs stops too. Before, the step read the file "
+         "before it loaded the book and again right before it wrote (U-216 (2)), and a serve that started in between went on. A "
+         "`serve.pid` left by a process that is gone (an interrupted step or start) is taken over by the next serve or step, by one "
+         "taker only. (2) A --pin file that the JSON reading of both verifiers refuses is named with its reason after its path, as "
+         "the bundle's own pin.json is (U-217 (3)): `not UTF-8`, `nested deeper than 512`, `not JSON` or `duplicate key`; before, "
+         "each was `is not JSON`; the CLI exit stays 2, not assessable. No new rule, conformance test, error code or field; code: "
+         "src/store-lock.js, src/issuer/github/runtime.js, src/provision/sign-book.js, src/verifier/pin-source.js, "
+         "python/riftseal_verifier/verifier/pin_source.py.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-219", "decision (wording)", U_219)]
+
+EDITS = [
+    *EDITS,
+    ("the 20-byte git OID and the duplicate JSON key, and U-218, the http-api translator version 2 (new rule MIP-XLT-17, new "
+     "tests MIP-CONF-896 and MIP-CONF-897) and the SealRequest without a recorded frame (new test MIP-CONF-898); the other rules",
+     "the 20-byte git OID and the duplicate JSON key, U-218, the http-api translator version 2 (new rule MIP-XLT-17, new tests "
+     "MIP-CONF-896 and MIP-CONF-897) and the SealRequest without a recorded frame (new test MIP-CONF-898), and U-219, the serve "
+     "and the owner's book sign on one store and the reason of a --pin file; the other rules"),
+]
+
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text

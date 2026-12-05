@@ -201,13 +201,13 @@ test('render-hardening-1 F1 (audit-5-review C, E; MIP 1.2at U-214, MIP-VER-25) o
     strict: RH1F_NUMBERS.map((n) => said(() => canonicalize(JSON.parse(n), { integersOnly: true }))),
   };
   assert.deepEqual(js, { reader: RH1F_READER, strict: RH1F_STRICT });
-  // the pin loaders: the --pin file that is not UTF-8 is "<path> is not JSON", the bundle directory's pin.json "<path>: not UTF-8"
+  // the pin loaders: the --pin file that is not UTF-8 and the bundle directory's pin.json are both "<path>: not UTF-8" (audit-7-f2)
   const tmp = mkdtempSync(join(tmpdir(), 'rs-rh1f-'));
   try {
     const dir = bundleDir(V.pin_bytes.bundle);
     const pf = join(tmp, 'pin.json'); writeFileSync(pf, fromHex(V.pin_bytes.bytes.bad_utf8_in_string));
     const d = join(tmp, 'dir'); cpSync(dir, d, { recursive: true }); writeFileSync(join(d, 'pin.json'), fromHex(V.pin_bytes.bytes.bad_utf8_in_string));
-    assert.deepEqual([said(() => loadWithPin({ dir, pinPath: pf })), said(() => loadWithPin({ dir: d, trustBundlePin: true }))], [`${pf} is not JSON`, `${join(d, 'pin.json')}: not UTF-8`]);
+    assert.deepEqual([said(() => loadWithPin({ dir, pinPath: pf })), said(() => loadWithPin({ dir: d, trustBundlePin: true }))], [`${pf}: not UTF-8`, `${join(d, 'pin.json')}: not UTF-8`]);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
   // the Python side on the same inputs (its reader and JCS need no dependency beyond the standard library)
   const python = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean).find((p) => spawnSync(p, ['-c', 'import json'], { stdio: 'ignore' }).status === 0);
@@ -215,4 +215,29 @@ test('render-hardening-1 F1 (audit-5-review C, E; MIP 1.2at U-214, MIP-VER-25) o
   const r = spawnSync(python, ['-I', '-c', RH1F_PY, join(ROOT, 'python'), JSON.stringify({ bytes: RH1F_BYTES, numbers: RH1F_NUMBERS })], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), js, 'the Python messages are the JS messages');
+});
+
+test('audit-7-f2 (MIP 1.2at U-219, MIP-VER-25) the --pin file the strict JSON reader refuses (not UTF-8, nested deeper than 512, not JSON, duplicate key): both CLIs give the vector\'s one stderr line, which names the reader\'s reason as the bundle\'s own pin.json does, and its exit code, with nothing on the standard output; python/tests/test_audit5_parity.py measures the Python CLI on the same vectors', (t) => {
+  const P = V.pin_file_errors;
+  const bundle = join(ROOT, 'conformance/bundles', P.bundle);
+  const python = [process.env.RIFTSEAL_PYTHON, 'python3', '/usr/bin/python3'].filter(Boolean)
+    .find((p) => spawnSync(p, ['-c', 'import cryptography'], { stdio: 'ignore' }).status === 0);
+  const tmp = mkdtempSync(join(tmpdir(), 'rs-a7f2-pin-'));
+  try {
+    const got = {}; const want = {};
+    for (const [name, c] of Object.entries(P.cases)) {
+      const pf = join(tmp, `${name}.json`); writeFileSync(pf, fromHex(c.hex));
+      const args = ['--bundle', bundle, '--pin', pf];
+      const js = spawnSync(process.execPath, [join(ROOT, 'bin/riftseal-verify.js'), ...args], { encoding: 'utf8', cwd: ROOT });
+      const shape = (r) => ({ exit: r.status, stdout: r.stdout, stderr: r.stderr.replace(/\n$/, '') });
+      want[name] = { exit: c.exit, stdout: '', stderr: c.stderr.replace('<pin>', pf) };
+      got[name] = shape(js);
+      if (python) {
+        const py = spawnSync(python, ['-m', 'riftseal_verifier.cli', ...args], { encoding: 'utf8', cwd: ROOT, env: { PATH: process.env.PATH, PYTHONPATH: join(ROOT, 'python') } });
+        assert.deepEqual(shape(py), got[name], `${name}: the Python CLI is the JS CLI`);
+      }
+    }
+    assert.deepEqual(got, want);
+    if (!python) t.diagnostic('no Python with the cryptography module here: the Python CLI is measured by python/tests/test_audit5_parity.py only');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

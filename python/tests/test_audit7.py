@@ -29,8 +29,8 @@ def test_audit7_new_tip_oid_is_20_bytes():
 
 def test_audit7_cli_duplicate_key_pin():
     """The Python CLI on a pin.json with a duplicate key (the JS test/audit-7.test.js counterpart): exit 2, one stderr line naming
-    nothing on standard output; the bundle's own pin.json names the duplicate key, a --pin file gets that branch's message (is not
-    JSON), as the JS."""
+    nothing on standard output; the bundle's own pin.json names the duplicate key, and (audit-7-f2) a --pin file names it too, as the
+    JS."""
     v = load_json("test", "vectors", "audit-5-parity.json")
     data = bytes.fromhex(v["pin_bytes"]["bytes"]["duplicate_key_root"])
     src = path("conformance", "bundles", v["pin_bytes"]["bundle"])
@@ -49,5 +49,5 @@ def test_audit7_cli_duplicate_key_pin():
         with open(pf, "wb") as f:
             f.write(data)
         got = {"bundle": run("pin.json: duplicate key", "--bundle", d, "--trust-bundle-pin"),
-               "configured": run("pin.json is not JSON", "--bundle", src, "--pin", pf)}
+               "configured": run("pin.json: duplicate key", "--bundle", src, "--pin", pf)}
     assert got == {"bundle": [2, "", 1, True], "configured": [2, "", 1, True]}

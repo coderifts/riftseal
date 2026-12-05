@@ -120,7 +120,7 @@ test('audit-7 (2, U-217, MIP-GIT-2) the self-hosted hook refuses a push line wit
 const ROOT = new URL('../', import.meta.url).pathname;
 const VECTORS = JSON.parse(readFileSync(join(ROOT, 'test/vectors/audit-5-parity.json'), 'utf8'));
 
-test('audit-7 (3, U-217, MIP-VER-25) the JS verifier CLI refuses a pin.json with a duplicate key on the JsonBytesError branch: exit 2, one stderr line, nothing on standard output; the bundle\'s own pin.json names the duplicate key, a --pin file gets that branch\'s message (is not JSON); python/tests/test_audit7.py runs the Python CLI on the same bytes', () => {
+test('audit-7 (3, U-217, MIP-VER-25) the JS verifier CLI refuses a pin.json with a duplicate key on the JsonBytesError branch: exit 2, one stderr line, nothing on standard output; the bundle\'s own pin.json names the duplicate key, and (audit-7-f2) a --pin file names it too; python/tests/test_audit7.py runs the Python CLI on the same bytes', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'rs-a7-dup-'));
   try {
     const bytes = Buffer.from(VECTORS.pin_bytes.bytes.duplicate_key_root, 'hex');
@@ -131,7 +131,7 @@ test('audit-7 (3, U-217, MIP-VER-25) the JS verifier CLI refuses a pin.json with
     const shape = (r, why) => [r.status, r.stdout, r.stderr.trim().split('\n').length, why.test(r.stderr)];
     assert.deepEqual({
       bundle: shape(run('--bundle', d, '--trust-bundle-pin'), /pin\.json: duplicate key$/m),
-      configured: shape(run('--bundle', join(ROOT, 'conformance/bundles', VECTORS.pin_bytes.bundle), '--pin', pf), /pin\.json is not JSON$/m),
+      configured: shape(run('--bundle', join(ROOT, 'conformance/bundles', VECTORS.pin_bytes.bundle), '--pin', pf), /pin\.json: duplicate key$/m),
     }, { bundle: [2, '', 1, true], configured: [2, '', 1, true] });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

@@ -10,7 +10,7 @@ import { decode } from '../cbor.js';
 import { verifyBundle } from './index.js';
 import { loadBundleDir } from './bundle.js';
 import { loadBundleFile } from './bundle-file.js';
-import { parseJsonBytes } from './json-bytes.js';
+import { parseJsonBytes, JsonBytesError } from './json-bytes.js';
 
 export const TRUST_ROOT_FIELDS = Object.freeze(['owner_keys', 'issuer_keys', 'recovery_keys']);
 export const PIN_USAGE_NONE = 'a bundle verdict needs the pin: --pin <pin.json> (the configured pin; the bundle\'s pin.json is not read) or --trust-bundle-pin (the bundle\'s own pin.json, which makes the verdict self-consistency only)';
@@ -76,8 +76,13 @@ export function loadWithPin({ dir, file, pinPath, trustBundlePin }) {
     return { bundle, source: { mode: 'bundle', bundleSha: embeddedBytes ? sha256(embeddedBytes) : null, compared: null } };
   }
   const configuredBytes = new Uint8Array(readFileSync(pinPath));
-  const configured = parseJson(configuredBytes);
-  if (configured === undefined) throw new Error(`${pinPath} is not JSON`);
+  // audit-7-f2: the reason of the strict reading (not UTF-8, nested deeper than 512, not JSON, duplicate key), as the bundle
+  // directory's own pin.json names it (src/verifier/bundle.js), the Python pin source's text too
+  let configured;
+  try { configured = parseJsonBytes(configuredBytes); } catch (e) {
+    if (e instanceof JsonBytesError) throw new Error(`${pinPath}: ${e.message}`);
+    throw e;
+  }
   // the bundle's pin.json is not parsed for the verdict: the loader is given the configured pin in its place
   const bundle = dir ? loadBundleDir(dir, { pin: configured }) : loadBundleFile(file, { pin: configured });
   const embeddedBytes = embeddedPinBytes({ dir, file });
