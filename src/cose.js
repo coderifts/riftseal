@@ -45,9 +45,22 @@ function checkKeyForAlg(alg, key) {
   }
 }
 
+// audit-9 (7): the P-256 group order; a signature's S above N/2 is written as N − S (low-S), the same signature for every verifier
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const P256_HALF_N = P256_N >> 1n;
+
+/** audit-9 (7): the low-S form of an r ‖ s P-256 signature (S ≤ N/2): S above N/2 becomes N − S; the verification is unchanged. */
+export function lowS(sig) {
+  const s = BigInt(`0x${Buffer.from(sig.subarray(32, 64)).toString('hex')}`);
+  if (s <= P256_HALF_N) return sig;
+  const out = new Uint8Array(sig);
+  out.set(Buffer.from((P256_N - s).toString(16).padStart(64, '0'), 'hex'), 32);
+  return out;
+}
+
 function rawSign(alg, tbs, privateKey) {
   if (alg === ALG.Ed25519) return new Uint8Array(cryptoSign(null, tbs, privateKey));
-  return new Uint8Array(cryptoSign('sha256', tbs, { key: privateKey, dsaEncoding: 'ieee-p1363' }));
+  return lowS(new Uint8Array(cryptoSign('sha256', tbs, { key: privateKey, dsaEncoding: 'ieee-p1363' })));
 }
 
 function rawVerify(alg, tbs, publicKey, sig) {

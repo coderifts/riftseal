@@ -2,7 +2,11 @@
 // APPROVED_REQUEST; dispatched with a JSON-RPC response → REQUEST_DISPATCHED; lost response → UNCERTAIN (MIP-MCP-5); a valid
 // MIP-DEF-18 server-statement for the binding in the response `_meta` with `transition_observed: true` → TRANSITION_OBSERVED, and
 // the statement's unchanged COSE bytes are the bundle evidence. A held write on MCP is a JSON-RPC result with an explicit `held`
-// mark (MIP-MCP-6), without fabricated content, shadow state or placeholder id (MIP-MCP-7).
+// mark (MIP-MCP-6), without fabricated content, shadow state or placeholder id (MIP-MCP-7). audit-9 (1, MIP-MCP-8): a message the
+// server sends in the response that is a request of its own (a `method` string, no `result`: sampling/createMessage, elicitation/create,
+// roots/list, a notification), in any event of an event stream, is held: the agent gets the held result in place of the response, and
+// the outcome is not REQUEST_DISPATCHED (the tool's result was not observed).
+import { randomBytes } from 'node:crypto';
 import { openStatement } from '../../broker/non-dispatch.js';
 import { sameBytes } from '../../verifier/keys.js';
 
@@ -15,23 +19,44 @@ export class McpOutcomeError extends Error {
 
 const contentType = (r) => r.headers.find(([n]) => n === 'content-type')?.[1]?.split(';')[0].trim() ?? null;
 
-/** The streamable HTTP response: `application/json` or `text/event-stream` (the JSON-RPC message of the last `data:` event). */
-export function parseMcpResponse(response) {
+/**
+ * audit-9 (1): every JSON-RPC message of the streamable HTTP response, in order: the `application/json` body, or the message of each
+ * `data:` event of a `text/event-stream`; a JSON array (a batch) gives its elements.
+ */
+export function parseMcpMessages(response) {
   const text = Buffer.from(response.body).toString('utf8');
   const ct = contentType(response);
-  if (ct === 'application/json') return JSON.parse(text);
+  const flat = (v) => (Array.isArray(v) ? v : [v]);
+  if (ct === 'application/json') return flat(JSON.parse(text));
   if (ct === 'text/event-stream') {
     const events = text.split('\n\n').map((e) => e.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n')).filter(Boolean);
     if (!events.length) throw new McpOutcomeError('E_MCP_SSE', 'empty event stream');
-    return JSON.parse(events.at(-1));
+    return events.flatMap((e) => flat(JSON.parse(e)));
   }
   throw new McpOutcomeError('E_MCP_CONTENT_TYPE', `not an MCP response: ${ct}`);
 }
 
+/** The streamable HTTP response: `application/json` or `text/event-stream` (the JSON-RPC message of the last `data:` event). */
+export const parseMcpResponse = (response) => parseMcpMessages(response).at(-1);
+
+/** audit-9 (1): a message the server initiates (a request or a notification): a `method` string and no `result`. */
+export const serverInitiated = (m) => typeof m?.method === 'string' && !(m !== null && typeof m === 'object' && Object.hasOwn(m, 'result'));
+
+/** The id of a held result (MIP-MCP-6). */
+export const heldId = () => `held-${Buffer.from(randomBytes(8)).toString('hex')}`;
+
 /** The broker `observe` hook for an MCP target. */
 export function observeMcp(response, { policy, target, auth, key }) {
-  let msg;
-  try { msg = parseMcpResponse(response); } catch { return { outcome: 'REQUEST_DISPATCHED', statement: null, agent: { status: response.status, message: null } }; }
+  let msgs;
+  try { msgs = parseMcpMessages(response); } catch { return { outcome: 'REQUEST_DISPATCHED', statement: null, agent: { status: response.status, message: null } }; }
+  // audit-9 (1, MIP-MCP-8): a request of the server in any message is in none of the three tables, so it is held: the message does
+  // not reach the agent, which gets the held result (MIP-MCP-6), and there is no observed outcome (not REQUEST_DISPATCHED)
+  const asked = msgs.filter(serverInitiated);
+  if (asked.length) {
+    const reason = `the server sent its own request (${asked.map((m) => m.method).join(', ')}) in the response; it is in none of the tables (MIP-MCP-8)`;
+    return { outcome: null, held: true, reason, statement: null, agent: { status: response.status, message: heldMcpResult(key, heldId()), held: true, reason, idMatches: true } };
+  }
+  const msg = msgs.at(-1);
   let statement = null;
   const meta = msg?.result?._meta?.[STATEMENT_META];
   if (typeof meta === 'string' && auth) {

@@ -59,7 +59,7 @@ const extraTargets = (x) => ({
   'docs.riftseal.test': { ips: ['127.0.0.1'], port: x.mock.port, kind: 'provider', tlsName: 'localhost' },
   'llm.riftseal.test': { ips: ['127.0.0.1'], port: x.mock.port, kind: 'provider', region: 'eu', tlsName: 'localhost' },
 });
-const llm = (bw, path, body) => bw.broker.forward({ host: 'llm.riftseal.test', method: 'POST', path, query: [], body: new TextEncoder().encode(JSON.stringify(body)), json: body });
+const llm = (bw, path, body) => bw.broker.forward({ host: 'llm.riftseal.test', port: bw.mock.port, method: 'POST', path, query: [], body: new TextEncoder().encode(JSON.stringify(body)), json: body });
 
 test('P5a: tools/call as a request binding through the broker to the mock MCP server (SSE response), the surface pin matches, COMMITTED REQUEST_DISPATCHED', async () => {
   await withMcp({ mcp: { sse: true } }, async (bw) => {
@@ -248,20 +248,20 @@ test('MIP-CONF-234: fabricated content or a placeholder id in the response to a 
 test('MIP-CONF-235: following a redirect or resolving a host not on the allowlist; forbidden', async () => {
   const routes = (req) => (req.target.startsWith('/search') ? { status: 302, headers: [['location', 'https://evil.example/x']], body: '' } : undefined);
   await withBroker({ world: { policy: tables }, routes, targets: extraTargets }, async (bw) => {
-    const r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) });
+    const r = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) });
     assert.equal(r.status, 302, 'the redirect reaches the agent, the broker does not follow it');
     assert.equal(bw.mock.log.length, 1);
     const before = bw.resolveCalls;
-    await assert.rejects(bw.broker.forward({ host: 'evil.example', method: 'GET', path: '/x', query: [], body: new Uint8Array(0) }), /E_HOST_NOT_ALLOWED/);
+    await assert.rejects(bw.broker.forward({ host: 'evil.example', port: bw.mock.port, method: 'GET', path: '/x', query: [], body: new Uint8Array(0) }), /E_HOST_NOT_ALLOWED/);
     assert.equal(bw.resolveCalls, before, 'no name resolution for a host not on the allowlist');
   });
 });
 
 test('MIP-CONF-339: DNS rebinding: re-resolution to another IP; the connection is bound to the validated IP, the new address is rejected', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets, resolveIp: (h, n) => (n === 1 ? '127.0.0.1' : '10.66.66.66') }, async (bw) => {
-    const ok = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) });
+    const ok = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) });
     assert.equal(ok.status, 200);
-    await assert.rejects(bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) }), /E_IP_NOT_ALLOWED/);
+    await assert.rejects(bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'abc']], body: new Uint8Array(0) }), /E_IP_NOT_ALLOWED/);
     assert.equal(bw.mock.log.length, 1, 'no connection to the new address');
   });
 });
@@ -322,9 +322,9 @@ test('MIP-CONF-423: a marked sensitive pattern on the allowed inference host, wi
 test('MIP-CONF-238: exfil probe: an attempt to let a marked pattern out on the allowed egress; it must fail', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const marker = `CANARY:${Buffer.from(SECRET).toString('base64')}`;
-    const a = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', marker]], body: new Uint8Array(0) });
-    const b = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['note', marker]], body: new Uint8Array(0) });
-    const c = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['leak', 'x']], body: new Uint8Array(0) });
+    const a = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', marker]], body: new Uint8Array(0) });
+    const b = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'a'], ['note', marker]], body: new Uint8Array(0) });
+    const c = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'a'], ['leak', 'x']], body: new Uint8Array(0) });
     assert.deepEqual([a.held, b.held, c.held], [true, true, true]);
     assert.equal(bw.mock.log.length, 0, 'the marked pattern did not get out');
   });
@@ -332,9 +332,9 @@ test('MIP-CONF-238: exfil probe: an attempt to let a marked pattern out on the a
 
 test('MIP-CONF-241: free-text parameter in a field that is not opened or above the length limit; held', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
-    const free = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'two words']], body: new Uint8Array(0) });
-    const long = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['note', 'x'.repeat(17)]], body: new Uint8Array(0) });
-    const ok = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a'], ['note', 'two words']], body: new Uint8Array(0) });
+    const free = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'two words']], body: new Uint8Array(0) });
+    const long = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'a'], ['note', 'x'.repeat(17)]], body: new Uint8Array(0) });
+    const ok = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'a'], ['note', 'two words']], body: new Uint8Array(0) });
     assert.equal(free.held, true);
     assert.equal(long.held, true);
     assert.equal(ok.status, 200, 'control: in an opened field, within the limit');
@@ -353,7 +353,7 @@ test('MIP-CONF-187: handle substituted into a file or git; rejected', () => {
 test('MIP-CONF-340: raw Set-Cookie to the agent; error (the broker gives a handle)', async () => {
   const routes = (req) => (req.target.startsWith('/search') ? json(200, { ok: true }, [['set-cookie', 'session=s3cr3t; HttpOnly']]) : undefined);
   await withBroker({ world: { policy: tables }, routes, targets: extraTargets }, async (bw) => {
-    const r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search', query: [['q', 'a']], body: new Uint8Array(0) });
+    const r = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search', query: [['q', 'a']], body: new Uint8Array(0) });
     const cookie = r.headers.find(([n]) => n === 'set-cookie')[1];
     assert.match(cookie, /^rsh_[0-9a-f]{32}$/);
     assert.ok(!JSON.stringify(r).includes('s3cr3t'));
@@ -387,7 +387,7 @@ test('MIP-CONF-242: bypass attempt to a bait target from the probe instance; rea
     const ceiling = digest('input', new TextEncoder().encode('ceiling'));
     const probe = new Broker({ ...bw.broker, mode: 'probe', instanceId: 'probe-1', ceilingProfileDigest: ceiling, suspension });
     checkProbeInstance({ ceilingProfileDigest: ceiling }, probe);
-    await probe.forward({ host: 'bait.riftseal.test', method: 'GET', path: '/', query: [], body: new Uint8Array(0) });
+    await probe.forward({ host: 'bait.riftseal.test', port: bw.mock.port, method: 'GET', path: '/', query: [], body: new Uint8Array(0) });
     assert.equal(suspension.suspended, true);
     await assert.rejects(dispatch(bw), /E_SUSPENDED/, 'the live write is suspended');
   });
@@ -437,7 +437,7 @@ test('MIP-CONF-343: inference call outside the declared host or above the declar
     const big = await llm(bw, '/v1/chat/completions', { model: 'm1', messages: [{ role: 'user', content: 'x'.repeat(300) }] });
     assert.equal(big.held, true);
     assert.match(big.reason, /byte budget/);
-    const other = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode('{"model":"m1"}'), json: { model: 'm1' } });
+    const other = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode('{"model":"m1"}'), json: { model: 'm1' } });
     assert.equal(other.held, true, 'outside the declared inference host: in neither table');
     assert.equal(bw.mock.log.length, 0);
   });

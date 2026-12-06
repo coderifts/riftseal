@@ -166,7 +166,15 @@ export class ConsumptionPoint {
     if (!this.faults?.attemptBeforeActivation) this.#step('attempted', permit.get(7));
     if (att.state === 'REJECTED') return { activated: true, state: 'REJECTED', reason: att.reason, effect: false };
     if (!early) this.#step('effect', permit.get(7));
-    const outcome = early ?? await o.effect();
+    let outcome = early;
+    if (!early) {
+      try { outcome = await o.effect(); } catch (e) {
+        // audit-9 (4a, MIP-PROTO-12, R3): the effect threw after the ATTEMPTED record, so its result is not known: RECONCILING with
+        // `outcome: UNCERTAIN` (a lock until reconciliation), then the error goes on to the caller; before, the record stayed ATTEMPTED
+        this.store.reconcile(permit.get(7), lease, { crashAt: o.commitCrashAt });
+        throw e;
+      }
+    }
     // P7 (MIP-GIT-3): on the self-hosted hook, the successful outcome (COMMITTED) is written by post-receive after the ref update;
     // pre-receive writes only the ATTEMPTED and the REJECTED of a failed target check
     if (outcome.deferred) return { activated: true, state: 'ATTEMPTED', deferred: true, effect: false };

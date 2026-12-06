@@ -9,7 +9,7 @@ import { digest } from '../digest.js';
 import { TYP } from '../issuer/constants.js';
 import { ACTIVATION_EVIDENCE_TYP } from '../executor/receipt.js';
 import { sameBytes } from '../verifier/keys.js';
-import { DEFAULT_PORT, checkPath, mcpActionDigest, requestActionDigest } from './canonical.js';
+import { DEFAULT_PORT, checkPath, hostAuthority, mcpActionDigest, requestActionDigest } from './canonical.js';
 import { outboundRequest, serialize, wireDigest } from './wire.js';
 import { idempotencyKey } from './idempotency.js';
 import { sendOnce } from './transport.js';
@@ -217,10 +217,12 @@ export class Broker {
       this.outbox.mark(prep.key, 'read_back', { readback: readback?.status ?? null });
     }
     // audit-4 (M14): the response's set-cookie and secret headers as handles (observeHttp), as the agent gets them
+    // audit-9 (1): a held response (a request of the MCP server) keeps its body from the result as well; the agent has the held result
     return {
-      outcome: observed.outcome, evidence: observed.statement ?? null, sent: true, wireDigest: prep.wireDigest, response: { status: r.response.status, headers: observed.agent.headers, body: r.response.body },
+      outcome: observed.outcome, evidence: observed.statement ?? null, sent: true, wireDigest: prep.wireDigest,
+      response: { status: r.response.status, headers: observed.agent.headers, body: observed.held ? new Uint8Array(0) : r.response.body },
       agentResponse: observed.agent, redirectNotFollowed: r.response.status >= 300 && r.response.status < 400, readback,
-      unchangedTargetClaim: prep.target.kind === 'atomic',
+      unchangedTargetClaim: prep.target.kind === 'atomic', ...(observed.held ? { held: true, heldReason: observed.reason } : {}),
     };
   }
 
@@ -240,7 +242,8 @@ export class Broker {
 
   /**
    * A request without a Permit (read, inference, interactive): per the policy's three tables, otherwise held (MIP-MCP-8).
-   * @param req { host, method, path, query, body (bytes), json, interactive }
+   * @param req { host, port (the port its authority names; the scheme default without one), scheme (https without one), method, path,
+   *   query, body (bytes), json, interactive }
    */
   async forward(req) {
     // audit-4 (C1, M18): the path by its grammar before anything else (a query only in the query list, where the schema checks it)
@@ -259,6 +262,11 @@ export class Broker {
       if (bad) return held(`${bad} (MIP-MCP-15)`);
     }
     const { target, ip } = await this.#resolveTarget(req.host);
+    // audit-9 (8, M18b): the prepare's port binding on this path too: a frame goes only to the port its authority names; on another
+    // target port nothing goes out (no egress record, no bait, no frame), the request is held
+    const scheme = req.scheme ?? 'https';
+    const port = requestedPort({ scheme, port: req.port });
+    if (port !== target.port) return held(`the requested port ${port} is not the target port ${target.port}; a frame goes only to the port its authority names (MIP-MCP-9)`);
     if (kind === 'inference') {
       // audit-4 (M18): the inference rules on the bytes that go out, not on a json the caller gives beside them
       const d = inferenceDecision(this.policy, { ...req, json: sentJson(req.body) }, { region: target.region });
@@ -268,7 +276,8 @@ export class Broker {
     if (target.bait) this.suspension?.suspend(`the probe instance reached the bait (${req.host})`);
     const bytes = serialize({
       method: req.method, path: req.path, query: req.query ?? [], body: req.body,
-      headers: [['host', req.host], ['connection', 'close'], ['content-length', String(req.body.length)], ...(req.body.length ? [['content-type', 'application/json']] : [])],
+      // audit-9 (8): the host header names the requested authority (its port when not the scheme default, MIP-WIRE-2)
+      headers: [['host', hostAuthority(scheme, req.host, port)], ['connection', 'close'], ['content-length', String(req.body.length)], ...(req.body.length ? [['content-type', 'application/json']] : [])],
     });
     this.framesSent += 1;
     const r = await sendOnce({ ip, port: target.port, servername: target.tlsName ?? req.host, ca: this.ca, bytes });

@@ -125,6 +125,7 @@ export class PgClient {
     this.backendPid = null;
     this.txStatus = null;
     this.notices = [];
+    this.notifications = [];
     socket.on('data', (d) => this.#onData(d));
     socket.on('error', (e) => this.#fail(new PgClientError('E_PG_CONNECTION', e.message)));
     socket.on('close', () => this.#fail(new PgClientError('E_PG_CONNECTION', 'the connection closed')));
@@ -155,7 +156,9 @@ export class PgClient {
       const m = { type: String.fromCharCode(this.buf[0]), body: this.buf.subarray(5, len + 1) };
       this.buf = this.buf.subarray(len + 1);
       if (m.type === 'N') { this.notices.push(fieldsOf(m.body)); continue; }
-      if (m.type === 'A' || m.type === 't') continue; // NotificationResponse, ParameterDescription
+      // audit-9 (5): a NotificationResponse (LISTEN) is kept as { pid, channel, payload }; a ParameterDescription is skipped
+      if (m.type === 'A') { const [channel, payload] = m.body.subarray(4).toString('utf8').split('\0'); this.notifications.push({ pid: m.body.readInt32BE(0), channel, payload }); continue; }
+      if (m.type === 't') continue;
       if (m.type === 'S') { const [k, v] = m.body.toString('utf8').split('\0'); this.params[k] = v; continue; }
       const w = this.waiters.shift();
       if (w) w.ok(m); else this.queue.push(m);

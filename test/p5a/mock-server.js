@@ -58,7 +58,10 @@ export function mcpHandler(o) {
       if (st) result = { ...result, _meta: { 'riftseal/server-statement': st } };
     } else return json(200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } });
     const out = { jsonrpc: '2.0', id: msg.id, result };
-    if (o.sse) return { status: 200, headers: [['content-type', 'text/event-stream']], body: `event: message\ndata: ${JSON.stringify(out)}\n\n` };
-    return json(200, out);
+    // audit-9 (1): `messages(out, msg)` gives the messages of the answer in order (a request of the server before or instead of the
+    // result); one event each on SSE, the single message (or the array of several) on JSON
+    const msgs = o.messages ? o.messages(out, msg) : [out];
+    if (o.sse) return { status: 200, headers: [['content-type', 'text/event-stream']], body: msgs.map((m) => `event: message\ndata: ${JSON.stringify(m)}\n\n`).join('') };
+    return json(200, msgs.length === 1 ? msgs[0] : msgs);
   };
 }

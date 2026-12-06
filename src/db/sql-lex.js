@@ -16,6 +16,9 @@ const NAMED = new Map([
   ['uuid_generate_v1', 'uuid_ossp'], ['uuid_generate_v1mc', 'uuid_ossp'], ['uuid_generate_v4', 'uuid_ossp'],
   ['pg_notify', 'pg_notify'], ['set_config', 'session_variable'], ['current_setting', 'session_variable'],
 ]);
+// audit-9 (6, MIP-DB-10): the sequence functions with a sequence argument: nextval, and its pair setval and currval (before, these two
+// were plain calls, rejected only by the catalog's volatility)
+const SEQUENCE_CALLS = Object.freeze(['nextval', 'setval', 'currval']);
 const TIME_KEYWORDS = new Set(['current_timestamp', 'current_time', 'current_date', 'localtimestamp', 'localtime']);
 
 export class SqlLexError extends Error {
@@ -139,11 +142,14 @@ export function analyzeStatement(sql, { declaredSequences = [] } = {}) {
     const inSubquery = stack.includes(true);
     if (name.startsWith('dblink')) add('MIP-DB-7', 'dblink', `${name}()`);
     else if (NAMED.has(name)) add('MIP-DB-7', NAMED.get(name), `${name}()`);
-    else if (name === 'nextval') {
+    else if (SEQUENCE_CALLS.includes(name)) {
       const arg = body[j + 2];
       const seq = arg?.t === 'str' ? arg.v : null;
       const declared = seq && declaredSequences.some((d) => d === seq || d.endsWith(`.${seq}`) || seq.endsWith(`.${d}`));
-      if (!declared) add('MIP-DB-10', 'undeclared_sequence', `nextval(${seq ?? '?'}) undeclared sequence`);
+      if (!declared) add('MIP-DB-10', 'undeclared_sequence', `${name}(${seq ?? '?'}) undeclared sequence`);
+      // audit-9 (6): setval and currval keep the catalog's decision too (pg_proc: volatile, MIP-DB-7); only nextval of a declared
+      // sequence is the approved consumption of MIP-DB-10
+      if (name !== 'nextval') calls.push({ name, schema, inSubquery });
     } else calls.push({ name, schema, inSubquery });
     k = j;
   }

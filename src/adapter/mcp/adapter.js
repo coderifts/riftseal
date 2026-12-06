@@ -9,9 +9,7 @@ import { classify, checkReadParams } from '../../broker/egress.js';
 import { INTERACTIVE_NEEDS_PERMIT } from '../../broker/broker.js';
 import { parseToolsCall } from './frame.js';
 import { checkSurface } from './surface.js';
-import { observeMcp, heldMcpResult } from './outcome.js';
-
-const heldId = () => `held-${Buffer.from(randomBytes(8)).toString('hex')}`;
+import { observeMcp, heldMcpResult, heldId } from './outcome.js';
 
 export class McpAdapter {
   /** @param o { broker, cp, executorKey, now, endpoint: { scheme, host, port, path } } */
@@ -59,8 +57,10 @@ export class McpAdapter {
       if (bad) return held(`${bad} (MIP-MCP-15)`);
     }
     const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: frame.id, method: 'tools/call', params: { name: frame.call.name, arguments: frame.call.arguments } }));
+    // audit-9 (8): the endpoint's scheme and port go with the request (the broker binds the frame to that port)
     const r = await this.broker.forward({
-      ...req, method: 'POST', route: undefined, path: this.endpoint.path, body: new Uint8Array(body), query: [], classifyAs: { method: 'tools/call', route: req.route, query: [] },
+      ...req, scheme: this.endpoint.scheme, port: this.endpoint.port, method: 'POST', route: undefined, path: this.endpoint.path, body: new Uint8Array(body), query: [],
+      classifyAs: { method: 'tools/call', route: req.route, query: [] },
     });
     return { id: frame.id, held: false, response: r };
   }

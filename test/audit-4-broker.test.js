@@ -136,7 +136,7 @@ const extraTargets = (x) => ({
 
 test('audit-4 M18 (MIP-MCP-15) an id parameter of .. (a path step) is not of the schema type id: held, nothing sent', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
-    const r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search/..', query: [], body: new Uint8Array(0) });
+    const r = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search/..', query: [], body: new Uint8Array(0) });
     assert.equal(r.held, true, `forwarded: status ${r.status}, ${bw.mock.log.length} request(s) on the target`);
     assert.equal(bw.mock.log.length, 0);
   });
@@ -146,12 +146,12 @@ test('audit-4 M18 (MIP-MCP-11, MIP-MCP-20) the inference rules apply to the byte
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     const harmless = { model: 'm1', store: false };
     for (const sent of [{ model: 'm1', store: true }, { model: 'm2' }]) {
-      const r = await bw.broker.forward({ host: 'llm.riftseal.test', method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode(JSON.stringify(sent)), json: harmless });
+      const r = await bw.broker.forward({ host: 'llm.riftseal.test', port: bw.mock.port, method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode(JSON.stringify(sent)), json: harmless });
       assert.equal(r.held, true, `forwarded with ${JSON.stringify(sent)}: status ${r.status}`);
     }
     assert.equal(bw.mock.log.length, 0);
     // the json the caller gives is not needed: the body is the measure
-    const ok = await bw.broker.forward({ host: 'llm.riftseal.test', method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode(JSON.stringify({ model: 'm1' })) });
+    const ok = await bw.broker.forward({ host: 'llm.riftseal.test', port: bw.mock.port, method: 'POST', path: '/v1/chat/completions', query: [], body: new TextEncoder().encode(JSON.stringify({ model: 'm1' })) });
     assert.equal(ok.status, 200, JSON.stringify(ok));
   });
 });
@@ -159,7 +159,7 @@ test('audit-4 M18 (MIP-MCP-11, MIP-MCP-20) the inference rules apply to the byte
 test('audit-4 M18 (MIP-MCP-15) a query hidden in the path of a forward (outside the query list, so outside the schema check) does not go out: E_PATH', async () => {
   await withBroker({ world: { policy: tables }, targets: extraTargets }, async (bw) => {
     let r;
-    try { r = await bw.broker.forward({ host: 'docs.riftseal.test', method: 'GET', path: '/search/abc?evil=1', query: [], body: new Uint8Array(0) }); } catch (e) { r = e; }
+    try { r = await bw.broker.forward({ host: 'docs.riftseal.test', port: bw.mock.port, method: 'GET', path: '/search/abc?evil=1', query: [], body: new Uint8Array(0) }); } catch (e) { r = e; }
     assert.equal(r?.code, 'E_PATH', `forwarded: ${JSON.stringify(r)}; ${bw.mock.log.length} request(s), the first line ${JSON.stringify(bw.mock.log.map((x) => firstLine(x.raw)))}`);
     assert.equal(bw.mock.log.length, 0);
   });

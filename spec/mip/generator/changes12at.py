@@ -852,6 +852,35 @@ EDITS = [
 ]
 
 
+# audit-9 (U-221): the result of an effect that does not end with an outcome: a COMMIT the DB server refuses, an effect that throws
+U_221 = ("MIP-PROTO-14, MIP-OBJ-26, MIP-PROTO-12 (audit-9): the result of an effect that does not end with an outcome. "
+         "(1) MIP-PROTO-14, MIP-OBJ-26: on a DB target a COMMIT the server refuses after a matching diff (an ErrorResponse to the COMMIT) "
+         "commits nothing, and the record is `state: REJECTED`; `reason: cas_conflict` also covers the refusal by the serialization of "
+         "concurrent transactions at the COMMIT (SQLSTATE 40001, serialization_failure, and 40P01, deadlock_detected): the target "
+         "precondition did not hold at the COMMIT, the response is the MIP-PROTO-14 one (E_CAS_CONFLICT, `fresh_base` null, "
+         "`retry: human`), and as on every DB-target REJECTED there is no evidence-based release (MIP-OBJ-26). Any other SQLSTATE at "
+         "the COMMIT is `reason: diff_mismatch` (MIP-DB-4: the effect is not the approved one). A transaction still open after the "
+         "refusal is rolled back; a lost COMMIT response stays RECONCILING (MIP-CONF-367). Before, the refusal was thrown past the "
+         "consumption point and the record stayed ATTEMPTED. (2) MIP-PROTO-12: an effect that throws after the ATTEMPTED record, on "
+         "any adapter, leaves `state: RECONCILING` with `outcome: UNCERTAIN` (its result is not known), and the error goes on to the "
+         "caller; before, the record stayed ATTEMPTED. The frozen state table (1.2aq) does not change: (1) is its row R2 (ATTEMPTED "
+         "→ REJECTED, the target check failed), (2) its row R3 (ATTEMPTED → RECONCILING, the result is unknown). No new rule, "
+         "conformance test, error code, field or reason (the closed reason enum is unchanged); code: src/db/adapter.js, "
+         "src/executor/consumption-point.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-221", "decision (wording)", U_221)]
+
+EDITS = [
+    *EDITS,
+    ("a CAS failure observed directly by the consumption point is an immediate REJECTED, a failure",
+     "a CAS failure observed directly by the consumption point is an immediate REJECTED (on a DB target also a COMMIT the server "
+     "refuses with SQLSTATE 40001 or 40P01 after a matching diff, 1.2at U-221), a failure"),
+    ("and U-220, the receipt identity on the receipt ref by SHA-256 and the port of a broker frame; the other rules",
+     "U-220, the receipt identity on the receipt ref by SHA-256 and the port of a broker frame, and U-221, the meaning of "
+     "`cas_conflict` at a refused COMMIT and an effect that throws after ATTEMPTED; the other rules"),
+]
+
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text

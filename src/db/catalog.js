@@ -23,6 +23,31 @@ export async function functionFindings(client, calls) {
   return out;
 }
 
+const relOf = async (client, schema, name) => rows(await client.query('select c.oid::text as oid, c.relrowsecurity::text as rls from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2 and c.relkind in (\'r\', \'p\')', [schema, name]))[0];
+
+/**
+ * The user triggers of one table (MIP-DB-7), a constraint trigger included; audit-9 (2): with `tgdeferrable` and `tginitdeferred`, so a
+ * finding names a trigger whose writes the server defers to the COMMIT (DEFERRABLE INITIALLY DEFERRED).
+ */
+async function triggersOf(client, t, oid) {
+  const found = rows(await client.query('select t.tgname, t.tgfoid::regproc::text as fn, t.tgdeferrable::text as deferrable, t.tginitdeferred::text as initdeferred from pg_catalog.pg_trigger t where t.tgrelid = $1::oid and not t.tgisinternal', [oid]));
+  return found.map((tr) => {
+    const when = tr.deferrable === 'true' ? ` (deferrable${tr.initdeferred === 'true' ? ', initially deferred' : ''})` : '';
+    return { rule: 'MIP-DB-7', cls: 'trigger', column: 'pg_trigger.tgfoid', detail: `${t}: trigger ${tr.tgname} → ${tr.fn}${when}` };
+  });
+}
+
+/** audit-9 (5): the trigger findings of the tables alone (MIP-DB-7), for the check inside the live transaction after its LOCK TABLE. */
+export async function triggerFindings(client, tables) {
+  const out = [];
+  for (const t of tables) {
+    const rel = await relOf(client, ...splitTable(t));
+    if (!rel) { out.push({ rule: 'MIP-DB-8', cls: 'unknown_table', column: 'pg_class', detail: `${t}: no such table` }); continue; }
+    out.push(...await triggersOf(client, t, rel.oid));
+  }
+  return out;
+}
+
 /**
  * The catalog findings of the approved tables: trigger, RLS and policy, a default that is volatile or consumes an undeclared sequence,
  * and a missing unique index needed for row identification.
@@ -31,12 +56,9 @@ export async function functionFindings(client, calls) {
 export async function tableFindings(client, tables, { declaredSequences = [] } = {}) {
   const out = [];
   for (const t of tables) {
-    const [schema, name] = splitTable(t);
-    const rel = rows(await client.query('select c.oid::text as oid, c.relrowsecurity::text as rls from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2 and c.relkind in (\'r\', \'p\')', [schema, name]))[0];
+    const rel = await relOf(client, ...splitTable(t));
     if (!rel) { out.push({ rule: 'MIP-DB-8', cls: 'unknown_table', column: 'pg_class', detail: `${t}: no such table` }); continue; }
-    for (const tr of rows(await client.query('select t.tgname, t.tgfoid::regproc::text as fn from pg_catalog.pg_trigger t where t.tgrelid = $1::oid and not t.tgisinternal', [rel.oid]))) {
-      out.push({ rule: 'MIP-DB-7', cls: 'trigger', column: 'pg_trigger.tgfoid', detail: `${t}: trigger ${tr.tgname} → ${tr.fn}` });
-    }
+    out.push(...await triggersOf(client, t, rel.oid));
     if (rel.rls === 'true') out.push({ rule: 'MIP-DB-7', cls: 'rls', column: 'pg_class.relrowsecurity', detail: `${t}: row-level security` });
     const pol = rows(await client.query('select count(*)::text as n from pg_catalog.pg_policy where polrelid = $1::oid', [rel.oid]))[0];
     if (pol.n !== '0') out.push({ rule: 'MIP-DB-7', cls: 'rls', column: 'pg_policy', detail: `${t}: ${pol.n} policy` });

@@ -15,7 +15,7 @@ import { DEFAULT_ADAPTERS } from '../sealer/passport.js';
 import { PgClient, PgClientError, PgError } from './pg-client.js';
 import { tlsPinnedTransport } from './transport.js';
 import { analyzeStatement } from './sql-lex.js';
-import { functionFindings, roleFindings, sessionFingerprint, tableFindings } from './catalog.js';
+import { functionFindings, roleFindings, sessionFingerprint, tableFindings, triggerFindings } from './catalog.js';
 import { columnsOf, rowDiff, sameDiff, sequenceState, snapshot, touchedTables, writeCounters } from './diff.js';
 import { kindActionDigest } from '../xlt/material.js';
 
@@ -24,6 +24,13 @@ const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buf
 const quote = (id) => `"${id.replace(/"/g, '""')}"`;
 const qualified = (t) => { const i = t.indexOf('.'); return i < 0 ? `public.${quote(t)}` : `${quote(t.slice(0, i))}.${quote(t.slice(i + 1))}`; };
 const ISOLATION = { serializable: 'SERIALIZABLE', 'repeatable read': 'REPEATABLE READ', 'read committed': 'READ COMMITTED' };
+// audit-9 (2, MIP-DB-11): after the statements the deferred constraint triggers fire now, inside the measured transaction, so their
+// writes are in the counters and in the read-back before the decision, not only at the COMMIT
+const IMMEDIATE = 'set constraints all immediate';
+// audit-9 (4b): the SQLSTATEs of a COMMIT that the serialization of concurrent transactions refused (serialization_failure,
+// deadlock_detected): the target precondition did not hold at the COMMIT, `cas_conflict` (1.2at U-221)
+const COMMIT_CONFLICT = Object.freeze(['40001', '40P01']);
+const unplannedOf = (touched, tables) => touched.filter((x) => !tables.includes(x));
 
 /**
  * The `dsn_hash` of a DB target (MIP-OBJ-40, MIP 1.2aq U-123): the 2.2 `dsn` digest over the UTF-8 bytes of the form
@@ -93,14 +100,22 @@ export async function prepareSqlBinding(probe, plan, { adapters = DEFAULT_ADAPTE
   const seqBefore = await sequenceState(probe);
   await probe.simple(`begin isolation level ${ISOLATION[plan.isolation ?? 'serializable']}`);
   let diff;
+  let touched;
   try {
     await lockBase(probe, plan.base);
+    const counters = await writeCounters(probe);
     const before = await snapshot(probe, plan.tables);
     await runStatements(probe, plan.statements);
+    await probe.simple(IMMEDIATE);
+    touched = await touchedTables(probe, counters);
     diff = rowDiff(before, await snapshot(probe, plan.tables));
   } finally {
     await probe.simple('rollback');
   }
+  // audit-9 (3, MIP-DB-11, MIP-OBJ-40): every table the probe transaction writes (a cascade, a deferred trigger) is a table of the plan;
+  // a written table outside it would be missing from the read-back and from the approved diff, so the package is not SEALED
+  const unplanned = unplannedOf(touched, plan.tables);
+  if (unplanned.length) throw new PreSealError('MIP-DB-11', '$.tables', `the transaction writes tables outside the plan: ${unplanned.join(', ')} (the affected tables include the cascades)`);
   const seqAfter = await sequenceState(probe);
   const consumed = Object.keys(seqAfter).filter((s) => seqAfter[s] !== seqBefore[s]).sort();
   const undeclared = consumed.filter((s) => !(plan.sequences ?? []).includes(s));
@@ -247,8 +262,17 @@ export class DbAdapter {
   }
 
   async #transaction(client, material, plan, path, scopeTables) {
+    await this.faults.at?.('db:before-begin'); // tests only: a point between the catalog check and the BEGIN (audit-9 (5))
     await client.simple(`begin isolation level ${ISOLATION[material.get('isolation')]}`);
     try {
+      // audit-9 (5, MIP-DB-7): the first statement takes ROW EXCLUSIVE on the plan's tables (a CREATE TRIGGER on them waits for this
+      // transaction), then the trigger check runs again inside it, so a trigger made after the check before BEGIN is found here
+      if (plan.tables.length) await client.simple(`lock table ${plan.tables.map(qualified).join(', ')} in row exclusive mode`);
+      const triggers = await triggerFindings(client, plan.tables);
+      if (triggers.length) {
+        await client.simple('rollback');
+        return { rejected: true, reason: 'diff_mismatch', issues: triggers, outcome: 'APPROVED_REQUEST' };
+      }
       const base = await lockBase(client, plain(material.get('base')));
       if (!base.ok) {
         await client.simple('rollback');
@@ -256,7 +280,10 @@ export class DbAdapter {
       }
       const counters = await writeCounters(client);
       const before = await snapshot(client, plan.tables);
-      try { await runStatements(client, plan.statements); } catch (e) {
+      try {
+        await runStatements(client, plan.statements);
+        await client.simple(IMMEDIATE);
+      } catch (e) {
         if (!(e instanceof PgError)) throw e;
         // the approved statement fails live (not on the probe): the effect is not the approved one, rollback (MIP-DB-4)
         await client.simple('rollback');
@@ -265,9 +292,11 @@ export class DbAdapter {
       const touched = await touchedTables(client, counters);
       const diff = rowDiff(before, await snapshot(client, plan.tables));
       const outside = touched.filter((x) => !scopeTables.includes(x));
-      if (outside.length) {
+      // audit-9 (3): a written table outside the plan's tables is not in the read-back, so the diff would be compared without it
+      const unplanned = unplannedOf(touched, plan.tables);
+      if (outside.length || unplanned.length) {
         await client.simple('rollback');
-        return { rejected: true, reason: 'diff_mismatch', outside, diff, outcome: 'APPROVED_REQUEST' };
+        return { rejected: true, reason: 'diff_mismatch', outside, unplanned, diff, outcome: 'APPROVED_REQUEST' };
       }
       if (path === 'b_prime' && !sameDiff(diff, JSON.parse(material.get('diff')))) {
         await client.simple('rollback');
@@ -278,7 +307,12 @@ export class DbAdapter {
       } catch (e) {
         // MIP-CONF-367: the COMMIT was sent, the reply was lost; the outcome is uncertain (MIP-PROTO-12)
         if (e instanceof PgClientError && e.code === 'E_PG_RESPONSE_LOST') return { reconciling: true, dispatched: true, reason: 'commit_response_lost', diff };
-        throw e;
+        if (!(e instanceof PgError)) throw e;
+        // audit-9 (4b, U-221): the server refused the COMMIT, so nothing was committed: REJECTED (R2), `cas_conflict` for a
+        // serialization or deadlock refusal, `diff_mismatch` for any other SQLSTATE; a transaction still open is rolled back
+        if (client.txStatus !== 'I' && !client.closed) await client.simple('rollback');
+        const conflict = COMMIT_CONFLICT.includes(e.code);
+        return { rejected: true, reason: conflict ? 'cas_conflict' : 'diff_mismatch', sqlstate: e.code, at: 'commit', diff, outcome: 'APPROVED_REQUEST', ...(conflict ? { freshBase: null, retry: 'human' } : {}) };
       }
       return { outcome: 'REQUEST_DISPATCHED', path, diff, touched };
     } catch (e) {

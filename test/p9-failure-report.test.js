@@ -29,6 +29,18 @@ function evidenceOf(gw, pr) {
 }
 
 /** Consumption by the hosted consuming check (without HostedCheck, the effect is in the test). */
+/**
+ * audit-9 (4a): the check stops inside its effect, after the ATTEMPTED leaf: the effect never returns (a stopped process runs nothing
+ * after it). A throwing effect no longer models a stop: the consumption point writes RECONCILING for it (MIP-PROTO-12).
+ * @returns a promise that resolves when the effect began (the ATTEMPTED leaf is written)
+ */
+function stoppedConsume(gw, pr, before = () => {}) {
+  let began;
+  const reached = new Promise((ok) => { began = ok; });
+  hostedConsume(gw, pr, () => { before(); began(); return new Promise(() => {}); });
+  return reached;
+}
+
 function hostedConsume(gw, pr, effect) {
   return gw.cp.consume({
     permitBytes: pr.permit.bytes, permit: pr.permit.payload, evidence: evidenceOf(gw, pr), targetScopeHash: targetScopeHash(gw.targetScope), check: 'consume',
@@ -98,7 +110,7 @@ test('MIP-CONF-705: after a failure report, before the next anchoring, a new Per
 test('MIP-CONF-706: failure report for an already ATTEMPTED jti: until anchoring the jti is RECONCILING, the binding is held (the transitional state)', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
-    await assert.rejects(hostedConsume(gw, pr, async () => { throw new Error('the check stopped before the effect'); }));
+    await stoppedConsume(gw, pr);
     assert.deepEqual(states(gw, pr), ['ATTEMPTED']);
     report(gw, pr);
     const b = bindingBlocker(gw.iss, pr.sealed.digest, 0);
@@ -111,7 +123,7 @@ test('MIP-CONF-706: failure report for an already ATTEMPTED jti: until anchoring
 test('MIP-CONF-704: ATTEMPTED leaf, then a failure report for the same jti before anchoring; compromise at anchoring, the writer_epoch revoked (the final outcome at anchoring)', async () => {
   await withGw({}, async (gw) => {
     const pr = openPr(gw);
-    await assert.rejects(hostedConsume(gw, pr, async () => { report(gw, pr); throw new Error('stop after the report'); }));
+    await stoppedConsume(gw, pr, () => report(gw, pr));
     assert.deepEqual(states(gw, pr), ['ATTEMPTED']);
     const epoch = gw.lease().epoch;
     const r = anchor(gw.w, gw.store);
