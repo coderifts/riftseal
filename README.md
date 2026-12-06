@@ -116,7 +116,7 @@ tests need `swtpm`. Without them those tests are skipped on a local run, never s
 
 What each part contains:
 
-- `conformance/bundles/<name>/`: 196 verifier bundles, each with a hand-written expectation (`expect.json`); the expected
+- `conformance/bundles/<name>/`: 203 verifier bundles, each with a hand-written expectation (`expect.json`); the expected
   outputs of both verifiers are in `conformance/expected-outputs/`.
 - `conformance/vectors/`: golden vectors for every signed object, the digest prefixes, the rendered approval text and the
   consume record.
@@ -620,8 +620,8 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 788 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1727 (`npm test`, the run of 2026-12-03, semakor-1, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 909 (`pytest python/tests`, the run of 2026-12-03, semakor-1; a run count, not generated) |
+| JS tests | 1737 (`npm test`, the run of 2026-12-05, mip-close-1, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 910 (`pytest python/tests`, the run of 2026-12-05, mip-close-1; a run count, not generated) |
 
 ## What it does NOT prove
 
