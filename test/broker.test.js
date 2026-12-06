@@ -2,7 +2,7 @@
 // under the test CA that logs the received bytes; "no send" is measured as the number of frames received on the target route.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { brokerWorld, dispatch, bindingRequest, statement, transformMap, SECRET, HOST, PATH0 } from './p5a/broker-world.js';
+import { brokerWorld, dispatch, statement, transformMap, SECRET, HOST, PATH0 } from './p5a/broker-world.js';
 import { json } from './p5a/mock-server.js';
 import { seal, issue, anchor, M, makeWorld, SPIFFE, DISPLAY, signAs, __buildUncheckedPackageForTests } from './p2a/world.js';
 import { observeBundle } from './p2a/bundle.js';
@@ -94,16 +94,17 @@ test('MIP-CONF-140: normalization happens only in the hash, the original frame w
 test('MIP-CONF-142: T34: `100.0` in the request; the canonical bytes are `100`, the structured serialization carries `100` on the wire, forwarding the raw `100.0` is the negative case', async () => {
   const clientJson = '{"amount":100.0}';
   const body = JSON.parse(clientJson);
-  const bindings = [httpBinding({ host: HOST, method: 'PATCH', path: PATH0, body: '{"amount":100}', domain: 'github:o/r' })];
-  const req = { ...bindingRequest(), body };
+  // audit-8 (3): the binding and the request name the port of the world's target
+  const bindings = (bw) => [httpBinding({ host: bw.w.httpAuthority, method: 'PATCH', path: PATH0, body: '{"amount":100}', domain: 'github:o/r' })];
+  const req = (bw) => ({ ...bw.request(), body });
   await withBroker({}, async (bw) => {
-    const r = await dispatch(bw, { sealed: seal(bw.w, { bindings }), request: req });
+    const r = await dispatch(bw, { sealed: seal(bw.w, { bindings: bindings(bw) }), request: req(bw) });
     assert.equal(r.result.state, 'COMMITTED');
     assert.match(utf8(bw.mock.log[0].raw), /\r\n\r\n\{"amount":100\}$/);
     assert.ok(!utf8(bw.mock.log[0].raw).includes('100.0'));
   });
   await withBroker({ broker: { frameHook: (b) => new TextEncoder().encode(utf8(b).replace('{"amount":100}', clientJson).replace('content-length: 14', 'content-length: 16')) } }, async (bw) => {
-    const r = await dispatch(bw, { sealed: seal(bw.w, { bindings }), request: req });
+    const r = await dispatch(bw, { sealed: seal(bw.w, { bindings: bindings(bw) }), request: req(bw) });
     assert.equal(effectFrames(bw), 0, 'the raw 100.0 is not sent');
     assert.equal(r.prep.mismatch, 'wire_bytes');
   });
@@ -195,7 +196,7 @@ test('MIP-CONF-469: several bindings, one COMMITTED; no reactivation (the mismat
     const r0 = await dispatch(bw, { sealed: s });
     assert.equal(r0.result.state, 'COMMITTED');
     bw.broker.frameHook = flipBody;
-    const r1 = await dispatch(bw, { sealed: s, permit: issue(bw.w, s, { bindingIndex: 1 }), request: bindingRequest(1) });
+    const r1 = await dispatch(bw, { sealed: s, permit: issue(bw.w, s, { bindingIndex: 1 }), request: bw.request(1) });
     assert.equal(r1.result.state, 'RECONCILING');
     assert.match(r1.result.detail.why, /\(a\)/);
     assert.equal(effectFrames(bw), 1);
@@ -276,10 +277,11 @@ test('MIP-CONF-702: an arbitrary wire_evidence_hash in the REJECTED leaf, withou
 });
 
 test('MIP-CONF-717: on a target without precondition the issuer own fetch of the current state; the binding is not released (only a MIP-DEF-18 reply can release)', async () => {
-  const bindings = [httpBinding({ host: HOST, method: 'PATCH', path: PATH0, body: '{"sha":"0"}', domain: 'github:o/r', precondition: 'none' })];
+  // audit-8 (3): the binding names the port of the world's target
+  const bindings = (bw) => [httpBinding({ host: bw.w.httpAuthority, method: 'PATCH', path: PATH0, body: '{"sha":"0"}', domain: 'github:o/r', precondition: 'none' })];
   const ownFetch = (bw) => signAs(bw.w.K.issuer, 'server-statement', M([[1, 'riftseal-issuer'], [6, bw.w.now() + 60], ['package_digest', bw.lastPkg], ['binding_index', 0], ['transition_observed', false]]));
   await withBroker({ kind: 'atomic', broker: { frameHook: flipBody }, statement: (req, bw) => ownFetch(bw) }, async (bw) => {
-    const s = seal(bw.w, { bindings });
+    const s = seal(bw.w, { bindings: bindings(bw) });
     bw.lastPkg = s.digest;
     const r = await dispatch(bw, { sealed: s });
     assert.equal(r.result.state, 'RECONCILING');

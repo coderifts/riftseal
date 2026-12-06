@@ -3,7 +3,7 @@
   "version": 1,
   "source": {
     "mip": "spec/mip/riftseal-mip-v1.2at.md",
-    "sha256": "9ec1a2b60fb2d1be939a8870bc8f4054018406e717d1a5010434e57de6f66e55",
+    "sha256": "4ffa4881405d9c5e75e22e4ad82163fd050e2d53d8d5c223cd3bf603e1ff5047",
     "row": "2.1 Consume record and store leaf (CBOR)"
   },
   "note": "the real issuer record: issuer → consumption point → software store (store_backend: soft); leaf = SHA-256(0x00 ‖ CBOR(record)), store_root is the RFC 6962 MTH of append in sequence order, the head chain from E_0 with d_k = SHA-256(store_root_k ‖ writer_epoch)",

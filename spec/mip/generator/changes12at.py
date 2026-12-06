@@ -812,6 +812,46 @@ EDITS = [
 ]
 
 
+# audit-8 (U-220): the receipt identity on the receipt ref by SHA-256, and the port of a prepared broker frame
+U_220 = ("MIP-GIT-30, MIP-MCP-9, MIP-WIRE-8 (audit-8): the receipt identity on the receipt ref and the port of a broker frame. "
+         "(1) MIP-GIT-30: a bundle already at its path is the same bundle when the SHA-256 of the bytes the contents answer carries "
+         "(its base64 `content`, the lines joined, its decoded length the stated `size`) is the SHA-256 of the bundle, the value the "
+         "commit message names; before, the blob OID of the answer was compared with the SHA-1 git blob OID of the bundle, so an "
+         "answer naming that OID with other bytes was taken as the same bundle. Another SHA-256, or an answer without such content "
+         "(another encoding, a character outside the base64 alphabet, another length), is the refusal of other bytes for a published "
+         "jti, final, before the carrier commit is looked up; the blob OID stays the key of the API calls and of the carrier walk (a "
+         "repository holds one object per OID). (2) MIP-MCP-9: a frame prepared under a Permit goes only to the port of its request's "
+         "authority (the port of `host:port`, the scheme default without one, MIP-WIRE-2): on another target port the broker's "
+         "preparation stops with the mismatch `port`, no secret is substituted, and nothing is sent, not the effect frame, not the "
+         "readback and not the statement request of the non-dispatch decision, which is then the MIP-WIRE-8 one without a statement "
+         "(RECONCILING); the broker's sent field and sent log name the port the frame went to. Before, the frame and the statement "
+         "request went to the target port whatever port the authority named. No new rule, conformance test, error code or field; "
+         "code: src/executor/github-hook/receipt-ref.js, src/broker/broker.js.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-220", "decision (wording)", U_220)]
+
+EDITS = [
+    *EDITS,
+    ("the same bytes again add no commit (the same blob OID at its path), other bytes for a published jti are refused.",
+     "the same bytes again add no commit (the same SHA-256 of the content at its path, the value the commit message names; the "
+     "blob OID is only the key of the API calls, 1.2at U-220), other bytes for a published jti are refused."),
+    ("| MIP-CONF-883 | negative | The same bundle bytes again for a published jti add no commit (the same blob OID at its path) and "
+     "name the commit that carries them; other bytes for that jti are refused (MIP-GIT-30). | T24 | 1.2at U-201 |",
+     "| MIP-CONF-883 | negative | The same bundle bytes again for a published jti add no commit (the same SHA-256 of the content at "
+     "its path) and name the commit that carries them; other bytes for that jti are refused, also under the same blob OID "
+     "(MIP-GIT-30). | T24 | 1.2at U-201, U-220 |"),
+    ("| MIP-MCP-9 | MUST | Every name resolution happens at the intermediary, only for an allowlisted host, a redirect is not "
+     "followed, and the connection is bound to the validated IP. | internal rationale |",
+     "| MIP-MCP-9 | MUST | Every name resolution happens at the intermediary, only for an allowlisted host, a redirect is not "
+     "followed, and the connection is bound to the validated IP; a frame prepared under a Permit goes only to the port of its "
+     "request's authority (the scheme default without a port, MIP-WIRE-2), and on another target port nothing is sent, not even "
+     "the statement request of MIP-WIRE-8 (1.2at U-220). | internal rationale |"),
+    ("and U-219, the serve and the owner's book sign on one store and the reason of a --pin file; the other rules",
+     "U-219, the serve and the owner's book sign on one store and the reason of a --pin file, and U-220, the receipt identity on "
+     "the receipt ref by SHA-256 and the port of a broker frame; the other rules"),
+]
+
+
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
     text = as_text

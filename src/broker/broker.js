@@ -9,7 +9,7 @@ import { digest } from '../digest.js';
 import { TYP } from '../issuer/constants.js';
 import { ACTIVATION_EVIDENCE_TYP } from '../executor/receipt.js';
 import { sameBytes } from '../verifier/keys.js';
-import { checkPath, mcpActionDigest, requestActionDigest } from './canonical.js';
+import { DEFAULT_PORT, checkPath, mcpActionDigest, requestActionDigest } from './canonical.js';
 import { outboundRequest, serialize, wireDigest } from './wire.js';
 import { idempotencyKey } from './idempotency.js';
 import { sendOnce } from './transport.js';
@@ -32,6 +32,12 @@ export const secretFingerprint = (value) => createHash('sha256').update(value).d
 export const HELD_HEADER = 'coderifts-held';
 const hex = (b) => Buffer.from(b).toString('hex');
 const utf8 = new TextEncoder();
+
+/**
+ * audit-8 (3, M18b): the port of the requested authority, the one the `host` header and the binding name (MIP-WIRE-2): the request's
+ * port, the scheme default without one.
+ */
+export const requestedPort = (request) => request.port ?? DEFAULT_PORT[String(request.scheme).toLowerCase()];
 
 /** The HTTP response of a held request (MIP-MCP-6): 202, `CodeRifts-Held` header, a body without content (MIP-MCP-7). */
 export const heldHttpResponse = (id, reason) => ({
@@ -123,6 +129,15 @@ export class Broker {
     checkProbeToken(this, o.probeToken);
     const auth = this.authorize(o);
     const { target, ip } = await this.#resolveTarget(o.request.host);
+    // audit-8 (3, M18b): a frame goes only to the port its authority names. On another target port the preparation stops here, with
+    // the mismatch `port`: no secret is substituted, no frame is built, and the send sends nothing, not even the statement GET
+    // (the statement would come from another port than the one named); the outcome is the MIP-WIRE-8 decision without a statement
+    const port = requestedPort(o.request);
+    if (port !== target.port) {
+      const prep = { auth, target, ip, key: idempotencyKey(auth.packageDigest, auth.bindingIndex), mismatch: 'port', request: o.request, requestedPort: port, wireDigest: null, actionDigest: null, sent: null };
+      this.#frames.set(prep, { expected: null, actual: null });
+      return prep;
+    }
     const transform = this.transforms.resolve(auth.permit.get('broker_transform'), o.request.host);
     this.#checkCi(auth, transform, o.ciOidcToken);
     if (target.kind === 'nonatomic' && (!this.outbox || !target.readbackPath)) {
@@ -147,7 +162,8 @@ export class Broker {
     const mismatch = !sameBytes(actionDigest, auth.binding.get('action_digest')) ? 'action_digest' : (!sameBytes(actual, expected) ? 'wire_bytes' : null);
     const prep = {
       auth, target, ip, transform, key, mismatch, request: o.request, wireDigest: wireDigest(expected), actionDigest,
-      sent: { method: out.method, path: out.path, headers: out.headers.map(([n]) => n), secrets: secrets.map((s) => ({ [s.kind]: s.name, sha256_8: s.sha256_8 })) },
+      // audit-8 (3): the port the frame goes to (the target's, equal to the requested one)
+      sent: { method: out.method, path: out.path, port: target.port, headers: out.headers.map(([n]) => n), secrets: secrets.map((s) => ({ [s.kind]: s.name, sha256_8: s.sha256_8 })) },
     };
     this.#frames.set(prep, { expected, actual });
     return prep;
@@ -156,7 +172,7 @@ export class Broker {
   /** The store for binding uniqueness and the WIRE-8 decision (the consumption point's store). */
   async #nonDispatch(prep, ledger) {
     let statement = null;
-    if (prep.target.statementPath && (prep.target.kind === 'atomic' || prep.target.idempotency)) {
+    if (prep.mismatch !== 'port' && prep.target.statementPath && (prep.target.kind === 'atomic' || prep.target.idempotency)) {
       const query = [['package_digest', hex(prep.auth.packageDigest)], ['binding_index', String(prep.auth.bindingIndex)]];
       const bytes = serialize({ method: 'GET', path: prep.target.statementPath, query, headers: [['host', prep.request.host], ['connection', 'close'], ['content-length', '0']], body: new Uint8Array(0) });
       const r = await sendOnce({ ip: prep.ip, port: prep.target.port, servername: prep.target.tlsName ?? prep.request.host, ca: this.ca, bytes });

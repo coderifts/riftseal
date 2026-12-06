@@ -37,7 +37,7 @@ export async function mcpWorld(o = {}) {
   });
   bw.mcpExecuted = executed;
   bw.cp = consumptionPoint(bw.w, bw.w.store, () => bw.w.lease, { targetScope: MCP_SCOPE });
-  bw.adapter = new McpAdapter({ broker: bw.broker, cp: bw.cp, executorKey: bw.w.K.executor.privateKey, now: bw.w.now, endpoint: { scheme: 'https', host: MCP_HOST, path: MCP_PATH } });
+  bw.adapter = new McpAdapter({ broker: bw.broker, cp: bw.cp, executorKey: bw.w.K.executor.privateKey, now: bw.w.now, endpoint: { scheme: 'https', host: MCP_HOST, port: bw.mock.port, path: MCP_PATH } });
   bw.mcpFrames = () => bw.mock.log.filter((e) => e.req.target === MCP_PATH).length;
   return bw;
 }

@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { brokerWorld, bindingRequest, evidenceFor, transformMap, SECRET, HOST } from './p5a/broker-world.js';
+import { brokerWorld, evidenceFor, transformMap, SECRET, HOST } from './p5a/broker-world.js';
 import { json } from './p5a/mock-server.js';
 import { seal, issue, M } from './p2a/world.js';
 import { encode } from '../src/cbor.js';
@@ -27,18 +27,18 @@ async function withBroker(o, fn) {
 }
 
 /** A binding over the given path built without the sealer's helpers (the broker's own check is measured, not the sealer's). */
-function rawBinding(path, body = '{"sha":"0"}', method = 'PATCH') {
-  const request = ['https', HOST, method, path, [], 'application/json', digest('input', new TextEncoder().encode(body))];
+function rawBinding(path, body = '{"sha":"0"}', method = 'PATCH', authority = HOST) {
+  const request = ['https', authority, method, path, [], 'application/json', digest('input', new TextEncoder().encode(body))];
   return M([['form', 'request'], ['atomicity_domain', 'github:o/r'], ['effect_class', 'MUTATE'], ['reversibility', 'none'], ['precondition', 'atomic_on_write'], ['predicates', M([])], ['action_digest', digest('action-digest', encode(request))], ['wire_digest', null]]);
 }
 
 /** prepare and consume as dispatch does; a refusal before the consumption is returned as the error. */
 async function attempt(bw, path, { transform } = {}) {
   const w = bw.w;
-  const s = seal(w, { bindings: [rawBinding(path)] });
+  const s = seal(w, { bindings: [rawBinding(path, undefined, undefined, w.httpAuthority)] });
   const p = issue(w, s);
   const evidence = evidenceFor(w, p);
-  const request = { ...bindingRequest(0), path };
+  const request = { ...bw.request(0), path };
   try {
     const prep = await bw.broker.prepare({ permitBytes: p.bytes, evidence, pkg: s.pkg, request });
     const result = await w.cp.consume({ permitBytes: p.bytes, permit: p.payload, evidence, targetScopeHash: targetScopeHash(w.cp.targetScope), targetKind: 'provider', effect: () => bw.broker.send(prep, { ledger: w.cp.store }) });
@@ -97,7 +97,7 @@ test('audit-4 M14 the broker\'s secret is in no return value and no log: not in 
     const s = seal(w);
     const p = issue(w, s);
     const evidence = evidenceFor(w, p);
-    const prep = await bw.broker.prepare({ permitBytes: p.bytes, evidence, pkg: s.pkg, request: bindingRequest(0) });
+    const prep = await bw.broker.prepare({ permitBytes: p.bytes, evidence, pkg: s.pkg, request: bw.request(0) });
     const result = await w.cp.consume({ permitBytes: p.bytes, permit: p.payload, evidence, targetScopeHash: targetScopeHash(w.cp.targetScope), targetKind: 'provider', effect: () => bw.broker.send(prep, { ledger: w.cp.store }) });
     assert.equal(result.state, 'COMMITTED');
     assert.match(Buffer.from(bw.mock.log[0].raw).toString('latin1'), /\r\nauthorization: Bearer /, 'the secret went out in its header');
@@ -118,7 +118,7 @@ test('audit-4 M14 an error the broker raises on a secret value does not carry th
     const s = seal(w);
     const p = issue(w, s);
     let err = null;
-    try { await bw.broker.prepare({ permitBytes: p.bytes, evidence: evidenceFor(w, p), pkg: s.pkg, request: bindingRequest(0) }); } catch (e) { err = e; }
+    try { await bw.broker.prepare({ permitBytes: p.bytes, evidence: evidenceFor(w, p), pkg: s.pkg, request: bw.request(0) }); } catch (e) { err = e; }
     assert.equal(err?.code, 'E_HEADER_VALUE');
     assert.equal(strings(err).some((x) => x.includes(SECRET)), false, err?.message);
   });
@@ -171,7 +171,7 @@ async function sentOnce(bw) {
   const s = seal(w);
   const p = issue(w, s);
   const evidence = evidenceFor(w, p);
-  const prep = await bw.broker.prepare({ permitBytes: p.bytes, evidence, pkg: s.pkg, request: bindingRequest(0) });
+  const prep = await bw.broker.prepare({ permitBytes: p.bytes, evidence, pkg: s.pkg, request: bw.request(0) });
   let sent = null;
   const result = await w.cp.consume({ permitBytes: p.bytes, permit: p.payload, evidence, targetScopeHash: targetScopeHash(w.cp.targetScope), targetKind: 'provider', effect: async () => { sent = await bw.broker.send(prep, { ledger: w.cp.store }); return sent; } });
   return { p, prep, result, sent };

@@ -119,7 +119,8 @@ export function consumptionPoint(w, store, lease, { id = 'cp-broker-1', targetSc
 }
 
 export function seal(w, { bindings, domain = 'github:o/r', expiresAt, n = 1, workloadId = SPIFFE } = {}) {
-  const b = bindings ?? Array.from({ length: n }, (_, i) => httpBinding({ host: 'api.github.com', method: 'PATCH', path: `/repos/o/r/git/refs/heads/b${i}`, body: `{"sha":"${i}"}`, domain }));
+  // audit-8 (3): the authority of the bindings, `host:port` in a world whose target listens on another port (the broker world)
+  const b = bindings ?? Array.from({ length: n }, (_, i) => httpBinding({ host: w.httpAuthority ?? 'api.github.com', method: 'PATCH', path: `/repos/o/r/git/refs/heads/b${i}`, body: `{"sha":"${i}"}`, domain }));
   return sealPackage({
     bindings: b, policyDigest: w.iss.policy.digest, mandateDigest: w.iss.mandate.digest, workloadId, executorId: 'exec-test-1',
     expiresAt: expiresAt ?? w.now() + 3600, commitments: [{ path: ['base_versions', 'refs/heads/main'], value: 'b'.repeat(40) }],

@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, writeHostedReceipt, SCOPE } from './p3/github-world.js';
-import { publishReceiptBundle, RECEIPT_REF, receiptPath, receiptUrl } from '../src/executor/github-hook/receipt-ref.js';
+import { createHash } from 'node:crypto';
+import { contentsBytes, publishReceiptBundle, RECEIPT_REF, receiptPath, receiptUrl } from '../src/executor/github-hook/receipt-ref.js';
 import { ChainError, CHAIN_REF, PUBLISH_RETRIES, gitBlobOid, workRepoReservedRefs } from '../src/executor/github-hook/permit-chain.js';
 import { RECEIPT_REF_MISSING, RECEIPT_RETRY_BASE_S, receiptRefLine } from '../src/executor/github-hook/observer.js';
 import { boundedAfter } from './bounded-after.js';
@@ -24,6 +25,7 @@ async function withGw(o, fn) {
   try { return await fn(gw); } finally { await gw.close(); }
 }
 const head = (gw) => gw.mock.ref(RECEIPT_REF, gw.chainRepo);
+const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const treeOf = (gw, commit) => gw.chainRepo.trees.get(gw.chainRepo.commits.get(commit).tree);
 
 test('MIP-CONF-882 the receipt bundle on the receipt ref: the first publication creates the branch, the next jti appends (the tree keeps the earlier bundle, the parent is the previous head); the URL names the commit and the path', async () => {
@@ -42,7 +44,7 @@ test('MIP-CONF-882 the receipt bundle on the receipt ref: the first publication 
   });
 });
 
-test('MIP-CONF-883 the same bytes again for a published jti: no new element (the same blob OID at the path), the result names the commit that carries them; other bytes for that jti are refused', async () => {
+test('MIP-CONF-883 the same bytes again for a published jti: no new element (the same SHA-256 of the content at the path, audit-8), the result names the commit that carries them; other bytes for that jti are refused', async () => {
   await withGw({}, async (gw) => {
     const a = await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
     await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JB, bytes: B });
@@ -51,9 +53,59 @@ test('MIP-CONF-883 the same bytes again for a published jti: no new element (the
     assert.deepEqual([again.existing, again.commit, again.url], [true, a.commit, receiptUrl(CHAIN, a.commit, JA)]);
     assert.equal(head(gw), tip, 'the ref did not move');
     await assert.rejects(publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: B }),
-      (e) => e instanceof ChainError && e.message === `${RECEIPT_REF} already carries another receipt bundle for jti ${JA} (${receiptPath(JA)}: blob ${gitBlobOid(A)}, not ${gitBlobOid(B)}); a jti has one receipt bundle`);
+      (e) => e instanceof ChainError && e.final === true && e.message === `${RECEIPT_REF} already carries another receipt bundle for jti ${JA} (${receiptPath(JA)}: sha256 ${sha256(A)}, blob ${gitBlobOid(A)}, not sha256 ${sha256(B)}); a jti has one receipt bundle`);
     assert.equal(head(gw), tip);
   });
+});
+
+/** GitHub's contents answer: the base64 of a file in lines of 60 characters, each line ended by a newline. */
+const githubLines = (bytes) => `${Buffer.from(bytes).toString('base64').match(/.{1,60}/g).join('\n')}\n`;
+
+test('audit-8 (1) the receipt identity is the SHA-256 of the downloaded content: the same blob OID with other bytes is refused (final, no carrier walk, nothing written); the same bytes in GitHub\'s 60-character lines are the existing bundle (one carrier walk)', async () => {
+  await withGw({}, async (gw) => {
+    const a = await publishReceiptBundle(gw.gh.executor, CHAIN, { jti: JA, bytes: A });
+    const tip = head(gw);
+    // the contents answer for the path keeps its blob OID (the OID of A) and carries the bytes the test gives
+    const answering = (body) => {
+      const calls = [];
+      const app = { call: async (method, path, opts) => {
+        calls.push(`${method} ${path.replace(/^\/repos\/[^/]+\/[^/]+/, '')}`);
+        const r = await gw.gh.executor.call(method, path, opts);
+        return method === 'GET' && path.endsWith(`/contents/${receiptPath(JA)}`) && r.status === 200 ? { ...r, body: { ...r.body, ...body(r.body) } } : r;
+      } };
+      return { app, calls, carrierCalls: () => calls.filter((c) => c.startsWith('GET /git/commits/')).length, writes: () => calls.filter((c) => !c.startsWith('GET ')).length };
+    };
+    const refusals = [
+      ['other bytes under the same blob OID', () => ({ content: githubLines(B), size: B.length }), `sha256 ${sha256(B)}, blob ${gitBlobOid(A)}`],
+      ['a decoded length other than size', () => ({ content: githubLines(A), size: A.length + 1 }), null],
+      ['a character outside the base64 alphabet (Buffer.from would skip it)', () => ({ content: `${githubLines(A).slice(0, 30)}!${githubLines(A).slice(30)}` }), null],
+      ['encoding none with an empty content (a file over 1 MB)', () => ({ encoding: 'none', content: '' }), null],
+    ];
+    for (const [name, body, what] of refusals) {
+      const w = answering(body);
+      await assert.rejects(publishReceiptBundle(w.app, CHAIN, { jti: JA, bytes: A }), (e) => e instanceof ChainError && e.final === true
+        && e.message === `${RECEIPT_REF} already carries another receipt bundle for jti ${JA} (${receiptPath(JA)}: ${what ?? `the contents answer carries no base64 content of its stated size (blob ${gitBlobOid(A)})`}, not sha256 ${sha256(A)}); a jti has one receipt bundle`, name);
+      assert.deepEqual([w.carrierCalls(), w.writes()], [0, 0], `${name}: no carrier walk, nothing written`);
+    }
+    // the same bytes as GitHub sends them: the existing bundle, its carrier found by one commit read (the first commit of the ref)
+    const same = answering(() => ({ content: githubLines(A), size: A.length }));
+    const again = await publishReceiptBundle(same.app, CHAIN, { jti: JA, bytes: A });
+    assert.deepEqual([again.existing, again.commit, again.blob], [true, a.commit, gitBlobOid(A)]);
+    assert.deepEqual([same.carrierCalls(), same.writes()], [1, 0]);
+    assert.equal(head(gw), tip, 'the ref did not move');
+  });
+});
+
+test('audit-8 (1) contentsBytes: the base64 of GitHub\'s contents answer, its lines joined, its decoded length the stated size; anything else null', () => {
+  const body = { encoding: 'base64', content: githubLines(A), size: A.length };
+  assert.ok(githubLines(A).includes('\n'), 'the measured shape has line breaks');
+  assert.deepEqual(Buffer.from(contentsBytes(body)), Buffer.from(A));
+  assert.deepEqual(Buffer.from(contentsBytes({ ...body, content: Buffer.from(A).toString('base64') })), Buffer.from(A), 'one line');
+  assert.equal(Buffer.from(`${githubLines(A).slice(0, 30)}!${githubLines(A).slice(30)}`, 'base64').length, A.length, 'Buffer.from alone skips the foreign character');
+  for (const bad of [{ ...body, size: A.length - 1 }, { ...body, size: undefined }, { ...body, encoding: 'none' }, { ...body, content: null },
+    { ...body, content: `${githubLines(A)}=` }, { ...body, content: `${githubLines(A).slice(0, 30)}!${githubLines(A).slice(30)}` }, null]) {
+    assert.equal(contentsBytes(bad), null);
+  }
 });
 
 test('issuer-sweep-1 (13) the same bytes again, while a commit of the receipt ref cannot be read (HTTP 500) or the contents read of a parent fails: a named ChainError, not the head as the carrier', async () => {

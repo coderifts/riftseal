@@ -2,9 +2,11 @@
 // receipt, its bundle.cbor (src/verifier/bundle-file.js) is published on the branch RECEIPT_REF of the Permit repository, append-only
 // with the CAS pattern of the Permit chain (MIP-GIT-7): a `force: false` ref update, rebuilt on the new head after HTTP 422, at most
 // PUBLISH_RETRIES times. Each commit's tree is the previous one with one more entry, receipts/<jti hex>/bundle.cbor (flat, as the chain's
-// index); the commit's single parent is the previous head. A publication of the same bytes for the same jti is a no-op (the same blob
-// OID is already at the path: no second element for a jti, also on a CAS retry); other bytes for a published jti are refused. The
-// writer is the executor's publishing App (contents: write on the Permit repository only, the same as the chain).
+// index); the commit's single parent is the previous head. A publication of the same bytes for the same jti is a no-op (the bytes
+// already at the path have the same SHA-256: no second element for a jti, also on a CAS retry); other bytes for a published jti are
+// refused. audit-8 (1): the identity is the SHA-256 of the downloaded content (the value the commit message names), not the SHA-1 blob
+// OID of the contents answer; the blob OID stays the key of the API calls. The writer is the executor's publishing App (contents: write
+// on the Permit repository only, the same as the chain).
 import { createHash } from 'node:crypto';
 import { ChainError, PUBLISH_RETRIES, RECEIPT_BRANCH, gitBlobOid } from './permit-chain.js';
 import { httpOf } from '../../issuer/github/rest.js';
@@ -24,6 +26,21 @@ export const GITHUB_WEB = 'https://github.com';
 
 const refName = RECEIPT_REF.replace(/^refs\//, '');
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * audit-8 (1): the bytes of a contents answer (GET /repos/{owner}/{repo}/contents/{path}: `encoding` "base64", `content` the base64 of
+ * the file in lines of 60 characters, `size` its length in bytes), or null when the answer does not carry them: another encoding (a file
+ * over 1 MB comes with "none" and an empty content), a character outside the base64 alphabet (Buffer.from would skip it), a length that
+ * is not a multiple of 4, or a decoded length other than `size`.
+ */
+export function contentsBytes(body) {
+  if (body?.encoding !== 'base64' || typeof body.content !== 'string') return null;
+  const b64 = body.content.replace(/\n/g, '');
+  if (b64.length % 4 !== 0 || !BASE64.test(b64)) return null;
+  const bytes = new Uint8Array(Buffer.from(b64, 'base64'));
+  return Number.isSafeInteger(body.size) && bytes.length === body.size ? bytes : null;
+}
 
 /** The web URL of the published bundle at its commit. */
 export const receiptUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}/${repo.owner}/${repo.repo}/blob/${commitOid}/${receiptPath(jtiHex)}`;
@@ -69,6 +86,7 @@ async function publishOnce(app, repo, { jti, bytes }) {
   const base = `/repos/${repo.owner}/${repo.repo}`;
   const path = receiptPath(jti);
   const blob = gitBlobOid(bytes);
+  const want = sha256(bytes);
   const cur = await app.call('GET', `${base}/git/ref/${refName}`);
   if (![200, 404].includes(cur.status)) throw failed(`the receipt ref cannot be read (${httpOf(cur)})`, cur);
   const head = cur.status === 200 ? cur.body.object.sha : null;
@@ -76,8 +94,13 @@ async function publishOnce(app, repo, { jti, bytes }) {
   if (head) {
     const at = await app.call('GET', `${base}/contents/${path}`, { query: { ref: head } });
     if (at.status === 200) {
-      if (at.body?.sha === blob) return { commit: await carrier(app, base, head, path, blob), blob, path, existing: true };
-      throw Object.assign(new ChainError(`${RECEIPT_REF} already carries another receipt bundle for jti ${jti} (${path}: blob ${at.body?.sha}, not ${blob}); a jti has one receipt bundle`), { final: true });
+      // audit-8 (1): the same bytes by SHA-256; then the blob OID at the head is the OID of these bytes, and an ancestor with that OID
+      // carries the same object (a repository holds one object per OID), so the carrier walk keeps comparing OIDs
+      const got = contentsBytes(at.body);
+      const have = got === null ? null : sha256(got);
+      if (have === want) return { commit: await carrier(app, base, head, path, blob), blob, path, existing: true };
+      const what = have === null ? `the contents answer carries no base64 content of its stated size (blob ${at.body?.sha})` : `sha256 ${have}, blob ${at.body?.sha}`;
+      throw Object.assign(new ChainError(`${RECEIPT_REF} already carries another receipt bundle for jti ${jti} (${path}: ${what}, not sha256 ${want}); a jti has one receipt bundle`), { final: true });
     }
     if (at.status !== 404) throw failed(`${path} on ${RECEIPT_REF} cannot be read (${httpOf(at)})`, at);
     const c = await app.call('GET', `${base}/git/commits/${head}`);
@@ -89,7 +112,7 @@ async function publishOnce(app, repo, { jti, bytes }) {
   const entry = [{ path, mode: '100644', type: 'blob', sha: b.body.sha }];
   const t = await app.call('POST', `${base}/git/trees`, { body: baseTree ? { base_tree: baseTree, tree: entry } : { tree: entry } });
   if (t.status !== 201) throw failed(`tree: ${httpOf(t)}`, t);
-  const c = await app.call('POST', `${base}/git/commits`, { body: { message: `receipt ${jti}\n\nbundle.cbor sha256 ${sha256(bytes)}`, tree: t.body.sha, parents: head ? [head] : [] } });
+  const c = await app.call('POST', `${base}/git/commits`, { body: { message: `receipt ${jti}\n\nbundle.cbor sha256 ${want}`, tree: t.body.sha, parents: head ? [head] : [] } });
   if (c.status !== 201) throw failed(`commit: ${httpOf(c)}`, c);
   const r = head
     ? await app.call('PATCH', `${base}/git/refs/${refName}`, { body: { sha: c.body.sha, force: false } })

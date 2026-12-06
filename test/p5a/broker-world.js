@@ -1,12 +1,14 @@
 // World for the P5a broker tests: the P2a world (issuer, software store, consumption point), the broker with the test transform
 // and the test secret, and a mock target server under the test CA that logs the received bytes. The logical target host is
 // api.github.com (the host of the P2a binding); the connection goes to the validated 127.0.0.1, the certificate is checked
-// against the test CA name `localhost` (`tlsName`).
+// against the test CA name `localhost` (`tlsName`). audit-8 (3, M18b): a frame goes only to the port its authority names, so the
+// requests and the bindings of the world name the mock's port (`bw.request`, `w.httpAuthority`).
 import { randomBytes } from 'node:crypto';
 import { makeWorld, seal, issue, signAs, M } from '../p2a/world.js';
 import { pem } from '../p2a/net.js';
 import { startMock, json } from './mock-server.js';
 import { Broker } from '../../src/broker/broker.js';
+import { hostAuthority } from '../../src/broker/canonical.js';
 import { TransformRegistry } from '../../src/broker/transform.js';
 import { targetScopeHash } from '../../src/issuer/activation.js';
 import { activationEvidence } from '../../src/executor/receipt.js';
@@ -22,8 +24,8 @@ export const transformMap = (o = {}) => M([
   ['hosts', o.hosts ?? [HOST]],
 ]);
 
-/** The request of the first P2a binding in structured fields (matches the httpBinding preimage). */
-export const bindingRequest = (i = 0) => ({ kind: 'http', scheme: 'https', host: HOST, method: 'PATCH', path: `/repos/o/r/git/refs/heads/b${i}`, query: [], contentType: 'application/json', body: { sha: String(i) } });
+/** The request of the first P2a binding in structured fields (matches the httpBinding preimage); `port`: the port its authority names. */
+export const bindingRequest = (i = 0, port = undefined) => ({ kind: 'http', scheme: 'https', host: HOST, ...(port === undefined ? {} : { port }), method: 'PATCH', path: `/repos/o/r/git/refs/heads/b${i}`, query: [], contentType: 'application/json', body: { sha: String(i) } });
 
 /** The signed statement of the trusted server (MIP-DEF-18) about the binding. */
 export function statement(w, packageDigest, { bindingIndex = 0, iat = w.now() + 60, observed = false, signer = 'def18', name = 'def18-test' } = {}) {
@@ -49,6 +51,9 @@ export async function brokerWorld(o = {}) {
     return json(200, { ref: 'refs/heads/b0', object: { sha: '0' } });
   });
   bw.resolveIp = o.resolveIp ?? (() => '127.0.0.1');
+  // audit-8 (3): the world's HTTP bindings and requests name the mock's port (seal reads w.httpAuthority)
+  w.httpAuthority = hostAuthority('https', HOST, bw.mock.port);
+  bw.request = (i = 0) => bindingRequest(i, bw.mock.port);
   bw.targets = {
     [HOST]: { ips: ['127.0.0.1'], port: bw.mock.port, kind: o.kind ?? 'provider', idempotency: o.idempotency ?? true, trustedServer: 'def18-test', statementPath: STATEMENT_PATH, tlsName: 'localhost', ...(o.target ?? {}) },
     ...(o.targets?.(bw) ?? {}),
@@ -73,7 +78,7 @@ export function evidenceFor(w, permit, { key = w.K.executor.privateKey, cp = w.c
 }
 
 /** Permit → broker prepare → consumption with the broker as the effect. */
-export async function dispatch(bw, { sealed, permit, request = bindingRequest(), cp = bw.w.cp, prepare = {}, targetKind } = {}) {
+export async function dispatch(bw, { sealed, permit, request = bw.request(), cp = bw.w.cp, prepare = {}, targetKind } = {}) {
   const w = bw.w;
   const s = sealed ?? seal(w);
   const p = permit ?? issue(w, s);

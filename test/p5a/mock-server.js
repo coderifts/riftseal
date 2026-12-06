@@ -11,10 +11,11 @@ const STATUS = { 200: 'OK', 202: 'Accepted', 302: 'Found', 404: 'Not Found', 500
 
 /**
  * @param handler (req, ctx) => { status, headers: [[n, v]], body: bytes | string, drop?: bool } | null
- * @returns { port, log: [{ raw, req }], close }
+ * @returns { port, log: [{ raw, req }], connections (audit-8 (3): the TCP connections accepted, a frame or not), close }
  */
 export async function startMock(handler) {
   const log = [];
+  let connections = 0;
   const srv = createServer({ key: pem('server.key.pem'), cert: pem('server.cert.pem'), ca: pem('ca.cert.pem') }, (sock) => {
     let buf = Buffer.alloc(0);
     sock.on('data', (c) => {
@@ -31,8 +32,9 @@ export async function startMock(handler) {
     });
     sock.on('error', () => {});
   });
+  srv.on('connection', () => { connections += 1; });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  return { port: srv.address().port, log, close: () => new Promise((r) => srv.close(r)) };
+  return { port: srv.address().port, log, get connections() { return connections; }, close: () => new Promise((r) => srv.close(r)) };
 }
 
 export const json = (status, value, headers = []) => ({ status, headers: [['content-type', 'application/json'], ...headers], body: JSON.stringify(value) });
