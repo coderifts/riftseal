@@ -3,6 +3,7 @@
 // software head; it is a head without TPM2_NV_Certify, the issuer accepts it only for a non-attesting (soft) store, in
 // observe mode (last sentence of MIP-PROTO-19, MIP-CONF-661).
 import { sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
+import { lowS } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { u64 } from './soft-tpm.js';
 
@@ -22,7 +23,8 @@ export function qualifyingData({ storeRoot, counter, writerEpoch, prevChain, non
 export function makeHead({ ids, counter, chain, prevChain, storeRoot, size, writerEpoch, inFlight, nonce = null, signingKey, attester = null, qualify = qualifyingData }) {
   const qd = qualify({ storeRoot, counter, writerEpoch, prevChain, nonce });
   const tpm = attester ? attester(qd) : null;
-  const sig = tpm ? null : new Uint8Array(cryptoSign('sha256', qd, { key: signingKey, dsaEncoding: 'ieee-p1363' }));
+  // audit-9-f1 (2): the software head signature in its low-S form (src/cose.js lowS); verifySoftHead is unchanged
+  const sig = tpm ? null : lowS(new Uint8Array(cryptoSign('sha256', qd, { key: signingKey, dsaEncoding: 'ieee-p1363' })));
   return Object.freeze({
     counterId: ids.counterId, chainId: ids.chainId, counter, chain, prevChain, storeRoot, size, writerEpoch,
     inFlight, nonce, qualifyingData: qd, signature: sig, attestation: tpm ? ATTESTATION_TPM : ATTESTATION_SOFT, tpm,

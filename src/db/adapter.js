@@ -15,7 +15,7 @@ import { DEFAULT_ADAPTERS } from '../sealer/passport.js';
 import { PgClient, PgClientError, PgError } from './pg-client.js';
 import { tlsPinnedTransport } from './transport.js';
 import { analyzeStatement } from './sql-lex.js';
-import { functionFindings, roleFindings, sessionFingerprint, tableFindings, triggerFindings } from './catalog.js';
+import { functionFindings, roleFindings, sessionFingerprint, tableFindings } from './catalog.js';
 import { columnsOf, rowDiff, sameDiff, sequenceState, snapshot, touchedTables, writeCounters } from './diff.js';
 import { kindActionDigest } from '../xlt/material.js';
 
@@ -45,19 +45,28 @@ export function dbTargetScope(target, tables) {
   return M([['dsn_hash', dsnHash(target)], ['tables', [...new Set(tables)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))]]);
 }
 
+/**
+ * The catalog findings of a plan (MIP-DB-7, -8, -10): the pg_proc of the functions its statements call, and the plan's tables
+ * (trigger with tgdeferrable, RLS and pg_policy, adbin defaults by funcid volatility, pg_sequence, indisunique). audit-9-f1 (1): the
+ * same check runs before the BEGIN (in `findings`) and inside the live transaction after its LOCK TABLE.
+ */
+async function catalogFindings(client, { statements, tables, sequences = [] }) {
+  const calls = statements.flatMap((s) => analyzeStatement(s.sql, { declaredSequences: sequences }).calls);
+  return [
+    ...(await functionFindings(client, calls)).map((x) => ({ ...x, path: '$.statements' })),
+    ...(await tableFindings(client, tables, { declaredSequences: sequences })).map((x) => ({ ...x, path: '$.tables' })),
+  ];
+}
+
 /** All static and catalog findings for the approved statements and tables (MIP-DB-6, -7, -8, -10). */
-export async function findings(client, { statements, tables, sequences = [] }) {
-  const out = [];
-  const calls = [];
-  statements.forEach((s, i) => {
-    const a = analyzeStatement(s.sql, { declaredSequences: sequences });
-    out.push(...a.issues.map((x) => ({ ...x, path: `$.statements[${i}]` })));
-    calls.push(...a.calls);
-  });
-  out.push(...(await functionFindings(client, calls)).map((x) => ({ ...x, path: '$.statements' })));
-  out.push(...(await tableFindings(client, tables, { declaredSequences: sequences })).map((x) => ({ ...x, path: '$.tables' })));
-  out.push(...(await roleFindings(client)).map((x) => ({ ...x, path: '$.session' })));
-  return out;
+export async function findings(client, plan) {
+  const sequences = plan.sequences ?? [];
+  const lexical = plan.statements.flatMap((s, i) => analyzeStatement(s.sql, { declaredSequences: sequences }).issues.map((x) => ({ ...x, path: `$.statements[${i}]` })));
+  return [
+    ...lexical,
+    ...await catalogFindings(client, plan),
+    ...(await roleFindings(client)).map((x) => ({ ...x, path: '$.session' })),
+  ];
 }
 
 async function runStatements(client, statements) {
@@ -266,12 +275,14 @@ export class DbAdapter {
     await client.simple(`begin isolation level ${ISOLATION[material.get('isolation')]}`);
     try {
       // audit-9 (5, MIP-DB-7): the first statement takes ROW EXCLUSIVE on the plan's tables (a CREATE TRIGGER on them waits for this
-      // transaction), then the trigger check runs again inside it, so a trigger made after the check before BEGIN is found here
+      // transaction); audit-9-f1 (1): then the whole catalog check of the plan runs again inside it (functions of the statements' calls,
+      // the tables' triggers, RLS, policies, defaults, sequences and unique indexes), so a change made after the check before BEGIN
+      // is found here
       if (plan.tables.length) await client.simple(`lock table ${plan.tables.map(qualified).join(', ')} in row exclusive mode`);
-      const triggers = await triggerFindings(client, plan.tables);
-      if (triggers.length) {
+      const catalog = await catalogFindings(client, plan);
+      if (catalog.length) {
         await client.simple('rollback');
-        return { rejected: true, reason: 'diff_mismatch', issues: triggers, outcome: 'APPROVED_REQUEST' };
+        return { rejected: true, reason: 'diff_mismatch', issues: catalog, outcome: 'APPROVED_REQUEST' };
       }
       const base = await lockBase(client, plain(material.get('base')));
       if (!base.ok) {

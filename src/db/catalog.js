@@ -37,17 +37,6 @@ async function triggersOf(client, t, oid) {
   });
 }
 
-/** audit-9 (5): the trigger findings of the tables alone (MIP-DB-7), for the check inside the live transaction after its LOCK TABLE. */
-export async function triggerFindings(client, tables) {
-  const out = [];
-  for (const t of tables) {
-    const rel = await relOf(client, ...splitTable(t));
-    if (!rel) { out.push({ rule: 'MIP-DB-8', cls: 'unknown_table', column: 'pg_class', detail: `${t}: no such table` }); continue; }
-    out.push(...await triggersOf(client, t, rel.oid));
-  }
-  return out;
-}
-
 /**
  * The catalog findings of the approved tables: trigger, RLS and policy, a default that is volatile or consumes an undeclared sequence,
  * and a missing unique index needed for row identification.

@@ -36,7 +36,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } 
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 import { encode, decode } from '../../cbor.js';
-import { verify as coseVerify } from '../../cose.js';
+import { lowS, verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
@@ -131,7 +131,8 @@ export function signerOf(privateKey) {
   const coseKey = coseKeyFromKeyObject(publicKey);
   const ed = privateKey.asymmetricKeyType === 'ed25519';
   if (!ed && !(privateKey.asymmetricKeyType === 'ec' && privateKey.asymmetricKeyDetails?.namedCurve === 'prime256v1')) throw new GithubConfigError('a signing key is Ed25519 or P-256');
-  const signRaw = ed ? (m) => new Uint8Array(cryptoSign(null, m, privateKey)) : (m) => new Uint8Array(cryptoSign('sha256', m, { key: privateKey, dsaEncoding: 'ieee-p1363' }));
+  // audit-9-f1 (2): the ESP256 signature in its low-S form (S above n/2 written as n − S, src/cose.js lowS), as the COSE signer writes it
+  const signRaw = ed ? (m) => new Uint8Array(cryptoSign(null, m, privateKey)) : (m) => lowS(new Uint8Array(cryptoSign('sha256', m, { key: privateKey, dsaEncoding: 'ieee-p1363' })));
   return { alg: ed ? -19 : -9, kid: thumbprint(coseKey), signRaw, publicKey, coseKey };
 }
 
