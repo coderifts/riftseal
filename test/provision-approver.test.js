@@ -265,6 +265,31 @@ test('approver-3 status: a mandate signed with the software authenticator says t
   } finally { (await import('node:fs')).rmSync(stateDir, { recursive: true, force: true }); m.cleanup(); await gw.close(); }
 });
 
+test('provision-fix-1 (6) the approver credentials marker follows the signed mandate: after the software authenticator\'s credentials step and its signature the status and the environment file name the software authenticator; after run --credentials re-signs with key_class A approvers, the status\'s approver credentials line and the environment file\'s comment name the mandate\'s hardware keys and the credentials file, not the software marker', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const fs = await import('node:fs');
+  const stateDir = fs.mkdtempSync(join((await import('node:os')).tmpdir(), 'rs-authenticator-'));
+  const envComment = () => /^# approver credentials: (.*)$/m.exec(readFileSync(join(m.runtimeDir, ENV_FILE), 'utf8'))?.[1];
+  const statusLine = async () => /^approver credentials: (.*)$/m.exec((await provision(gw, m, ['status'])).out)?.[1];
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    assert.equal((await provision(gw, m, ['apps'])).code, 0);
+    assert.equal((await provision(gw, m, ['credentials', '--software-authenticator', '--state', join(stateDir, 'sa.json')])).code, 0);
+    let r = await provision(gw, m, ['run'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(r.code, 0, r.err);
+    const software = await statusLine();
+    assert.match(software, /^software authenticator, not a passkey \(state: .*sa\.json\)$/);
+    assert.equal(envComment(), software);
+    r = await provision(gw, m, ['run', '--credentials', 'credentials.json'], { answers: { 'Type "yes"': 'yes' } });
+    assert.equal(r.code, 0, r.err);
+    const hardware = '2 hardware key(s) (key_class A) in the signed mandate (credentials file credentials.json)';
+    assert.deepEqual([await statusLine(), envComment()], [hardware, hardware]);
+    assert.match(r.out, /^env: inputs changed \(file runtime\/mandate\.cose, header approver credentials\); the environment file is written again$/m);
+    assert.match((await provision(gw, m, ['status'])).out, /^solo approver: 2 hardware keys \(key_class A\) in the signed mandate$/m);
+  } finally { fs.rmSync(stateDir, { recursive: true, force: true }); m.cleanup(); await gw.close(); }
+});
+
 test('approver-3 issuer side, measured: the service\'s client certificate from the deployment CA is all POST /v1/approval asks for (no workload scope there; the Permit request with its SPIFFE scope is the agent\'s); a certificate of another CA is refused by TLS', async () => {
   const gw = await githubWorld();
   const m = await machine(gw);

@@ -426,11 +426,14 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
  * with `wx`; a dead holder's file taken over exclusively), the owner's `book sign` holds the same file, so neither starts while the
  * other runs. @returns the file
  */
-function writeServePid(storeDir, faults) {
-  return holdPidFile(storeDir, {
+function writeServePid(storeDir, faults, log = () => {}) {
+  const held = holdPidFile(storeDir, {
     name: SERVE_PID_FILE, at: faults?.at ?? null,
     held: (pid, file) => new RuntimeError(E_LEASE_HELD, `a serve or the owner's book sign runs on ${storeDir} (process ${pid}, ${file}): a second serve does not start on the same store (MIP-PROTO-9); nothing was written`),
-  }).file;
+  });
+  // provision-fix-1: the takeover of a dead holder's pid file is one line of the runtime's free-text log (stderr), not a harness line
+  if (held.tookOver !== null) log(`serve: took over the pid file of a dead process ${held.tookOver} (${held.file}; U-219)`);
+  return held.file;
 }
 
 /** The serve's pid file removed, when it still names this process. */
@@ -516,7 +519,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
   // audit-6 Folytatás 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
-  started.pidFile = writeServePid(rc.storeDir, faults);
+  started.pidFile = writeServePid(rc.storeDir, faults, log);
   const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
   const { store, fresh } = openFileStore({

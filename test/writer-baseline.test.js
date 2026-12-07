@@ -7,7 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createPublicKey } from 'node:crypto';
 import { githubWorld, SCOPE } from './p3/github-world.js';
 import { Inventory } from '../src/issuer/github/inventory.js';
@@ -205,6 +206,46 @@ test('live-pr-app-2 provision writers (l16): an unchanged inventory (the install
     assert.doesNotMatch(r.out, /adopting the signed writer baseline/);
     assert.ok(userCalls(from).length > 0);
   } finally { m.cleanup(); await gw.close(); }
+});
+
+test('provision-fix-1 (3) provision writers: the owner signing key file missing and no GH_TOKEN: writers and run stop with E_OWNER_KEY naming the key file, before the owner token is asked for (gh is not run, no call with a user token), with the inventory unchanged (the adoption opens the baseline with the owner key) and changed; with the key back the step goes on', async () => {
+  const gw = await githubWorld({ setup: (mock) => { mock.otherInstallations.push({ ...SAAS }); } });
+  const m = await machine(gw);
+  const yes = { answers: { 'Type "yes"': 'yes' } };
+  const runArgs = ['run', '--credentials', 'credentials.json'];
+  const userCalls = (from) => gw.mock.log.slice(from).filter((c) => c.auth === 'user');
+  // a gh first on the PATH that leaves a marker and prints a token: a run of `gh auth token` would show
+  const fakeBin = mkdtempSync(join(tmpdir(), 'rs-fakegh-'));
+  const marker = join(fakeBin, 'gh-was-run');
+  writeFileSync(join(fakeBin, 'gh'), `#!/bin/sh\ntouch '${marker}'\necho not-a-token-of-the-mock\n`);
+  chmodSync(join(fakeBin, 'gh'), 0o755);
+  try {
+    assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    let r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+    renameSync(m.ownerKey, `${m.ownerKey}.away`);
+    const { GH_TOKEN, ...noToken } = m.env;
+    assert.ok(GH_TOKEN);
+    const env = { ...noToken, PATH: `${fakeBin}:${process.env.PATH}` };
+    const ownerKeyMissing = `E_OWNER_KEY: the owner signing key ${m.ownerKey} cannot be read (it is needed to sign; bring it back to this path for the step)\n`;
+    let from = gw.mock.log.length;
+    for (const args of [['writers'], runArgs]) {
+      r = await provision(gw, { ...m, env }, args, yes);
+      assert.deepEqual([r.code, r.err], [1, ownerKeyMissing], args.join(' '));
+    }
+    // a changed inventory (the token would be asked for the measurement): the owner key first as well
+    gw.mock.setInstallationRepos(SAAS.id, ['o/other'], '2026-11-22T10:00:00Z');
+    r = await provision(gw, { ...m, env }, ['writers']);
+    assert.deepEqual([r.code, r.err], [1, ownerKeyMissing]);
+    assert.match(r.out, /^writers: the installations changed since the signed writer baseline; measured again$/m);
+    assert.deepEqual([existsSync(marker), userCalls(from)], [false, []], 'gh not run, no user-token call');
+    // the key back (and the owner token): measured and signed again
+    renameSync(`${m.ownerKey}.away`, m.ownerKey);
+    from = gw.mock.log.length;
+    r = await provision(gw, m, ['writers']);
+    assert.equal(r.code, 0, r.err);
+    assert.ok(userCalls(from).length > 0, 'measured with the owner token');
+  } finally { m.cleanup(); rmSync(fakeBin, { recursive: true, force: true }); await gw.close(); }
 });
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name

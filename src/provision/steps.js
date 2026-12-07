@@ -104,10 +104,33 @@ const answerOf = (ctx, key) => ctx.journal.answer(key) ?? (OPERATOR_INPUTS[key] 
 /** The operator's value without the question: the option, the environment, the journal; the runtime name is refused. */
 export function given(ctx, key) {
   const runtimeName = OPERATOR_INPUTS[key];
-  if (runtimeName && ctx.env[runtimeName] !== undefined) {
-    throw new ProvisionError('E_OPERATOR_INPUT', `${runtimeName} is the name in the runtime environment file; the provisioning reads ${key} (export ${key} instead; if the environment file is sourced in this shell, unset ${runtimeName})`);
-  }
+  if (runtimeName && ctx.env[runtimeName] !== undefined) throw runtimeNameError(runtimeNamesIssue({ [runtimeName]: '' }));
   return ctx.options[key] ?? ctx.env[key] ?? answerOf(ctx, key);
+}
+
+/** The refusal of a runtime name in the operator's environment (given, and run's check of every RIFTSEAL_RUNTIME_ name). */
+const runtimeNameError = (message) => new ProvisionError('E_OPERATOR_INPUT', message);
+
+/** provision-fix-1: `run` stops on every RIFTSEAL_RUNTIME_ name of the operator's environment before its keys step. */
+export function refuseRuntimeNames(env) {
+  const issue = runtimeNamesIssue(env);
+  if (issue) throw runtimeNameError(issue);
+}
+
+/**
+ * provision-fix-1: the sentence for the RIFTSEAL_RUNTIME_ names in an environment (a sourced runtime environment file; U-212: the
+ * file is never sourced); for one of the four operator inputs it is the sentence `given` has always given. @returns it, or null
+ */
+export function runtimeNamesIssue(env) {
+  const names = Object.keys(env ?? {}).filter((k) => k.startsWith('RIFTSEAL_RUNTIME_')).sort();
+  if (!names.length) return null;
+  const operatorOf = Object.fromEntries(Object.entries(OPERATOR_INPUTS).map(([op, rt]) => [rt, op]));
+  const reads = names.filter((n) => operatorOf[n]).map((n) => operatorOf[n]);
+  const others = names.length - reads.length;
+  const what = reads.length
+    ? `the provisioning reads ${reads.join(', ')}${others ? ` and none of the other ${others}` : ''} (export ${reads.join(' and ')} instead; `
+    : `the provisioning does not read ${names.length === 1 ? 'it' : 'them'} (`;
+  return `${names.join(', ')} ${names.length === 1 ? 'is the name' : 'are names'} in the runtime environment file; ${what}if the environment file is sourced in this shell, unset ${names.join(' ')})`;
 }
 
 /**
@@ -195,6 +218,10 @@ export async function keysStep(ctx) {
   put(ownerPath, privatePem(owner.privateKey), 0o600);
   put(join(ctx.runtimeDir, RUNTIME_FILES.ownerKey), publicPem(owner.publicKey), 0o644);
   crash(ctx, 'keys:after-owner');
+  // provision-fix-1: the owner key file's mode and owner are measured before the recovery key (on a volume that does not keep 0600,
+  // exFAT for example, the step stops here: no recovery pin, no seed shown)
+  const placement = (issues) => { if (issues.length) throw new ProvisionError('E_KEY_PLACEMENT', issues.join('; ')); };
+  placement(secretFileIssues(ownerPath, { baseDir: ctx.baseDir, uid: ctx.uid, workdirs: workdirsOf(ctx) }));
   const recovery = ed25519();
   put(join(ctx.runtimeDir, RECOVERY_PUBLIC), publicPem(recovery.publicKey), 0o644);
   // schema-4 (1.2at U-200): the recovery key in the pin form (the bundle pin's recovery_keys); only a key set of this step carries it
@@ -212,11 +239,7 @@ export async function keysStep(ctx) {
     put(at(WEBHOOK_TLS.key), privatePem(hook.privateKey), 0o600);
     put(at(WEBHOOK_TLS.cert), webhookCertificate(hook.material, parseListen(webhookListen).host, now), 0o644);
   }
-  const issues = [
-    ...secretFileIssues(ownerPath, { baseDir: ctx.baseDir, uid: ctx.uid, workdirs: workdirsOf(ctx) }),
-    ...measure(ctx, { secrets: [...Object.values(RUNTIME_KEYS), CA_KEY, ...(generateWebhook ? [WEBHOOK_TLS.key] : [])], publics: [...Object.values(ISSUER_TLS_PUBLIC), ...(generateWebhook ? [WEBHOOK_TLS.cert] : [])], keyFiles: [...Object.values(RUNTIME_KEYS), CA_KEY, ...(generateWebhook ? [WEBHOOK_TLS.key] : [])] }),
-  ];
-  if (issues.length) throw new ProvisionError('E_KEY_PLACEMENT', issues.join('; '));
+  placement(measure(ctx, { secrets: [...Object.values(RUNTIME_KEYS), CA_KEY, ...(generateWebhook ? [WEBHOOK_TLS.key] : [])], publics: [...Object.values(ISSUER_TLS_PUBLIC), ...(generateWebhook ? [WEBHOOK_TLS.cert] : [])], keyFiles: [...Object.values(RUNTIME_KEYS), CA_KEY, ...(generateWebhook ? [WEBHOOK_TLS.key] : [])] }));
   const result = {
     owner_key_path: ownerPath, owner_fingerprint: fingerprint(owner.publicKey), recovery_fingerprint: fingerprint(recovery.publicKey),
     issuer_fingerprint: fingerprint(issuer.publicKey), executor_fingerprint: fingerprint(executor.publicKey), ca_fingerprint: fingerprint(ca.publicKey), issuer_listen: listen,
@@ -481,6 +504,8 @@ export async function writersStep(ctx) {
   // live-pr-app-2 (l16): an unchanged inventory adopts the signed baseline (no owner token, no new signature, the same digest)
   const adopted = await adoptWriters(ctx, { config, own, file });
   if (adopted) return adopted;
+  // provision-fix-1: the owner key before the owner token (a missing key is E_OWNER_KEY, not the token's E_WRITER_BASELINE)
+  const owner = ownerSigner(ctx);
   const token = ownerToken(ctx);
   const rest = restClient({ baseUrl: ctx.transport?.baseUrl ?? config.baseUrl, ca: ctx.transport?.ca ?? config.ca });
   const call = (method, path, o = {}) => rest.call(method, path, { ...o, auth: `token ${token}` });
@@ -506,7 +531,6 @@ export async function writersStep(ctx) {
     ]));
   }
   const payload = new Map([[6, ctx.now()], ['work_repository_id', scope.repositoryId], ['chain_repository_id', scope.chain.repositoryId], ['installations', entries]]);
-  const owner = ownerSigner(ctx);
   journal.begin('writers', ctx.now());
   const bytes = signObject(owner, 'writer-baseline', payload);
   const opened = openWriterBaseline(bytes, { ownerKey: owner.publicKey, scope });
@@ -555,8 +579,11 @@ async function adoptWriters(ctx, { config, own, file }) {
     ctx.out('writers: the installations changed since the signed writer baseline; measured again\n');
     return null;
   }
+  // provision-fix-1: E_OWNER_KEY (the key file cannot be read) stops the step here, before the owner token is asked for; any other
+  // failure of the baseline (unreadable, not opened, another digest) is measured again
+  const ownerKey = ownerSigner(ctx).publicKey;
   let opened;
-  try { opened = openWriterBaseline(new Uint8Array(readFileSync(file)), { ownerKey: ownerSigner(ctx).publicKey, scope: config.scope }); } catch { return null; }
+  try { opened = openWriterBaseline(new Uint8Array(readFileSync(file)), { ownerKey, scope: config.scope }); } catch { return null; }
   if (hex(opened.digest) !== before.digest) return null;
   ctx.out(`writers: done (${ctx.journal.data.steps.writers.at}), the ${before.inventory.installations.length} other App installation(s) unchanged (updated_at unchanged), adopting the signed writer baseline (digest ${before.digest}); no owner token needed\n`);
   return { writers: before.writers, notWriters: before.not_writers };
@@ -1027,7 +1054,7 @@ export async function envStep(ctx) {
   }
   // audit-3 (M10): the strict value grammar of src/provision/env-file.js, the one every reader applies (the file is never sourced)
   for (const [k, v] of vars) { const issue = envValueIssue(v); if (issue) throw new ProvisionError('E_ENV', `${k}: ${issue}`); }
-  const marker = credentialsMarker(journal);
+  const marker = credentialsMarker(ctx);
   const baseline = writerBaselineMarker(ctx);
   const envPath = join(ctx.runtimeDir, ENV_FILE);
   // approver-3b: a done env step is adopted only when its inputs are the ones it wrote (the digest in the journal) and the file is there
@@ -1078,8 +1105,23 @@ export function installerSteps(ctx) {
   ];
 }
 
-/** The kind of the approver credentials, as status and the environment file name it. */
-export function credentialsMarker(journal) {
+/** The approver key_class A credentials of the signed mandate: their number, or null when the mandate is not readable. */
+function mandateHardwareKeys(ctx) {
+  try {
+    const mandate = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]);
+    return mandate.get('credentials').filter((c) => c.get('role') === 'approver' && c.get('key_class') === 'A').length;
+  } catch { return null; }
+}
+
+/**
+ * The kind of the approver credentials, as status and the environment file name it. provision-fix-1: it follows the signed
+ * mandate: with approver key_class A credentials in it, their number (and the credentials file signed); a software mandate or an
+ * unreadable one keeps the journal's marker.
+ */
+export function credentialsMarker(ctx) {
+  const { journal } = ctx;
+  const hardware = mandateHardwareKeys(ctx);
+  if (hardware) return `${hardware} hardware key(s) (key_class A) in the signed mandate${journal.answer('credentials_path') ? ` (credentials file ${journal.answer('credentials_path')})` : ''}`;
   if (journal.done('credentials')) return `${journal.result('credentials').marker} (state: ${journal.result('credentials').state_path})`;
   if (journal.answer('credentials_path')) return `credentials file ${journal.answer('credentials_path')} (from the approver side)`;
   return 'not given yet';
@@ -1098,11 +1140,7 @@ function approverStatus(ctx) {
   let envText = '';
   try { envText = readFileSync(join(ctx.runtimeDir, ENV_FILE), 'utf8'); } catch { envText = ''; }
   lines.push(`approver environment: ${/^RIFTSEAL_RUNTIME_APPROVER_PORT=/m.test(envText) ? `the approver variables are in ${rel(ctx, join(ctx.runtimeDir, ENV_FILE))}` : 'no approver variables (the env step writes them after the approver step)'}`);
-  let hardware = 0;
-  try {
-    const mandate = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.mandate))))[2]);
-    hardware = mandate.get('credentials').filter((c) => c.get('role') === 'approver' && c.get('key_class') === 'A').length;
-  } catch { hardware = 0; }
+  const hardware = mandateHardwareKeys(ctx) ?? 0;
   lines.push(hardware >= 2
     ? `solo approver: ${hardware} hardware keys (key_class A) in the signed mandate`
     : `solo approver: still the software authenticator, not a hardware key (${hardware} of 2 hardware keys in the signed mandate; enroll them with riftseal-approver enroll, then riftseal-provision run --credentials re-signs)`);
@@ -1143,7 +1181,7 @@ export function status(ctx) {
   const lines = STEPS.map((s) => `${s}: ${journal.state(s)}`);
   const agents = journal.agents();
   lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
-  lines.push(`approver credentials: ${credentialsMarker(journal)}`);
+  lines.push(`approver credentials: ${credentialsMarker(ctx)}`);
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(ownerKeyStatus(ctx));
   lines.push(issuerStatusLine(journal.issuer()));

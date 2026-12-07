@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The hosted path runner against a real GitHub installation (RIFTSEAL_GITHUB_LIVE=1; src/issuer/github/config.js and
 // src/issuer/github/runtime.js name every variable and file). The commands are in src/issuer/github/cli.js:
-//   riftseal-github.js preflight                    the six checks, one PASS / FAIL line each; exit 0 only if every check passes
+//   riftseal-github.js preflight                    the twelve checks, one PASS / FAIL line each; exit 0 only if every check passes
 //   riftseal-github.js serve --runtime <module>     the webhook service until SIGINT / SIGTERM (src/issuer/github/runtime.js:
 //                                                   the issuer, the persisted store and the receipt writer from files)
 // A usage or configuration error exits with 2. There is no switch that skips a check or points the runner at another GitHub.

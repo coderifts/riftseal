@@ -19,7 +19,7 @@ import { runProvisionCli } from '../src/provision/cli.js';
 import { JOURNAL_FILE, Journal } from '../src/provision/journal.js';
 import { REQUIRED_EVENTS, REQUIRED_PERMISSIONS, APP_NAMES } from '../src/issuer/github/config.js';
 import { MERGE_QUEUE, RULESET_NAMES, chainRuleset, rulesetDigest, rulesetForm, workRuleset } from '../src/provision/rulesets.js';
-import { TUNNEL_CONFIG } from '../src/provision/tunnel.js';
+import { MAC_DAEMON_PLIST, TUNNEL_CONFIG, tunnelCommands, tunnelId } from '../src/provision/tunnel.js';
 import { githubWorld, SCOPE, addPrApp } from './p3/github-world.js';
 import { certSan, isLoopback, issuerRecord, parseSan } from '../src/provision/issuer-endpoint.js';
 import { approverIssuerAddress } from '../src/provision/steps.js';
@@ -307,6 +307,106 @@ test('installer-1 rulesets: a refused write (HTTP 403) prints the JSON and the s
   } finally { m.cleanup(); await gw.close(); }
 });
 
+/** provision-fix-1: a tunnel's UUID, and the operator's home (HOME of the environment) with its credentials file. */
+const TUNNEL_UUID = '6f9619ff-8b86-4d01-b42d-00c04fc964ff';
+function cloudflaredHome(m, ...ids) {
+  const home = join(m.baseDir, 'operator-home');
+  mkdirSync(join(home, '.cloudflared'), { recursive: true });
+  for (const id of ids) writeFileSync(join(home, '.cloudflared', `${id}.json`), '{"AccountTag":"test","TunnelID":"test"}\n', { mode: 0o600 });
+  m.env.HOME = home;
+  // the public URL is the webhook listen address: the step's probe is answered by its own listener (no tunnel in a test)
+  m.env[PUBLIC_URL] ??= `https://${m.env.RIFTSEAL_GITHUB_WEBHOOK_LISTEN}/webhook`;
+  return home;
+}
+/** A fake cloudflared (no process runs): --version, and tunnel list --name <n> --output json from `tunnels` (name → UUID). */
+const cloudflaredExec = (calls, tunnels = {}) => (cmd, args = []) => {
+  calls.push([cmd, ...args]);
+  if (cmd !== 'cloudflared') return macTrustExec()(cmd, args);
+  if (args[0] === '--version') return { status: 0, stdout: 'cloudflared version 2026.11.1 (built 2026-11-17T13:28:58Z)\n', stderr: '' };
+  if (args[0] === 'tunnel' && args[1] === 'list') {
+    const name = args[args.indexOf('--name') + 1];
+    const rows = tunnels[name] ? [{ id: tunnels[name], name, created_at: '2026-12-07T00:00:00Z', deleted_at: '0001-01-01T00:00:00Z', connections: [] }] : [];
+    return { status: 0, stdout: JSON.stringify(rows), stderr: '' };
+  }
+  return { status: 1, stdout: '', stderr: 'unexpected cloudflared call' };
+};
+
+test('provision-fix-1 (1) tunnel: the config names the credentials file (credentials-file, the absolute path ~/.cloudflared/<UUID>.json of the operator); a name is resolved with cloudflared tunnel list --name <name> --output json, a UUID is taken as it is (no list); a missing credentials file, a name the list does not name, cloudflared not on the PATH and a list past its time limit are E_TUNNEL before the config is written', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
+    const configPath = join(m.runtimeDir, TUNNEL_CONFIG);
+    const calls = [];
+    const exec = cloudflaredExec(calls, { 'riftseal-hook': TUNNEL_UUID, 'other-hook': '0b5c4f3e-1d2a-4b6c-8e9f-a1b2c3d4e5f6' });
+    // the credentials file is missing: E_TUNNEL with its full path, nothing written
+    const home = cloudflaredHome(m);
+    const credentials = join(home, '.cloudflared', `${TUNNEL_UUID}.json`);
+    const missing = await run(gw, m, ['tunnel'], { exec, answers: { 'Cloudflare Tunnel name': 'riftseal-hook' } });
+    exits(missing, 1);
+    assert.equal(missing.err, `E_TUNNEL: the tunnel's credentials file ${credentials} is missing (cloudflared tunnel create writes it in the operator's ~/.cloudflared; the config names it with credentials-file so the root service reads it); nothing was written\n`);
+    assert.equal(existsSync(configPath), false);
+    // a name the list does not name (another tunnel's row is not taken), a list that is not JSON, a failed list: E_TUNNEL
+    assert.throws(() => tunnelId('nobody-hook', cloudflaredExec([], { 'riftseal-hook': TUNNEL_UUID })), (e) => e.code === 'E_TUNNEL' && /named 0 tunnel\(s\) of that name with a UUID, not one; give the UUID/.test(e.message));
+    assert.throws(() => tunnelId('riftseal-hook', () => ({ status: 0, stdout: 'not json', stderr: '' })), (e) => e.code === 'E_TUNNEL' && /did not answer JSON/.test(e.message));
+    assert.throws(() => tunnelId('riftseal-hook', () => ({ status: 1, stdout: '', stderr: 'You need to login' })), (e) => e.code === 'E_TUNNEL' && /failed \(status 1\)/.test(e.message));
+    // the list past its time limit: named as the --version one is (hygiene-2 (7))
+    const timedOutRun = { status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: Object.assign(new Error('spawnSync cloudflared ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+    assert.throws(() => tunnelId('riftseal-hook', () => timedOutRun), (e) => e.code === 'E_TUNNEL' && /^E_TUNNEL: cloudflared tunnel list gave no answer within 15 s \(the time limit, then SIGTERM\)/.test(e.message));
+    assert.equal(existsSync(configPath), false);
+    // cloudflared not on the PATH with a name: E_TUNNEL (the name cannot be resolved), nothing written
+    const notInstalled = await run(gw, m, ['tunnel'], { exec: (cmd, args) => (cmd === 'cloudflared' ? { status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync cloudflared ENOENT'), { code: 'ENOENT' }) } : macTrustExec()(cmd, args)) });
+    exits(notInstalled, 1);
+    assert.match(notInstalled.err, /^E_TUNNEL: cloudflared is not on the PATH, so the tunnel name riftseal-hook is not resolved to its UUID/);
+    assert.equal(existsSync(configPath), false);
+    // the file there: the name resolved by the list, the config names the file; the step measures the public URL (its own listener)
+    cloudflaredHome(m, TUNNEL_UUID);
+    calls.length = 0;
+    const ok = await run(gw, m, ['tunnel'], { exec });
+    exits(ok, 0);
+    assert.match(readFileSync(configPath, 'utf8'), new RegExp(`^tunnel: riftseal-hook\ncredentials-file: ${credentials.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\nprotocol: http2\n`, 'm'));
+    assert.deepEqual(calls.filter(([c]) => c === 'cloudflared'), [['cloudflared', '--version'], ['cloudflared', 'tunnel', 'list', '--name', 'riftseal-hook', '--output', 'json']]);
+    // a UUID (any case) is the id itself: no list, the credentials file of that UUID
+    calls.length = 0;
+    const byId = await run(gw, { ...m, env: { ...m.env, cloudflare_tunnel: TUNNEL_UUID.toUpperCase() } }, ['tunnel'], { exec });
+    exits(byId, 0);
+    assert.match(readFileSync(configPath, 'utf8'), new RegExp(`^tunnel: ${TUNNEL_UUID.toUpperCase()}\ncredentials-file: ${credentials.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\n`, 'm'));
+    assert.deepEqual(calls.filter(([c]) => c === 'cloudflared'), [['cloudflared', '--version']]);
+    assert.equal(tunnelId(TUNNEL_UUID.toUpperCase(), () => { throw new Error('no cloudflared call for a UUID'); }), TUNNEL_UUID);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('provision-fix-1 (2) tunnel on macOS: the printed commands check the LaunchDaemon plist and, only when ProgramArguments is the binary alone, add --config /etc/cloudflared/config.yml tunnel run <name> with PlistBuddy, then reload the daemon; the foreground run stays the alternative; the step runs none of them (no sudo, no PlistBuddy, no launchctl)', async () => {
+  const cmds = tunnelCommands('darwin', '/b/runtime/cloudflared/config.yml', 'riftseal-hook');
+  assert.deepEqual(cmds, [
+    'sudo mkdir -p /etc/cloudflared', 'sudo cp /b/runtime/cloudflared/config.yml /etc/cloudflared/config.yml', 'sudo cloudflared service install',
+    `/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' ${MAC_DAEMON_PLIST}`,
+    '(only when that prints the cloudflared binary alone, as cloudflared 2026.11.1 writes it, so the daemon exits telling to use cloudflared tunnel run:)',
+    `sudo /usr/libexec/PlistBuddy -c 'Add :ProgramArguments: string --config' -c 'Add :ProgramArguments: string /etc/cloudflared/config.yml' -c 'Add :ProgramArguments: string tunnel' -c 'Add :ProgramArguments: string run' -c 'Add :ProgramArguments: string riftseal-hook' ${MAC_DAEMON_PLIST}`,
+    `sudo launchctl bootout system ${MAC_DAEMON_PLIST}`, `sudo launchctl bootstrap system ${MAC_DAEMON_PLIST}`,
+    '(or in the foreground: cloudflared tunnel --config /b/runtime/cloudflared/config.yml run riftseal-hook)',
+  ]);
+  assert.equal(MAC_DAEMON_PLIST, '/Library/LaunchDaemons/com.cloudflare.cloudflared.plist');
+  // linux unchanged: the service install reads the config with --config
+  assert.deepEqual(tunnelCommands('linux', '/b/c.yml', 'h'), ['sudo cloudflared --config /b/c.yml service install', 'sudo systemctl start cloudflared', '(or in the foreground: cloudflared tunnel --config /b/c.yml run h)']);
+  // the step on darwin prints them and runs only cloudflared --version and tunnel list
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  try {
+    exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
+    exits(await provision(gw, m, ['apps']), 0);
+    cloudflaredHome(m, TUNNEL_UUID);
+    const calls = [];
+    const r = await run(gw, m, ['tunnel'], { exec: cloudflaredExec(calls, { 'riftseal-hook': TUNNEL_UUID }), answers: { 'Cloudflare Tunnel name': 'riftseal-hook' } });
+    exits(r, 0);
+    const printed = tunnelCommands('darwin', join(m.runtimeDir, TUNNEL_CONFIG), 'riftseal-hook').map((c) => `    ${c}`).join('\n');
+    assert.ok(r.out.includes(`this step runs nothing as root):\n${printed}\n`), r.out);
+    assert.deepEqual([...new Set(calls.map(([c]) => c))].filter((c) => c !== 'security' && c !== 'plutil'), ['cloudflared']);
+    assert.deepEqual(calls.filter(([c]) => c === 'cloudflared').map((c) => c.slice(1, 3).join(' ')), ['--version', 'tunnel list']);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
 /**
  * A TCP forwarder: the "tunnel" from the public port to the webhook listen address. audit-5 F1 (M23): it listens on port 0 from the
  * start (its port is the public URL's, so nothing takes it in between) and refuses every connection until `run(toPort)` (the tunnel
@@ -337,8 +437,10 @@ test('installer-1 tunnel: the config.yml (http2, the hostname, the listen addres
     m.env[PUBLIC_URL] = `https://127.0.0.1:${tunnel.port}/webhook`;
     exits(await provision(gw, m, ['keys', '--owner-key', m.ownerKey]), 0);
     exits(await provision(gw, m, ['apps']), 0);
+    // provision-fix-1: the operator's home with the tunnel's credentials file; cloudflared tunnel list names the tunnel's UUID
+    const home = cloudflaredHome(m, TUNNEL_UUID);
     const calls = [];
-    const exec = (cmd, args = []) => { calls.push([cmd, ...args]); return cmd === 'cloudflared' ? { status: 0, stdout: 'cloudflared version 2026.11.0 (built 2026-11-01)\n', stderr: '' } : macTrustExec()(cmd, args); };
+    const exec = cloudflaredExec(calls, { 'riftseal-hook': TUNNEL_UUID });
     const down = await run(gw, m, ['tunnel'], { exec, answers: { 'Cloudflare Tunnel name': 'riftseal-hook', 'Press Enter when the tunnel runs': '' } });
     assert.equal(down.code, 1, said(down));
     assert.match(down.err, /^E_TUNNEL: /);
@@ -348,12 +450,13 @@ test('installer-1 tunnel: the config.yml (http2, the hostname, the listen addres
     assert.match(up.out, /^tunnel: not reached yet: /m);
     assert.match(up.out, /^tunnel: measured: the public URL reached this runtime \(401 to an unsigned probe\)/m);
     const configPath = join(m.runtimeDir, TUNNEL_CONFIG);
-    assert.equal(readFileSync(configPath, 'utf8'), ['# Cloudflare Tunnel of the RiftSeal webhook, written by riftseal-provision tunnel', 'tunnel: riftseal-hook', 'protocol: http2', 'ingress:',
+    assert.equal(readFileSync(configPath, 'utf8'), ['# Cloudflare Tunnel of the RiftSeal webhook, written by riftseal-provision tunnel', 'tunnel: riftseal-hook', `credentials-file: ${join(home, '.cloudflared', `${TUNNEL_UUID}.json`)}`, 'protocol: http2', 'ingress:',
       '  - hostname: 127.0.0.1', `    service: https://127.0.0.1:${hookPort}`, '    originRequest:', `      caPool: ${join(m.baseDir, '.coderifts/keys/github-webhook.cert.pem')}`, '      originServerName: localhost', '  - service: http_status:404', ''].join('\n'));
     assert.match(up.out, new RegExp(`^ {4}sudo cp ${configPath.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} /etc/cloudflared/config\\.yml$`, 'm'));
     assert.match(up.out, /^ {4}sudo cloudflared service install$/m);
-    // nothing was run but the version question: no install, no sudo, no service
-    assert.deepEqual(calls.filter(([c]) => c !== 'security' && c !== 'plutil'), [['cloudflared', '--version'], ['cloudflared', '--version']]);
+    // nothing was run but the version question and (provision-fix-1) the tunnel list: no install, no sudo, no service
+    const list = ['cloudflared', 'tunnel', 'list', '--name', 'riftseal-hook', '--output', 'json'];
+    assert.deepEqual(calls.filter(([c]) => c !== 'security' && c !== 'plutil'), [['cloudflared', '--version'], list, ['cloudflared', '--version'], list]);
     assert.equal(journalOf(m).tunnel.hostname, '127.0.0.1');
     assert.match((await provision(gw, m, ['status'])).out, new RegExp(`^tunnel: 127\\.0\\.0\\.1 → https://127\\.0\\.0\\.1:${hookPort} measured`, 'm'));
   } finally { await tunnel?.stop(); m.cleanup(); await gw.close(); }

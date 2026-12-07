@@ -10,7 +10,9 @@
 //                                                 App (a diff first; a ruleset riftseal did not write changes only after "yes"; a
 //                                                 refused write prints the JSON for the operator), then measured
 //   tunnel                                        installer-1: the Cloudflare Tunnel's config.yml (http2) in the runtime directory, the
-//                                                 service install command printed (sudo, the operator's), the public URL probed
+//                                                 service install command printed (sudo, the operator's), the public URL probed;
+//                                                 provision-fix-1: the config names the credentials file (~/.cloudflared/<UUID>.json, a
+//                                                 name resolved with cloudflared tunnel list), on macOS the daemon plist's arguments
 //   apps                                          adopt the four existing GitHub Apps and the executor PR App when its IDs are given
 //                                                 (P4a environment names or questions); changed inputs measure them again
 //   writers                                       measure the other Apps' installations with the owner's token (GH_TOKEN or gh auth
@@ -44,12 +46,13 @@
 //   run                                            keys, apps, writers, sign, store, approver, env
 // Operator inputs (approver-3b): the operator gives RIFTSEAL_<NAME> (OPERATOR_NAMES); the runtime environment file carries
 // RIFTSEAL_RUNTIME_<NAME> for the approval origin, the RP ID, the workload ID and the approver agent port; the runtime name in the
-// operator's environment is an E_OPERATOR_INPUT naming the operator's name.
+// operator's environment is an E_OPERATOR_INPUT naming the operator's name; provision-fix-1: run refuses every RIFTSEAL_RUNTIME_ name
+// before its keys step.
 // Common: --base <dir> (default: the working directory), --runtime-dir <dir> (relative to the base, default `runtime`).
 // Exit: 0 done, 1 a provisioning check failed (ProvisionError), 2 usage.
 import { resolve } from 'node:path';
 import { Journal, ProvisionError } from './journal.js';
-import { agentApprove, agentConfig, agentInvite, ownerKeyRemoved, ownerSigner, workdirsOf, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, signStep, status, storeStep, writersStep } from './steps.js';
+import { agentApprove, agentConfig, agentInvite, ownerKeyRemoved, ownerSigner, workdirsOf, approverStep, appsStep, credentialsStep, envStep, keysStep, OPERATOR_INPUTS, OPERATOR_NAMES, refuseRuntimeNames, signStep, status, storeStep, writersStep } from './steps.js';
 import { ownerKeyRotate, KEY_CHANGE_REASONS } from './rotate.js';
 import { appsCreate } from './apps-create.js';
 import { rulesetsStep } from './rulesets.js';
@@ -123,6 +126,8 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'status') status(ctx);
     else if (cmd === 'book sign') bookSign(ctx, { runtimeDir: resolve(base, o.bookRuntime) });
     else {
+      // provision-fix-1: every RIFTSEAL_RUNTIME_ name stops run before the keys step (the other commands refuse the four of given)
+      refuseRuntimeNames(env);
       await keysStep(ctx); await appsStep(ctx); await writersStep(ctx); await sign(); await storeStep(ctx); await approverStep(ctx); await envStep(ctx);
       status(ctx);
     }

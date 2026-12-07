@@ -173,7 +173,9 @@ async function inventoryCheck(clients, config, { env, baseDir }) {
     ownerLogin: config.scope.ownerLogin, executorAppIds: executorAppIdsOf(config), writerBaseline: b.baseline,
   });
   const state = await inv.refresh();
-  if (state !== 'clean') return { line: fail('inventory', `${state}: ${inv.tainted ?? inv.reason ?? 'no reason given'}`), inv };
+  // provision-fix-1: a tainted inventory keeps { reason } (inventory.js #taint): the line names the reason's text
+  const why = (inv.tainted && typeof inv.tainted === 'object' ? inv.tainted.reason : inv.tainted) ?? inv.reason ?? 'no reason given';
+  if (state !== 'clean') return { line: fail('inventory', `${state}: ${why}`), inv };
   if (inv.writers !== 0) {
     const others = inv.writerList.filter((k) => !k.startsWith('app:'));
     const advice = writerAdvice({ org: config.scope.org, appWriters: inv.appWriters, baseline: b.baseline });

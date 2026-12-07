@@ -4,7 +4,7 @@
 // dialog that waits for the user.
 import { spawnSync } from 'node:child_process';
 
-/** `gh auth token`, `lsof`, `cloudflared --version`, `swtpm --version` (ms). */
+/** `gh auth token`, `lsof`, `cloudflared --version`, `cloudflared tunnel list` (provision-fix-1), `swtpm --version` (ms). */
 export const EXEC_TIMEOUT_MS = 15000;
 /** `security`, `plutil`, `certutil` of the trust measurement (ms): long enough for a keychain dialog, but finite. */
 export const SECURITY_TIMEOUT_MS = 120000;

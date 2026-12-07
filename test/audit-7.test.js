@@ -16,6 +16,7 @@ import { hookWorld, REF } from './p7/hook-world.js';
 import { decode } from '../src/cbor.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
 import { receiptIssues } from '../src/verifier/receipt.js';
+import { HARNESS_FIELDS } from '../src/executor/harness-log.js';
 
 /** Every file under `dir`: its path, md5, size and mtime (a rewrite with the same bytes changes the mtime). */
 function snapshot(dir) {
@@ -73,6 +74,48 @@ test('audit-7 (1, U-217, MIP-PROTO-9) a second serve on the same store: a living
     });
     const want = { code: 2, lease: true, pid: true, file: true, unchanged: true, pidFile: true };
     assert.deepEqual(got, { fresh: want, provisioned: want, files: true });
+  } finally {
+    child.kill('SIGKILL');
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+    await gw.close();
+  }
+});
+
+test('provision-fix-1 (7, U-219) serve on a store whose serve.pid names a process that exited takes the file over with one line of the runtime\'s free-text log on stderr (runtime: serve: took over the pid file of a dead process <pid> (<file>; U-219)); the stdout lines stay harness log lines; a living holder is E_LEASE_HELD without that line; a start with no pid file writes none', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  const dead = await new Promise((resolve, reject) => { const p = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' }); p.once('error', reject); p.once('close', () => resolve(p.pid)); });
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const tookOver = (r) => r.err.split('\n').filter((l) => /took over/.test(l));
+  const harness = (r) => r.out.split('\n').filter(Boolean).every((l) => Object.keys(JSON.parse(l)).every((k) => HARNESS_FIELDS.includes(k)));
+  try {
+    const got = await withFreshPorts(2, async ([hook, issuer]) => {
+      const d = await deployment(gw, { hook, issuer });
+      try {
+        const pidFile = join(d.storeDir, 'serve.pid');
+        await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+        reattest(gw, d);
+        const fresh = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+        if (portTaken(fresh)) throw Object.assign(new Error('listen EADDRINUSE'), { code: 'EADDRINUSE' });
+        writeFileSync(pidFile, `${dead}\n`, { mode: 0o600 });
+        const over = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+        if (portTaken(over)) throw Object.assign(new Error('listen EADDRINUSE'), { code: 'EADDRINUSE' });
+        const afterOver = existsSync(pidFile); // removed at the serve's close, as its own
+        writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600 });
+        const held = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+        return {
+          fresh: [fresh.code, tookOver(fresh), harness(fresh)],
+          over: [over.code, tookOver(over), harness(over), afterOver],
+          held: [held.code, /E_LEASE_HELD/.test(held.err), tookOver(held)],
+          file: pidFile,
+        };
+      } finally { d.cleanup(); }
+    });
+    assert.deepEqual(got, {
+      fresh: [0, [], true],
+      over: [0, [`runtime: serve: took over the pid file of a dead process ${dead} (${got.file}; U-219)`], true, false],
+      held: [2, true, []],
+      file: got.file,
+    });
   } finally {
     child.kill('SIGKILL');
     if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');

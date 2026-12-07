@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHAIN_REF } from '../src/executor/github-hook/permit-chain.js';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -519,6 +519,26 @@ test('MIP-CONF-887 receipt-ref-2b (MIP-GIT-30): the chain repo ruleset counts by
   assert.match(formatLine(permitsOnly.byCheck.inventory), /mode observe \(not protected by an exact-name ruleset without a bypass actor: refs\/heads\/coderifts\/receipts\)/);
   const exact = await runPreflight({});
   assert.doesNotMatch(formatLine(exact.byCheck.inventory), /not protected by an exact-name ruleset/);
+});
+
+test('provision-fix-1 (8) preflight: a tainted inventory\'s line names the taint\'s reason text (the inventory keeps { reason }), never [object Object]; an unknown inventory\'s line keeps its reason', async () => {
+  // the inventory App's own ruleset change, seen in the issuer App's history (MIP-CONF-546): tainted
+  const tainted = await runPreflight({ prSetup: (gw) => { gw.mock.putRuleset({ ...protectedRuleset({ checkAppId: gw.apps.check.appId }), name: 'silent' }, { id: gw.apps.inventory.appId, type: 'Integration' }); } });
+  const line = formatLine(tainted.byCheck.inventory);
+  assert.match(line, /^FAIL inventory: tainted: the inventory App installation performed a ruleset mutation \(issuer App history diff: 1:2\)$/);
+  assert.equal(line.includes('[object Object]'), false);
+  // an organization ruleset whose history the inventory App may not read (403): unknown, the reason text
+  const unknown = await runPreflight({
+    permissions: { inventory: { organization_administration: 'read' } },
+    setup: (mock, apps) => mock.putRuleset({ ...protectedRuleset({ id: 7, checkAppId: apps.check.appId, sourceType: 'Organization', source: 'o' }) }, { id: 1, type: 'User' }),
+  });
+  assert.match(formatLine(unknown.byCheck.inventory), /^FAIL inventory: unknown: inventory App: ruleset 7 history \(inherited from organization; Administration \(organization, write\)\): HTTP 403/);
+});
+
+test('provision-fix-1 (9) bin/riftseal-github.js: the header names the twelve checks of PREFLIGHT_CHECKS', () => {
+  assert.equal(PREFLIGHT_CHECKS.length, 12);
+  const header = readFileSync(new URL('../bin/riftseal-github.js', import.meta.url), 'utf8').split('\n').find((l) => l.includes('riftseal-github.js preflight'));
+  assert.match(header, /the twelve checks, one PASS \/ FAIL line each; exit 0 only if every check passes$/);
 });
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name

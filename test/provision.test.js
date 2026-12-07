@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,8 @@ import { thumbprint, coseKeyFromKeyObject } from '../src/thumbprint.js';
 import { descriptorOf, newestBuiltin } from '../src/xlt/registry.js';
 import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
 import { machine, provision, enroll, envFile, runner, freePort } from './p5/provisioned.js';
+import { runProvisionCli } from '../src/provision/cli.js';
+import { RECOVERY_PIN } from '../src/issuer/github/owner-chain.js';
 import { pem } from './p3/github-mock.js';
 import { boundedAfter } from './bounded-after.js';
 
@@ -116,7 +118,12 @@ test('provision: own keys, a first serve without E_REATTESTATION_REQUIRED, twelv
     assert.equal(rs.code, 0, rs.err);
     assert.match(rs.out, /^rulesets: o\/r: the ruleset protect-main-1 \(id 1\) is the one required, adopted, nothing written$/m);
     assert.equal(gw.mock.calls('POST', /\/rulesets$/).length + gw.mock.calls('PUT', /\/rulesets\/\d+$/).length, 0);
-    const tn = await provision(gw, m, ['tunnel'], { answers: { 'Cloudflare Tunnel name': 'riftseal-hook' } });
+    // provision-fix-1: the tunnel's credentials file in the operator's home; the UUID given (cloudflared is not on this PATH)
+    const tunnelUuid = '6f9619ff-8b86-4d01-b42d-00c04fc964ff';
+    mkdirSync(join(m.baseDir, 'operator-home', '.cloudflared'), { recursive: true });
+    writeFileSync(join(m.baseDir, 'operator-home', '.cloudflared', `${tunnelUuid}.json`), '{}\n', { mode: 0o600 });
+    m.env.HOME = join(m.baseDir, 'operator-home');
+    const tn = await provision(gw, m, ['tunnel'], { answers: { 'Cloudflare Tunnel name': tunnelUuid } });
     assert.equal(tn.code, 0, tn.err);
     assert.match((await provision(gw, m, ['status'])).out, /^steps left: none\nall steps done$/m);
     // the owner key is the provisioning's own, outside the runtime directory; the runtime keys are not the conformance keys
@@ -301,6 +308,61 @@ const editJournal = (m, edit) => {
   const path = join(m.runtimeDir, JOURNAL_FILE);
   writeFileSync(path, JSON.stringify(edit(JSON.parse(readFileSync(path, 'utf8'))), null, 2));
 };
+
+test('provision-fix-1 (4) run: every RIFTSEAL_RUNTIME_ name in the operator\'s environment (a sourced runtime environment file) is E_OPERATOR_INPUT before the keys step, nothing written and nothing asked; one of the four operator inputs gets the sentence of the other steps; the other commands keep their own check (keys runs); run without such a name goes on', async () => {
+  const gw = await githubWorld();
+  const m = await machine(gw);
+  const runArgs = ['run', '--credentials', 'credentials.json'];
+  const yes = { answers: { 'Type "yes"': 'yes' } };
+  try {
+    const cases = [
+      [{ RIFTSEAL_RUNTIME_DIR: 'runtime' }, 'RIFTSEAL_RUNTIME_DIR is the name in the runtime environment file; the provisioning does not read it (if the environment file is sourced in this shell, unset RIFTSEAL_RUNTIME_DIR)'],
+      [{ RIFTSEAL_RUNTIME_WORKLOAD_ID: m.env.RIFTSEAL_WORKLOAD_ID }, 'RIFTSEAL_RUNTIME_WORKLOAD_ID is the name in the runtime environment file; the provisioning reads RIFTSEAL_WORKLOAD_ID (export RIFTSEAL_WORKLOAD_ID instead; if the environment file is sourced in this shell, unset RIFTSEAL_RUNTIME_WORKLOAD_ID)'],
+      [{ RIFTSEAL_RUNTIME_RP_ID: m.env.RIFTSEAL_RP_ID, RIFTSEAL_RUNTIME_PROFILE: 'solo', RIFTSEAL_RUNTIME_DIR: 'runtime' }, 'RIFTSEAL_RUNTIME_DIR, RIFTSEAL_RUNTIME_PROFILE, RIFTSEAL_RUNTIME_RP_ID are names in the runtime environment file; the provisioning reads RIFTSEAL_RP_ID and none of the other 2 (export RIFTSEAL_RP_ID instead; if the environment file is sourced in this shell, unset RIFTSEAL_RUNTIME_DIR RIFTSEAL_RUNTIME_PROFILE RIFTSEAL_RUNTIME_RP_ID)'],
+    ];
+    for (const [extra, sentence] of cases) {
+      const r = await provision(gw, { ...m, env: { ...m.env, ...extra } }, runArgs, yes);
+      assert.deepEqual([r.code, r.err, r.asked], [1, `E_OPERATOR_INPUT: ${sentence}\n`, []], Object.keys(extra).join(' '));
+      assert.deepEqual([existsSync(m.ownerKey), existsSync(join(m.runtimeDir, JOURNAL_FILE))], [false, false], 'nothing written');
+    }
+    // keys keeps its own check (it reads none of the four): it runs with the name set
+    assert.equal((await provision(gw, { ...m, env: { ...m.env, RIFTSEAL_RUNTIME_DIR: 'runtime' } }, ['keys', '--owner-key', m.ownerKey])).code, 0);
+    // after keys, run still refuses before it adopts the keys step
+    const late = await provision(gw, { ...m, env: { ...m.env, RIFTSEAL_RUNTIME_WORKLOAD_ID: m.env.RIFTSEAL_WORKLOAD_ID } }, runArgs, yes);
+    assert.deepEqual([late.code, late.out], [1, '']);
+    const r = await provision(gw, m, runArgs, yes);
+    assert.equal(r.code, 0, r.err);
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('provision-fix-1 (5) keys: the owner key file\'s mode and owner are measured before the recovery key: a mode that is not 0600 (as on exFAT, 0700 after the write) or another owner uid is E_KEY_PLACEMENT naming the file; no recovery key file and no recovery-pin.json in the runtime directory, the seed not shown; the restart meets the existing key (E_OWNER_KEY_EXISTS)', async () => {
+  const keys = async (gw, m, { uid = UID, at = null } = {}) => {
+    let out = ''; let err = '';
+    const code = await runProvisionCli(['keys', '--owner-key', m.ownerKey], {
+      baseDir: m.baseDir, env: m.env, now: gw.now, uid, out: (x) => { out += x; }, err: (x) => { err += x; }, ask: async (q) => { throw new Error(`unexpected question: ${q}`); },
+      transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') }, faults: at ? { at } : null, ...m.seams,
+    });
+    return { code, out, err };
+  };
+  const gw = await githubWorld();
+  for (const [name, o, issue] of [
+    ['mode', (m) => ({ at: (point) => { if (point === 'keys:after-owner') chmodSync(m.ownerKey, 0o700); } }), (m) => `${m.ownerKey}: mode 0700, not 0600`],
+    ['uid', () => ({ uid: UID + 1 }), (m) => `${m.ownerKey}: owner uid ${UID}, not the uid of this process (${UID + 1})`],
+  ]) {
+    const m = await machine(gw);
+    try {
+      const r = await keys(gw, m, o(m));
+      assert.deepEqual([r.code, r.err], [1, `E_KEY_PLACEMENT: ${issue(m)}\n`], name);
+      assert.deepEqual(readdirSync(m.runtimeDir).filter((f) => /recovery/.test(f)), [], `${name}: no recovery key, no ${RECOVERY_PIN}`);
+      assert.doesNotMatch(r.out, /recovery key fingerprint|[0-9a-f]{64}/, `${name}: no seed shown`);
+      assert.equal(JSON.parse(readFileSync(join(m.runtimeDir, JOURNAL_FILE), 'utf8')).steps.keys.state, 'started');
+      const again = await keys(gw, m);
+      assert.equal(again.code, 1);
+      assert.match(again.err, /^E_OWNER_KEY_EXISTS: .* exists; the interrupted keys step is not run over it/);
+    } finally { m.cleanup(); }
+  }
+  await gw.close();
+});
 
 test('approver-3b one namespace: the operator gives RIFTSEAL_<NAME>; the runtime file name RIFTSEAL_RUNTIME_<NAME> in the operator\'s environment is E_OPERATOR_INPUT naming the operator\'s name, in every step that reads it (sign, approver, env)', async () => {
   const gw = await githubWorld();
