@@ -126,8 +126,46 @@ process.stdout.write(JSON.stringify({ pid: process.pid, ports, owners: ports.map
   p.once('close', (c) => (c === 0 ? resolve(JSON.parse(out)) : reject(new Error(`child exit ${c}`))));
 });
 
+// freeport-fix-1: the two children of one block are held alive until both lists are in. A child that exited has released its
+// reservations (releaseAll on exit), so a slower child that reached its first freePort only then saw an empty block and got the same
+// numbers from 32000 on (the Node 24 CI run on 631f9b1). Each child writes its list with a newline and waits on stdin; the parent
+// writes to both stdins after both lines arrived, or ends both stdins when one child fails, so no child is left waiting.
+const heldSlotPair = (slot, n) => new Promise((resolve, reject) => {
+  const code = `import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { freePort } from ${JSON.stringify(new URL('./free-port.js', import.meta.url).href)};
+const ports = []; for (let i = 0; i < ${n}; i += 1) ports.push(await freePort({ startSlot: ${slot} }));
+const owner = (p) => { try { return JSON.parse(readFileSync(join(${JSON.stringify(RESERVE_DIR)}, String(p), ${JSON.stringify(OWNER)}), 'utf8')).pid; } catch { return null; } };
+process.stdout.write(JSON.stringify({ pid: process.pid, ports, owners: ports.map(owner) }) + '\\n');
+await new Promise((go) => { process.stdin.once('data', go); process.stdin.once('end', go); });`;
+  const kids = [0, 1].map(() => spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'inherit'] }));
+  const outs = ['', ''];
+  const lists = [null, null];
+  let released = false;
+  let failed = false;
+  const release = (data) => {
+    if (released) return;
+    released = true;
+    for (const k of kids) { if (data) k.stdin.write('go'); k.stdin.end(); }
+  };
+  const fail = (e) => { if (!failed) { failed = true; release(false); reject(e); } };
+  kids.forEach((p, i) => {
+    p.stdin.on('error', () => { /* a child that is gone: its close reports it */ });
+    p.stdout.on('data', (d) => {
+      outs[i] += d;
+      if (outs.every((s) => s.includes('\n'))) release(true);
+    });
+    p.once('error', fail);
+    p.once('close', (c) => {
+      if (c !== 0) { fail(new Error(`child exit ${c}`)); return; }
+      try { lists[i] = JSON.parse(outs[i]); } catch (e) { fail(e); return; }
+      if (!failed && lists.every(Boolean)) resolve(lists);
+    });
+  });
+});
+
 test('m23-ports Folytatás 1 freePort: two processes forced into one block (the same startSlot), at the same time, 50 calls each, choose no common number; each number is held by the process that got it', async () => {
-  const [a, b] = await Promise.all([slotChild(ONE_SLOT, 50), slotChild(ONE_SLOT, 50)]);
+  const [a, b] = await heldSlotPair(ONE_SLOT, 50);
   const block = (p) => p >= BAND[0] + ONE_SLOT && p < BAND[0] + ONE_SLOT + 300;
   assert.deepEqual({
     common: a.ports.filter((p) => b.ports.includes(p)), outOfBlock: [...a.ports, ...b.ports].filter((p) => !block(p)),
