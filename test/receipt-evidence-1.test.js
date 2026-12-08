@@ -1,0 +1,132 @@
+// Covers: no new CONF row; receipt-evidence-1 (the value fixes of the hosted receipt, no schema change, the 2.1 table closed):
+// (1) the translator_digests of a receipt the hosted runtime writes is the registry digest (src/xlt/registry.js translatorDigest) of
+// the translator that rendered the binding at the Permit's issuance, not the stub's fixed `translator-f1` value; (3) a break-glass
+// Permit consumed on the hosted path stops before the receipt with E_DISPLAY_DIGEST, and the message names the break-glass content
+// shape instead of an automatic Permit (the behaviour is unchanged: COMMITTED stands, no receipt directory). The world is the P3
+// mock world with the hosted runtime's command code (test/p3/hosted-runtime-world.js); nothing calls the real GitHub.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup } from './p3/github-world.js';
+import { RUNTIME_MODULE, deployment, cli, reattest, PINNED_POLICY } from './p3/hosted-runtime-world.js';
+import { pem } from './p3/github-mock.js';
+import { issuerClient } from '../src/executor/client.js';
+import { approverRequest } from '../src/approver/approval.js';
+import { assertionRecord } from '../src/fixtures/build.js';
+import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
+import { verify as coseVerify } from '../src/cose.js';
+import { decode } from '../src/cbor.js';
+import { digest } from '../src/digest.js';
+import { signAs, M } from './p2a/world.js';
+import { boundedAfter } from './bounded-after.js';
+
+const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
+const FIXED = digest('input', new TextEncoder().encode('translator-f1'));
+const hex = (b) => Buffer.from(b).toString('hex');
+
+const agent = (d) => {
+  const port = Number(d.env.RIFTSEAL_ISSUER_LISTEN.split(':')[1]);
+  return issuerClient({ port, tls: { key: pem('client-in-scope.key.pem'), cert: pem('client-in-scope.cert.pem'), ca: pem('ca.cert.pem') } });
+};
+const nonceOf = async (d) => (await agent(d).call('POST', '/v1/approval', new Map([['mip_version', 'riftseal-mip/1.0'], ['kind', 'nonce']]))).body.get('nonce');
+
+/** The binding's render on the approver side (the owner-pinned registry, the same as the runtime issuer's). */
+const rendered = (shim, prep, nonce) => approverRequest({ pkg: prep.sealed.pkg, bindingIndex: 0, material: prep.material, policy: shim.iss.policy.payload, mandate: shim.iss.mandate.payload, nonce });
+
+/** The Permit request → the reading check → the merge group; returns the merge group result. */
+async function consume(gw, d, shim, prep) {
+  const res = await agent(d).call('POST', '/v1/permit', prep.req);
+  assert.equal(res.status, 200, `Permit from the runtime issuer: ${res.body?.get?.('code')} ${res.body?.get?.('hint')}`);
+  const pr = finishPr(shim, prep, res.body.get('permit'));
+  assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true, 'the reading check');
+  return { permit: res.body.get('permit'), merged: JSON.parse((await deliverMergeGroup(shim, mergeGroup(gw, pr), pr.parent)).body).result };
+}
+
+/** The first start provisions the store; the owner re-attests it. */
+async function provisioned(gw, d) {
+  const first = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+  assert.equal(first.code, 2, first.err);
+  reattest(gw, d);
+}
+
+test('receipt-evidence-1 (1): the hosted receipt\'s translator_digests is the registry digest of the translator that rendered the binding (the git translator the approver rendered with), not the fixed translator-f1 value; the bundle carries the same receipt and the verifier output is unchanged', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await provisioned(gw, d);
+    let used = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const prep = preparePr(shim, { number: 1, translators: [GIT] });
+      const recs = [];
+      for (const who of ['approver1', 'approver2']) {
+        const nonce = await nonceOf(d);
+        const a = rendered(shim, prep, nonce);
+        used = a.translator;
+        recs.push(assertionRecord(gw.K[who], a.request.get('content'), { nonce, iat: gw.now() }));
+      }
+      prep.req.set('approvals', recs);
+      prep.req.set('display_digest', rendered(shim, prep, await nonceOf(d)).displayDigest);
+      assert.equal((await consume(gw, d, shim, prep)).merged.state, 'COMMITTED');
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.equal(used.kind, 'git');
+    const [dir] = readdirSync(d.receiptDir);
+    const receipt = readFileSync(join(d.receiptDir, dir, 'receipt.cose'));
+    const payload = decode(coseVerify(receipt, gw.K.executor.publicKey).payload);
+    assert.deepEqual(payload.get('translator_digests').map(hex), [hex(used.digest)], 'the registry digest of the rendering translator');
+    assert.notEqual(hex(payload.get('translator_digests')[0]), hex(FIXED), 'not the fixed translator-f1 value');
+    const bundle = decode(readFileSync(join(d.receiptDir, dir, 'bundle.cbor')));
+    assert.equal(hex(bundle.get('receipt.cbor')), hex(receipt), 'the bundle carries the same receipt bytes');
+    const out = JSON.parse(readFileSync(join(d.receiptDir, dir, 'verifier-output.json'), 'utf8'));
+    assert.deepEqual([out.signers.executor, out.proves], ['SIGNATURE_VALID', 'decision']);
+    assert.doesNotMatch(run.err, /holds no render of the package/);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('receipt-evidence-1 (3): a break-glass Permit on the hosted path (team profile, two owner assertions, content [break_glass, package_digest, incident]) is COMMITTED and stops before the receipt with E_DISPLAY_DIGEST; the message names the break-glass content, not an automatic Permit; no receipt directory', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    // the mandate of the break-glass (MIP-PROTO-35): approver2 is a second owner credential, so M-of-N is 1 of 1 (as test/audit-1-issuer.test.js)
+    const m = new Map(gw.iss.mandate.payload);
+    m.set('mandate_version', m.get('mandate_version') + 1);
+    m.set('credentials', m.get('credentials').map((c) => (hex(c.get('credential_id')) === gw.K.approver2.webauthn.credential_id_hex ? new Map([...c, ['role', 'owner']]) : c)));
+    m.set('m_of_n', M([['m', 1], ['n', 1]]));
+    gw.mandateBytes = signAs(gw.K.owner, 'mandate', m);
+    gw.iss.installMandate(gw.mandateBytes);
+    d = await deployment(gw);
+    d.env.RIFTSEAL_RUNTIME_PROFILE = 'team';
+    await provisioned(gw, d);
+    let merged = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const prep = preparePr(shim, { number: 1, translators: [GIT] });
+      const assertions = ['ownerWebauthn', 'approver2'].map((c) => assertionRecord(gw.K[c], ['break_glass', prep.sealed.digest, 'incident'], { nonce: svc.integ.iss.nonces.issue('break_glass'), iat: gw.now() }));
+      prep.req.set('approvals', []);
+      prep.req.set('display_digest', rendered(shim, prep, await nonceOf(d)).displayDigest);
+      prep.req.set('break_glass', M([['reason_code', 'incident'], ['duration', 600], ['assertions', assertions]]));
+      const r = await consume(gw, d, shim, prep);
+      const contents = decode(decode(r.permit)[2]).get('approvals').map((a) => a.get('content'));
+      assert.deepEqual(contents.map((c) => [c[0], c[2]]), [['break_glass', 'incident'], ['break_glass', 'incident']], 'the Permit carries the break-glass content');
+      merged = r.merged;
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.equal(merged.state, 'COMMITTED', 'COMMITTED stands');
+    assert.match(run.err, /E_DISPLAY_DIGEST: the Permit carries no approval whose content\[2\] is a 32-byte display_digest; a break-glass content is \[break_glass, package_digest, reason_code\], and this runtime writes no receipt/);
+    assert.doesNotMatch(run.err, /automatic Permit/);
+    const steps = run.out.trim().split('\n').map((l) => JSON.parse(l).step);
+    assert.ok(steps.includes('transition.receipt_stopped') && !steps.includes('transition.receipt_written'), steps.join(' '));
+    assert.deepEqual(readdirSync(d.receiptDir).filter((n) => !n.startsWith('.')), [], 'no receipt directory');
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+boundedAfter();

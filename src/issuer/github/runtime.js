@@ -635,10 +635,18 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       return earlier.result;
     }
     // display_digest: the rendering the approvers signed ([decision, package_digest, display_digest], matched by the issuer against
-    // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then
+    // the request); an automatic Permit carries no approval, and this runtime does not render on its own: no receipt then.
+    // receipt-evidence-1 (3): a break-glass Permit carries approvals, but their content is [break_glass, package_digest, reason_code]
+    // (MIP-PROTO-35), whose content[2] is no display_digest: no receipt either, and the message names that shape
     const approval = (permit.payload.get('approvals') ?? []).find((x) => x instanceof Map && Array.isArray(x.get('content')));
     const displayDigest = approval?.get('content')[2];
-    if (!(displayDigest instanceof Uint8Array && displayDigest.length === 32)) throw new RuntimeError('E_DISPLAY_DIGEST', 'the Permit carries no approval with a display_digest; this runtime writes no receipt for an automatic Permit');
+    if (!(displayDigest instanceof Uint8Array && displayDigest.length === 32)) throw new RuntimeError('E_DISPLAY_DIGEST', 'the Permit carries no approval whose content[2] is a 32-byte display_digest; a break-glass content is [break_glass, package_digest, reason_code], and this runtime writes no receipt');
+    // receipt-evidence-1 (1): the receipt's translator_digests is the registry digest (src/xlt/registry.js translatorDigest) of the
+    // translator that rendered this binding at the Permit's issuance; the issuer's package state keeps that render (src/issuer/permit.js,
+    // st.render). A package state this process does not hold (a Permit issued before a restart) has no render: the field keeps the
+    // fixed value then, and the log names it
+    const rendered = iss.packages.get(hex(permit.payload.get('package_digest')))?.render?.translator?.digest ?? null;
+    if (!rendered) log(`receipt for jti ${hex(permit.payload.get(7))}: this process holds no render of the package (issued before the start), so translator_digests keeps the fixed value`);
     const kss = iss.latestKeyStatus();
     const kssId = decode(coseVerify(kss, issuerSigner.publicKey).payload).get('snapshot_id');
     const chain = receiptChain(rc.receiptDir, chainFile);
@@ -655,7 +663,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       // unknown count, null, is not zero); the observed transition (the group head the ref reached, and the signal); the baseline digest
       inventoryAtConsumption: inventory, writersOutsideExecutor: writers,
       observedVia, writerBaselineDigest: writerBaseline?.digest ?? null, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
-      enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)),
+      enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)), translatorDigests: rendered ? [rendered] : undefined,
     });
     const bytes = signReceipt(payload, executorKey);
     const cs = integ ? await integ.countersignVerified(bytes) : { countersignature: null, issuerVerified: false, paired: false };

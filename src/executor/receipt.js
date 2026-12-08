@@ -22,7 +22,9 @@ export function activationEvidence({ jti, aud, iat, packageDigest, consumptionPo
  *   signed claim on the request binding), inferenceEgressSummary (MIP-MCP-12), precondition, writersOutsideExecutor (agent-auth-2a:
  *   the hosted consumption point's writer count at consumption; absent or null on a path that does not count writers),
  *   observedTipOid and observedVia (the observed git transition, MIP-GIT-3), writerBaselineDigest (the 2.2 `input` digest of the
- *   owner-signed writer baseline the issuer used, MIP-GIT-18) }
+ *   owner-signed writer baseline the issuer used, MIP-GIT-18), translatorDigests (receipt-evidence-1: the registry digests of the
+ *   translators that rendered the binding, src/xlt/registry.js translatorDigest; a caller that does not hold the render gives none,
+ *   and the field keeps the stub's fixed value, the 2.2 `input` digest of the text `translator-f1`) }
  * schema-3 (table version 1.2as, U-198): the four fields are always written (required, nullable); a path that does not count writers
  * writes null, so it carries no INVENTORY_CLEAN (MIP-OBJ-41), and a path that does not observe a git transition writes null twice.
  */
@@ -42,7 +44,7 @@ export function observeReceiptPayload(o) {
     ['key_status_snapshot_id', o.keyStatusSnapshotId], ['outcome', o.outcome], ['new_generation', 8], ['assurance_level', 'observe'],
     ['isolation_profile', 'resource-profile'], ['ceiling_profile_digest', digest('input', new TextEncoder().encode('ceiling'))],
     ['attestation_result', new Map([['status', 'not_evaluated'], ['evidence_digest', null]])], ['attestation_profile', p.get('attestation_profile')],
-    ['translator_digests', [digest('input', new TextEncoder().encode('translator-f1'))]], ['display_digest', o.displayDigest], ['workload_id', o.workloadId],
+    ['translator_digests', o.translatorDigests ?? [digest('input', new TextEncoder().encode('translator-f1'))]], ['display_digest', o.displayDigest], ['workload_id', o.workloadId],
     ['egress_rule_version', '1'], ['inference_egress_summary', o.inferenceEgressSummary ?? new Map([['allowed', 0], ['blocked', 0], ['allowlist_digest', digest('input', encode([]))]])],
     ['revert_package_commitment', null], ['proves', 'decision'], ['enforcement', 'observe'],
     ['inventory_state_at_issuance', p.get('inventory_state')], ['inventory_state_at_consumption', o.inventoryAtConsumption], ['new_tip_oid', null], ['merge_group_size', o.mergeGroupSize ?? null],
