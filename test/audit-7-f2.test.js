@@ -125,6 +125,52 @@ test('audit-7-f2 (a) (U-217, MIP-PROTO-9) two takers that start at once on a dea
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('provision-fix-1-f1 (U-219, MIP-PROTO-9) the takeover never leaves the pid file\'s name absent: the first taker of a dead holder stops at lock:before-rename (its temporary file written, the dead holder\'s file still in place) for 200 ms and then until the second has ended; a second taker started in that window is refused as held (LEASE_HELD at the takeover token of the dead pid), the first wins with tookOver the dead pid; the file is readable all the while and holds the dead pid or the winner\'s; no temporary file and no token is left (5 rounds)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-pf1f1-'));
+  try {
+    const rounds = [];
+    for (let i = 0; i < 5; i += 1) {
+      const dead = await deadPid();
+      const round = join(dir, `r${i}`);
+      const signals = join(dir, `s${i}`);
+      mkdirSync(round); mkdirSync(signals);
+      const pidFile = join(round, 'serve.pid');
+      writeFileSync(pidFile, `${dead}\n`);
+      const renaming = join(signals, 'renaming');
+      const release = join(signals, 'release'); // the first renames only after the second has ended (under load 200 ms alone was not enough)
+      const [goA, goB] = [join(signals, 'goA'), join(signals, 'goB')];
+      const first = child(LOCK_CHILD, [round, goA, join(signals, 'readyA'), '400', `rename:${renaming}:200:${release}`]);
+      const second = child(LOCK_CHILD, [round, goB, join(signals, 'readyB'), '0', '-']);
+      await Promise.all(['readyA', 'readyB'].map((r) => waitFor(join(signals, r))));
+      // the pid file read all the while from the first's start, until the second has ended and the first's pid is in it; the
+      // second starts when the first waits before its rename
+      const seen = new Set();
+      let secondDone = null;
+      second.done.then((e) => { secondDone = e; writeFileSync(release, ''); });
+      writeFileSync(goA, '');
+      const end = Date.now() + 30000;
+      for (;;) {
+        let text;
+        try { text = readFileSync(pidFile, 'utf8'); } catch (e) { text = `unreadable: ${e.code}`; }
+        seen.add(text);
+        if (!existsSync(goB) && existsSync(renaming)) writeFileSync(goB, '');
+        if ((secondDone && text === `${first.pid}\n`) || Date.now() > end) break;
+        await delay(1);
+      }
+      const [a, b] = await Promise.all([first.done, second.done]);
+      rounds.push({
+        exits: [a.code, b.code],
+        first: [a.line?.won, a.line?.tookOver === dead],
+        second: [b.line?.won, b.line?.code, b.line?.message === `held by ${dead} (${pidFile}.takeover.${dead})`],
+        seen: [...seen].every((t) => t === `${dead}\n` || t === `${first.pid}\n`) && seen.has(`${first.pid}\n`),
+        left: readdirSync(round),
+      });
+    }
+    const want = { exits: [0, 0], first: [true, true], second: [false, 'LEASE_HELD', true], seen: true, left: [] };
+    assert.deepEqual(rounds, Array(5).fill(want));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('audit-7-f2 (b) (U-217, MIP-PROTO-9) a serve that starts while book sign runs (book sign in a child process, stopped at book-sign:before-write after it loaded the book) stops with E_LEASE_HELD naming the child, every store file unchanged (md5 and mtime); book sign then signs and removes its pid file', async () => {
   const got = await served(async (gw, d) => {
     const bookFile = join(d.storeDir, 'issued-permits.json');

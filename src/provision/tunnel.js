@@ -11,8 +11,9 @@
 // ~/.cloudflared, <tunnel UUID>.json): the service runs as root and does not look in the operator's home. The UUID is the operator's
 // value when it is one, otherwise the one row of `cloudflared tunnel list --name <name> --output json`; a missing credentials file
 // is E_TUNNEL before the config is written. On macOS the service install of cloudflared 2026.11.1 writes a LaunchDaemon whose
-// ProgramArguments is the binary alone (the daemon exits telling to use cloudflared tunnel run): the printed commands check the
-// plist and, only in that case, add --config /etc/cloudflared/config.yml tunnel run <name> with PlistBuddy (sudo, the operator's).
+// ProgramArguments is the binary alone (the daemon exits telling to use cloudflared tunnel run): provision-fix-1-f1: one printed
+// conditional line adds --config /etc/cloudflared/config.yml tunnel run <name> with PlistBuddy and reloads the daemon, only when
+// the plist could be read and holds no <string>tunnel</string> (sudo, the operator's; run again, it changes nothing).
 import { EXEC_TIMEOUT_MS, timedOut, timedSpawn } from '../timed-exec.js';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -29,7 +30,10 @@ const E_TUNNEL = 'E_TUNNEL';
 export const TUNNEL_CONFIG = 'cloudflared/config.yml';
 const TUNNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TUNNEL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** The LaunchDaemon `sudo cloudflared service install` writes on macOS. */
+/**
+ * The LaunchDaemon `sudo cloudflared service install` writes on macOS: measured in the live re-provision of 2026-12-07 with
+ * cloudflared 2026.11.1 (this path, its ProgramArguments the binary alone, fixed with PlistBuddy and these five arguments).
+ */
 export const MAC_DAEMON_PLIST = '/Library/LaunchDaemons/com.cloudflare.cloudflared.plist';
 /** Where the darwin commands copy the config (the daemon's --config). */
 const MAC_CONFIG = '/etc/cloudflared/config.yml';
@@ -75,12 +79,10 @@ export function tunnelCommands(platform, configPath, name) {
   if (platform === 'linux') return [`sudo cloudflared --config ${configPath} service install`, 'sudo systemctl start cloudflared', `(or in the foreground: ${run})`];
   if (platform === 'darwin') {
     const add = ['--config', MAC_CONFIG, 'tunnel', 'run', name].map((a) => `-c 'Add :ProgramArguments: string ${a}'`).join(' ');
-    return ['sudo mkdir -p /etc/cloudflared', `sudo cp ${configPath} ${MAC_CONFIG}`, 'sudo cloudflared service install',
-      `/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' ${MAC_DAEMON_PLIST}`,
-      '(only when that prints the cloudflared binary alone, as cloudflared 2026.11.1 writes it, so the daemon exits telling to use cloudflared tunnel run:)',
-      `sudo /usr/libexec/PlistBuddy ${add} ${MAC_DAEMON_PLIST}`,
-      `sudo launchctl bootout system ${MAC_DAEMON_PLIST}`, `sudo launchctl bootstrap system ${MAC_DAEMON_PLIST}`,
-      `(or in the foreground: ${run})`];
+    // grep's exit 1: the plist was read and holds no <string>tunnel</string>; 0 (there) and 2 (not readable) change nothing
+    const fix = `grep -q '<string>tunnel</string>' ${MAC_DAEMON_PLIST}; [ $? -eq 1 ] && { sudo /usr/libexec/PlistBuddy ${add} ${MAC_DAEMON_PLIST} && { sudo launchctl bootout system ${MAC_DAEMON_PLIST}; sudo launchctl bootstrap system ${MAC_DAEMON_PLIST}; }; }`;
+    return ['sudo mkdir -p /etc/cloudflared', `sudo cp ${configPath} ${MAC_CONFIG}`, 'sudo cloudflared service install', fix,
+      `/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' ${MAC_DAEMON_PLIST}`, `(or in the foreground: ${run})`];
   }
   return [run];
 }

@@ -377,14 +377,13 @@ test('provision-fix-1 (1) tunnel: the config names the credentials file (credent
   } finally { m.cleanup(); await gw.close(); }
 });
 
-test('provision-fix-1 (2) tunnel on macOS: the printed commands check the LaunchDaemon plist and, only when ProgramArguments is the binary alone, add --config /etc/cloudflared/config.yml tunnel run <name> with PlistBuddy, then reload the daemon; the foreground run stays the alternative; the step runs none of them (no sudo, no PlistBuddy, no launchctl)', async () => {
+test('provision-fix-1 (2) tunnel on macOS: provision-fix-1-f1: the PlistBuddy Add of --config /etc/cloudflared/config.yml tunnel run <name> and the daemon\'s reload are one conditional line, run only when the plist was read and holds no <string>tunnel</string> (the binary alone, as the 2026-12-07 live re-provision measured with cloudflared 2026.11.1); then the plist\'s ProgramArguments printed; the foreground run stays the alternative; the step runs none of them (no sudo, no grep, no PlistBuddy, no launchctl)', async () => {
   const cmds = tunnelCommands('darwin', '/b/runtime/cloudflared/config.yml', 'riftseal-hook');
+  const P = MAC_DAEMON_PLIST;
   assert.deepEqual(cmds, [
     'sudo mkdir -p /etc/cloudflared', 'sudo cp /b/runtime/cloudflared/config.yml /etc/cloudflared/config.yml', 'sudo cloudflared service install',
-    `/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' ${MAC_DAEMON_PLIST}`,
-    '(only when that prints the cloudflared binary alone, as cloudflared 2026.11.1 writes it, so the daemon exits telling to use cloudflared tunnel run:)',
-    `sudo /usr/libexec/PlistBuddy -c 'Add :ProgramArguments: string --config' -c 'Add :ProgramArguments: string /etc/cloudflared/config.yml' -c 'Add :ProgramArguments: string tunnel' -c 'Add :ProgramArguments: string run' -c 'Add :ProgramArguments: string riftseal-hook' ${MAC_DAEMON_PLIST}`,
-    `sudo launchctl bootout system ${MAC_DAEMON_PLIST}`, `sudo launchctl bootstrap system ${MAC_DAEMON_PLIST}`,
+    `grep -q '<string>tunnel</string>' ${P}; [ $? -eq 1 ] && { sudo /usr/libexec/PlistBuddy -c 'Add :ProgramArguments: string --config' -c 'Add :ProgramArguments: string /etc/cloudflared/config.yml' -c 'Add :ProgramArguments: string tunnel' -c 'Add :ProgramArguments: string run' -c 'Add :ProgramArguments: string riftseal-hook' ${P} && { sudo launchctl bootout system ${P}; sudo launchctl bootstrap system ${P}; }; }`,
+    `/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' ${P}`,
     '(or in the foreground: cloudflared tunnel --config /b/runtime/cloudflared/config.yml run riftseal-hook)',
   ]);
   assert.equal(MAC_DAEMON_PLIST, '/Library/LaunchDaemons/com.cloudflare.cloudflared.plist');
