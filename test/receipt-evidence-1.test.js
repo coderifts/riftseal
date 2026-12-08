@@ -2,7 +2,10 @@
 // (1) the translator_digests of a receipt the hosted runtime writes is the registry digest (src/xlt/registry.js translatorDigest) of
 // the translator that rendered the binding at the Permit's issuance, not the stub's fixed `translator-f1` value; (3) a break-glass
 // Permit consumed on the hosted path stops before the receipt with E_DISPLAY_DIGEST, and the message names the break-glass content
-// shape instead of an automatic Permit (the behaviour is unchanged: COMMITTED stands, no receipt directory). The world is the P3
+// shape instead of an automatic Permit (the behaviour is unchanged: COMMITTED stands, no receipt directory); (1b) a Permit whose
+// package state this process drops before the receipt (the issuer packages entry removed after issuance, at the receipt writer)
+// keeps the fixed translator-f1 digest and the log line, and the other receipt fields and the verifier SIGNATURE_VALID stay; (2) the
+// stub writeReceipt keeps that fixed digest. The world is the P3
 // mock world with the hosted runtime's command code (test/p3/hosted-runtime-world.js); nothing calls the real GitHub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,11 +21,13 @@ import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
 import { verify as coseVerify } from '../src/cose.js';
 import { decode } from '../src/cbor.js';
 import { digest } from '../src/digest.js';
-import { signAs, M } from './p2a/world.js';
+import { writeReceipt } from '../src/executor/stub.js';
+import { makeWorld, seal, issue, signAs, M } from './p2a/world.js';
 import { boundedAfter } from './bounded-after.js';
 
 const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
 const FIXED = digest('input', new TextEncoder().encode('translator-f1'));
+const SUBSTITUTE = '211618318b59d9fb058030a0182d7b5ec60b83f6d85631dc1bb5f2a90ec9bff1';
 const hex = (b) => Buffer.from(b).toString('hex');
 
 const agent = (d) => {
@@ -41,6 +46,20 @@ async function consume(gw, d, shim, prep) {
   const pr = finishPr(shim, prep, res.body.get('permit'));
   assert.equal(JSON.parse((await deliverPr(shim, pr)).body).result.ok, true, 'the reading check');
   return { permit: res.body.get('permit'), merged: JSON.parse((await deliverMergeGroup(shim, mergeGroup(gw, pr), pr.parent)).body).result };
+}
+
+/** Approvals of the two approvers, rendered by the owner-pinned git translator; returns that translator. */
+async function approve(gw, d, shim, prep) {
+  const recs = []; let used = null;
+  for (const who of ['approver1', 'approver2']) {
+    const nonce = await nonceOf(d);
+    const a = rendered(shim, prep, nonce);
+    used = a.translator;
+    recs.push(assertionRecord(gw.K[who], a.request.get('content'), { nonce, iat: gw.now() }));
+  }
+  prep.req.set('approvals', recs);
+  prep.req.set('display_digest', rendered(shim, prep, await nonceOf(d)).displayDigest);
+  return used;
 }
 
 /** The first start provisions the store; the owner re-attests it. */
@@ -127,6 +146,79 @@ test('receipt-evidence-1 (3): a break-glass Permit on the hosted path (team prof
     d?.cleanup();
     await gw.close();
   }
+});
+
+test('receipt-evidence-1 (1b): a Permit whose package state this process does not hold (the issuer packages entry removed after issuance, at the receipt writer) keeps the fixed translator-f1 digest and logs it; the other fields and the verifier SIGNATURE_VALID stay', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    await provisioned(gw, d);
+    let keptTranslator = null; let expectDigest = null; let drop = false;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const write = svc.hook.observer.writeReceipt;
+      svc.hook.observer.writeReceipt = (x) => {
+        if (drop) {
+          const key = hex(x.permit.payload.get('package_digest'));
+          const st = svc.integ.iss.packages.get(key);
+          assert.ok(st?.render?.translator?.digest, 'the issuance kept the render until the receipt');
+          assert.equal(hex(st.render.translator.digest), hex(expectDigest), 'the removed render is the approver translator');
+          svc.integ.iss.packages.delete(key);
+          drop = false;
+        }
+        return write(x);
+      };
+      const kept = preparePr(shim, { number: 1, translators: [GIT] });
+      keptTranslator = await approve(gw, d, shim, kept);
+      assert.equal((await consume(gw, d, shim, kept)).merged.state, 'COMMITTED');
+      const droppedPrep = preparePr(shim, { number: 2, translators: [GIT] });
+      expectDigest = (await approve(gw, d, shim, droppedPrep)).digest;
+      drop = true;
+      assert.equal((await consume(gw, d, shim, droppedPrep)).merged.state, 'COMMITTED');
+      assert.equal(drop, false, 'the receipt writer ran and dropped the package state');
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.equal(hex(FIXED), SUBSTITUTE);
+    const dirs = readdirSync(d.receiptDir).filter((n) => !n.startsWith('.')).sort();
+    assert.equal(dirs.length, 2, dirs.join(' '));
+    const payloadOf = (dir) => {
+      const receipt = readFileSync(join(d.receiptDir, dir, 'receipt.cose'));
+      const bundle = decode(readFileSync(join(d.receiptDir, dir, 'bundle.cbor')));
+      assert.equal(hex(bundle.get('receipt.cbor')), hex(receipt), 'the bundle carries the same receipt bytes');
+      const out = JSON.parse(readFileSync(join(d.receiptDir, dir, 'verifier-output.json'), 'utf8'));
+      assert.deepEqual([out.signers.executor, out.proves], ['SIGNATURE_VALID', 'decision']);
+      return decode(coseVerify(receipt, gw.K.executor.publicKey).payload);
+    };
+    const [kept, dropped] = dirs.map(payloadOf);
+    assert.deepEqual(kept.get('translator_digests').map(hex), [hex(keptTranslator.digest)], 'the registry digest when the render is held');
+    assert.deepEqual(dropped.get('translator_digests').map(hex), [SUBSTITUTE]);
+    assert.notEqual(hex(keptTranslator.digest), SUBSTITUTE);
+    assert.deepEqual([kept.get('receipt_seq'), dropped.get('receipt_seq')], [0, 1]);
+    assert.deepEqual([...dropped.keys()], [...kept.keys()]);
+    // per Permit, or the receipt chain: the render branch does not write them. Every other field is the held-render receipt's.
+    const vary = new Set(['translator_digests', 'package_digest', 'display_digest', 'permit_ref', 'observed_tip_oid', 'receipt_seq', 'previous_receipt_core_digest', 'solo']);
+    for (const k of kept.keys()) {
+      if (!vary.has(k)) assert.deepEqual(dropped.get(k), kept.get(k), `field ${String(k)}`);
+    }
+    const jti = hex(dropped.get('permit_ref').get('jti'));
+    const line = `receipt for jti ${jti}: this process holds no render of the package (issued before the start), so translator_digests keeps the fixed value`;
+    assert.equal(run.err.split(line).length - 1, 1, run.err);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('receipt-evidence-1 (2): the stub writeReceipt writes the fixed translator-f1 digest', () => {
+  const w = makeWorld();
+  const p = issue(w, seal(w));
+  assert.ok(p.payload, p.rejection?.message);
+  const rc = writeReceipt({ permit: p, outcome: 'REQUEST_DISPATCHED', now: w.now, displayDigest: new Uint8Array(32), workloadId: 'x', keyStatusSnapshotId: 'kss-1', store: w.store, lease: w.lease, timeErrorBound: 120, executorKey: w.K.executor.privateKey, decision: 'approve' });
+  const signed = decode(coseVerify(rc.bytes, w.K.executor.publicKey).payload);
+  assert.equal(hex(FIXED), SUBSTITUTE);
+  assert.deepEqual(signed.get('translator_digests').map(hex), [SUBSTITUTE]);
+  assert.deepEqual(rc.payload.get('translator_digests').map(hex), [SUBSTITUTE]);
 });
 
 boundedAfter();
