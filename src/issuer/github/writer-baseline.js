@@ -47,7 +47,8 @@ function checkShape(p) {
 /**
  * Opens the writer baseline: the owner's signature, the shape, and the two repositories of the deployment.
  * @param bytes the COSE_Sign1 bytes @param o { ownerKey (the pinned owner public key), scope { repositoryId, chain { repositoryId } } }
- * @returns { payload, digest (the 2.2 `input` digest of the payload bytes), byInstallation: Map<installation_id, entry> }
+ * @returns { payload, digest (the 2.2 `input` digest of the payload bytes), byInstallation: Map<installation_id, entry>, bytes (the
+ *   COSE_Sign1 bytes as read: receipt-evidence-1-f1, the hosted bundle's writer-baseline.cose element) }
  */
 export function openWriterBaseline(bytes, { ownerKey, scope }) {
   let opened;
@@ -60,7 +61,7 @@ export function openWriterBaseline(bytes, { ownerKey, scope }) {
   if (payload.get('work_repository_id') !== scope.repositoryId || payload.get('chain_repository_id') !== scope.chain?.repositoryId) {
     throw new WriterBaselineError('E_WRITER_BASELINE_SCOPE', `the writer baseline is for repositories ${payload.get('work_repository_id')} / ${payload.get('chain_repository_id')}, not ${scope.repositoryId} / ${scope.chain?.repositoryId}`);
   }
-  return { payload, digest: digest('input', opened.payload), byInstallation: new Map(payload.get('installations').map((e) => [e.get('installation_id'), e])) };
+  return { payload, digest: digest('input', opened.payload), byInstallation: new Map(payload.get('installations').map((e) => [e.get('installation_id'), e])), bytes };
 }
 
 /** The baseline of a runtime directory: null when there is none; a present but invalid one throws (fail closed). */

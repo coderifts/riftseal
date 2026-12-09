@@ -59,13 +59,15 @@ const pinKey = (coseKey, kid) => ({ kid: hex(kid), cose_key: hex(encode(coseKey)
  * @param o { receipt, permit, mandateBytes, policyBytes, register, revocation, keyStatus: [], countersignature,
  *   owner: { coseKey, kid } (the root of the owner key chain), issuer: { coseKey, kid }, mandateHistory: [COSE], asOf,
  *   keyChanges: [COSE] (schema-4, 1.2at U-200: the owner key changes from the root), recovery: { kid, cose_key } (the pinned recovery
- *   key; with it the pin is of bundle format 1.2at) }
+ *   key; with it the pin is of bundle format 1.2at), writerBaseline (receipt-evidence-1-f1: the owner-signed writer baseline's COSE
+ *   bytes the runtime loaded, the optional writer-baseline.cose element of MIP-GIT-18; without it the bundle has no such key) }
  */
 export function assembleBundle(o) {
   return {
     receipt: o.receipt, permit: o.permit, mandate: o.mandateBytes, policy: o.policyBytes, keyRegister: o.register,
     revocationSnapshot: o.revocation, countersignature: o.countersignature, keyStatusSnapshots: o.keyStatus, serverStatements: [],
     mandateHistory: [], keyChanges: o.keyChanges ?? [],
+    ...(o.writerBaseline ? { writerBaseline: o.writerBaseline } : {}),
     pin: deploymentPin(o),
     asOf: o.asOf,
   };

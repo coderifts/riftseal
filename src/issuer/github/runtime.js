@@ -670,6 +670,9 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     const bundle = assembleBundle({
       receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss],
       countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [...historyArchive, historyBytes], asOf: { value: now(), source: 'nts' }, ...ownerChain,
+      // receipt-evidence-1-f1 (MIP-GIT-18): the writer baseline this runtime loaded, so the verifier checks the receipt's
+      // writer_baseline_digest against the owner's signature and the payload digest; a deployment without a baseline adds nothing
+      writerBaseline: writerBaseline?.bytes ?? null,
     });
     const v = verifyBundle(bundle);
     // receipt-ref-2 (D10): the bundle as one file, the bytes the receipt ref carries (and the receipt directory, a second copy)
