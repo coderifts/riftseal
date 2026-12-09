@@ -11,16 +11,17 @@ observed (MIP-OBJ-39); and two independent verifiers, JavaScript and Python, jud
 output (MIP-VER-25). How much a receipt proves is capped by what was measured (MIP-VER-16); see
 [What it does NOT prove](#what-it-does-not-prove).
 
-A merge on GitHub is one effect among several. The self-hosted git hook, the MCP and HTTP broker and the DB adapter walk the same
-chain of mandate, Permit, consumption and receipt; the table in
+A merge on GitHub is one effect among several. The git hook run by you, the MCP and HTTP broker and the DB adapter are
+consumption points of the same chain of mandate, Permit and consumption; in this release a live receipt writer stands only
+behind the GitHub path, and the receipts of the other paths are written by the test worlds; the table in
 [Run the issuer and an executor locally](#run-the-issuer-and-an-executor-locally) names each one and the test that runs it. The
 entry mode is the software authenticator, `key_class` B, the labelled weaker mode: its approvals are not a second hardware key,
 and the receipt says so, since the `substitutes` of its `solo` descriptor then omit `second_hardware_key`. The strict mode is the
 solo profile with two enrolled hardware keys, `key_class` A ([The solo approver](#the-solo-approver)).
 
-Three facts up front. The agent holds no GitHub credential of its own: for each request the hosted runtime issues it an
+Three facts up front. The agent holds no GitHub credential of its own: for each request the GitHub path runtime issues it an
 installation token of the executor PR App, only to a workload of the mandate's `scope.workloads` and narrowed to the work
-repository, and the agent revokes it on a failure too ([Install a hosted solo deployment](#install-a-hosted-solo-deployment)).
+repository, and the agent revokes it on a failure too ([Install a GitHub path solo deployment](#install-a-github-path-solo-deployment)).
 The required `riftseal` check counts only from the check App by its App ID: the rulesets step writes it so and replaces a check
 bound to another App, a same-named check of another App leaves the target in observe, a ruleset event since the inventory's last
 read makes the inventory unknown until it reads again (the preflight fails when the inventory App is not subscribed to
@@ -36,7 +37,7 @@ Everything in this repository: the MIP and its generator (`spec/mip/`), the issu
 adapters, both verifiers, the conformance bundles and vectors, the schemas and the test suite, under the Apache License 2.0
 (`LICENSE`). The keys under `conformance/keys/` are published test material, not secrets.
 
-The OpenSSF Baseline (version 2026-08-28) and OpenSSF Scorecard (`docs/checks.md`) judge a project's own repository. OSPS-AC-03.01 says that on a direct commit to the primary branch "an enforcement mechanism MUST prevent the change from being applied." and OSPS-BR-06.01 says: "When an official release is created, that release MUST be signed or accounted for in a signed manifest including each asset's cryptographic hashes." Of Scorecard's checks, Branch-Protection says: "This check determines whether a project's default and release branches are protected with GitHub's branch protection or repository rules settings." and Signed-Releases says: "This check tries to determine if the project cryptographically signs release artifacts." This repository has no release yet, and this README states no Baseline or Scorecard result for it. For the work repository of a deployment, the `rulesets` step writes and measures the ruleset ([Install a hosted solo deployment](#install-a-hosted-solo-deployment)).
+The OpenSSF Baseline (version 2026-08-28) and OpenSSF Scorecard (`docs/checks.md`) judge a project's own repository. OSPS-AC-03.01 says that on a direct commit to the primary branch "an enforcement mechanism MUST prevent the change from being applied." and OSPS-BR-06.01 says: "When an official release is created, that release MUST be signed or accounted for in a signed manifest including each asset's cryptographic hashes." Of Scorecard's checks, Branch-Protection says: "This check determines whether a project's default and release branches are protected with GitHub's branch protection or repository rules settings." and Signed-Releases says: "This check tries to determine if the project cryptographically signs release artifacts." This repository has no release yet, and this README states no Baseline or Scorecard result for it. For the work repository of a deployment, the `rulesets` step writes and measures the ruleset ([Install a GitHub path solo deployment](#install-a-github-path-solo-deployment)).
 
 ## Verify a receipt (3 commands)
 
@@ -89,7 +90,7 @@ npm run fixtures                                                    # regenerate
 ```
 
 CI (`.github/workflows/ci.yml`): a push to `main` and a pull request run Node 24 and Python 3.12; a tag push and a weekly
-schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). Every action is pinned to a commit SHA, with its tag (`v4`,
+schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12). Node 20 is end of life on nodejs.org (its last release 20.20.2, 2026-03-24); the suite still runs on it, best effort, and engines stays >=20 for this release. Every action is pinned to a commit SHA, with its tag (`v4`,
 `v5`) in the line's comment. The swtpm install step has no `continue-on-error`, so a failed install fails the test job instead of
 skipping the TPM tests. On Node 24 the test job ends with `npm run fixtures`, `git diff --exit-code` and an empty
 `git status --porcelain`, so a generated file that is not its generator's output, or a generated file that is not tracked, fails
@@ -132,14 +133,14 @@ tests are the runnable examples:
 | What | Where | Run |
 |---|---|---|
 | Issuer over HTTPS with mutual TLS (MIP-WIRE-18, MIP-PROTO-7), executor stub: seal, Permit, activation, consumption, receipt, countersignature, offline verification | `src/issuer/server.js`, `src/executor/stub.js`, test world `test/p2a/` | `node --test test/executor.test.js` |
-| Self-hosted git pre-receive / post-receive hook and its hook service (MIP-GIT) | `bin/riftseal-git-hook.js`, `src/git-hook/` | `node --test test/git-hook.test.js` |
+| Git pre-receive / post-receive hook, run by you, and its hook service (MIP-GIT) | `bin/riftseal-git-hook.js`, `src/git-hook/` | `node --test test/git-hook.test.js` |
 | MCP/HTTP broker: outbound bytes checked against the sealed binding (MIP-WIRE-8), egress classification (MIP-MCP). A library: no `serve` or `bin/` command constructs it. Measured (audit-4): a path with CR, LF, a space, `?` or `#` is `E_PATH` before the seal and before the send (nothing sent, the Permit not consumed); an interactive pattern without a Permit is held; the secrets are in no return value, log or error (the sent log keeps header names and the first 8 hex digits of the SHA-256 of each secret value as the vault returns it); the response's set-cookie and secret headers are handles of the broker's vault, the response body is not redacted, only the headers; a forward checks the bytes it sends. Response secrets (Set-Cookie and declared secret response headers) become handles for the agent; in this release a handle is not redeemed back into an outgoing request, so a request that carries one is sent with the handle token, not the secret | `src/broker/`, `src/adapter/mcp/` | `node --test test/broker-e2e.test.js test/mcp-adapter.test.js test/audit-4-broker.test.js` |
 | DB adapter on real PostgreSQL: the (b′) path, the pinned TLS transport (MIP-DB-15), the ceiling `proves: request` (MIP-DB-12) | `src/db/` | `node --test test/db-adapter.test.js` (Docker) |
 
 The test CA and client certificates for the mutual TLS endpoints are under `conformance/keys/ca/` and are generated by
 `node src/fixtures/make-certs.js`.
 
-## Install a hosted solo deployment
+## Install a GitHub path solo deployment
 
 `bin/riftseal-provision.js` (`src/provision/`) installs it in this order; `riftseal-provision status` names the steps left, in the
 same order (`steps left, in order: …`, then `next step:`):
@@ -221,9 +222,9 @@ widening is a new owner signature, MIP-PROTO-36), and the closing line names the
 reads the tree of the protected ref's head (the binding's parent) and the requested tree through the check App, and refuses a
 changed path outside the scope (added, removed, modified, a mode change, either side of a rename) with `E_MANDATE_SCOPE`, without a
 Permit; a tree it cannot read or list completely gives no Permit (under a narrower scope the path check refuses it, under `/` the
-missing material does, and the refusal names the failed read). On the self-hosted path the issuer reads no tree,
+missing material does, and the refusal names the failed read). On the path run by you the issuer reads no tree,
 so only `/` gives a Permit there. The receipt does not carry the path check and the verifier does not repeat it: the guarantee is
-the issuer's issuance rule with the hosted check's tree binding. The approver sees the changed paths: the git translator version
+the issuer's issuance rule with the tree binding of the required check, run by your deployment. The approver sees the changed paths: the git translator version
 3 lists every one after its two lines (sorted, their kind), each bidi and invisible character as `<U+XXXX>` in place and counted
 in its first line (render-hardening-1; version 2 listed at most 50 and the count of the rest). Its translator digest is not the
 one an earlier mandate pins, so the sign step signs the policy and the mandate again by itself when the mandate on disk pins other
@@ -244,7 +245,7 @@ service install. The organization, the two repositories, the owner's token for t
 trust, starting the two processes, the agent's enrollment, the hardware keys, moving the owner key off the machine, and the
 preflight with the first change are as before.
 
-## Self-test of a hosted solo deployment
+## Self-test of a GitHub path solo deployment
 
 `bin/riftseal-selftest.js` (`src/selftest/`) runs next to a provisioned `bin/riftseal-github.js serve` and `riftseal-approver serve`
 and performs a real merge in the work repository. Its PR part is the agent's own command: `riftseal-agent request` as a child
@@ -289,7 +290,7 @@ The solo profile is one person with two keys. NIST SP 800-53 Rev. 5 (the OSCAL c
   ones (`binary` and `rendered_sha256`; `multipart`, and `name`, `data` and `rendered_sha256` in each part) unrendered, whatever
   translator renders the body, so the render is not approvable: `approverRequest` refuses it with `E_NOT_APPROVABLE`, the issuer
   with `E_NO_TRANSLATOR`, and the display_digest covers the unrendered list. Measured: with the pinned schemas a body with `role`
-  and `delete_all` beside one part was approvable before and is refused now. The approver service and the hosted runtime pass no
+  and `delete_all` beside one part was approvable before and is refused now. The approver service and the GitHub path runtime pass no
   operation schemas, so on their path every http-api binding was already unrendered (`no operation schema`); there the agent
   API answered 422 `E_NOT_APPROVABLE` before the change too.
 - The render of the newest translators (render-hardening-1, MIP 1.2at U-215, MIP-XLT-16). The file diff version 2, the git
@@ -416,7 +417,7 @@ The solo profile is one person with two keys. NIST SP 800-53 Rev. 5 (the OSCAL c
   browser download is not part of `npm test`). It does not prove a real hardware key, Safari or Firefox, or that a person read
   the display.
 
-Install list for the self-test and the hosted service:
+Install list for the self-test and the GitHub path service:
 
 - The check App installation: Checks read and write, Contents read-only, Metadata read-only, Pull requests read-only and Merge
   queues read-only, with the `pull_request`, `merge_group` and `push` events. GitHub delivers `merge_group` only to an App with
@@ -428,15 +429,15 @@ Install list for the self-test and the hosted service:
   inventory App `branch_protection_rule` and `repository_ruleset`. The preflight and `riftseal-provision apps` read them from the
   installation and name a missing one with the App's slug and the settings path.
 - The agent's GitHub access (agent-auth-3, Peter's decision D6 b, MIP 1.2as U-195): the agent holds no GitHub credential of its
-  own. For each request it gets a one-hour installation token of the executor PR App (below) from the hosted runtime over mTLS
+  own. For each request it gets a one-hour installation token of the executor PR App (below) from the GitHub path runtime over mTLS
   (its client certificate; the runtime issues it only to a workload of the mandate's `scope.workloads`, narrowed to the work
   repository), and it pushes the tree and opens the PR with it; the App's private key stays on the deployment's machine. On one
   machine the path is the same; there is no account token any more (`RIFTSEAL_SELFTEST_GITHUB_TOKEN` is gone, by the code).
   OWASP's ASI10 (Top 10 for Agentic Applications 2026, Rogue Agents) says: "Keys must never be directly available to agents; instead, orchestrators should mediate signing operations so that a compromised agent cannot simply exfiltrate or misuse long-lived keys."
   The agent holds its own client key for mutual TLS and no key of the issuer, the executor, the approvers or the Apps: the
   executor signs the activation evidence, and the App keys stay on the deployment's machine.
-  The self-test counts another App's required check as GitHub does (success, skipped or neutral), and the hosted `riftseal`
-  check only on success (MIP-GIT-16).
+  The self-test counts another App's required check as GitHub does (success, skipped or neutral), and the required `riftseal`
+  check, run by your deployment, only on success (MIP-GIT-16).
 - `riftseal-agent request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]`: the agent's own command. The
   agent directory holds its key, its certificate, the issuer CA and `agent.json` (the issuer address, the work repository and its
   ref, and `github_api`, the GitHub API the agent pushes to: `https://api.github.com` with the system CAs, as the provisioning
@@ -490,7 +491,7 @@ Install list for the self-test and the hosted service:
   receipt carries `INVENTORY_CLEAN` only when the count is 0 (an unread count is not 0). The count is in the receipt's
   `writers_outside_executor_at_consumption` field (since 1.2as U-198), in the runtime log and in the check run summary.
 - `RIFTSEAL_GITHUB_OBSERVE_POLL_S` (default `15`) and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` (default `1800`), in seconds, in the
-  service environment. The merge queue merges after every required check, after the hosted check's response, so one readback of
+  service environment. The merge queue merges after every required check, after the response of the required check, run by your deployment, so one readback of
   the protected ref is not a verdict (MIP 1.2as U-190). The service records COMMITTED only for an observed transition: the `push`
   event on the protected ref, the `merge_group` `destroyed` event with reason `merged`, or a conditional poll of the ref (ETag,
   every `POLL_S` seconds). A group destroyed for any other reason is REJECTED; nothing observed within `WINDOW_S` seconds of the
@@ -499,7 +500,7 @@ Install list for the self-test and the hosted service:
   the file only carries the receipt ingredients. A merge result tree that GitHub answered transiently (no answer, 404, 408, 429,
   5xx) leaves the record ATTEMPTED with no check run (audit-2); that state is not the process's memory (audit-3): an ATTEMPTED
   record without an observation and without a `riftseal` check run on the group head is read again by the next run for the head,
-  the poll of a restarted `serve` included. Measured on a new hosted check over the same store: the first poll reads the tree
+  the poll of a restarted `serve` included. Measured on a new instance of the required check, run by your deployment, over the same store: the first poll reads the tree
   again (before, it read nothing and the record stayed ATTEMPTED for good), goes the normal way when the tree reads, and is
   REJECTED `other` without a failure report or a revocation when it is still unread after the Permit's window. At its start
   `serve` reads the work repository's id with the check App and refuses to start (`E_ENV`) when the read fails or the id is not
@@ -536,7 +537,7 @@ Install list for the self-test and the hosted service:
 - The webhook is the primary event source, a poll the fallback (MIP 1.2as U-189; measured 2026-11-21: the tunnel process had
   stopped, every delivery got 530 for hours, and nothing noticed). `RIFTSEAL_GITHUB_POLL_S` (default `300`, at least `60`): the
   service lists the open PRs of the protected branch and the merge queue's group branches (`gh-readonly-queue/<branch>/`) with the
-  check App's token, conditionally (a 304 costs nothing), and runs the hosted check on every head that carries no `riftseal` check
+  check App's token, conditionally (a 304 costs nothing), and runs the required check, run by your deployment, on every head that carries no `riftseal` check
   run of the check App, the same check a delivery would run, once per head; a request that fails makes no check run (`E_POLL` in the
   runtime log, the next tick retries). A tick costs two requests when nothing changed (both 304), plus one check-run lookup per
   new head. On an existing repository the first poll looks at every pull request open against the protected branch and, where
@@ -579,13 +580,13 @@ blob may be up to 100 MB.
 
 ## The receipt ref
 
-Since MIP 1.2at U-201 the hosted runtime publishes each receipt's bundle, as one file `bundle.cbor` (the verifier reads it with
+Since MIP 1.2at U-201 the GitHub path runtime publishes each receipt's bundle, as one file `bundle.cbor` (the verifier reads it with
 `riftseal-verify --bundle-file`), on a second branch of the Permit repository, `refs/heads/coderifts/receipts`, at
 `receipts/<jti>/bundle.cbor`: append-only (a `force: false` update, rebuilt after a concurrent one), one bundle per jti, written by the
 executor's publishing App with the `contents: write` it already has on that repository. The merge group check run summary names the
 bundle's URL (or says it is not published yet); its conclusion stays the decision, and the receipt is the evidence.
 
-The receipts of an executor form a hash chain (`receipt_seq` and `previous_receipt_core_digest`, MIP-OBJ-23), and the hosted
+The receipts of an executor form a hash chain (`receipt_seq` and `previous_receipt_core_digest`, MIP-OBJ-23), and the GitHub path
 runtime publishes their bundles on this git ref: the receipt chain is a hash chain on a git ref. RFC 9942 (CBOR Object Signing and Encryption (COSE) Receipts, Standards Track, June 2026) says: "This specification enables concise transparency-oriented systems by building on Concise Binary Object Representation"
 (rfc-editor.org/rfc/rfc9942.txt). An entry in a transparency log, with a receipt in the form of RFC 9942, is the planned form of
 the next MIP edition, and this release has none.
@@ -620,7 +621,7 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 | CONF tests measured by this repository | 788 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1737 (`npm test`, the run of 2026-12-05, mip-close-1, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1779 (`npm test`, the run of 2026-12-08, receipt-evidence-1-f2, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 910 (`pytest python/tests`, the run of 2026-12-05, mip-close-1; a run count, not generated) |
 
 ## What it does NOT prove
@@ -736,7 +737,7 @@ assertions of enrolled keys over the rendered change, not a comment or a review;
 which holds no approver key, measured live on 2026-11-22. OWASP's State of Agentic AI Security and Governance (version 2.01,
 June 2026) says: "Branch protection rules and required-reviewer policies must be enforced at the repository layer, not at the agent's configuration"
 and the `riftseal` check's ruleset is written by the deployment's inventory App, not by the agent. A Permit names the parent it
-was requested on: when the merge group's base has moved, the hosted check refuses it (`diff_mismatch`, MIP-CONF-676), and the new
+was requested on: when the merge group's base has moved, the required check, run by your deployment, refuses it (`diff_mismatch`, MIP-CONF-676), and the new
 base needs a new package and a new Permit. OWASP's Securing Agentic Applications V2 (6.4.3) says: "An approval is only as fresh as the input it was computed against."
 What a receipt does not prove is the list above, and this section adds nothing to it.
 

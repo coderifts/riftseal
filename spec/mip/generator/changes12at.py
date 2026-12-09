@@ -880,6 +880,16 @@ EDITS = [
      "`cas_conflict` at a refused COMMIT and an effect that throws after ATTEMPTED; the other rules"),
 ]
 
+# mip-close-2 (U-222): the break-glass Permit on the hosted path, a wording row of today's behaviour (receipt-evidence-1)
+U_222 = ("MIP-PROTO-35, MIP-SOLO-8, MIP-VER-28: a break-glass Permit on the hosted path. The assertion content stays "
+         "[break_glass, package_digest, reason_code] (MIP-PROTO-35). The hosted writer requires content[2] to be a 32-byte "
+         "display_digest and otherwise writes no receipt (E_DISPLAY_DIGEST, src/issuer/github/runtime.js). The verifier requires "
+         "content [approve, package_digest, display_digest] and the approver role (src/verifier/approvals.js). A break-glass Permit "
+         "consumed on the hosted path stays state COMMITTED without a receipt. MIP-SOLO-8 copies the solo descriptor when a receipt "
+         "is written; this path does not write one. No new field and no receipt-writing code.")
+
+ITEMS_12AT = [*ITEMS_12AT, ("U-222", "decision (wording)", U_222)]
+
 
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
