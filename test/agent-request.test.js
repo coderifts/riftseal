@@ -367,7 +367,7 @@ test('MIP-CONF-866 /v1/executor/prepare: a Permit chain that cannot be read (its
 });
 
 /**
- * agent-auth-3 (Folytatás 3): the request child, SIGTERM at the moment the mock holds back the PR App's token answer number
+ * agent-auth-3 (follow-up 3): the request child, SIGTERM at the moment the mock holds back the PR App's token answer number
  * `nth` (the service is waiting for it, so the agent's pr-token call is in flight). @returns the exit, the outputs and the tokens
  */
 async function interruptAtToken(gw, m, { nth, shortLived = false }) {

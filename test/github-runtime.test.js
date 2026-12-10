@@ -1400,14 +1400,14 @@ test('mip-window-1 (MIP 1.2at U-205) measurement: the hosted receipt bundle carr
   });
 });
 
-/** audit-6 Folytatás 1: `riftseal-provision book sign --runtime runtime` on the deployment (the owner's step), in this process. */
+/** audit-6 follow-up 1: `riftseal-provision book sign --runtime runtime` on the deployment (the owner's step), in this process. */
 async function bookSign(gw, d, faults = null) {
   let out = ''; let err = '';
   const code = await runProvisionCli(['book', 'sign', '--runtime', 'runtime'], { baseDir: d.baseDir, env: {}, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, ask: async (q) => { throw new Error(`unexpected question: ${q}`); }, faults });
   return { code, out, err };
 }
 
-test('audit-6 Folytatás 1 (U-216) book sign: an issued-Permit book of the earlier unsigned form (a revoked Permit, an activated one) is refused while a serve runs (E_LEASE_HELD) and by the serve (E_EPOCH_FILE); signed by the owner\'s step with the serve stopped, the serve starts with the revocation and the activated bit, the unsigned bytes stay as .book.v1, and a second run changes nothing', async () => {
+test('audit-6 follow-up 1 (U-216) book sign: an issued-Permit book of the earlier unsigned form (a revoked Permit, an activated one) is refused while a serve runs (E_LEASE_HELD) and by the serve (E_EPOCH_FILE); signed by the owner\'s step with the serve stopped, the serve starts with the revocation and the activated bit, the unsigned bytes stay as .book.v1, and a second run changes nothing', async () => {
   await epochWorld(async (gw, d) => {
     const bookFile = join(d.storeDir, 'issued-permits.json');
     const got = {};
@@ -1448,7 +1448,7 @@ test('audit-6 Folytatás 1 (U-216) book sign: an issued-Permit book of the earli
   });
 });
 
-test('audit-6 Folytatás 2 (U-216) book sign and the serve\'s start: book sign run while a serve starts, before the serve loads the issued-Permit book, stops (E_LEASE_HELD), the serve writes its pid file before that; a start that stops after writing it leaves no pid file, nor does the serve after its close; audit-7-f2: book sign holds the pid file for its run (at its write the file names its process, removed at its end), so no serve starts between its load and its write', async () => {
+test('audit-6 follow-up 2 (U-216) book sign and the serve\'s start: book sign run while a serve starts, before the serve loads the issued-Permit book, stops (E_LEASE_HELD), the serve writes its pid file before that; a start that stops after writing it leaves no pid file, nor does the serve after its close; audit-7-f2: book sign holds the pid file for its run (at its write the file names its process, removed at its end), so no serve starts between its load and its write', async () => {
   await epochWorld(async (gw, d) => {
     const pidFile = join(d.storeDir, 'serve.pid');
     const bookFile = join(d.storeDir, 'issued-permits.json');

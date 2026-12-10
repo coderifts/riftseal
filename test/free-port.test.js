@@ -1,6 +1,6 @@
 // Covers: no CONF row; audit-5 F1 (M23), m23-ports: the port helper of the tests (test/free-port.js). A test's own server listens on
 // port 0; a src/ service that needs its ports in advance gets them from freePort (20000-32767, a block per process, an explicit
-// listen check, m23-ports Folytatás 1: an atomic reservation per number) and is started again with fresh ports on EADDRINUSE, a
+// listen check, m23-ports follow-up 1: an atomic reservation per number) and is started again with fresh ports on EADDRINUSE, a
 // bounded number of times.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -70,7 +70,7 @@ const child = () => new Promise((resolve, reject) => {
 
 test('m23-ports freePort: two processes at the same time, 50 calls each, choose no common number; every number is in 20000-32767 and distinct within its process', async () => {
   const [a, b] = await Promise.all([child(), child()]);
-  // m23-ports Folytatás 1: two processes in one block (pid the same mod 128) are measured below with startSlot; the reservation
+  // m23-ports follow-up 1: two processes in one block (pid the same mod 128) are measured below with startSlot; the reservation
   // keeps them apart as well, so this test no longer makes a child again
   const inBand = (p) => Number.isInteger(p) && p >= BAND[0] && p <= BAND[1];
   const common = a.ports.filter((p) => b.ports.includes(p));
@@ -104,7 +104,7 @@ test('m23-ports freePort({ ipv6: true }): the number is free on 127.0.0.1 and on
   } finally { await close(blocker); }
 });
 
-// m23-ports Folytatás 1: the reservation. Every process takes a number with an atomic mkdir in riftseal-ports under os.tmpdir() (the
+// m23-ports follow-up 1: the reservation. Every process takes a number with an atomic mkdir in riftseal-ports under os.tmpdir() (the
 // pid and the time in owner.json) before the listen check; it holds the number until it exits; a reservation older than an hour, or
 // one whose pid does not live, is taken over. startSlot puts a process into a given slot of the band (only this helper has it).
 const RESERVE_DIR = join(tmpdir(), 'riftseal-ports');
@@ -164,7 +164,7 @@ await new Promise((go) => { process.stdin.once('data', go); process.stdin.once('
   });
 });
 
-test('m23-ports Folytatás 1 freePort: two processes forced into one block (the same startSlot), at the same time, 50 calls each, choose no common number; each number is held by the process that got it', async () => {
+test('m23-ports follow-up 1 freePort: two processes forced into one block (the same startSlot), at the same time, 50 calls each, choose no common number; each number is held by the process that got it', async () => {
   const [a, b] = await heldSlotPair(ONE_SLOT, 50);
   const block = (p) => p >= BAND[0] + ONE_SLOT && p < BAND[0] + ONE_SLOT + 300;
   assert.deepEqual({
@@ -173,7 +173,7 @@ test('m23-ports Folytatás 1 freePort: two processes forced into one block (the 
   }, { common: [], outOfBlock: [], distinct: [50, 50], ownersA: true, ownersB: true });
 });
 
-test('m23-ports Folytatás 1 freePort: a stale reservation (a pid that does not live, or older than an hour, or both) is taken over; a reservation of a living pid not older than an hour is skipped', async () => {
+test('m23-ports follow-up 1 freePort: a stale reservation (a pid that does not live, or older than an hour, or both) is taken over; a reservation of a living pid not older than an hour is skipped', async () => {
   mkdirSync(RESERVE_DIR, { recursive: true });
   const dead = await new Promise((resolve, reject) => { const p = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' }); p.once('error', reject); p.once('close', () => resolve(p.pid)); });
   const old = Date.now() - 2 * 60 * 60 * 1000;
@@ -211,7 +211,7 @@ test('m23-ports Folytatás 1 freePort: a stale reservation (a pid that does not 
   }
 });
 
-test('m23-ports Folytatás 1 freePort: a process holds its reservations while it runs (owner.json names its pid) and they are gone from riftseal-ports after it exits', async () => {
+test('m23-ports follow-up 1 freePort: a process holds its reservations while it runs (owner.json names its pid) and they are gone from riftseal-ports after it exits', async () => {
   const c = await slotChild(EXIT_SLOT, 3);
   assert.deepEqual({ heldWhileRunning: c.owners, afterExit: c.ports.map((p) => existsSync(join(RESERVE_DIR, String(p)))) },
     { heldWhileRunning: [c.pid, c.pid, c.pid], afterExit: [false, false, false] });

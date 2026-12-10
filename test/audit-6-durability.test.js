@@ -172,7 +172,7 @@ test('audit-6 M2 (U-216, MIP-PROTO-33) a Permit issued and never activated holds
   const w = makeWorld();
   const p1 = issue(w, seal(w, { domain: 'lease:one' }));
   assert.ok(p1.payload, p1.rejection?.message);
-  // audit-6 Folytatás 2: the next package is decided 30 s before that instant, within lease_queue_max (60 s; a package decided
+  // audit-6 follow-up 2: the next package is decided 30 s before that instant, within lease_queue_max (60 s; a package decided
   // earlier waits longer than lease_queue_max and is refused, test/audit-6-f2.test.js)
   w.clock.t = p1.payload.get(4) + LEEWAY - 30;
   const s2 = seal(w, { domain: 'lease:one' });

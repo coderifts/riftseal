@@ -114,7 +114,7 @@ export class Issuer {
     this.keyRegister = new KeyRegister();
     this.keyRegister.add(signer.kid, signer.coseKey);
     for (const e of this.executors) this.keyRegister.add(e.kid, e.coseKey);
-    // audit-6 (M2, U-216): a lease past its Permit's window leaves the queue; the issuer's audit names it; audit-6 Folytatás 2: a lease
+    // audit-6 (M2, U-216): a lease past its Permit's window leaves the queue; the issuer's audit names it; audit-6 follow-up 2: a lease
     // that waited past lease_queue_max (MIP-PROTO-1, MIP-PROTO-33) too, by that reason
     this.leases = new LeaseQueue({
       now,

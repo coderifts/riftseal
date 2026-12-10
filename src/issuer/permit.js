@@ -252,7 +252,7 @@ function decide(iss, req, d, st) {
     Object.assign(st, { decisionAt: now, state: 'WAITING', approvals: r.approvals, auto });
     iss.leases.enqueue(st.domain, hex(d), { decisionAt: now, vetoUntil: now + iss.config.vetoWindow, waitUntil: now + iss.config.vetoWindow + iss.config.leaseQueueMax });
   }
-  // audit-6 Folytatás 2 (MIP-PROTO-1, MIP-PROTO-33): a lease that waited in the queue past lease_queue_max after the veto window
+  // audit-6 follow-up 2 (MIP-PROTO-1, MIP-PROTO-33): a lease that waited in the queue past lease_queue_max after the veto window
   // left the queue; the package is not served (the deadline invariant it was sealed under no longer holds): reseal
   if (iss.leases.overWaited(st.domain, hex(d))) {
     throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'package', hint: `the lease waited in the queue longer than lease_queue_max (${iss.config.leaseQueueMax} s) after the veto window (MIP-PROTO-1, MIP-PROTO-33)`, nextAction: 'reseal' });

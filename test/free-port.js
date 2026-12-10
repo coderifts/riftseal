@@ -10,7 +10,7 @@
 // same time each have their own numbers and a process never gives a number twice. A candidate is checked with an explicit listen
 // on 127.0.0.1 (and on ::1 when the caller asks for IPv6, as the approver service listens on both); a taken one is skipped for the
 // next number. A call that finds no free number in the whole band is an error, never a listen on 0.
-// m23-ports Folytatás 1: two processes whose pid is the same mod 128 start in the same block (with 16 processes at the same time at
+// m23-ports follow-up 1: two processes whose pid is the same mod 128 start in the same block (with 16 processes at the same time at
 // least one shared block has a chance of about 62%), and the explicit listen alone lets both take a number in the time between it
 // and the src listen. So a process takes each candidate with an atomic reservation first: mkdir of the number in RESERVE_DIR
 // (riftseal-ports under os.tmpdir(), shared by every process), with the pid and the time in its OWNER_FILE; a number another process

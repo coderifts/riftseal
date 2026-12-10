@@ -182,7 +182,7 @@ export class PermitBook {
 
   /**
    * audit-6 (M3): a task's retry count (retry_limit), written before the request goes on (the file first, the memory after it).
-   * audit-6 Folytatás 2: the count never goes down: a count not above the book's is not written, the book keeps the larger one.
+   * audit-6 follow-up 2: the count never goes down: a count not above the book's is not written, the book keeps the larger one.
    */
   recordAttempt(task, n) {
     if (n <= (this.counters.attempts.get(task) ?? 0)) return;
@@ -219,17 +219,17 @@ function writeSignedBook(file, signer, forms, counters) {
   writeDurable(file, `${JSON.stringify({ format: BOOK_FORMAT, entries: out, counters, head: prev, signature }, null, 2)}\n`);
 }
 
-/** audit-6 Folytatás 1: where `signUnsignedBook` keeps the unsigned book's bytes (next to the book, never read by the serve). */
+/** audit-6 follow-up 1: where `signUnsignedBook` keeps the unsigned book's bytes (next to the book, never read by the serve). */
 export const unsignedBookCopy = (file) => `${file}.book.v1`;
 
 /**
- * audit-6 Folytatás 1 (U-216): the owner's step for a book of the earlier, unsigned form (riftseal-issued-permits/1, a map of jti to
+ * audit-6 follow-up 1 (U-216): the owner's step for a book of the earlier, unsigned form (riftseal-issued-permits/1, a map of jti to
  * entry): every entry is checked as the serve checks it (its form; a Permit entry's Permit signed by this issuer and of this jti)
  * and kept with its content unchanged, an expired one included (the serve drops it at its next load, as it did); the entries are
  * chained and signed with the issuer key into the signed form, with no counters (the unsigned form had none). The unsigned bytes are
  * first kept durably as `<file>.book.v1`, then the book is replaced (durable-file), so a stop on the way leaves either form whole.
  * A book already in the signed form is checked (the PermitBook load) and left as it is. @param o { file, signer, openPermit, now,
- * leeway, beforeWrite (audit-6 Folytatás 2: called right before the first write; it throws to stop the step, nothing written) }
+ * leeway, beforeWrite (audit-6 follow-up 2: called right before the first write; it throws to stop the step, nothing written) }
  * @returns { state: 'missing' | 'signed-before' | 'signed', entries, revoked, activated }
  */
 export function signUnsignedBook({ file, signer, openPermit, now, leeway, beforeWrite = () => {} }) {

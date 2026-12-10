@@ -1,4 +1,4 @@
-// Covers: no new CONF row; audit-2-hosted Folytatás 1 (the Grok review of efd66d9, two follow-ups of audit-1 H4, U-208): a
+// Covers: no new CONF row; audit-2-hosted follow-up 1 (the Grok review of efd66d9, two follow-ups of audit-1 H4, U-208): a
 // revoked_writer_epochs field of null in epochs.json is E_EPOCH_FILE, not an empty list (a damaged file is never taken as 0); the
 // issued-Permit book and the epochs file are written before the in-memory revocation, so a revocation that was not written is not
 // a revocation (a failing write throws, and neither the process nor the next start sees the jti or the writer epoch revoked).

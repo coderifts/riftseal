@@ -1,4 +1,4 @@
-// Covers: no new CONF row; audit-6-durability Folytatás 1 (MIP 1.2at U-215, U-216; the Grok review of render-hardening-1, C, F, K):
+// Covers: no new CONF row; audit-6-durability follow-up 1 (MIP 1.2at U-215, U-216; the Grok review of render-hardening-1, C, F, K):
 // the SQL translator version 2 counts a bidi or invisible character in every field it renders (the count line was made before the
 // tables, sequences, intent, diff, session, base, isolation and transactional lines counted), a known field the SQL material does
 // not have is unrendered (U-212), and the escape of the three new translator versions is in their own modules, so the translator
@@ -32,7 +32,7 @@ const withRlo = {
   transactional: (m) => ({ ...m, transactional: `true${RLO}` }),
 };
 
-test('audit-6 Folytatás 1 (U-216, MIP-XLT-16) sql/2: U+202E in one field only, for each of tables, sequences, intent, diff, session, base, isolation and transactional, is counted in the first line (1 in 1 line) and escaped in its line', () => {
+test('audit-6 follow-up 1 (U-216, MIP-XLT-16) sql/2: U+202E in one field only, for each of tables, sequences, intent, diff, session, base, isolation and transactional, is counted in the first line (1 in 1 line) and escaped in its line', () => {
   const got = {};
   for (const f of FIELDS) {
     const r = renderSql2(withRlo[f](material()));
@@ -42,7 +42,7 @@ test('audit-6 Folytatás 1 (U-216, MIP-XLT-16) sql/2: U+202E in one field only, 
   assert.equal(renderSql2(material()).sections[0], 'bidi and invisible characters: 0 in 0 lines, files: none', 'the clean material counts none');
 });
 
-test('audit-6 Folytatás 1 (U-216, U-212) sql/2: a known field missing from the SQL material, for each of the eight, is unrendered by name (the whole material or no approval), not a null line; the whole material is rendered with nothing unrendered', () => {
+test('audit-6 follow-up 1 (U-216, U-212) sql/2: a known field missing from the SQL material, for each of the eight, is unrendered by name (the whole material or no approval), not a null line; the whole material is rendered with nothing unrendered', () => {
   assert.deepEqual(renderSql2(material()).unrendered, []);
   const got = {};
   for (const f of FIELDS) {
@@ -56,7 +56,7 @@ test('audit-6 Folytatás 1 (U-216, U-212) sql/2: a known field missing from the 
 const NEW_VERSIONS = [['file-diff', '2', '../src/xlt/file-diff-2.js'], ['git', '3', '../src/xlt/git-3.js'], ['sql', '2', '../src/xlt/sql-2.js'], ['http-api', '2', '../src/xlt/http-api-2.js']];
 const ESCAPE = /\n\/\/ ---- the escape [\s\S]*?\/\/ ---- end of the escape ----\n/;
 
-test('audit-6 Folytatás 1 (U-216, MIP-XLT-1) file-diff/2, git/3, sql/2 and (semakor-1, U-218) http-api/2 import no module of src/xlt (the escape is in each module, the same text in all four), src/xlt/visible.js is gone, and each translator digest is over its own module source', () => {
+test('audit-6 follow-up 1 (U-216, MIP-XLT-1) file-diff/2, git/3, sql/2 and (semakor-1, U-218) http-api/2 import no module of src/xlt (the escape is in each module, the same text in all four), src/xlt/visible.js is gone, and each translator digest is over its own module source', () => {
   const got = {};
   const escapes = new Set();
   for (const [kind, version, path] of NEW_VERSIONS) {

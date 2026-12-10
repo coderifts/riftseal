@@ -2,7 +2,12 @@
 
 **Status:** pre-release. Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`, which supersedes 1.2as, the first release on
 the English base; 1.2ar is the English edition of the Hungarian 1.2aq). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
+The earlier editions (1.2ai–1.2aq) and the review copies (`spec/mip/review/`) are frozen history in Hungarian; from 1.2ar on, the
+text is in English.
 
+RiftSeal gives every change an automated agent makes a signed receipt: evidence of the approval and the permission behind it,
+an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
+operator, whichever agent made the change and whichever gate stands beside it.
 RiftSeal is the reference implementation of the MIP, a profile for authorizing one side effect of an automated agent and
 proving afterwards what was authorized. An executor seals the intended effect into an EffectPackage; the issuer signs a Permit
 for one binding of that package only after the approvals, mandate and policy the MIP requires (MIP-PROTO-5, MIP-OBJ-18); a
@@ -556,6 +561,17 @@ Install list for the self-test and the GitHub path service:
   URL once (it answers with its own listener when serve is not running), and on a pass names how many open pull requests on the
   protected branch have no riftseal check run yet.
 
+### Measured on a live deployment (2026-12-07)
+
+One solo deployment of the GitHub path, provisioned again with new keys, the owner key on an external medium. The preflight's
+twelve lines passed. The self-test passed with a real pull request and a published receipt (jti
+`4d2d5fd992b8e44e520e5e0725420d68`). Its approver was the software authenticator, so the receipt's solo `substitutes` field says
+`sampling`, not `second_hardware_key`. The Permit request's p50 was 20 s, from a single pair, measured over the span of the whole
+self-test: a rough value; a finer timing is the `permit.issued` row of the 1.2au backlog (`docs/roadmap/mip-12au-backlog.md`).
+The fsync proxy was 43 ms, in line with the 42.8 ms median of audit-7 (the `npm test` paragraph above). The TLS group was
+X25519MLKEM768 on Node 24, inferred from the server-side log, not measured from a packet. The cloudflared tunnel ran as a daemon
+with the `credentials-file` setting and the config path in its plist, which the installer writes since provision-fix-1.
+
 ## Deployment obligations
 
 Five `MUST` / `MUST NOT` rules have no conformance test, because the property sits outside the code. A deployment has to keep
@@ -611,6 +627,16 @@ per attempt), plus `permit.cose` and `package.cbor` once (the same bytes on ever
 retry cannot reuse a refused commit with the new head as parent: a commit's OID is the hash of its content, which names its parents
 and its tree, the API creates a new commit for every `parents` (`POST /repos/{owner}/{repo}/git/commits`) and changes no stored
 commit, and the tree differs as well (it is built on the new head's tree, and `previous` and the index name the new head).
+
+The receipts of the demo deployment are public, on the `coderifts/receipts` branch of the `coderifts/demo-permits` repository, at
+`receipts/<jti>/bundle.cbor`; the deployment's pin is in the same repository on the `main` branch, `riftseal-base-2-pin.json`
+(SHA-256 `91484ce4325eb6aae5567935ca23f8d2830d723355c6dd8ca62910aeec57377b`, owner key fingerprint
+`6ae650f638f97ac5499f7c146f2eb85ed3f03501205290fca0e5302f7912be33`). A ruleset protects the `main` branch and the two `coderifts`
+branches with the `non_fast_forward` and `deletion` rules and no bypass actor. The pin is
+`https://raw.githubusercontent.com/coderifts/demo-permits/refs/heads/main/riftseal-base-2-pin.json`, and a receipt is
+`https://raw.githubusercontent.com/coderifts/demo-permits/refs/heads/coderifts/receipts/receipts/<jti>/bundle.cbor`. The verifier
+with `--pin` and this file exits 0 with `proves` `decision`; a receipt of the earlier deployment (`16a8122a`) is
+`UNKNOWN_KEY_STATUS` under this pin, as the pin rule requires (a bundle verdict names its pin, MIP-DEF-21).
 
 ## Numbers
 
@@ -726,6 +752,20 @@ approval. Its documentation says: "If you use GitHub auto-merge or a merge queue
 (approvals-setup) The same documentation says: "Approvals is in public beta for Claude organizations on" Team and Enterprise plans
 (the plan names are the link text of that sentence), "It works on github.com, including GitHub Enterprise Cloud." (approvals) and
 "GitHub can count Claude’s approving review as one approval." (approvals-github-rules)
+The policy reference (https://code.claude.com/docs/en/approvals-policy.md, read 2026-12-10) says: "An approval can count when an
+account with write access gives it in a GitHub review or an @claude approve comment.", "the author can fill one seat without
+approving" and "If a set's from list includes Claude … The Claude Approvals check can then pass without human review." In
+RiftSeal an approval is an enrolled key's signature over the digest of the rendered content, the approving credential is not the
+writing process's, and the receipt can be verified outside the platform.
+
+Anthropic's Review and monitor agent sessions (https://platform.claude.com/docs/en/managed-agents/secure-deployment-monitoring,
+read 2026-12-10, beta) says: "An offline reviewer is a job you run, separate from the sessions it reviews, that reads each
+session's events after they are written.", "Long sessions have too many events for a person to read, so the job has Claude read
+them.", "Session history: Kept until you delete the session." and "Verify the signature on each delivery." There the review
+runs after the events are written, the operator deletes the record, and the signature binds the webhook delivery. Here the
+approval stands before the effect, and the evidence, the receipt, is written at the effect and stands on an append-only branch,
+its content signed by the executor's key and its link the digest of that content; a deletion by the operator shows as a missing
+link of the chain, but this release does not prove completeness (`log_completeness` unproven).
 
 Two vendors have published measurements of approval prompts and limits of automatic review. Anthropic's How we built Claude Code auto mode (2026-03-25) says of manual prompts: "in practice users accept 93% of them anyway." (anthropic.com/research/claude-code-auto-mode), and its How we contain Claude across products (2026-05-25) says: "Our telemetry showed users approved roughly 93% of permission prompts." and "any probabilistic defense has a non-zero miss rate." (anthropic.com/research/how-we-contain-claude). OpenAI's Auto-review of agent actions without synchronous human oversight (2026-04-30) says: "we do not expect this class of system to become a source of deterministic guarantees.", "it should not be understood as a mechanism for protecting against model scheming." and "Auto-review should not be treated as a guarantee of security." (openai.com/safety-alignment/auto-review)
 

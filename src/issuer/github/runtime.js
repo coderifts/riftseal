@@ -243,7 +243,7 @@ const coreDigestOf = (receiptDir, name) => digest('receipt-core', decode(new Uin
 
 /** hosted-sweep-1 (8): the runtime's record of its receipt chain, next to the store (the head after the last receipt it wrote). */
 export const RECEIPT_CHAIN_FILE = 'receipt-chain.json';
-/** audit-6 Folytatás 1: the running serve's process id in the store directory (written after the start, removed at the close). */
+/** audit-6 follow-up 1: the running serve's process id in the store directory (written after the start, removed at the close). */
 export const SERVE_PID_FILE = 'serve.pid';
 
 /**
@@ -420,7 +420,7 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
 }
 
 /**
- * audit-6 Folytatás 2: this process's id into the serve's pid file. audit-7 (U-217, MIP-PROTO-9): a living other process's id there
+ * audit-6 follow-up 2: this process's id into the serve's pid file. audit-7 (U-217, MIP-PROTO-9): a living other process's id there
  * is a serve on the same store, and this start stops (E_LEASE_HELD), before it opens the store, writes the epochs or saves the
  * book; the pid file stays as it is. audit-7-f2: the pid file is held exclusively for the serve's run (src/store-lock.js: created
  * with `wx`; a dead holder's file taken over exclusively), the owner's `book sign` holds the same file, so neither starts while the
@@ -443,8 +443,8 @@ const removeServePid = releasePidFile;
  * @param o { config, clients, env = process.env, baseDir = process.cwd(), now = wall clock, uid = process uid, log (free text),
  *   step (a short identifier for the harness-shaped log) }
  * @returns { iss, cp, executorKey, attesting, writeReceipt, bind({ integ }), close(), issuerAddress, store, enforcement, storeFresh }
- * audit-6 Folytatás 2: the serve writes its pid file at the start, before it opens the store and loads the issued-Permit book, so
- * that `book sign` sees a starting serve too (the issuer endpoint listened about 21 ms before the pid file of Folytatás 1); a start
+ * audit-6 follow-up 2: the serve writes its pid file at the start, before it opens the store and loads the issued-Permit book, so
+ * that `book sign` sees a starting serve too (the issuer endpoint listened about 21 ms before the pid file of follow-up 1); a start
  * that stops after it removes the file again, and the close removes it.
  */
 export default async function runtime(o) {
@@ -518,7 +518,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   iss.config.xlt = hostedMaterialSource({ iss, config, clients, log, now });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
-  // audit-6 Folytatás 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
+  // audit-6 follow-up 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
   started.pidFile = writeServePid(rc.storeDir, faults, log);
   const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
@@ -605,8 +605,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   }
   step('issuer.listening');
   // ci-flake-3: the issuer endpoint's close is bounded (src/server-close.js): a connection still open is closed after the grace
-  // audit-6 Folytatás 1: the serve's process id next to the store while it runs (SERVE_PID_FILE), so that the owner's `book sign`
-  // does not write the issued-Permit book under a running serve; written at the start (Folytatás 2), removed at the close, when it
+  // audit-6 follow-up 1: the serve's process id next to the store while it runs (SERVE_PID_FILE), so that the owner's `book sign`
+  // does not write the issued-Permit book under a running serve; written at the start (follow-up 2), removed at the close, when it
   // is still this process's
   const closeIssuer = async ({ graceMs } = {}) => {
     removeServePid(pidFile);

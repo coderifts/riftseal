@@ -1,4 +1,4 @@
-// Covers: no new CONF row; audit-6-durability Folytatás 2 (MIP 1.2at U-216, MIP-PROTO-33; the Grok review of audit-6, E and K): the
+// Covers: no new CONF row; audit-6-durability follow-up 2 (MIP 1.2at U-216, MIP-PROTO-33; the Grok review of audit-6, E and K): the
 // retry count of the issued-Permit book never goes down (a smaller count is not written; a restart from an empty memory reads the
 // larger one), and lease_queue_max (seconds, a field of the policy) bounds a lease's wait in the queue after the veto window: a
 // lease not served by then leaves the queue and its package is refused by name (MIP-PROTO-1, MIP-PROTO-33).
@@ -15,7 +15,7 @@ import { makeWorld, seal, issue } from './p2a/world.js';
 const withDir = (f) => { const dir = mkdtempSync(join(tmpdir(), 'rs-audit6f2-')); try { return f(dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
 const bookOf = (w, file) => new PermitBook({ file, openPermit: (b) => openPermit(w.iss, b), signer: w.iss.signer, now: w.now, leeway: LEEWAY });
 
-test('audit-6 Folytatás 2 (U-216, MIP-PROTO-32) the retry count in the issued-Permit book never goes down: recordAttempt 3, then 2, keeps 3 in the book; a restart from an empty memory reads 3', () => withDir((dir) => {
+test('audit-6 follow-up 2 (U-216, MIP-PROTO-32) the retry count in the issued-Permit book never goes down: recordAttempt 3, then 2, keeps 3 in the book; a restart from an empty memory reads 3', () => withDir((dir) => {
   const file = join(dir, 'issued-permits.json');
   const w = makeWorld();
   const book = bookOf(w, file);
@@ -30,7 +30,7 @@ test('audit-6 Folytatás 2 (U-216, MIP-PROTO-32) the retry count in the issued-P
     { inMemory: 3, inBook: 3, memoryBefore: null, restored: 3 });
 }));
 
-test('audit-6 Folytatás 2 (MIP-PROTO-1, MIP-PROTO-33, U-216) lease_queue_max 60 s: a package behind a Permit that is not activated waits (E_HUMAN_PENDING) up to 60 s after the veto window; at 61 s its lease leaves the queue, the request is refused naming the wait (E_PRECONDITION_FAILED, reseal), and the audit names the lease by that reason; a package sealed after the first Permit\'s window is served', () => {
+test('audit-6 follow-up 2 (MIP-PROTO-1, MIP-PROTO-33, U-216) lease_queue_max 60 s: a package behind a Permit that is not activated waits (E_HUMAN_PENDING) up to 60 s after the veto window; at 61 s its lease leaves the queue, the request is refused naming the wait (E_PRECONDITION_FAILED, reseal), and the audit names the lease by that reason; a package sealed after the first Permit\'s window is served', () => {
   const w = makeWorld();
   const c = w.iss.config;
   assert.deepEqual([c.vetoWindow, c.leaseQueueMax], [0, 60]);

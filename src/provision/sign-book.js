@@ -1,11 +1,11 @@
-// audit-6 Folytatás 1 (MIP 1.2at U-216): `riftseal-provision book sign --runtime <dir>`, the owner's step that signs an
+// audit-6 follow-up 1 (MIP 1.2at U-216): `riftseal-provision book sign --runtime <dir>`, the owner's step that signs an
 // issued-Permit book of the earlier, unsigned form (riftseal-issued-permits/1), which the serve of this release refuses
 // (E_EPOCH_FILE). It runs only while no serve runs on the store: the serve keeps its process id in `serve.pid` in the store directory
 // while it runs (src/issuer/github/runtime.js), and a live one stops this step (E_LEASE_HELD: the serve holds the store's writer
 // lease); a pid file of a process that is gone is named and passed over. The book's entries are kept with their content unchanged,
 // chained and signed with the issuer key (src/issuer/permit-book.js signUnsignedBook); the unsigned bytes stay as
 // `issued-permits.json.book.v1`. A book already signed is checked and left as it is; a missing book is said, nothing is written.
-// audit-6 Folytatás 2: the serve writes its pid file at its start, before it loads the book. audit-7-f2: this step holds the same pid
+// audit-6 follow-up 2: the serve writes its pid file at its start, before it loads the book. audit-7-f2: this step holds the same pid
 // file for its whole run (src/store-lock.js: created with `wx`, a dead holder's file taken over exclusively, removed at the end), so a
 // serve that starts while it signs stops (E_LEASE_HELD) and the step does not start under a running serve; a sign interrupted after
 // it took the file leaves its dead pid there, which the next serve or sign takes over.

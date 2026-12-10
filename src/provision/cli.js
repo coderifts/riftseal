@@ -32,7 +32,7 @@
 //                                                 change object (planned: signed with the current owner key; compromise: with the
 //                                                 recovery key, its seed asked for or RIFTSEAL_RECOVERY_SEED), and the owner objects
 //                                                 signed again with the new key (the policy payload unchanged, the mandate's next version)
-//   book sign --runtime <dir>                     audit-6 Folytatás 1 (MIP 1.2at U-216): signs an issued-Permit book of the earlier,
+//   book sign --runtime <dir>                     audit-6 follow-up 1 (MIP 1.2at U-216): signs an issued-Permit book of the earlier,
 //                                                 unsigned form with the issuer key (src/provision/sign-book.js); not while a serve runs
 //   credentials --software-authenticator [--state <path>]   two approvers and the owner credential from the software authenticator
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials
@@ -100,7 +100,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
   if (cmd === 'owner-key rotate' && (!KEY_CHANGE_REASONS.includes(o.reason) || !o.out)) { err(`owner-key rotate needs --reason ${KEY_CHANGE_REASONS.join('|')} and --out\n${USAGE}`); return 2; }
-  // audit-6 Folytatás 1: book sign names its runtime directory (the serve's RIFTSEAL_RUNTIME_DIR), relative to --base
+  // audit-6 follow-up 1: book sign names its runtime directory (the serve's RIFTSEAL_RUNTIME_DIR), relative to --base
   if (cmd === 'book sign' && !o.bookRuntime) { err(`book sign needs --runtime <dir>\n${USAGE}`); return 2; }
   if (cmd !== 'book sign' && o.bookRuntime !== undefined) { err(`--runtime is an option of book sign\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
