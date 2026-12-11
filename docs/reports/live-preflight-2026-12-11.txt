@@ -1,0 +1,12 @@
+PASS config: 5 Apps, coderifts/demo refs/heads/main, chain coderifts/demo-permits, 8 files in place
+PASS permissions: every App token carries exactly the required permissions, and every App is subscribed to its required events
+PASS installation-repositories: every installation reaches exactly its required repositories
+PASS inventory: clean, no writer outside the executor, mode enforce, writer baseline signed by the owner; the Permit chain index holds the 17 earlier element(s), checked
+PASS work-ruleset: merge_queue MERGE 1/1 and required check "riftseal" bound to the check App on refs/heads/main
+PASS chain-ruleset: refs/heads/coderifts/permits and refs/heads/coderifts/receipts protected (non_fast_forward, deletion), no refs/coderifts/* and neither branch in the work repo
+PASS approver: https://approve.riftseal.invalid:8444 (RP ID approve.riftseal.invalid), the page certificate is a leaf for approve.riftseal.invalid, valid until Jan  9 16:02:30 2028 GMT; trust verified (security verify-cert: ...certificate verification successful.; the user trust setting has no host-name restriction)
+PASS webhook: the public URL reached this runtime (401 to an unsigned probe); https://hook.riftseal.com/webhook, answered by the process listening on 127.0.0.1:8787 (the running serve); 0 open pull requests on main have no riftseal check run yet; the first poll will run the reading check on them
+PASS pr-app: the executor PR App (app id 5872922, installation 184620505) is no bypass actor of a ruleset of the work repo or the Permit repo; its permissions and its repositories are on the lines above (MIP-GIT-8, MIP-GIT-15)
+PASS owner-key: the owner signing key is not on this machine (removed 2026-12-07T16:46:06Z, fingerprint 6ae650f638f97ac5499f7c146f2eb85ed3f03501205290fca0e5302f7912be33; MIP-DIV-21)
+PASS issuer-endpoint: 127.0.0.1:8443 is the journal's; the certificate of the endpoint listening on 127.0.0.1:8443 (branch: the running endpoint presented a certificate) names IP:127.0.0.1, DNS:localhost
+PASS mandate-history: the mandate is current under the pin's owner chain (1 history element(s), 0 key change(s); MIP-DEF-21, MIP-OBJ-46)

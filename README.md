@@ -564,12 +564,14 @@ Install list for the self-test and the GitHub path service:
 ### Measured on a live deployment (2026-12-07)
 
 One solo deployment of the GitHub path, provisioned again with new keys, the owner key on an external medium. The preflight's
-twelve lines passed. The self-test passed with a real pull request and a published receipt (jti
+twelve lines passed, re-run on 2026-12-11 against the running deployment
+(`docs/reports/live-preflight-2026-12-11.txt`). The self-test passed with a real pull request and a published receipt (jti
 `4d2d5fd992b8e44e520e5e0725420d68`). Its approver was the software authenticator, so the receipt's solo `substitutes` field says
-`sampling`, not `second_hardware_key`. The Permit request's p50 was 20 s, from a single pair, measured over the span of the whole
-self-test: a rough value; a finer timing is the `permit.issued` row of the 1.2au backlog (`docs/roadmap/mip-12au-backlog.md`).
-The fsync proxy was 43 ms, in line with the 42.8 ms median of audit-7 (the `npm test` paragraph above). The TLS group was
-X25519MLKEM768 on Node 24, inferred from the server-side log, not measured from a packet. The cloudflared tunnel ran as a daemon
+`sampling`, not `second_hardware_key`. The Permit request time was not measured finely; a finer timing is the `permit.issued`
+row of the 1.2au backlog. The fsync proxy was 43.13 ms (reprovision-1: `writeDurable` 200 times 4096 B, p50 43.13 ms, p90
+44.19 ms), in line with the 42.8 ms median of audit-7 (the `npm test` paragraph above). The TLS group was
+X25519MLKEM768 on Node 24, inferred from four handshake probes between two Node peers (X25519MLKEM768 forced on
+either side connects, X25519 against X25519MLKEM768 is refused), not read from a packet. The cloudflared tunnel ran as a daemon
 with the `credentials-file` setting and the config path in its plist, which the installer writes since provision-fix-1.
 
 ## Deployment obligations
@@ -748,20 +750,25 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 ## Next to a platform approval
 
 Claude Approvals, part of Anthropic's Claude Ship launch of November 2026, is a required check with a policy that asks people for
-approval. Its documentation says: "If you use GitHub auto-merge or a merge queue with a policy that doesn’t require a person’s approval, a change can merge without anyone acting." (approvals-github-rules) "The person that Approvals asks for can be the pull request’s author" (approvals-policy). "With seats: 0, a pull request that a bot wrote can merge when no person has looked at it" (approvals). "If you allow any source, GitHub accepts a check named Claude Approvals from elsewhere."
-(approvals-setup) The same documentation says: "Approvals is in public beta for Claude organizations on" Team and Enterprise plans
-(the plan names are the link text of that sentence), "It works on github.com, including GitHub Enterprise Cloud." (approvals) and
-"GitHub can count Claude’s approving review as one approval." (approvals-github-rules)
-The policy reference (https://code.claude.com/docs/en/approvals-policy.md, read 2026-12-10) says: "An approval can count when an
-account with write access gives it in a GitHub review or an @claude approve comment.", "the author can fill one seat without
-approving" and "If a set's from list includes Claude … The Claude Approvals check can then pass without human review." In
-RiftSeal an approval is an enrolled key's signature over the digest of the rendered content, the approving credential is not the
+approval. Its documentation (read 2026-12-11) says:
+"If you use GitHub auto-merge or a merge queue with a policy that doesn't require a person's approval, a change can merge without anyone acting."
+(approvals-github-rules) With seats 0, "a pull request can merge without any human review, whether a person or a bot wrote it."
+(approvals). If you allow any source, "GitHub accepts a check named" (approvals-setup) Claude Approvals from elsewhere. The same
+documentation says: "Approvals is in public beta for Claude organizations on" Team and Enterprise plans (the plan names are the
+link text of that sentence), "It works on github.com, including GitHub Enterprise Cloud." (approvals) and
+"GitHub can count Claude's approving review as one approval." (approvals-github-rules)
+The policy reference (https://code.claude.com/docs/en/approvals-policy.md, read 2026-12-11) says:
+"An approval can count when an account with write access gives it in a GitHub review or an" @claude approve comment (the page
+links the command), "the author can fill one seat without approving", and when a set's from list includes Claude and every
+applicable verdict says approves, "Approvals can count Claude toward that set" and the "check can then pass without human review."
+In RiftSeal an approval is an enrolled key's signature over the digest of the rendered content, the approving credential is not the
 writing process's, and the receipt can be verified outside the platform.
 
 Anthropic's Review and monitor agent sessions (https://platform.claude.com/docs/en/managed-agents/secure-deployment-monitoring,
-read 2026-12-10, beta) says: "An offline reviewer is a job you run, separate from the sessions it reviews, that reads each
-session's events after they are written.", "Long sessions have too many events for a person to read, so the job has Claude read
-them.", "Session history: Kept until you delete the session." and "Verify the signature on each delivery." There the review
+read 2026-12-11, beta) says:
+"An offline reviewer is a job you run, separate from the sessions it reviews, that reads each session’s events after they are written.",
+"Long sessions have too many events for a person to read, so the job has Claude read them.", Session history:
+"Kept until you delete the session." and "Verify the signature on each delivery." There the review
 runs after the events are written, the operator deletes the record, and the signature binds the webhook delivery. Here the
 approval stands before the effect, and the evidence, the receipt, is written at the effect and stands on an append-only branch,
 its content signed by the executor's key and its link the digest of that content; a deletion by the operator shows as a missing
