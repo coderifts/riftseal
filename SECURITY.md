@@ -88,8 +88,8 @@ vulnerability report.
 
 A report applies to the `main` HEAD and to the latest released package. The packages are `riftseal` (npm, `package.json`) and
 `riftseal-verifier` (Python, `python/pyproject.toml`); releases are tagged `vX.Y.Z`; the first release is v0.1.0. Security fixes
-land on `main`; the MIP version the code implements is the one `src/fixtures/mip-pin.js` pins
-(currently MIP 1.2at).
+land on `main`; the MIP version the code implements is the one the current layer of `src/fixtures/mip-pin.js` pins
+(`MIP_AT_FILE`, MIP 1.2at); the file also pins 1.2ao, 1.2ap, 1.2aq, 1.2ar and 1.2as as reproduction targets.
 
 ## Checking what we claim
 

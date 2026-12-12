@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "riftseal-verifier"
 version = "0.1.0"
-description = "RiftSeal MIP 1.2ao offline reference verifier (Python); byte-identical output with the JS reference (MIP-VER-25)."
+description = "RiftSeal MIP 1.2at offline reference verifier (Python); byte-identical output with the JS reference (MIP-VER-25)."
 requires-python = ">=3.10"
 # The only runtime dependency is cryptography (Ed25519, P-256); everything else (CBOR, COSE, JCS, DER, Merkle) is our own.
 # The version is pinned: the parity test measures byte identity, so CI installs the same library.

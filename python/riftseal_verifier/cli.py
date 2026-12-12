@@ -26,7 +26,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _parser():
-    p = _Parser(prog="riftseal-verify", description="offline RiftSeal receipt verifier (MIP 1.2ao, MIP-VER-29)",
+    p = _Parser(prog="riftseal-verify", description="offline RiftSeal receipt verifier (MIP 1.2at, MIP-VER-29)",
                 epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("--bundle", help="the bundle directory")
     p.add_argument("--bundle-file", help="the bundle as one file, bundle.cbor (MIP 1.2at U-201)")
