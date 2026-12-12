@@ -4,7 +4,7 @@
 // load, with the issuance facts the bytes do not carry (auto, the solo descriptor). A Permit past not_after + leeway is dropped on
 // load. A file that cannot be read, an entry that does not follow the form or whose Permit does not verify, stops the start by name
 // (E_EPOCH_FILE, the same issuer state as the epochs); it is never emptied silently. Written under a temporary name and renamed.
-// mip-window-1b (the Grok review of mip-window-1): an entry also carries `activated` (written by markActivated before the
+// mip-window-1b (the review of mip-window-1): an entry also carries `activated` (written by markActivated before the
 // activation answers; a restored Permit is activated when the bit is set or the store has a record of its jti, either is enough)
 // and, for an interactive Permit, `interactive` { task_id, pattern } (the MIP-UI-2 count budget is rebuilt from the kept Permits).
 // The book is read with lstat: an entry in the directory that is not a readable regular file (a dangling symlink, a directory) is

@@ -381,7 +381,7 @@ export function scenarios() {
   add('consume-leaf-attempted-after-iat', ['MIP-CONF-893'], { ...leaf('COMMITTED', null, { attemptedAt: T0 + 90 }) }, permitInvalid('E_ATTEMPTED_AFTER_IAT'),
     'MIP 1.2at U-205: the consume leaf attempted_at (T0 + 90) is later than the receipt iat (T0 + 60), both inside the window');
   // schema-2 (MIP 1.2as U-197, MIP-CONF-868): the leaf record is the 2.1 consume record (the store writer's rule, src/consume-record.js);
-  // the proofs hold over the changed bytes (Grok verifier-parity, the three proof-consistent rows), so only the record check rejects
+  // the proofs hold over the changed bytes (the verifier-parity review, the three proof-consistent rows), so only the record check rejects
   const edited = (state, reason, edit) => leaf(state, reason, { recordEdit: (r) => edit(new Map(r)) });
   add('consume-leaf-record-extra-key', ['MIP-CONF-868'], edited('COMMITTED', null, (r) => r.set('extra_inner', 1)), malformed('E_CONSUME_LEAF_SCHEMA'),
     'MIP 1.2as U-197: a consume leaf record with a key outside the 2.1 row (extra_inner); the store and log proofs hold');

@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** pre-release. Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`, which supersedes 1.2as, the first release on
+**Status:** 0.1.0, the first release. Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`, which supersedes 1.2as, the first release on
 the English base; 1.2ar is the English edition of the Hungarian 1.2aq). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
 The earlier editions (1.2ai–1.2aq) and the review copies (`spec/mip/review/`) are frozen history in Hungarian; from 1.2ar on, the
 text is in English.
@@ -42,12 +42,18 @@ Everything in this repository: the MIP and its generator (`spec/mip/`), the issu
 adapters, both verifiers, the conformance bundles and vectors, the schemas and the test suite, under the Apache License 2.0
 (`LICENSE`). The keys under `conformance/keys/` are published test material, not secrets.
 
-The OpenSSF Baseline (version 2026-08-28) and OpenSSF Scorecard (`docs/checks.md`) judge a project's own repository. OSPS-AC-03.01 says that on a direct commit to the primary branch "an enforcement mechanism MUST prevent the change from being applied." and OSPS-BR-06.01 says: "When an official release is created, that release MUST be signed or accounted for in a signed manifest including each asset's cryptographic hashes." Of Scorecard's checks, Branch-Protection says: "This check determines whether a project's default and release branches are protected with GitHub's branch protection or repository rules settings." and Signed-Releases says: "This check tries to determine if the project cryptographically signs release artifacts." This repository has no release yet, and this README states no Baseline or Scorecard result for it. For the work repository of a deployment, the `rulesets` step writes and measures the ruleset ([Install a GitHub path solo deployment](#install-a-github-path-solo-deployment)).
+The OpenSSF Baseline (version 2026-08-28) and OpenSSF Scorecard (`docs/checks.md`) judge a project's own repository. OSPS-AC-03.01 says that on a direct commit to the primary branch "an enforcement mechanism MUST prevent the change from being applied." and OSPS-BR-06.01 says: "When an official release is created, that release MUST be signed or accounted for in a signed manifest including each asset's cryptographic hashes." Of Scorecard's checks, Branch-Protection says: "This check determines whether a project's default and release branches are protected with GitHub's branch protection or repository rules settings." and Signed-Releases says: "This check tries to determine if the project cryptographically signs release artifacts." This repository's first release is 0.1.0, and this README states no Baseline or Scorecard result for it. For the work repository of a deployment, the `rulesets` step writes and measures the ruleset ([Install a GitHub path solo deployment](#install-a-github-path-solo-deployment)).
 
 ## Verify a receipt (3 commands)
 
-The repository `github.com/coderifts/riftseal` opens with the first release; read on 2026-12-01, that address answered HTTP 404,
-so until then the `git clone` line below does not reach it.
+The repository `github.com/coderifts/riftseal` is public from the 0.1.0 release.
+
+```
+npm install -g riftseal
+riftseal-verify --bundle "$(npm root -g)/riftseal/conformance/bundles/valid.v1" --trust-bundle-pin   # JS, Node 20+
+```
+
+From a clone of the repository: the `python/` directory is in the clone, not in the npm package.
 
 ```
 git clone https://github.com/coderifts/riftseal && cd riftseal
@@ -86,6 +92,8 @@ self-consistent, not that it is genuine: whoever made the bundle also made that 
 old receipts as valid, genuine ones and, after a leak of a key that pin trusts, forged ones alike.
 
 ## Run the conformance suite
+
+From a clone of the repository: the `python/` directory is in the clone, not in the npm package.
 
 ```
 npm ci
@@ -638,7 +646,12 @@ branches with the `non_fast_forward` and `deletion` rules and no bypass actor. T
 `https://raw.githubusercontent.com/coderifts/demo-permits/refs/heads/main/riftseal-base-2-pin.json`, and a receipt is
 `https://raw.githubusercontent.com/coderifts/demo-permits/refs/heads/coderifts/receipts/receipts/<jti>/bundle.cbor`. The verifier
 with `--pin` and this file exits 0 with `proves` `decision`; a receipt of the earlier deployment (`16a8122a`) is
-`UNKNOWN_KEY_STATUS` under this pin, as the pin rule requires (a bundle verdict names its pin, MIP-DEF-21).
+`UNKNOWN_KEY_STATUS` under this pin, as the pin rule requires (a bundle verdict names its pin, MIP-DEF-21). The second public
+receipt, beside `4d2d5fd9` (the self-test receipt of the live deployment section), is jti `0c939fc9b7b24b11ce36f0516c3f0e35` of
+2026-12-11: `receipt_seq` 1, its `previous_receipt_core_digest` beginning `4747e6b0`, and the verifier judged ten signed inputs,
+the nine signed elements of its bundle and the pin's mandate history: exit 0 under this pin, `receipt_verdict` `SIGNATURE_VALID`,
+`proves` `decision` (the two receipt fields from the published bundle's receipt payload; the verifier output
+`docs/reports/receipt-0c939fc9-verify-2026-12-12.json` and the self-test run, `docs/reports/selftest-2026-12-11.txt`).
 
 ## Numbers
 

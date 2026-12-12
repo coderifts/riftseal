@@ -87,8 +87,8 @@ vulnerability report.
 ## Supported versions
 
 A report applies to the `main` HEAD and to the latest released package. The packages are `riftseal` (npm, `package.json`) and
-`riftseal-verifier` (Python, `python/pyproject.toml`); the repository has no release tag yet, and `package.json` is marked
-`private`. Security fixes land on `main`; the MIP version the code implements is the one `src/fixtures/mip-pin.js` pins
+`riftseal-verifier` (Python, `python/pyproject.toml`); releases are tagged `vX.Y.Z`; the first release is v0.1.0. Security fixes
+land on `main`; the MIP version the code implements is the one `src/fixtures/mip-pin.js` pins
 (currently MIP 1.2at).
 
 ## Checking what we claim

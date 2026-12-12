@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// RiftSeal offline verifier CLI (MIP 1.2ao section 5, 5.1 output). It does not use the network (MIP-VER-19).
+// RiftSeal offline verifier CLI (MIP 1.2at section 5, 5.1 output). It does not use the network (MIP-VER-19).
 import { parseArgs } from 'node:util';
 import { writeFileSync, renameSync, rmSync } from 'node:fs';
 import { loadBundlePaths } from '../src/verifier/bundle.js';
 import { loadWithPin, pinLine, judgeWithPin, PIN_USAGE_NONE, PIN_USAGE_BOTH, PIN_USAGE_NOT_BUNDLE } from '../src/verifier/pin-source.js';
 import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
 
-const HELP = `riftseal-verify: offline RiftSeal receipt verifier (MIP 1.2ao, MIP-VER-29)
+const HELP = `riftseal-verify: offline RiftSeal receipt verifier (MIP 1.2at, MIP-VER-29)
 
 Usage:
   riftseal-verify --bundle <dir> (--pin <pin.json> | --trust-bundle-pin) [--as-of <unix>:<source>] [--out <file>]

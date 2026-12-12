@@ -1,0 +1,23 @@
+The self-test performs a real merge into coderifts/demo refs/heads/main: a canary file riftseal-selftest.txt (inside the mandate's path scope), a PR and a merge queue entry, approved by the software authenticator, not a passkey.
+Type "yes" to run it: yes
+PASS (a) the agent's PR (riftseal-agent request): tree 699111278d5b76b2144cf7c763bf47d714fa1a7b on b68dd7118aa0d8c44b7ce0d2de40ec1283331a67, PR #62 by riftseal-agent request (a child process with the agent directory only: no App key, no executor or issuer key, no GitHub token of its own); agent identity: the PR's author coderifts-riftseal-pr[bot], with a token of the App installation 184620505 (coderifts-riftseal-pr) issued to the workload by the executor, expiring 2026-12-11T14:18:29Z
+PASS (b) approvals and the Permit over mTLS: jti 0c939fc9b7b24b11ce36f0516c3f0e35, display_digest d36a42b336ea81455a5904f99f32415ac79e575dbc8779a3d1e760785675f7a8, activation window 5 min (not after 2026-12-11T13:23:48Z, the issuer's leeway 30 s)
+PASS (c) PR, the hosted check on the PR head: PR https://github.com/coderifts/demo/pull/62, check run https://github.com/coderifts/demo/runs/150003072335; required checks: CodeRifts / issuer neutral, CodeRifts / contract-gate success, riftseal success
+enqueue attempt 1 (mergeable true, mergeable_state clean): enqueued
+PASS (c) merge queue and merge: merged as 41a376cb26f49828d12cd3e16711df4896abd926, check run https://github.com/coderifts/demo/runs/150003750400; required checks: CodeRifts / issuer success, CodeRifts / contract-gate success, riftseal success; jti 0c939fc9b7b24b11ce36f0516c3f0e35: riftseal check completed 2026-12-11T13:20:15Z
+PASS (d) receipt verified: receipt sha256 a116ee79f2524830c227e3cfee598bbc19fbbf34204deefe7fb9fcdfc4d3f70d from receipts/0c939fc9b7b24b11ce36f0516c3f0e35/bundle.cbor on refs/heads/coderifts/receipts, blob 8d82f7028937d4c4c944ccc88de30a80ab2e9e72; verifier exit 0 (JS; Python exit 0, the same output) with the deployment's own pin (compared: same trust-root keys), proves decision, enforcement observe, countersign valid; second measurement: the receipt directory holds the same bundle.cbor; jti 0c939fc9b7b24b11ce36f0516c3f0e35: riftseal check completed 2026-12-11T13:20:15Z; transition observed 2026-12-11T13:20:44Z by merge_group.destroyed (+29 s); COMMITTED 2026-12-11T13:20:44Z (+29 s); approvals: the approver service https://approve.riftseal.invalid:8444
+PASS (e) replay of the same Permit refused: refused (failure): the Permit is already consumed (jti 0c939fc9b7b24b11ce36f0516c3f0e35, state COMMITTED): a Permit is used once (MIP-PROTO-9); check run https://github.com/coderifts/demo/runs/150004181062
+cleanup: PR #62 merged, left as is, replay PR #63 closed ok, branch riftseal-selftest-1796995101-69692a deleted ok, branch riftseal-selftest-1796995101-69692a-replay deleted ok
+
+SUMMARY
+PASS (a) the agent's PR (riftseal-agent request)
+PASS (b) approvals and the Permit over mTLS
+PASS (c) PR, the hosted check on the PR head
+PASS (c) merge queue and merge
+PASS (d) receipt verified
+PASS (e) replay of the same Permit refused
+PR: https://github.com/coderifts/demo/pull/62
+check runs: https://github.com/coderifts/demo/runs/150003072335, https://github.com/coderifts/demo/runs/150003750400
+receipt: a116ee79f2524830c227e3cfee598bbc19fbbf34204deefe7fb9fcdfc4d3f70d
+approver credentials: software authenticator, not a passkey
+selftest: PASS

@@ -757,7 +757,7 @@ function persistIssuerState(iss, { store, epochsFile, epochHistory, permitsFile,
     // audit-1 (H4, MIP-OBJ-27): the revoked writer epochs back into the issuer (and its snapshot), and each new one into the file
     for (const e of history.revoked_writer_epochs ?? []) if (!iss.isRevokedEpoch(e.store_id, e.writer_epoch)) iss.revokedWriterEpochs.push({ ...e });
     iss.config = { ...iss.config, revokedWriterEpochsSink: (list) => issuerState(() => writeEpochs(epochsFile, { policy: history.policy, mandate: history.mandate, revoked_writer_epochs: list })) };
-    // mip-window-1b (Grok note 6): the book is written only now, after the epoch comparison (a stop above leaves the file as it was)
+    // mip-window-1b (review note 6): the book is written only now, after the epoch comparison (a stop above leaves the file as it was)
     book.save();
     iss.config = { ...iss.config, permitBook: book };
     // a Permit the store has a record of, or whose activated bit the book carries (mip-window-1b), was activated before the restart:

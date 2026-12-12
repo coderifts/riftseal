@@ -295,7 +295,7 @@ export class Issuer {
     const p = this.permits.get(jtiHex);
     if (!p) return;
     Object.assign(p, { activated: true, storeId });
-    // mip-window-1b (Grok 1): the activated bit into the issued-Permit book before the activation answers (a store put back to an
+    // mip-window-1b (review item 1): the activated bit into the issued-Permit book before the activation answers (a store put back to an
     // earlier pair without the record does not reopen the Permit after a restart)
     this.config.permitBook?.markActivated(jtiHex);
     const st = this.packages.get(hex(p.packageDigest));

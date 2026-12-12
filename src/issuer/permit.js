@@ -171,14 +171,14 @@ function checkInteractiveBudget(iss, req) {
   if (p.has('task_seconds') && iss.now() > task.first + p.get('task_seconds')) throw new Rejection('E_BUDGET', { fieldPath: 'interactive', hint: 'the task time budget has expired (MIP-UI-2)', nextAction: 'human' });
 }
 
-/** mip-window-1b (Grok 2): the task and pattern of an interactive request the budget counts (the issued-Permit book keeps them), or null. */
+/** mip-window-1b (review item 2): the task and pattern of an interactive request the budget counts (the issued-Permit book keeps them), or null. */
 function interactiveOf(iss, req) {
   const found = interactivePattern(iss, req);
   return found ? { task_id: req.get('task_id'), pattern: req.get('interactive').get('pattern') } : null;
 }
 
 /**
- * mip-window-1b (Grok 2, U-207): the count budget rebuilt from the kept interactive Permits after a restart (the hosted runtime's
+ * mip-window-1b (review item 2, U-207): the count budget rebuilt from the kept interactive Permits after a restart (the hosted runtime's
  * issued-Permit book): per task and pattern their number, per task the first one's issuance time. @param uses [{ taskId, pattern, issuedAt }]
  */
 export function restoreInteractiveUse(iss, uses) {

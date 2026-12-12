@@ -1,12 +1,47 @@
 {
   "name": "riftseal",
-  "version": "0.0.0",
-  "private": true,
-  "description": "RiftSeal effect permit: MIP reference implementation (verifier first).",
+  "version": "0.1.0",
+  "description": "RiftSeal: a signed receipt for every change an automated agent makes, verifiable offline with the operator's published keys. MIP 1.2at reference implementation: verifier, issuer, approver.",
+  "keywords": [
+    "receipt",
+    "cose",
+    "cbor",
+    "verifier",
+    "agent",
+    "approval",
+    "audit-trail",
+    "github",
+    "permit",
+    "offline-verification"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/coderifts/riftseal.git"
+  },
+  "bugs": "https://github.com/coderifts/riftseal/issues",
   "type": "module",
   "bin": {
     "riftseal-verify": "bin/riftseal-verify.js"
   },
+  "files": [
+    "bin",
+    "src",
+    "!src/fixtures",
+    "src/fixtures/build.js",
+    "src/fixtures/der-write.js",
+    "src/fixtures/diag.js",
+    "src/fixtures/ecdsa-p256.js",
+    "src/fixtures/mip-pin.js",
+    "src/fixtures/mip21.js",
+    "src/fixtures/table41-objects.js",
+    "src/fixtures/x509.js",
+    "schemas",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE",
+    "spec/mip/riftseal-mip-v1.2at.md",
+    "conformance/bundles/valid.v1"
+  ],
   "engines": {
     "node": ">=20"
   },

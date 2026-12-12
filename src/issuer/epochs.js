@@ -33,7 +33,7 @@ function historyIssue(list) {
 }
 
 /**
- * mip-window-1b (Grok 5): whether an issuer state file is there, by lstat: false only when the directory has no such entry; an entry
+ * mip-window-1b (review item 5): whether an issuer state file is there, by lstat: false only when the directory has no such entry; an entry
  * that is not a readable regular file (a dangling symlink, a directory) is E_EPOCH_FILE, never the new deployment's missing file.
  */
 export function statIssuerFile(file, what) {
