@@ -37,6 +37,7 @@
     "src/fixtures/x509.js",
     "schemas",
     "README.md",
+    "docs/*.md",
     "SECURITY.md",
     "LICENSE",
     "spec/mip/riftseal-mip-v1.2at.md",
