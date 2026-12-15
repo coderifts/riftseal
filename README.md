@@ -1,8 +1,8 @@
 # RiftSeal
 
-**Status:** 0.1.0, the first release. Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`); the wire identifier is `riftseal-mip/1.0`. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.1.0, the first release. Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
-RiftSeal gives every change an automated agent makes a signed receipt: evidence of the approval and the permission behind it,
+RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
 operator, whichever agent made the change and whichever gate stands beside it.
 RiftSeal is the reference implementation of the MIP, a profile for authorizing one side effect of an automated agent and
