@@ -14,6 +14,8 @@
 //   RIFTSEAL_RUNTIME_APPROVAL_ORIGIN the https:// origin of the approver app
 //   RIFTSEAL_RUNTIME_RP_ID           the WebAuthn RP ID of the approver app
 //   RIFTSEAL_RUNTIME_WORKLOAD_ID     the SPIFFE ID of the hosted check (in the mandate's scope.workloads)
+//   RIFTSEAL_RUNTIME_NTS_SOURCES_FILE (optional) the NTS source table, JSON [{ name, host, port?, operator, asn }], relative to the base
+//                                    directory (docs/operations.md); without it the demo deployment's two sources (src/time/nts-client.js)
 //   RIFTSEAL_ISSUER_LISTEN           host:port of the issuer endpoint (HTTPS, mTLS, MIP-WIRE-18): POST /v1/permit for the agent,
 //                                    POST /v1/approval (the approval nonce, U-179) and the read-only snapshot GETs; activation, countersignature, anchoring and owner objects stay
 //                                    in this process and are not opened
@@ -40,6 +42,7 @@ import { lowS, verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
+import { Rejection } from '../rejection.js';
 import { LEEWAY } from '../constants.js';
 import { activateInProcess, openPermit } from '../activation.js';
 import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
@@ -68,6 +71,8 @@ import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin 
 import { bundleFileBytes, bundleFiles, loadBundleFile, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
 import { publishReceiptBundle } from '../../executor/github-hook/receipt-ref.js';
 import { httpOf } from './rest.js';
+import { liveClock, readSourceTable } from '../../time/nts-client.js';
+import { eventJournal } from '../event-journal.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -79,7 +84,13 @@ export const ISSUER_TLS_PUBLIC = Object.freeze({ cert: `${LIVE_KEY_DIR}/issuer-t
 export const OPEN_ROUTES = Object.freeze(['/v1/permit', '/v1/approval', 'snapshots']);
 export const STORE_ID = 'hosted-store-1';
 export const CONSUMPTION_POINT_ID = 'cp-hosted-1';
-const TIME_ERROR_BOUND = 120;
+// hotfix-011: the lease's renewal margin in seconds (it was named TIME_ERROR_BOUND and also written, as 120 ms, into every receipt's
+// time_error_bound; the receipt's bound now comes from the trusted clock)
+const LEASE_MARGIN_S = 120;
+/** hotfix-011: the trusted-time failures that are configuration (the next start decides); the others are retried with the receipt. */
+const TIME_CONFIG_CODES = Object.freeze(['E_NTS_SOURCES', 'E_NTS_INDEPENDENCE', 'E_NTS_TABLE']);
+/** hotfix-011: the hosted runtime has no trusted clock (no clock was given, and none could be built): it does not start. */
+export const E_NTS_CLOCK = 'E_NTS_CLOCK';
 const LEASE_SECONDS = 3600;
 
 export class RuntimeError extends Error {
@@ -112,7 +123,9 @@ export function runtimeConfig(env, baseDir) {
   // GithubConfigError carries no code field (the class is not coded elsewhere): the code is the start of the message
   if (!issuerListen) throw new GithubConfigError(`${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN must be "host:port" (the issuer endpoint)`);
   if (isIP(issuerListen.host) === 6) throw new GithubConfigError(`${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN ${env.RIFTSEAL_ISSUER_LISTEN} is an IPv6 address: the certificate carries IPv4 addresses and DNS names; an IPv6 listen address is not supported`);
-  return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+  // hotfix-011: the deployment's NTS source table (optional; without it the demo deployment's two sources)
+  const ntsSourcesFile = env.RIFTSEAL_RUNTIME_NTS_SOURCES_FILE ? resolve(baseDir, env.RIFTSEAL_RUNTIME_NTS_SOURCES_FILE) : null;
+  return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
 }
 
 /** The files the runtime reads, with whether they are secret (mode, owner, placement) or only must exist. */
@@ -447,12 +460,105 @@ const removeServePid = releasePidFile;
  * that `book sign` sees a starting serve too (the issuer endpoint listened about 21 ms before the pid file of follow-up 1); a start
  * that stops after it removes the file again, and the close removes it.
  */
+/**
+ * hotfix-011 (MIP-PROTO-41): the clock of this start. A given clock (tests) is taken as it is; `null` is none: the start stops
+ * (E_NTS_CLOCK). Without either, the live clock: the policy's nts_sources looked up in the deployment's source table
+ * (RIFTSEAL_RUNTIME_NTS_SOURCES_FILE, or the demo sources), sampled over the network (src/time/nts-client.js).
+ * @returns { clock, sampler (null with a given clock) }
+ */
+function resolveClock({ givenClock, policy, rc, log }) {
+  if (givenClock) return { clock: givenClock, sampler: null };
+  if (givenClock === null) throw new RuntimeError(E_NTS_CLOCK, 'no trusted clock was given: the hosted writer does not start without one (MIP-PROTO-41)');
+  try {
+    return liveClock({ policy, table: readSourceTable(rc.ntsSourcesFile), log });
+  } catch (e) { throw new RuntimeError(e.code ?? E_NTS_CLOCK, `the trusted clock cannot be built: ${e.message}`); }
+}
+
+/**
+ * hotfix-011: the first sampling (the live clock), the background refresh, and the clock every reader of this process uses: a failed
+ * reading is an alert (one per failure code, until a reading succeeds again) and is passed on (fail closed). @returns { read }
+ */
+async function trustedTime({ timeSource, iss, time, log }) {
+  if (timeSource.sampler) {
+    const first = await timeSource.sampler.refresh();
+    log(`nts: ${first.ok} of ${timeSource.sampler.sources.length} source(s) sampled${first.failed.length ? `; no sample from ${first.failed.join(', ')}` : ''}`);
+    timeSource.sampler.start();
+    time?.attach?.(timeSource.sampler);
+  }
+  let alerted = null;
+  const trusted = {
+    read() {
+      try {
+        const t = timeSource.clock.read();
+        alerted = null;
+        return t;
+      } catch (e) {
+        if (e.code !== alerted) { alerted = e.code; iss.alert('trusted_time_unavailable', { code: e.code ?? null, message: e.message }); }
+        throw e;
+      }
+    },
+  };
+  try { const t = trusted.read(); log(`trusted time: ${t.now}, time_error_bound ${t.timeErrorBound} ms`); } catch (e) {
+    log(`trusted time: not available (${e.message}); no consumption and no receipt until it is (MIP-PROTO-41)`);
+  }
+  return trusted;
+}
+
+/**
+ * hotfix-011-b2: the issuer's clock. `now()` is the process time outside a pinned call; `pinned(what, fn)` runs fn with one reading
+ * of the trusted clock as the issuer's time (read at the first use inside the call, the same value for the rest of it). Before `up`
+ * such a reading is E_NTS_CLOCK; a failed reading is refused by name: a Permit with the closed-list code E_PRECONDITION_FAILED
+ * (MIP-PROTO-8; the time code in the hint, retryable), an activation as an unreachable issuer (HTTP 503: retry allowed), a
+ * countersignature as a failed receipt step (a configuration code is kept, so that one is not retried). The failed reading itself is
+ * the guarded one, so it is the same single trusted_time_unavailable alert as at the consumption.
+ */
+function issuerScope(processNow) {
+  let trusted = null; let scope = null;
+  const refusal = (what, e) => {
+    const why = `${e.code ?? 'E_TIME'}: the issuer's trusted time cannot be read (${e.message}); MIP-PROTO-41`;
+    if (what === 'permit') return new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'issued_at', hint: `${why}; no Permit is issued`, retryable: true, nextAction: 'retry' });
+    if (what === 'activation') return Object.assign(new Error(`${why}; no activation`), { status: 503 });
+    const err = new Error(`no countersignature: ${why}`);
+    if (TIME_CONFIG_CODES.includes(e.code)) err.code = e.code;
+    return err;
+  };
+  return {
+    now() {
+      // the process time outside a pinned call, and inside the reading itself (the failed reading's alert dates itself with it)
+      if (!scope || scope.reading) return processNow();
+      if (!scope.t) {
+        if (!trusted) throw new RuntimeError(E_NTS_CLOCK, `${scope.what}: the trusted clock is not up yet (MIP-PROTO-41)`);
+        scope.reading = true;
+        try { scope.t = trusted.read(); } catch (e) { throw refusal(scope.what, e); } finally { scope.reading = false; }
+      }
+      return scope.t.now;
+    },
+    up(t) { trusted = t; },
+    pinned(what, fn) {
+      return (...args) => {
+        const outer = scope;
+        scope = { what, t: null, reading: false };
+        try { return fn(...args); } finally { scope = outer; }
+      };
+    },
+  };
+}
+
+/** hotfix-011: one reading for a receipt; a configuration failure keeps its code (not retried), the others none (retried). */
+function receiptTime(trusted) {
+  try { return trusted.read(); } catch (e) {
+    const err = new Error(`no receipt: the trusted time is not available (${e.message}; MIP-PROTO-41)`);
+    if (TIME_CONFIG_CODES.includes(e.code)) err.code = e.code;
+    throw err;
+  }
+}
+
 export default async function runtime(o) {
   const started = { pidFile: null };
   try { return await startRuntime(o, started); } catch (e) { removeServePid(started.pidFile); throw e; }
 }
 
-async function startRuntime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null }, started) {
+async function startRuntime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null, clock: givenClock = undefined, time = null }, started) {
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
   const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
@@ -498,8 +604,12 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   // mip-window-1 (U-208): the epochs persisted next to the store (src/issuer/epochs.js); a damaged or backward file stops the start
   const epochsFile = join(rc.storeDir, EPOCHS_FILE);
   const epochHistory = issuerState(() => readEpochs(epochsFile));
+  // hotfix-011-b2 (MIP-PROTO-41): the issuer's time. Inside a Permit issuance, a countersignature and an in-process activation it is
+  // one reading of the trusted clock (pinned for the call); outside them, the process time. Before the clock is up such a call is
+  // E_NTS_CLOCK; with an unreadable clock it is refused by name (issuerScope)
+  const issuerTime = issuerScope(now);
   const iss = new Issuer({
-    signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
+    signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now: issuerTime.now,
     config: {
       aud: `${config.apps.check.appId}:${config.apps.check.installationId}`, enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
       // issuer-sweep-1 (3): unknown until the integration binds the App inventory (src/issuer/github/integration.js), not clean
@@ -515,6 +625,9 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   const historyBytes = read(RUNTIME_FILES.mandateHistory);
   iss.loadPolicy(policyBytes);
   iss.installMandate(mandateBytes);
+  // hotfix-011 (MIP-PROTO-41): the trusted clock of the consumption point and of the receipt, resolved before the store is opened:
+  // without one the runtime does not start
+  const timeSource = resolveClock({ givenClock, policy: iss.policy.payload, rc, log });
   iss.config.xlt = hostedMaterialSource({ iss, config, clients, log, now });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
@@ -532,6 +645,15 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   if (!r || hex(r.get('counter_id')) !== hex(ids.counterId) || hex(r.get('chain_id')) !== hex(ids.chainId)) {
     throw new RuntimeError('E_REATTESTATION_REQUIRED', `${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(rc.dir, RUNTIME_FILES.reattestation)} (MIP-PROTO-43)`);
   }
+  // hotfix-011: the issuer's alerts and audit records also into alerts.jsonl and audit.jsonl next to the store (event-journal.js)
+  iss.config = { ...iss.config, journal: eventJournal({ dir: rc.storeDir, onError: (e, stream) => log(`journal: a line of ${stream}.jsonl was not written (${e.message}); the record stays in memory`) }) };
+  const trusted = await trustedTime({ timeSource, iss, time, log });
+  issuerTime.up(trusted);
+  // the three entry points whose time is evidence: the Permit's issued_at / not_before / not_after, the countersignature's time
+  const issueRequest = iss.requestPermit.bind(iss);
+  iss.requestPermit = issuerTime.pinned('permit', issueRequest);
+  const countersignReceipt = iss.countersign.bind(iss);
+  iss.countersign = issuerTime.pinned('countersign', countersignReceipt);
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
   controller.resume(STORE_ID, store.disk.epoch);
   await faults?.at?.('start:before-book');
@@ -555,14 +677,14 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     id: CONSUMPTION_POINT_ID, store,
     lease: () => {
       if (!lease) throw new RuntimeError('E_NO_LEASE', 'the store writer has no lease before the service listens (MIP-PROTO-9)');
-      if (now() >= lease.expiresAt - TIME_ERROR_BOUND) lease = controller.acquire(STORE_ID, lease.holder, { store });
+      if (now() >= lease.expiresAt - LEASE_MARGIN_S) lease = controller.acquire(STORE_ID, lease.holder, { store });
       return lease;
     },
-    now, timeErrorBound: TIME_ERROR_BOUND, anchorGrace: iss.policy.payload.get('anchor_grace'), mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload, targetScope,
+    now, clock: trusted, anchorGrace: iss.policy.payload.get('anchor_grace'), mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload, targetScope,
     activate: async (m) => {
       // live-6: the issuer's reason goes to the issuer side's own log only, never to the consumption point or the check run (the
       // reason can name a canary hit, MIP-PROTO-17); no jti and no task_id in the line, as in the permit rejected line
-      const { status, body, hint } = activateInProcess(iss, m);
+      const { status, body, hint } = issuerTime.pinned('activation', () => activateInProcess(iss, m))();
       if (hint) log(`activation rejected (issuer): ${status === 200 ? 'activation_denied' : `HTTP ${status}`}${status === 200 ? ` retry ${body.get('retry')}` : ''}: ${String(hint).replace(/\b[0-9a-f]{32}\b/g, '<jti>')}`);
       return { status, body };
     },
@@ -609,6 +731,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   // does not write the issued-Permit book under a running serve; written at the start (follow-up 2), removed at the close, when it
   // is still this process's
   const closeIssuer = async ({ graceMs } = {}) => {
+    timeSource.sampler?.stop();
     removeServePid(pidFile);
     return closeServer(issuerServer, { what: 'the issuer endpoint', graceMs, note: (m) => log(m) });
   };
@@ -656,9 +779,12 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     startWriter();
     const record = store.recordOf(permit.payload.get(7));
     if (record?.get('state') !== 'COMMITTED') throw new Error(`no receipt: the store's record of jti ${hex(permit.payload.get(7))} is ${record?.get('state') ?? 'missing'}, not COMMITTED`);
+    // hotfix-011 (MIP-PROTO-41): the receipt's iat, its time_error_bound and the bundle's as_of are one reading of the trusted clock;
+    // without one no receipt is written (an unreachable source or an exceeded bound is retried, a configuration error is not)
+    const t = receiptTime(trusted);
     const payload = hostedReceiptPayload({
-      permit: permit.payload, outcome, iat: now(), displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
-      storeId: STORE_ID, writerEpoch: record.get('writer_epoch'), timeErrorBound: TIME_ERROR_BOUND, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
+      permit: permit.payload, outcome, iat: t.now, displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
+      storeId: STORE_ID, writerEpoch: record.get('writer_epoch'), timeErrorBound: t.timeErrorBound, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),
       // agent-auth-2a, schema-3 (1.2as U-198): the writer count at consumption is the receipt field and decides INVENTORY_CLEAN (an
       // unknown count, null, is not zero); the observed transition (the group head the ref reached, and the signal); the baseline digest
       inventoryAtConsumption: inventory, writersOutsideExecutor: writers,
@@ -669,7 +795,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     const cs = integ ? await integ.countersignVerified(bytes) : { countersignature: null, issuerVerified: false, paired: false };
     const bundle = assembleBundle({
       receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss],
-      countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [...historyArchive, historyBytes], asOf: { value: now(), source: 'nts' }, ...ownerChain,
+      countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [...historyArchive, historyBytes], asOf: { value: t.now, source: 'nts' }, ...ownerChain,
       // receipt-evidence-1-f1 (MIP-GIT-18): the writer baseline this runtime loaded, so the verifier checks the receipt's
       // writer_baseline_digest against the owner's signature and the payload digest; a deployment without a baseline adds nothing
       writerBaseline: writerBaseline?.bytes ?? null,
@@ -719,6 +845,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
 
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    trustedClock: trusted, ntsSampler: timeSource.sampler,
     startWriter, writerStarted: () => lease !== null, writerEpochNote,
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
     observeFile: join(rc.storeDir, OBSERVE_FILE),

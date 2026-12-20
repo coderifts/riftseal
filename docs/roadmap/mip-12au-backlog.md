@@ -1,5 +1,7 @@
 # MIP 1.2au backlog
 
+1.2au shipped with the annex 18 regeneration only; the items below target 1.2av.
+
 MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`) is the publication release; every further change goes into 1.2au. One item per line, with the round it came from; no dates. The first seven items are in order; the rest have no order.
 
 - RFC 3161 verification completed: the TSA certificate chain, ESSCertIDv2 and id-kp-timeStamping are checked, in addition to the pinned TSA key; today only the signature against the pinned key is checked. Source: crypto-agility-statement-v2 section 1; the capability review of 2026-12-06.

@@ -22,10 +22,12 @@ export const USAGE = 'usage: riftseal-github.js preflight [--env <file>] | rifts
 /**
  * @param args the arguments after the script name
  * @param o { env, baseDir, now, uid, out (text), err (text), stop: Promise (serve stops when it resolves), transport (tests only:
- *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only), faults (tests only: { at(point) }, the failure points the runtime passes) }
+ *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only), faults (tests only: { at(point) }, the failure points the runtime passes),
+ *   clock (tests only, hotfix-011: the trusted clock the runtime takes; with a transport and without a clock the runtime gets none and
+ *   does not start, so a test never samples the network), time (the bin's process time: { now, attach(sampler) }, src/time/nts-client.js) }
  * @returns the exit code
  */
-export async function runCli(args, { env: processEnv, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined, faults = null }) {
+export async function runCli(args, { env: processEnv, baseDir, now, uid, out, err, stop, transport = null, onListening = () => {}, platform = undefined, exec = undefined, faults = null, clock = undefined, time = null }) {
   const [cmd, ...given] = args;
   // audit-3 (M10): the environment file is read with --env (src/provision/env-file.js: the strict KEY=value grammar), never sourced
   const at = given.indexOf('--env');
@@ -52,7 +54,9 @@ export async function runCli(args, { env: processEnv, baseDir, now, uid, out, er
     if (typeof mod.default !== 'function') { err('the runtime module has no default export function\n'); return 2; }
     const log = (line) => out(`${line}\n`);
     // runtime notes are free text (store state, receipt digests): stderr; stdout carries only harness-log lines
-    runtime = await mod.default({ config, clients, env, baseDir, now, uid, faults, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
+    // hotfix-011: against the mock (a transport) the clock is the test's or none; from the command line the runtime builds the live one
+    const timeOptions = transport ? { clock: clock ?? null } : { time };
+    runtime = await mod.default({ config, clients, env, baseDir, now, uid, faults, ...timeOptions, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
     svc = await startHostedService({ config, clients, runtime, tls, secret, now, log, probe: { ca: transport?.webhookCa } });
   } catch (e) {
     await runtime?.close?.(); // the issuer endpoint the runtime opened does not outlive a failed start

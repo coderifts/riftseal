@@ -70,6 +70,12 @@ export async function deployment(gw, ports = {}) {
   return { baseDir, dir, env, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts'), cleanup: () => { rmSync(baseDir, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); } };
 }
 
+/**
+ * hotfix-011: the trusted clock of the mock world's runtime: the world's time with the bound the hosted path wrote before (120 ms),
+ * so the runs keep their receipts; a deployment's own `clock` (`d.clock`, null: none) replaces it.
+ */
+export const stubClock = (gw, timeErrorBound = 120) => ({ read: () => ({ now: gw.now(), timeErrorBound }) });
+
 /** One run of the command code; `serve` stops when `session(svc)` returns. @returns { code, out, err } */
 export async function cli(gw, d, args, session = async () => {}, faults = null) {
   let out = ''; let err = '';
@@ -77,7 +83,7 @@ export async function cli(gw, d, args, session = async () => {}, faults = null) 
   let sessionError = null;
   const code = await runCli(args, {
     env: d.env, baseDir: d.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') }, faults,
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') }, faults, clock: d.clock !== undefined ? d.clock : stubClock(gw),
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());

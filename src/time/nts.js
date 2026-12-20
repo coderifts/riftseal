@@ -3,7 +3,8 @@
 // the sources. time_error_bound = max_source(root_delay/2 + root_dispersion + δ/2 + ε + ψ + PHI·(now − sampled_at) + |θ|) + the
 // largest difference between the sources, rounded up to milliseconds, at least δ/2 (never zero). With an unreachable or
 // non-independent source, or time_error_bound > max_time_error_bound, there is no activation. The network NTS client is the
-// sampler (`sampler`); in P5b the tests supply the samples (no network), this module holds the decision and the formula.
+// sampler (`sampler`): src/time/nts-client.js (hotfix-011); the tests supply samples without the network. This module holds the
+// decision and the formula.
 export const PHI = 15e-6; // RFC 5905 §4: frequency tolerance, 15 ppm
 export const MAXDIST_MS = 1000; // RFC 5905 §7.2
 export const NTS_AUTH_EXTENSION = 0x0404; // RFC 8915 §5.6
@@ -36,8 +37,12 @@ export function timeErrorBound(samples, now, o = {}) {
   return Math.max(1, Math.ceil(Math.max(raw, floor) - 1e-9));
 }
 
-/** Independence of the sources: different operator and different ASN pairwise (MIP-PROTO-41). */
+/** hotfix-011: an operator or ASN that is missing or `unmeasured` proves no difference: such a source is not independent. */
+const measured = (v) => (Number.isSafeInteger(v) && v > 0) || (typeof v === 'string' && v.length > 0 && v !== 'unmeasured');
+
+/** Independence of the sources: different operator and different ASN pairwise (MIP-PROTO-41); an unmeasured value is not different. */
 export function independent(sources) {
+  if (!sources.every((s) => measured(s.operator) && measured(s.asn))) return false;
   for (let i = 0; i < sources.length; i++) {
     for (let j = i + 1; j < sources.length; j++) {
       if (sources[i].operator === sources[j].operator || sources[i].asn === sources[j].asn) return false;

@@ -6,6 +6,10 @@
 # MIP-VER-19 and MIP-DIV-21 additions, the 4.1 row, the new tests MIP-CONF-871…MIP-CONF-881 and section 17.4; annex 18 is
 # regenerated from the live grep of src/ (the 1.2as annex stays the frozen snapshot, changes12as.frozen_error_codes).
 # MIP_LAYER=12as keeps reproducing 1.2as byte for byte.
+# hotfix-011-b2 (1.2au): the published 1.2at annex now comes from a frozen snapshot of the grep (the src/ error codes as of commit
+# 37ff545, frozen/error-codes-1.2at.json, 465 codes), so a new or moved code in src/ changes only the 1.2au annex (changes12au.py)
+# and MIP_LAYER=12at keeps reproducing 1.2at byte for byte.
+import os
 import changes12aq as AQ
 import changes12as as AS
 
@@ -890,6 +894,13 @@ U_222 = ("MIP-PROTO-35, MIP-SOLO-8, MIP-VER-28: a break-glass Permit on the host
 
 ITEMS_12AT = [*ITEMS_12AT, ("U-222", "decision (wording)", U_222)]
 
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2at.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2at snapshot (commit 37ff545), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 
 def apply(as_text):
     """The 1.2at text from the 1.2as text."""
@@ -911,7 +922,7 @@ def apply(as_text):
         at -= 1
     lines[at:at] = ["", "### 17.4 1.2as → 1.2at", "", "The items of this release; the class is wording, decision, field or test.",
                     ""] + AS.items_table(ITEMS_12AT)
-    return AS.live_annex("\n".join(lines), codes=AQ.error_codes())
+    return AS.live_annex("\n".join(lines), codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

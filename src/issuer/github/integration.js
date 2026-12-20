@@ -256,7 +256,7 @@ export class GithubIntegration {
     const prot = await this.#protectionSince(attemptedAt);
     if (prot) return { released: false, reason: prot };
     b.hold = null; b.released = true;
-    this.iss.audit.push({ kind: 'cas_conflict_released', jti: jtiHex, head });
+    this.iss.addAudit({ kind: 'cas_conflict_released', jti: jtiHex, head });
     return { released: true, reason: null };
   }
 

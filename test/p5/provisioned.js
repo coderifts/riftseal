@@ -173,6 +173,8 @@ export async function runner(gw, m, args, env, session = async () => {}, { webho
   const code = await runCli(args, {
     env, baseDir: m.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
     transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa }, platform: m.seams?.platform, exec: m.seams?.exec,
+    // hotfix-011: the trusted clock of the mock world (the world's time, the 120 ms bound of before); m.clock replaces it
+    clock: m.clock !== undefined ? m.clock : { read: () => ({ now: gw.now(), timeErrorBound: 120 }) },
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: webhookCa };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());

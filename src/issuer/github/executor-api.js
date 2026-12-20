@@ -51,7 +51,7 @@ export function executorRoutes(o) {
   const refuse = (path, workloadId, hint) => {
     o.log(`executor: ${path} refused to ${workloadId ?? 'a client without a SPIFFE ID'}: ${hint}`);
     o.step('executor.refused');
-    iss.audit.push({ kind: 'executor_refused', route: path, workload: workloadId, hint, at: o.now() });
+    iss.addAudit({ kind: 'executor_refused', route: path, workload: workloadId, hint, at: o.now() });
     throw new ExecutorRefusal(hint);
   };
   /** The workload must be one of the mandate's (MIP-DEF-21); the mandate is the installed one, read at every request. */
@@ -92,7 +92,7 @@ export function executorRoutes(o) {
       }
       o.log(`executor: PR App token issued to ${workloadId}: installation ${clients.pr.installationId}, repository ${work}, expires ${iso(t.expiresAt)}`);
       o.step('executor.pr_token_issued');
-      iss.audit.push({ kind: 'executor_pr_token', workload: workloadId, installation_id: clients.pr.installationId, repository: work, expires_at: t.expiresAt, at: o.now() });
+      iss.addAudit({ kind: 'executor_pr_token', workload: workloadId, installation_id: clients.pr.installationId, repository: work, expires_at: t.expiresAt, at: o.now() });
       return encode(new Map([['token', t.token], ['expires_at', t.expiresAt], ['installation_id', clients.pr.installationId], ['repository_full_name', work], ['mip_version', MIP_VERSION]]));
     },
 

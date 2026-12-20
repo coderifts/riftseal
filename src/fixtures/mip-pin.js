@@ -19,8 +19,14 @@ export const MIP_AR_SHA256 = 'ca40ca18314b2b5964d5e4a1835c5df1fe2ae0f36e59444e1d
 // the reproduction target of MIP_LAYER=12ar and the English side of test/mip-12ar-equivalence.test.js (frozen on 1.2aq ↔ 1.2ar).
 export const MIP_AS_FILE = 'spec/mip/riftseal-mip-v1.2as.md';
 export const MIP_AS_SHA256 = 'f8cc5057be83e91b4b31376aa2acf849c07a9961a9cd8a0e05df738d830ed73b';
-// MIP 1.2at (schema-4): the owner key rotation (changes12at.py over 1.2as), the default layer of the generator. The schemas, the
+// MIP 1.2at (schema-4): the owner key rotation (changes12at.py over 1.2as), the base of the 1.2au layer. The schemas, the
 // verifier 2.1 schema (its table version 1.2at), the CONF coverage, the known CONF id module, the consume vector and the P11 meta test
 // read it; the 1.2as pin above stays the reproduction target of MIP_LAYER=12as and the source of the 1.2as table.
 export const MIP_AT_FILE = 'spec/mip/riftseal-mip-v1.2at.md';
 export const MIP_AT_SHA256 = 'de9677ad8e30905689c7ff54a7244bb00771725b6a3bf7168cd10cae5ab2728a';
+// MIP 1.2au (hotfix-011-b2): the annex 18 regeneration only (changes12au.py over 1.2at, the 1.2at annex frozen), the default layer
+// of the generator. The P11 meta test (MIP-CONF-385, MIP-CONF-855) and the README numbers read it; every other consumer stays on
+// 1.2at (the 2.1 field table and spec_version 1.2at, the CONF coverage, the known CONF id module, the golden vectors), whose pin
+// above is the reproduction target of MIP_LAYER=12at.
+export const MIP_AU_FILE = 'spec/mip/riftseal-mip-v1.2au.md';
+export const MIP_AU_SHA256 = 'd2d6381d70d8498d61b77e734a353f3840ff972c5236ef505ab436f4eda09dc7';

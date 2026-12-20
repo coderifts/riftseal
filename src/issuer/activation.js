@@ -68,7 +68,7 @@ export function openPermit(iss, bytes) {
 }
 
 function deny(iss, jtiHex, detail, { final, alert = null, retry = final ? 'none' : 'allowed' }) {
-  iss.audit.push({ kind: 'activation_denied', jti: jtiHex, detail, final });
+  iss.addAudit({ kind: 'activation_denied', jti: jtiHex, detail, final });
   if (alert) iss.alert(alert, { jti: jtiHex, detail });
   if (final && jtiHex) iss.revoke(jtiHex, 'final_activation_rejection');
   return answer(false, retry);

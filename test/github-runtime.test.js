@@ -39,6 +39,8 @@ import { signObject } from '../src/fixtures/bundle-build.js';
 import { RP_ID, ORIGIN } from '../src/fixtures/build.js';
 import { boundedAfter } from './bounded-after.js';
 import { digest } from '../src/digest.js';
+import { TimeError } from '../src/time/nts.js';
+import { ALERTS_FILE, readJsonl } from '../src/issuer/event-journal.js';
 
 import { RUNTIME_MODULE, UID, deployment, cli, reattest, PINNED_POLICY } from './p3/hosted-runtime-world.js';
 
@@ -1482,3 +1484,165 @@ test('audit-6 follow-up 2 (U-216) book sign and the serve\'s start: book sign ru
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
 boundedAfter();
+
+test('hotfix-011 runtime: without a trusted clock the hosted writer does not start: exit 2, E_NTS_CLOCK, and no store directory is opened', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    d.clock = null;
+    const r = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /runtime: E_NTS_CLOCK: no trusted clock was given: the hosted writer does not start without one \(MIP-PROTO-41\)/);
+    assert.equal(existsSync(d.storeDir), false, 'the clock is resolved before the store is opened');
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+/** hotfix-011-b2: a trusted clock for a test: `ahead` s past the world's clock with `bound` ms; `fail(stack)` → a code makes the read throw. */
+function testClock(gw, { ahead = 7, bound = 37, fail = () => null } = {}) {
+  const readings = [];
+  const clock = {
+    read: () => {
+      const code = fail(new Error().stack ?? '');
+      if (code) throw new TimeError(code, 'test: the NTS sources do not answer');
+      const t = { now: gw.now() + ahead, timeErrorBound: bound };
+      readings.push(t);
+      return t;
+    },
+  };
+  return { clock, readings };
+}
+const payloadOf = (file) => decode(decode(new Uint8Array(readFileSync(file)))[2]);
+const timeAlerts = (d) => readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'trusted_time_unavailable');
+
+test('hotfix-011 runtime: the receipt\'s iat and time_error_bound, the bundle\'s as_of, the Permit\'s issued_at / not_before / not_after and the countersignature time are readings of the trusted clock; a clock that cannot read stops the consumption by its code and is one alerts.jsonl line', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    let failing = null;
+    const tc = testClock(gw, { fail: () => failing });
+    d.clock = tc.clock;
+    assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE])).code, 2);
+    reattest(gw, d);
+    let refused = null; let ttl = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      ttl = svc.integ.iss.config.permitTtl;
+      const r = await prToCommit(gw, d, svc, 1);
+      assert.equal(r.state, 'COMMITTED');
+      for (let i = 0; i < 200 && readdirSync(d.receiptDir).length === 0; i++) await new Promise((ok) => { setTimeout(ok, 10); });
+      // the second PR's Permit is issued while the clock reads; the clock fails before its reading check
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 2);
+      const res = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      assert.equal(res.status, 200);
+      const pr = finishPr(shim, prep, res.body.get('permit'));
+      failing = 'E_NTS_UNREACHABLE';
+      refused = JSON.parse((await deliverPr(shim, pr)).body).result;
+      refused.summary = [...gw.mock.repo.checkRuns.values()].filter((x) => x.head_sha === pr.prHead).map((x) => x.output?.summary).join('\n');
+    });
+    assert.equal(run.code, 0, run.err);
+    const dirs = readdirSync(d.receiptDir);
+    assert.equal(dirs.length, 1, 'one receipt: the second consumption was refused');
+    const dir = join(d.receiptDir, dirs[0]);
+    const payload = payloadOf(join(dir, 'receipt.cose'));
+    const out = JSON.parse(readFileSync(join(dir, 'verifier-output.json'), 'utf8'));
+    const nows = tc.readings.map((t) => t.now);
+    assert.equal(payload.get('time_error_bound'), 37, 'the bound of the reading, not the fixed 120');
+    assert.equal(payload.get('clock_source'), 'nts');
+    assert.ok(nows.includes(payload.get(6)), 'iat is a reading of the trusted clock');
+    assert.deepEqual(out.as_of, { value: payload.get(6), source: 'nts' }, 'as_of is the same reading');
+    // hotfix-011-b2: the Permit's times and the countersignature time are readings of the same clock (7 s past the world's clock)
+    const permit = payloadOf(join(dir, 'permit.cose'));
+    assert.ok(nows.includes(permit.get(6)), `issued_at ${permit.get(6)} is a reading of the trusted clock`);
+    assert.ok(permit.get(6) > gw.now(), 'issued_at is not the process time');
+    assert.equal(permit.get(5), permit.get(6), 'not_before = issued_at');
+    assert.equal(permit.get(4), permit.get(6) + ttl, 'not_after = issued_at + the Permit TTL');
+    const cs = payloadOf(join(dir, 'countersignature.cose'));
+    assert.ok(nows.includes(cs.get(6)) && cs.get(6) > gw.now(), `the countersignature time ${cs.get(6)} is a reading of the trusted clock`);
+    assert.equal(refused.ok, false);
+    assert.match(refused.summary, /^reading activation rejected: E_NTS_UNREACHABLE \(retry: allowed\)$/m, 'the check run names the trusted clock\'s code');
+    const alerts = timeAlerts(d);
+    assert.equal(alerts.length, 1, 'one alert per failure code');
+    assert.equal(alerts[0].detail.code, 'E_NTS_UNREACHABLE');
+    assert.ok(Number.isSafeInteger(alerts[0].at));
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('hotfix-011-b2 runtime: with the trusted clock unreadable no Permit is issued: E_PRECONDITION_FAILED (the MIP-PROTO-8 list) naming E_NTS_UNREACHABLE, retryable, and exactly one alerts.jsonl line', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    let failing = null;
+    d.clock = testClock(gw, { fail: () => failing }).clock;
+    assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE])).code, 2);
+    reattest(gw, d);
+    let first = null; let second = null; let permits = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const shim = { ...gw, iss: svc.integ.iss, observer: svc.hook.observer };
+      const { prep } = await approvedPrep(gw, d, shim, 1);
+      failing = 'E_NTS_UNREACHABLE';
+      first = await agent(d, 'client-in-scope').call('POST', '/v1/permit', prep.req);
+      const again = await approvedPrep(gw, d, shim, 2);
+      second = await agent(d, 'client-in-scope').call('POST', '/v1/permit', again.prep.req);
+      permits = svc.integ.iss.permits.size;
+    });
+    assert.equal(run.code, 0, run.err);
+    for (const res of [first, second]) {
+      assert.equal(res.status, 422);
+      assert.equal(res.body.get('code'), 'E_PRECONDITION_FAILED');
+      assert.match(res.body.get('hint'), /^E_NTS_UNREACHABLE: the issuer's trusted time cannot be read \(.*\); MIP-PROTO-41; no Permit is issued$/);
+      assert.equal(res.body.get('retryable'), true);
+      assert.equal(res.body.get('next_action'), 'retry');
+    }
+    assert.equal(permits, 0, 'no Permit was issued');
+    const alerts = timeAlerts(d);
+    assert.equal(alerts.length, 1, 'two refused requests, one alert line (one per code)');
+    assert.equal(alerts[0].detail.code, 'E_NTS_UNREACHABLE');
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});
+
+test('hotfix-011-b2 runtime: a reading that fails at the receipt (after the consumption) writes no receipt and one alert; the observer retries, and the next reading writes it', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    let receiptFails = true;
+    // only the receipt's own reading fails (receiptTime in src/issuer/github/runtime.js), so the consumption goes through
+    const tc = testClock(gw, { fail: (stack) => (receiptFails && stack.includes('receiptTime') ? 'E_NTS_UNREACHABLE' : null) });
+    d.clock = tc.clock;
+    assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE])).code, 2);
+    reattest(gw, d);
+    let before = null; let pendingAlerts = null; let after = null;
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const r = await prToCommit(gw, d, svc, 1);
+      assert.equal(r.state, 'COMMITTED', 'the consumption is not stopped by the receipt\'s reading');
+      before = readdirSync(d.receiptDir).length;
+      pendingAlerts = timeAlerts(d).length;
+      receiptFails = false;
+      await svc.hook.observer.retryReceipts();
+      after = readdirSync(d.receiptDir).length;
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.equal(before, 0, 'no receipt while the reading fails');
+    assert.equal(pendingAlerts, 1, 'one alert');
+    assert.equal(timeAlerts(d)[0].detail.code, 'E_NTS_UNREACHABLE');
+    assert.equal(after, 1, 'the retry with a reading writes the receipt');
+    assert.match(run.err, /no receipt: the trusted time is not available \(E_NTS_UNREACHABLE: test: the NTS sources do not answer; MIP-PROTO-41\)/);
+    const payload = payloadOf(join(d.receiptDir, readdirSync(d.receiptDir)[0], 'receipt.cose'));
+    assert.ok(tc.readings.some((t) => t.now === payload.get(6)) && payload.get('time_error_bound') === 37);
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+});

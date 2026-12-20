@@ -1,7 +1,7 @@
 {
   "name": "riftseal",
   "version": "0.1.0",
-  "description": "RiftSeal: a signed receipt for every change an automated agent makes, verifiable offline with the operator's published keys. MIP 1.2at reference implementation: verifier, issuer, approver.",
+  "description": "RiftSeal: a signed receipt for every change an automated agent makes, verifiable offline with the operator's published keys. MIP 1.2au reference implementation: verifier, issuer, approver.",
   "keywords": [
     "receipt",
     "cose",
@@ -41,6 +41,7 @@
     "SECURITY.md",
     "LICENSE",
     "spec/mip/riftseal-mip-v1.2at.md",
+    "spec/mip/riftseal-mip-v1.2au.md",
     "conformance/bundles/valid.v1"
   ],
   "engines": {

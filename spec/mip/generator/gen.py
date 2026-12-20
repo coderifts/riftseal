@@ -11,18 +11,23 @@ import statetable
 # `12ar` reproduces the English 1.2ar byte for byte.
 # MIP 1.2at (schema-4): `MIP_LAYER=12at` (default) builds the 1.2as text in memory and applies the 1.2at changes onto it
 # (changes12at.py); `12as` reproduces 1.2as byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12at")
+# MIP 1.2au (hotfix-011-b2): `MIP_LAYER=12au` (default) builds the 1.2at text in memory (with its frozen annex) and regenerates
+# annex 18 onto it (changes12au.py); `12at` reproduces 1.2at byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12au")
 AQ = None
 AR = None
 AS = None
 AT = None
-if LAYER in ("12ar", "12as", "12at"):
+AU = None
+if LAYER in ("12ar", "12as", "12at", "12au"):
     import changes12ar as AR
-if LAYER in ("12as", "12at"):
+if LAYER in ("12as", "12at", "12au"):
     import changes12as as AS
-if LAYER == "12at":
+if LAYER in ("12at", "12au"):
     import changes12at as AT
-if LAYER in ("12aq", "12ar", "12as", "12at"):
+if LAYER == "12au":
+    import changes12au as AU
+if LAYER in ("12aq", "12ar", "12as", "12at", "12au"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -36,7 +41,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -234,6 +239,8 @@ if AS:
     text = AS.apply(text)
 if AT:
     text = AT.apply(text)
+if AU:
+    text = AU.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -252,5 +259,7 @@ if AS:
     stats = AS.adjust_stats(stats)
 if AT:
     stats = AT.adjust_stats(stats)
+if AU:
+    stats = AU.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

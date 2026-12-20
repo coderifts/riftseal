@@ -118,7 +118,7 @@ export class Issuer {
     // that waited past lease_queue_max (MIP-PROTO-1, MIP-PROTO-33) too, by that reason
     this.leases = new LeaseQueue({
       now,
-      onExpire: (domain, id, why) => this.audit.push({ kind: 'lease_expired', domain, package_digest: id, at: now(), ...(why === 'lease_queue_max' ? { reason: 'lease_queue_max' } : {}) }),
+      onExpire: (domain, id, why) => this.addAudit({ kind: 'lease_expired', domain, package_digest: id, at: now(), ...(why === 'lease_queue_max' ? { reason: 'lease_queue_max' } : {}) }),
     });
     this.timelock = new TimeLock({ now, timelock: this.config.soloTimelock });
     Object.assign(this, {
@@ -312,8 +312,32 @@ export class Issuer {
     this.revokedJtis.add(jtiHex);
   }
 
-  alert(kind, detail) { this.alerts.push({ kind, detail, at: this.now() }); }
-  alertReceipt(detail) { this.alertReceipts.push({ ...detail, at: this.now() }); }
+  /**
+   * hotfix-011: an alert into the memory list (the tests read it) and, when the runtime gave the issuer a journal
+   * (src/issuer/event-journal.js), one line of alerts.jsonl next to the store.
+   */
+  alert(kind, detail) {
+    const entry = { kind, detail, at: this.now() };
+    this.alerts.push(entry);
+    this.config.journal?.record('alerts', entry);
+  }
+
+  /** The alert receipt (MIP-PROTO-44): the memory list and, with a journal, an alerts.jsonl line of kind `alert_receipt`. */
+  alertReceipt(detail) {
+    const at = this.now();
+    this.alertReceipts.push({ ...detail, at });
+    this.config.journal?.record('alerts', { kind: 'alert_receipt', detail, at });
+  }
+
+  /**
+   * hotfix-011: one audit record, the single place every issuer-side audit entry goes through: the memory list keeps the record as
+   * given; the journal line is { at (the record's own, else now), kind, detail (the record without at and kind) }.
+   */
+  addAudit(record) {
+    this.audit.push(record);
+    const { at = this.now(), kind = 'audit', ...detail } = record;
+    this.config.journal?.record('audit', { at, kind, detail });
+  }
   storeOwnerObject(rec) { this.ownerStore.push(rec); }
 
   verifyEvidence(o) { return verifyEvidence(this, o); }
