@@ -38,7 +38,13 @@ same order (`steps left, in order: …`, then `next step:`):
 3. `run` runs the seven steps keys, apps (measured; with the public URL given, the two webhooks are written again when they
    differ), writers, sign, store, approver and env. `apps create`, `rulesets` and `tunnel` are not part of `run`: each is its own
    command, and `status` lists the ones not done yet.
-4. `rulesets` (installer-1): the work repo's ruleset on `RIFTSEAL_GITHUB_REF` and the Permit repo's (`refs/heads/coderifts/permits`
+4. `nts-sources set <name> <name> ...` (provision-nts-1), required: the owner names the two or more independent time sources the
+   runtime takes its time from, and signs the policy and the next mandate with them; the sign step alone leaves the list empty, and
+   the runtime then issues no Permit and consumes nothing. With the built-in source table: `riftseal-provision nts-sources set
+   time.cloudflare.com ptbtime1.ptb.de`; other sources need the deployment's own table
+   ([Trusted time on the GitHub path](operations.md#trusted-time-on-the-github-path)). The owner signing key is still needed here;
+   `status` does not count this step among the steps left, it warns while the list is empty.
+5. `rulesets` (installer-1): the work repo's ruleset on `RIFTSEAL_GITHUB_REF` and the Permit repo's (`refs/heads/coderifts/permits`
    and `refs/heads/coderifts/receipts` by name; non_fast_forward; deletion; no bypass actor), written with the inventory App
    (Administration: write). The work repo's required form is the existing ruleset with riftseal's rules added: the merge queue
    MERGE 1/1, the required check `riftseal` bound to the check App (appended, or replacing a `riftseal` check bound to another
@@ -52,7 +58,7 @@ same order (`steps left, in order: …`, then `next step:`):
    nobody changed it since) and that form differs from the required one; every other change is asked ("yes"), and a question that
    removes a bypass actor names it. A refused write (HTTP 403) prints the JSON and the settings page for you, and the step measures
    what you saved.
-5. `tunnel` (installer-1): `runtime/cloudflared/config.yml` (protocol http2, the public hostname to the webhook listen address, the
+6. `tunnel` (installer-1): `runtime/cloudflared/config.yml` (protocol http2, the public hostname to the webhook listen address, the
    webhook certificate as the origin's CA). The step runs only `cloudflared --version`: it installs nothing and runs nothing with
    sudo; it prints the service install command for you, then probes the public URL (the preflight's webhook probe), and after your
    Enter once more (E_TUNNEL on a second failure).

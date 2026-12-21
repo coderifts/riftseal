@@ -37,6 +37,7 @@ import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issu
 import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
 import { envValueIssue } from './env-file.js';
 import { recoverSign, writeSignStaged } from './sign-staged.js';
+import { NTS_EMPTY, policyStatusLines, signedNtsSources } from './nts-policy.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
 export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
@@ -662,6 +663,19 @@ function signedMandateVersion(ctx) {
   return v;
 }
 
+/**
+ * provision-nts-1: the nts_sources of the policy signed before, which a signature here keeps (the list is the owner's decision, made
+ * with nts-sources set; before, every signature wrote an empty one). No policy: none. A policy the owner key does not open is refused
+ * by name (its list is not known), never taken as an empty one.
+ */
+function keptNtsSources(ctx, owner) {
+  const file = join(ctx.runtimeDir, RUNTIME_FILES.policy);
+  if (!existsSync(file)) return [];
+  try { return decode(coseVerify(new Uint8Array(readFileSync(file)), owner.publicKey, { expectedTyp: TYP.policy }).payload).get('nts_sources') ?? []; } catch (e) {
+    throw new ProvisionError(E_MANDATE, `the signed policy ${file} is not opened by the owner signing key (${e.message}): the nts_sources it names are not known; put the signed policy back, or move it away to sign one with an empty list`);
+  }
+}
+
 /** ci-hang-1: the current mandate history element of the runtime directory { bytes, digest (its mandate_digest) }, or null. */
 function currentHistoryHead(ctx) {
   let bytes;
@@ -670,7 +684,9 @@ function currentHistoryHead(ctx) {
 }
 
 /** The mandate step's code, for the refusals of the sign step too (issuer-sweep-1 (12)). */
-const E_MANDATE = 'E_MANDATE';
+export const E_MANDATE = 'E_MANDATE';
+/** provision-nts-1: the code of an answer that is not "yes", shared with nts-sources set. */
+export const E_NOT_CONFIRMED = 'E_NOT_CONFIRMED';
 
 /** render-hardening-1 (audit M11): an open sign of an interrupted run is rolled back first (src/provision/sign-staged.js). */
 function rollBackInterruptedSign(ctx) {
@@ -730,7 +746,9 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
         ? `the mandate is signed with credentials registered for ${signed.rp_id}, and the RP ID is now ${currentRpId(ctx)}; a WebAuthn key signs only for the RP ID it was registered for: ${reenrollCommands(ctx).join(', then ')}`
         : `the journal's record of the signed mandate names no RP ID (signed before the RP ID was recorded), so it is not known that its credentials are for ${currentRpId(ctx)}; ${migrationLine(ctx)}`);
     }
-    return adopt(ctx, 'sign');
+    const adopted = adopt(ctx, 'sign');
+    if (signedNtsSources(ctx.runtimeDir)?.length === 0) ctx.out(`warning: ${NTS_EMPTY}\n`);
+    return adopted;
   }
   if (translatorsChanged) ctx.out(`sign: the signed mandate pins other translator digests than this code's translators (${BUILTINS.map((t) => `${t.kind}/${t.version}`).join(', ')}); the policy and the mandate are signed again with the next mandate_version\n`);
   if (resign && !pathsChanged && !translatorsChanged) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
@@ -757,7 +775,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const rpId = software ? currentRpId(ctx) : credentialsRpIdCheck(ctx, list);
   const now = ctx.now();
   const owner = ownerSigner(ctx);
-  const policy = policyPayload({ now });
+  const policy = policyPayload({ now, ntsSources: keptNtsSources(ctx, owner) });
   const config = provisionConfig(journal);
   const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
   const agents = journal.agents().map((a) => a.spiffe_id);
@@ -780,7 +798,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   ctx.out(['The owner signs these three objects (MIP 2.1). Read them in full:', '', 'POLICY', ...describe(policy), '', 'MANDATE', ...describe(mandate), '', `MANDATE HISTORY (${head ? 'the next element, chained to the current one' : 'first element'})`, ...describe(history), ''].join('\n') + '\n');
   if (!agents.length) ctx.out('note: no agent is approved; only the hosted check is in scope.workloads, so no agent can request a Permit with this mandate\n');
   const yes = (await ctx.ask('Type "yes" to sign the policy, the mandate and the mandate history with the owner signing key: ')).trim();
-  if (yes !== 'yes') throw new ProvisionError('E_NOT_CONFIRMED', 'not signed: the answer was not "yes"');
+  if (yes !== 'yes') throw new ProvisionError(E_NOT_CONFIRMED, 'not signed: the answer was not "yes"');
   const policyBytes = signObject(owner, 'policy', policy);
   const mandateBytes = signObject(owner, 'mandate', mandate);
   const historyBytes = signObject(owner, 'mandate-history', history);
@@ -794,6 +812,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
     [RUNTIME_FILES.policy, policyBytes], [RUNTIME_FILES.mandate, mandateBytes], [RUNTIME_FILES.mandateHistory, historyBytes],
   ];
   writeSignStaged(ctx, files, { mandateVersion: result.mandate_version, put, done: () => result });
+  if (!policy.get('nts_sources').length) ctx.out(`warning: ${NTS_EMPTY}\n`);
   ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')}; scope.visible_paths: ${visiblePaths.join(', ')}; mandate_version ${result.mandate_version})\n`);
   return result;
 }
@@ -1182,6 +1201,8 @@ export function status(ctx) {
   const agents = journal.agents();
   lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
   lines.push(`approver credentials: ${credentialsMarker(ctx)}`);
+  // provision-nts-1: the policy's time sources (with the warning of an empty list) and the mandate's expiry
+  lines.push(...policyStatusLines(ctx.runtimeDir, ctx.now()));
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(ownerKeyStatus(ctx));
   lines.push(issuerStatusLine(journal.issuer()));

@@ -59,7 +59,8 @@ commit, and the tree differs as well (it is built on the new head's tree, and `p
 
 The receipts of the demo deployment are public, on the `coderifts/receipts` branch of the `coderifts/demo-permits` repository, at
 `receipts/<jti>/bundle.cbor`; the deployment's pin is in the same repository on the `main` branch, `riftseal-base-2-pin.json`
-(SHA-256 `91484ce4325eb6aae5567935ca23f8d2830d723355c6dd8ca62910aeec57377b`, owner key fingerprint
+(SHA-256 `91484ce4325eb6aae5567935ca23f8d2830d723355c6dd8ca62910aeec57377b`, a value that changes with every mandate history
+element the pin gains, see [Upgrading a deployment to 0.1.2](#upgrading-a-deployment-to-012); owner key fingerprint
 `6ae650f638f97ac5499f7c146f2eb85ed3f03501205290fca0e5302f7912be33`). A ruleset protects the `main` branch and the two `coderifts`
 branches with the `non_fast_forward` and `deletion` rules and no bypass actor. The pin is
 `https://raw.githubusercontent.com/coderifts/demo-permits/refs/heads/main/riftseal-base-2-pin.json`, and a receipt is
@@ -81,14 +82,20 @@ time and the `time_error_bound` (milliseconds). The consumption's `attempted_at`
 bundle's `as_of`, the Permit's `issued_at`, `not_before` and `not_after`, and the countersignature's time are readings of that clock. Before 0.1.1 the runtime wrote the host clock and a fixed `time_error_bound` of 120 (ms)
 while `clock_source` read `nts`; those receipts are unchanged and keep saying so.
 
-- The policy names the sources: `nts_sources`, at least two names. A policy the provisioning signed carries an empty list
-  (`src/provision/objects.js`), and this release has no command that edits the list: the owner signs a policy with the names, and
-  until then the runtime consumes nothing (`E_NTS_SOURCES`).
+- The policy names the sources: `nts_sources`, at least two names. The first policy the provisioning signs carries an empty list, and
+  until the owner names two sources the runtime consumes nothing (`E_NTS_SOURCES`); the sign step and `riftseal-provision status` say
+  so. Since 0.1.2 `riftseal-provision nts-sources set <name> <name> ...` signs the policy with the names, and `nts-sources show` prints
+  the signed list with the operator and the ASN each name has in the source table. `set` judges the names with the runtime's own clock
+  code before it asks (an unknown name or fewer than two is `E_NTS_SOURCES`, a shared operator or ASN `E_NTS_INDEPENDENCE`), shows the
+  policy, the mandate and the history element with a star on every changed line, and signs after "yes"; no option answers for you.
+  The mandate names the policy's digest, so the step signs the next `mandate_version` too, valid for 30 days from then, and its
+  history element. A later sign step keeps the list (0.1.1 wrote an empty one).
 - The source table maps each name to a host and to the operator and ASN that make two sources independent (different operator and
   different ASN, MIP-PROTO-41). It is a JSON file named by `RIFTSEAL_RUNTIME_NTS_SOURCES_FILE` (relative to the base directory):
   `[{ "name": "time.cloudflare.com", "host": "time.cloudflare.com", "operator": "Cloudflare", "asn": "AS…" }, …]`, with an optional
   `port` for the NTS-KE; an `asn` is an AS number or a string. Without the file the runtime uses the demo deployment's two sources,
-  `time.cloudflare.com` (Cloudflare, AS13335) and `ptbtime1.ptb.de` (PTB, AS680).
+  `time.cloudflare.com` (Cloudflare, AS13335) and `ptbtime1.ptb.de` (PTB, AS680). The env step does not write this variable: a line
+  added by hand to `runtime/riftseal.env` is gone when the step writes the file again.
 - An ASN is measured, never assumed. `unmeasured` (or a missing value) proves no difference, so a table without measured ASNs is
   `E_NTS_INDEPENDENCE` and nothing is consumed. The RDAP records of the two demo addresses (read on 2026-12-20: ARIN
   `NET-162-158-0-0-1`, CLOUDFLARENET, an empty `arin_originas0_originautnums`; RIPE `192.53.103.0 - 192.53.103.255`, PTB-IB-LAN)
@@ -124,3 +131,63 @@ unavailable trusted time, …) and `<runtime>/store/audit.jsonl` (refused execut
 expired leases, released bindings). Each file is append-only JSON Lines, one record per line, `{ "at": <unix s>, "kind": "<kind>",
 "detail": { … } }` (bytes as hex), appended and fsynced when the record is made. A line that cannot be written is named in the runtime
 log and the record stays in memory. The runtime neither rotates nor reads the files; they are the operator's to read and keep.
+
+## Upgrading a deployment to 0.1.2
+
+0.1.2 has no new object and no new error code. A deployment whose policy names no time source (every policy signed before 0.1.2 by the
+provisioning) needs one owner signature before it consumes again, and that signature changes the mandate, so the published pin gets
+one more element. The steps in their order, from the deployment's base directory, with `<checkout>` the directory of the 0.1.2 code
+(a clone, or the `riftseal` package directory of the npm installation) and Node 20 or newer:
+
+1. Stop `serve` and the approver service (Ctrl-C or SIGTERM), the ones you started; the tunnel can stay. Before that, let the open
+   merges end: a Permit issued under the old policy is refused after the change (its epochs are no longer the current ones), and a
+   receipt that is still pending would be bundled with the new policy and not verify. `runtime/store/observations.json` holds the
+   pending ones; it reads `[]` when there is none.
+2. Copy the four files the signature replaces:
+
+   ```
+   mkdir -m 700 policy-backup
+   cp -p runtime/policy.cose runtime/mandate.cose runtime/mandate-history.cose runtime/provision-journal.json policy-backup/
+   ```
+
+3. Check the host clock against an NTP server (macOS: `sntp time.apple.com`). Its offset is part of the `time_error_bound`: above the
+   policy's 250 ms nothing is consumed. Correct it first (macOS: `sudo sntp -sS time.apple.com`).
+4. Read what is signed now: `node <checkout>/bin/riftseal-provision.js status` (the `nts_sources` and `mandate` lines) and
+   `node <checkout>/bin/riftseal-provision.js nts-sources show`.
+5. Connect the medium with the owner signing key, so that the key is at the path the journal names (a refusal prints that path).
+6. Sign. With the built-in source table:
+
+   ```
+   node <checkout>/bin/riftseal-provision.js nts-sources set time.cloudflare.com ptbtime1.ptb.de
+   ```
+
+   Only these lines carry a star: in the policy `iat` and `nts_sources`; in the mandate `iat`, `valid_from`, `expires`,
+   `mandate_version` and `policy_digest`; and the new history element as a whole. Answer anything but "yes" if another line does.
+   An interrupted signature is rolled back by `riftseal-provision sign`.
+7. Remove the medium and record it: `node <checkout>/bin/riftseal-provision.js owner-key removed`.
+8. Extend the pin you publish (`mandate_history` gains the new element, every other field stays; an existing target is not
+   overwritten). The step prints the new file's SHA-256:
+
+   ```
+   node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <the new pin.json>
+   ```
+
+9. Publish the new pin before the first new receipt, where the verifiers of your receipts take it from (the demo deployment: the
+   `main` branch of the `coderifts/demo-permits` repository). Under the old pin a receipt of the new mandate is
+   `E_MANDATE_NOT_CURRENT`; under the new pin the earlier receipts still verify.
+10. Start `serve` and, in a second terminal, the approver service. Both read the policy at their start only, and the `--runtime`
+    path is resolved against the working directory, so from the base directory it is the absolute path of the 0.1.2 code:
+
+    ```
+    node <checkout>/bin/riftseal-github.js serve --runtime <checkout>/src/issuer/github/runtime.js --env runtime/riftseal.env
+    node <checkout>/bin/riftseal-approver.js serve --env runtime/riftseal.env
+    ```
+
+    With `<checkout>` absolute. `serve` prints `nts: 2 of 2 source(s) sampled` and `trusted time: <unix s>, time_error_bound <n> ms`.
+11. Run the preflight: `node <checkout>/bin/riftseal-github.js preflight --env runtime/riftseal.env`, twelve PASS.
+12. Read `runtime/store/alerts.jsonl`: no new `trusted_time_unavailable` line.
+13. Make the first change (or run the self-test) and verify its receipt with the new pin:
+    `node <checkout>/bin/riftseal-verify.js --bundle-file <receipt directory>/bundle.cbor --pin <the new pin.json>` exits 0. The
+    receipt's `time_error_bound` is the measured bound, no longer the fixed 120.
+
+Neither service has a packaged daemon: a closed terminal or a restart of the machine ends both, and steps 10 to 12 start them again.

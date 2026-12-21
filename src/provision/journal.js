@@ -18,7 +18,8 @@ export const JOURNAL_FORMAT = 'riftseal-provision-journal/1';
 export const STEPS = Object.freeze(['keys', 'apps', 'writers', 'sign', 'store', 'approver', 'env']);
 
 export class ProvisionError extends Error {
-  constructor(code, message) { super(`${code}: ${message}`); this.name = 'ProvisionError'; this.code = code; }
+  /** provision-nts-1: `code` null is a refusal named by its message alone (no code of the closed lists fits it). */
+  constructor(code, message) { super(code === null ? message : `${code}: ${message}`); this.name = 'ProvisionError'; this.code = code; }
 }
 
 /**

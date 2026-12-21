@@ -34,8 +34,8 @@ const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'he
 
 const hex = (b) => Buffer.from(b).toString('hex');
 // hygiene-1 (2): the codes the restartable rotate names its refusals with too (an overlap, an open entry it cannot resolve)
-const E_STEP_ORDER = 'E_STEP_ORDER';
-const E_OWNER_KEY = 'E_OWNER_KEY';
+export const E_STEP_ORDER = 'E_STEP_ORDER';
+export const E_OWNER_KEY = 'E_OWNER_KEY';
 const inside = (path, dir) => { const r = relative(resolve(dir), resolve(path)); return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r)); };
 const put = (path, data, mode) => { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeAtomic(path, data, mode); };
 const M = (pairs) => new Map(pairs);

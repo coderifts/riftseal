@@ -461,16 +461,16 @@ const removeServePid = releasePidFile;
  * that stops after it removes the file again, and the close removes it.
  */
 /**
- * hotfix-011 (MIP-PROTO-41): the clock of this start. A given clock (tests) is taken as it is; `null` is none: the start stops
- * (E_NTS_CLOCK). Without either, the live clock: the policy's nts_sources looked up in the deployment's source table
+ * hotfix-011 (MIP-PROTO-41): the clock of this start. A given clock (tests) is taken as it is, a given function (tests) builds it from
+ * the loaded policy and the source table, with its sampler (no network); `null` is none: the start stops (E_NTS_CLOCK). Without either, the live clock: the policy's nts_sources looked up in the deployment's source table
  * (RIFTSEAL_RUNTIME_NTS_SOURCES_FILE, or the demo sources), sampled over the network (src/time/nts-client.js).
  * @returns { clock, sampler (null with a given clock) }
  */
 function resolveClock({ givenClock, policy, rc, log }) {
-  if (givenClock) return { clock: givenClock, sampler: null };
+  if (givenClock && typeof givenClock !== 'function') return { clock: givenClock, sampler: null };
   if (givenClock === null) throw new RuntimeError(E_NTS_CLOCK, 'no trusted clock was given: the hosted writer does not start without one (MIP-PROTO-41)');
   try {
-    return liveClock({ policy, table: readSourceTable(rc.ntsSourcesFile), log });
+    return (givenClock ?? liveClock)({ policy, table: readSourceTable(rc.ntsSourcesFile), log });
   } catch (e) { throw new RuntimeError(e.code ?? E_NTS_CLOCK, `the trusted clock cannot be built: ${e.message}`); }
 }
 

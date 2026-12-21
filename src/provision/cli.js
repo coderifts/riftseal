@@ -38,6 +38,13 @@
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials
 //   sign    [--credentials <file>] [--m <n>]      policy, mandate, mandate history: shown in full, signed after an explicit "yes";
 //                                                 signed again when the --credentials file differs from the one signed (approver-3)
+//   nts-sources show                              provision-nts-1: the time sources the signed policy names, each with its operator and ASN
+//                                                 in the source table serve would use, and where that table comes from
+//   nts-sources set <name> <name> ...             the owner signs the policy with these nts_sources (nothing else in it changes but iat)
+//                                                 and with it the next mandate_version and its history element; the changed lines are
+//                                                 starred, signed after an explicit "yes"; not while a serve runs
+//   pin-extend <current pin.json> <new pin.json>  the published pin with the mandate history elements signed since (nothing else in it
+//                                                 changes); an existing target is not overwritten
 //   store                                          provision the store and sign its re-attestation (MIP-PROTO-43)
 //   approver                                       the approver service's hosts, page certificate, trust and client certificate,
 //                                                 each measured first; the root or keychain commands are printed for the operator
@@ -58,8 +65,10 @@ import { appsCreate } from './apps-create.js';
 import { rulesetsStep } from './rulesets.js';
 import { tunnelStep } from './tunnel.js';
 import { bookSign } from './sign-book.js';
+import { ntsSourcesSet, ntsSourcesShow } from './nts-sources.js';
+import { pinExtend } from './pin-extend.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | nts-sources show | nts-sources set <name> <name> ... | pin-extend <current pin.json> <new pin.json> | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
@@ -93,9 +102,13 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const base = resolve(baseDir, o.base ?? '.');
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
-  const cmd = words.join(' ');
-  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
+  // provision-nts-1: the two commands that take values as words: the names of nts-sources set, the two files of pin-extend
+  const takes = [['nts-sources', 'set'], ['pin-extend']].find((c) => c.every((w, i) => words[i] === w)) ?? words;
+  const cmd = takes.join(' '); const operands = words.slice(takes.length);
+  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'nts-sources show', 'nts-sources set', 'pin-extend', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
+  if (cmd === 'nts-sources set' && !operands.length) { err(`nts-sources set needs the names of the sources\n${USAGE}`); return 2; }
+  if (cmd === 'pin-extend' && operands.length !== 2) { err(`pin-extend needs the current pin.json and the new pin.json\n${USAGE}`); return 2; }
   if (cmd === 'agent invite' && (!o.spiffe || !o.out)) { err(`agent invite needs --spiffe and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent config' && !o.out) { err(`agent config needs --out\n${USAGE}`); return 2; }
@@ -120,6 +133,9 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'credentials') await credentialsStep(ctx);
     else if (cmd === 'writers') await writersStep(ctx);
     else if (cmd === 'sign') await sign();
+    else if (cmd === 'nts-sources show') ntsSourcesShow(ctx);
+    else if (cmd === 'nts-sources set') await ntsSourcesSet(ctx, operands);
+    else if (cmd === 'pin-extend') pinExtend(ctx, { from: operands[0], to: operands[1] });
     else if (cmd === 'store') await storeStep(ctx);
     else if (cmd === 'approver') await approverStep(ctx);
     else if (cmd === 'env') await envStep(ctx);
