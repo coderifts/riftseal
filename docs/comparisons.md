@@ -72,3 +72,112 @@ Two other projects sign a receipt around a merge. The EMILIA Protocol's merge ga
 By the same measure: RiftSeal consumes the Permit's jti once, at the consumption point's store, before the effect (MIP-PROTO-9,
 MIP-PROTO-11); a second use of the same Permit is refused. It observes the effect and writes what it observed into the receipt
 (MIP-OBJ-39). What the receipt does not prove is the list in [What it does NOT prove](../README.md#what-it-does-not-prove).
+
+## Measured comparisons, December 2026
+
+Each entry below was read from the named repository or page on the stated date, with file and line
+references in the measurement reports. A claim about RiftSeal refers to the 0.1.1 release (tag v0.1.1).
+Where another project is ahead of RiftSeal today, the entry says so.
+
+### Verfy (github.com/verfy-dev/verfy, commit 643309de, read 2026-12-20)
+
+Verfy signs one tool-call receipt per call, format verfy.receipt/1 (verfy-cli/src/verfy/receipts.py:24).
+Ed25519 covers the canonical JSON without the sig field: a salted SHA-256 of the arguments, the verdict,
+a policy hash and the previous receipt hash (receipts.py:182-186, :206-212). The salt stays in the key
+file on the machine, so a third party cannot recompute the argument hash. A passkey proof binds a
+WebAuthn challenge to the approval id, that argument hash and approve or reject (passkeys.py:47-49);
+the proof carries its own public key and the module states that this does not tie the key to a person
+(passkeys.py:13-14). The required count is 1 or 2, and check_ledger scores proofs without comparing
+their number to required (passkeys.py:29, :248-275). The pre-tool hook runs under the same account as
+the tool and can deny the call before it runs (hook.py:1-14). SCITT export writes a COSE_Sign1 with the
+same key and does not register it; an RFC 3161 timestamp covers the ledger head (scitt.py, tsa.py).
+Verifiers in Python, Go, Rust and JavaScript live in one repository under one author, with shared
+vectors of 4 receipts, 2 canonical cases and 4 proofs.
+
+What RiftSeal does differently: the approver's WebAuthn assertion is bound to the display digest and
+the tree digest, both recomputable by a third party from the bundle; the verifier enforces m-of-n from
+the mandate; the approver runs in a separate process from the writer; the trust root is the operator's
+published pin with its mandate history; the receipt is reproduced by two independent verifiers against
+203 golden bundles.
+
+Where Verfy is ahead today: its hook denies a call before it runs. RiftSeal does not stop the agent's
+command; its hosted check can refuse the merge afterwards, and its receipts state enforcement: observe in
+0.1.1. Verfy also timestamps its ledger head with an RFC 3161 authority; RiftSeal's hosted path carries
+no timestamp token yet.
+
+### Pipelock (github.com/pipelab-org/pipelock, commit 31e2135f, read 2026-12-20)
+
+Pipelock signs a mediated proxy decision. In the v1 record Ed25519 covers SHA-256 of the canonical
+JSON: action type, target text, verdict, policy hash and chain fields (internal/receipt/receipt.go:46-62,
+canonical.go:27-89). The signed fields carry no body, argument, diff or tree digest
+(internal/receipt/action.go:117-219; v3 registry_generated.go:432-470). A source-span match_hash is an
+HMAC of a redacted match and the verifiers do not recompute it (registry.go:435-464). The proxy loads
+the private key from a file and forwards the request itself (internal/proxy/proxy.go:2255-2274,
+:2365-2371). There is no passkey and no approval threshold in the action receipt. VerifyWithKey rejects
+a signer key other than the expected one (receipt.go:102-105); the independent command checks an anchor
+bundle against a pinned Rekor log key (cmd/pipelock-verifier/independent.go:45-83). With enforcement on,
+a block verdict stops the body (intercept.go:1802-1807). Verifiers exist in Go, Rust, TypeScript and
+Python with shared test data (5 genesis vectors, 23 lifecycle vectors, 18 recorder hashes). The
+project's own appraisal lists what it never asserts: efficacy, absence of bypass, complete mediation,
+policy correctness, key non-compromise
+(sdk/verifiers/python/src/pipelock_aarp_verify/appraise.py:97-110). Published prices on 2026-12-20:
+Community free, Founding Pro 49 USD a month, Assess 999 USD a year with static mappings to seven
+frameworks, Enterprise from 5,000 USD for 60 days.
+
+What RiftSeal does differently: a human approves content, not a mediator's own decision; the approval
+is bound to what the approver saw and to the tree; the approver is not the process that performs the
+effect; the verifier needs no key carried in the record.
+
+Where Pipelock is ahead today: enforcement on the request path, an anchor bundle checked against a pinned
+log key, and four verifier languages. RiftSeal does not stop the request or the command; its hosted check
+can refuse the merge, its receipts state enforcement: observe, the hosted path emits no timestamp token,
+and the chain head in the verifier's pin is planned, not shipped.
+
+### mcp-guard (github.com/permission-protocol/mcp-guard, commit 6639c6b9, read 2026-12-21)
+
+mcp-guard records every final decision on an MCP tool call as an Ed25519-signed receipt in the
+Permission Protocol jcs_v2 format, appended to pp-receipts.jsonl; arguments are bound only by an
+inputHash and never stored (README.md:262-264). The guard refuses to start without a signing key
+(src/cli.ts:165-172). A held call is released by a receipt that a named person signed, verified offline
+against keys pinned in the package, and redeemed once (README.md:35, :243). Without a cloud section the
+approver is the local operator named by the --operator flag, by default the OS user name, through a
+local approval UI on 127.0.0.1 (README.md:228, src/approval-server.ts:49-54).
+
+What RiftSeal does differently: the approver proves presence with a WebAuthn assertion rather than a
+name on the command line; the signed object binds the rendered content and the tree, not an input hash
+alone; the subject is a change to a repository rather than a tool call.
+
+Where mcp-guard is ahead today: it holds the tool call itself until the signed release arrives.
+RiftSeal's hosted check refuses a second use of a Permit, but its software store does not attest, so its
+receipts state enforcement: observe.
+
+### Delimit (delimit.ai, pages read 2026-12-21)
+
+Delimit's pricing page sells "Signed merge receipts" in a 10 USD a month tier. The documented object is
+a merge_attestation signed locally with HMAC-SHA256 under a per-install key at
+~/.delimit/wrap-hmac.key (docs/attestations). The same page states that the key is not public and that
+the receipts "do not establish correctness, security, audit completion, or human approval". Public
+verification is offered for two other objects: a Sigstore keyless attestation of an OpenAPI report from
+the GitHub Action, and an Ed25519 release receipt for Delimit's own releases.
+
+The difference is in kind: a receipt that only the key holder can check is a local log entry;
+RiftSeal's receipt is checked by anyone with the operator's published keys and binds a human approval
+to content.
+
+### termaxa (github.com/termaxa/termaxa, commit c0e07d26, read 2026-12-21)
+
+termaxa is a shell-level gate for coding agents. A policy takes effect only after a person records its
+SHA-256 fingerprint with termaxa accept, and the floor refuses accept and init to an agent
+(README.md:247, src/init.rs:2963-3041, src/policy.rs:1311-1336). Release 0.29.0 fixed four
+high-severity advisories of one class, each a way for a shell line to reach a guarded file past the
+gate: archive extraction (GHSA-q6jp-r94r-69vg), git environment variables (GHSA-69rp-2q9c-249m), cd
+inside an always-run group (GHSA-p5mw-j5r2-65pm) and paths spelled through parameter expansion
+(GHSA-8c4x-xfmq-hxcw).
+
+The relation to RiftSeal: the person-accepted fingerprint is the same idea as the operator's pin. The
+advisory class shows what a gate that interprets the agent's command line has to defend. RiftSeal does
+not interpret commands; it signs the digest of the resulting tree in a process the agent does not
+control, so a bypass of a local gate leaves no RiftSeal receipt rather than a false one.
+
+Where termaxa is ahead today: it refuses the command before it runs, on the agent's machine. RiftSeal
+does not stop the agent's command; its hosted check can refuse the merge afterwards.
