@@ -94,8 +94,10 @@ while `clock_source` read `nts`; those receipts are unchanged and keep saying so
   different ASN, MIP-PROTO-41). It is a JSON file named by `RIFTSEAL_RUNTIME_NTS_SOURCES_FILE` (relative to the base directory):
   `[{ "name": "time.cloudflare.com", "host": "time.cloudflare.com", "operator": "Cloudflare", "asn": "AS…" }, …]`, with an optional
   `port` for the NTS-KE; an `asn` is an AS number or a string. Without the file the runtime uses the demo deployment's two sources,
-  `time.cloudflare.com` (Cloudflare, AS13335) and `ptbtime1.ptb.de` (PTB, AS680). The env step does not write this variable: a line
-  added by hand to `runtime/riftseal.env` is gone when the step writes the file again.
+  `time.cloudflare.com` (Cloudflare, AS13335) and `ptbtime1.ptb.de` (PTB, AS680). The env step does not write this variable of its
+  own: a line added by hand to `runtime/riftseal.env` is kept when the step writes the file again, and the step first reads the
+  table it names as `serve` does (a missing or malformed table is `E_NTS_TABLE`, the line twice `E_ENV`; nothing is written).
+  `riftseal-provision status` prints the line when the file has one.
 - An ASN is measured, never assumed. `unmeasured` (or a missing value) proves no difference, so a table without measured ASNs is
   `E_NTS_INDEPENDENCE` and nothing is consumed. The RDAP records of the two demo addresses (read on 2026-12-20: ARIN
   `NET-162-158-0-0-1`, CLOUDFLARENET, an empty `arin_originas0_originautnums`; RIPE `192.53.103.0 - 192.53.103.255`, PTB-IB-LAN)
@@ -160,6 +162,10 @@ one more element. The steps in their order, from the deployment's base directory
    ```
    node <checkout>/bin/riftseal-provision.js nts-sources set time.cloudflare.com ptbtime1.ptb.de
    ```
+
+   A deployment with a source table of its own names it on a line `RIFTSEAL_RUNTIME_NTS_SOURCES_FILE=<file>` of
+   `runtime/riftseal.env` and gives that table's names here; the env step of 0.1.2 drops that line when it writes the file again,
+   later code keeps it (see the source table above).
 
    Only these lines carry a star: in the policy `iat` and `nts_sources`; in the mandate `iat`, `valid_from`, `expires`,
    `mandate_version` and `policy_digest`; and the new history element as a whole. Answer anything but "yes" if another line does.

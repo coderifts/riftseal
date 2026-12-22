@@ -35,9 +35,11 @@ import { BUILTINS, translatorDigest } from '../xlt/registry.js';
 import { parseVisiblePaths, SYNTAX, WHOLE_TREE } from '../issuer/path-scope.js';
 import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
 import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
-import { envValueIssue } from './env-file.js';
+import { EnvFileError, envValueIssue, keptEnvVars } from './env-file.js';
 import { recoverSign, writeSignStaged } from './sign-staged.js';
-import { NTS_EMPTY, policyStatusLines, signedNtsSources } from './nts-policy.js';
+import { NTS_EMPTY, NTS_TABLE_VAR, policyStatusLines, signedNtsSources } from './nts-policy.js';
+import { readSourceTable } from '../time/nts-client.js';
+import { TimeError } from '../time/nts.js';
 
 /** The CA key of the deployment (issues the issuer endpoint certificate and the agents' client certificates). */
 export const CA_KEY = `${LIVE_KEY_DIR}/issuer-client-ca.key.pem`;
@@ -1040,6 +1042,42 @@ async function webhookPublicUrl(ctx) {
   return value(ctx, PUBLIC_URL, `public https:// URL GitHub delivers the check App's webhooks to (${PUBLIC_URL})`, publicUrlIssue);
 }
 
+/** An error's text without its leading `CODE: ` (ProvisionError writes the code itself). */
+const codeless = (e) => (e.code && e.message.startsWith(`${e.code}: `) ? e.message.slice(e.code.length + 2) : e.message);
+
+/**
+ * cleanup-1: the lines of the existing environment file the env step keeps when it writes the file again: the deployment's NTS
+ * source table (NTS_TABLE_VAR, added by hand, docs/operations.md). The table is read as serve reads it, so a line that names a
+ * missing or malformed table stops the step with the runtime's own code and nothing is written.
+ */
+function keptEnvLines(ctx, envPath) {
+  const name = rel(ctx, envPath);
+  let kept;
+  try { kept = keptEnvVars(envPath, [NTS_TABLE_VAR], name); } catch (e) {
+    if (e instanceof EnvFileError) throw new ProvisionError(e.code, `${codeless(e)}; nothing was written`);
+    throw e;
+  }
+  for (const [k, v] of kept) {
+    try { readSourceTable(resolve(ctx.baseDir, v)); } catch (e) {
+      if (e instanceof TimeError) throw new ProvisionError(e.code, `${k} of ${name}: ${codeless(e)}; nothing was written`);
+      throw e;
+    }
+    ctx.out(`env: ${k}=${v} is kept from ${name} (the deployment's NTS source table)\n`);
+  }
+  return kept;
+}
+
+/** cleanup-1: the status line of the deployment's NTS source table, when the environment file names one. */
+function ntsTableStatus(ctx) {
+  const envPath = join(ctx.runtimeDir, ENV_FILE);
+  let kept;
+  try { kept = keptEnvVars(envPath, [NTS_TABLE_VAR], rel(ctx, envPath)); } catch (e) {
+    if (e instanceof EnvFileError) return [`nts source table: ${codeless(e)}`];
+    throw e;
+  }
+  return kept.map(([k, v]) => `nts source table: ${v} (${k} in ${rel(ctx, envPath)}${existsSync(resolve(ctx.baseDir, v)) ? '' : '; the file is missing'})`);
+}
+
 export async function envStep(ctx) {
   const { journal } = ctx;
   journal.requireBefore('env');
@@ -1053,6 +1091,8 @@ export async function envStep(ctx) {
   const prApp = prAppAnswers(ctx);
   ctx.journal.remember(prApp);
   const approver = approverVars(ctx, origin);
+  const envPath = join(ctx.runtimeDir, ENV_FILE);
+  const kept = keptEnvLines(ctx, envPath);
   const vars = [
     ['RIFTSEAL_GITHUB_LIVE', '1'],
     ...GITHUB_KEYS.map(([k]) => [k, journal.answer(k)]),
@@ -1063,6 +1103,7 @@ export async function envStep(ctx) {
     ['RIFTSEAL_RUNTIME_APPROVAL_ORIGIN', origin], ['RIFTSEAL_RUNTIME_RP_ID', rpId],
     ['RIFTSEAL_RUNTIME_WORKLOAD_ID', answerOf(ctx, 'RIFTSEAL_WORKLOAD_ID')], ['RIFTSEAL_ISSUER_LISTEN', issuerEndpoint.listen],
     ...approver.vars,
+    ...kept,
   ];
   const env = Object.fromEntries(vars);
   // the whole set is checked as the runner, the runtime and the approver service read it, before anything is written
@@ -1075,7 +1116,6 @@ export async function envStep(ctx) {
   for (const [k, v] of vars) { const issue = envValueIssue(v); if (issue) throw new ProvisionError('E_ENV', `${k}: ${issue}`); }
   const marker = credentialsMarker(ctx);
   const baseline = writerBaselineMarker(ctx);
-  const envPath = join(ctx.runtimeDir, ENV_FILE);
   // approver-3b: a done env step is adopted only when its inputs are the ones it wrote (the digest in the journal) and the file is there
   const inputs = envInputs(ctx, vars, { 'approver credentials': marker, 'writer baseline': baseline });
   const digest = inputsDigest(inputs);
@@ -1203,6 +1243,7 @@ export function status(ctx) {
   lines.push(`approver credentials: ${credentialsMarker(ctx)}`);
   // provision-nts-1: the policy's time sources (with the warning of an empty list) and the mandate's expiry
   lines.push(...policyStatusLines(ctx.runtimeDir, ctx.now()));
+  lines.push(...ntsTableStatus(ctx));
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(ownerKeyStatus(ctx));
   lines.push(issuerStatusLine(journal.issuer()));

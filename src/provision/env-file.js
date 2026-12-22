@@ -49,6 +49,23 @@ export function readEnvText(text, name) {
   return env;
 }
 
+/**
+ * cleanup-1: the variables of `keys` an existing environment file holds, [[key, value]] in the order of `keys` (none for a missing
+ * file): the lines the env step keeps when it writes the file again. Only those lines are read, with the file's grammar
+ * (readEnvText, the line numbers of the file); the other lines are the env step's own and are written again anyway.
+ * @param name the file's name for the messages
+ */
+export function keptEnvVars(path, keys, name = path) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw new EnvFileError(`the environment file ${name} cannot be read (${e.code ?? e.message})`);
+  }
+  const lines = text.split('\n').map((line) => (keys.some((k) => line.startsWith(`${k}=`)) ? line : ''));
+  const env = readEnvText(lines.join('\n'), name);
+  return keys.filter((k) => Object.hasOwn(env, k)).map((k) => [k, env[k]]);
+}
+
 /** The variables of the environment file at `path` (readEnvText); a file that cannot be read is E_ENV too. */
 export function readEnvPath(path) {
   let text;

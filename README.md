@@ -98,7 +98,7 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | CONF tests measured by this repository | 788 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 203 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1779 (`npm test`, the run of 2026-12-08, receipt-evidence-1-f2, Node 24 and Node 20; a run count, not generated) |
+| JS tests | 1810 (`npm test`, the run of 2026-12-22, cleanup-1, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 910 (`pytest python/tests`, the run of 2026-12-05, mip-close-1; a run count, not generated) |
 
 ## What it does NOT prove

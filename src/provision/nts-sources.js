@@ -25,13 +25,12 @@ import { checkPayload } from '../verifier/schema.js';
 import { SCHEMA21 } from '../verifier/schema21.js';
 import { EnvFileError, readEnvPath } from './env-file.js';
 import { ProvisionError } from './journal.js';
-import { NTS_EMPTY } from './nts-policy.js';
+import { NTS_EMPTY, NTS_TABLE_VAR as TABLE_FILE } from './nts-policy.js';
 import { describeDiff, historyPayload, MANDATE_VALIDITY, mandateDigestOf, policyDigestOf, signObject } from './objects.js';
 import { E_OWNER_KEY, E_STEP_ORDER } from './rotate.js';
 import { writeSignStaged } from './sign-staged.js';
 import { E_MANDATE, E_NOT_CONFIRMED, ENV_FILE, ownerSigner, put } from './steps.js';
 
-const TABLE_FILE = 'RIFTSEAL_RUNTIME_NTS_SOURCES_FILE';
 const hex = (b) => Buffer.from(b).toString('hex');
 const spki = (k) => hex(k.export({ type: 'spki', format: 'der' }));
 /** A TimeError's text without its code (ProvisionError writes the code itself). */

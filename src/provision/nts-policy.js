@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { decode } from '../cbor.js';
 import { RUNTIME_FILES } from '../issuer/github/runtime.js';
 
+/** The environment variable that names the deployment's own NTS source table (docs/operations.md); without it the built-in table. */
+export const NTS_TABLE_VAR = 'RIFTSEAL_RUNTIME_NTS_SOURCES_FILE';
+
 /** The warning while the signed policy names no time source (sign, status, nts-sources show). */
 export const NTS_EMPTY = 'nts_sources is empty: the hosted path will not consume until riftseal-provision nts-sources set names two independent sources';
 
