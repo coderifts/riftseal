@@ -245,6 +245,31 @@
         "credential_id"
       ],
       "additionalProperties": false
+    },
+    "receipt_chain_head": {
+      "type": "object",
+      "properties": {
+        "relation": {
+          "type": "string",
+          "enum": [
+            "at_head",
+            "below_head",
+            "beyond_head"
+          ]
+        },
+        "membership": {
+          "type": "string",
+          "enum": [
+            "proven",
+            "unproven"
+          ]
+        }
+      },
+      "required": [
+        "relation",
+        "membership"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

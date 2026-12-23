@@ -118,9 +118,9 @@ while `clock_source` read `nts`; those receipts are unchanged and keep saying so
 - The runtime samples every source at its start and then every 300 seconds (a burst of four exchanges, two seconds apart, the
   least-delay one is the sample); a sample older than 900 seconds is none. The process's own steps (log lines, App JWTs, the
   issuer's leases and nonces) use the local clock corrected by the fresh samples' median offset, the local clock while there is none.
-- A Permit request while the trusted time cannot be read is refused: `E_PRECONDITION_FAILED` (the closed code list of MIP-PROTO-8)
-  with the time code at the start of the hint (for example `E_NTS_UNREACHABLE: the issuer's trusted time cannot be read …`),
-  `retryable` true and `next_action` `retry`; no Permit is issued. A countersignature without a reading leaves the receipt unwritten
+- A Permit request while the trusted time cannot be read is refused with the time code itself (for example `E_NTS_UNREACHABLE`;
+  the closed code list of MIP-PROTO-8 carries the time codes since MIP 1.2av), the hint `the issuer's trusted time cannot be read;
+  MIP-PROTO-41; no Permit is issued`, `retryable` true and `next_action` `retry`; no Permit is issued. A countersignature without a reading leaves the receipt unwritten
   and retried, as a receipt without a reading does.
 - The `time_error_bound` includes the measured offset of the host clock (`|θ|`): a host clock far from the sources' time raises it,
   and above `max_time_error_bound` (250 ms in a provisioned policy) nothing is consumed. Keep the host clock synchronized.

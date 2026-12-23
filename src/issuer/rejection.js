@@ -9,6 +9,9 @@ export const CODES = Object.freeze([
   'E_UNSUPPORTED_VERSION', 'E_BINDING_HELD', 'E_POLICY_DENIED',
   // MIP 1.2ap U-82
   'E_SEAL_REJECTED',
+  // MIP 1.2av (semakor-a-2): the time-error codes of MIP-PROTO-41 that the issuer's trusted clock throws on a Permit request
+  // (src/time/nts.js TrustedClock.read); E_NTS_TABLE and E_NTS_CLOCK stop the start and never reach a request
+  'E_NTS_SOURCES', 'E_NTS_INDEPENDENCE', 'E_NTS_UNREACHABLE', 'E_NTS_AUTH', 'E_TIME_ERROR_BOUND',
 ]);
 export const NEXT_ACTIONS = Object.freeze(['retry', 'retry_after', 'human', 'reseal', 'none']);
 

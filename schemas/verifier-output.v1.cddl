@@ -18,7 +18,11 @@ verifier-output = {
   ? "failure_report": failure-report-summary,
   ; optional row of MIP 1.2ar 5.1: only for a receipt that carries a `solo` field (MIP-SOLO-8)
   ? "solo": solo-summary,
+  ; optional row of MIP 1.2av 5.1: only when the pin carries receipt_chain_head (MIP-VER-32)
+  ? "receipt_chain_head": receipt-chain-head-summary,
 }
+
+receipt-chain-head-summary = { "relation": "at_head" / "below_head" / "beyond_head", "membership": "proven" / "unproven" }
 
 solo-summary = { "profile": "solo", "substitutes": [* ("second_hardware_key" / "timelock" / "sampling")], "credential_id": tstr / null }
 

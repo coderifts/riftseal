@@ -37,6 +37,7 @@ function checkExpect(r, e) {
   if (e.countersigner !== undefined) assert.equal(o.signers.countersigner, e.countersigner);
   if (e.log) assert.equal(o.log_completeness, e.log);
   if (e.solo !== undefined) assert.deepEqual(o.solo, e.solo); // MIP 1.2aq U-164
+  if (e.chainHead !== undefined) assert.deepEqual(o.receipt_chain_head, e.chainHead); // MIP 1.2av MIP-VER-32
   for (const code of e.reasons ?? []) assert.ok(r.detail.reasons.some((x) => x.code === code), `missing reason ${code}: ${JSON.stringify(r.detail.reasons)}`);
 }
 
@@ -73,7 +74,10 @@ test('verifier: MIP-CONF-796 the 5.1 output fields, JCS form, verdict names and 
     // MIP 1.2aq U-164 (MIP-VER-29): `solo` is an optional, non-verdict row; present only for a receipt with a `solo` field
     const hasSolo = JSON.parse(read(`conformance/bundles/${name}/expect.json`)).expect.solo !== undefined;
     assert.equal('solo' in o, hasSolo, `${name}: solo`);
-    assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report' && k !== 'solo').sort(), FIELDS_51, name);
+    // MIP 1.2av (MIP-VER-32): `receipt_chain_head` is an optional row; present only when the pin carries the head and the receipt is placed against it
+    const hasHead = JSON.parse(read(`conformance/bundles/${name}/expect.json`)).expect.chainHead !== undefined;
+    assert.equal('receipt_chain_head' in o, hasHead, `${name}: receipt_chain_head`);
+    assert.deepEqual(Object.keys(o).filter((k) => k !== 'failure_report' && k !== 'solo' && k !== 'receipt_chain_head').sort(), FIELDS_51, name);
     assert.equal(r.json, canonicalize(JSON.parse(r.json)), name);
     assert.deepEqual(Object.keys(o.signers), ['countersigner', 'executor', 'issuer'], name);
     assert.ok(VERDICTS.has(o.signers.executor) && VERDICTS.has(o.signers.issuer), name);

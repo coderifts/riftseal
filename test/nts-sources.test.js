@@ -282,8 +282,8 @@ test('provision-nts-1 hosted path: with the empty list the runtime issues and co
     });
     assert.match(idle.err, /^runtime: nts: 0 of 0 source\(s\) sampled$/m);
     assert.match(idle.err, /^runtime: trusted time: not available \(E_NTS_SOURCES: fewer than two NTS sources named by the policy\); no consumption/m);
-    assert.deepEqual([permit.status, permit.body.get('code')], [422, 'E_PRECONDITION_FAILED']);
-    assert.match(permit.body.get('hint'), /^E_NTS_SOURCES: the issuer's trusted time cannot be read/);
+    assert.deepEqual([permit.status, permit.body.get('code')], [422, 'E_NTS_SOURCES']);
+    assert.equal(permit.body.get('hint'), "the issuer's trusted time cannot be read; MIP-PROTO-41; no Permit is issued");
     assert.equal(books[1], books[0], 'the refused request issued no Permit');
     assert.equal(receipts().length, 1, 'no receipt without a time');
     const alerts = readFileSync(join(m.runtimeDir, 'store', 'alerts.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a.kind === 'trusted_time_unavailable');

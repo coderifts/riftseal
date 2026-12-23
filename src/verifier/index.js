@@ -21,6 +21,7 @@ import { verifyAnchor, AnchorError } from './anchor.js';
 import { verifyTsaToken } from '../anchor-tsa.js';
 import { logCompleteness } from './log.js';
 import { failureReportField } from './failure-report.js';
+import { chainHeadRelation } from './chain-head.js';
 import { E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupportedMessage } from '../spec-version.js';
 
 const RFC3161_CTT = 270; // RFC 9921 §3.1: the 3161-ctt unprotected header
@@ -93,6 +94,22 @@ function checkpoints(v) {
   });
 }
 
+const CHAIN_HEAD_KEYS = ['as_of', 'receipt_digest', 'receipt_seq'];
+/**
+ * MIP 1.2av (semakor-a-2, MIP-VER-32): the optional pin element `receipt_chain_head` {receipt_seq, receipt_digest, as_of}: absent is
+ * no head (null), else an object with exactly these keys, `receipt_seq` and `as_of` integers from 0 to 2^53 − 1, `receipt_digest` 64
+ * lowercase hex digits; another shape is E_PIN with the field's path. Not bound to the pin's spec_version.
+ */
+function chainHead(v) {
+  if (v === undefined) return null;
+  const at = 'receipt_chain_head';
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join(',') !== CHAIN_HEAD_KEYS.join(',')) throw new Error(`pin: ${at} is not an object with as_of, receipt_digest and receipt_seq`);
+  if (!Number.isSafeInteger(v.receipt_seq) || v.receipt_seq < 0) throw new Error(`pin: ${at}.receipt_seq is not an integer from 0 to 2^53 − 1`);
+  if (typeof v.receipt_digest !== 'string' || !/^[0-9a-f]{64}$/.test(v.receipt_digest)) throw new Error(`pin: ${at}.receipt_digest is not 64 lowercase hex digits`);
+  if (!Number.isSafeInteger(v.as_of) || v.as_of < 0) throw new Error(`pin: ${at}.as_of is not an integer from 0 to 2^53 − 1`);
+  return { receipt_seq: v.receipt_seq, receipt_digest: v.receipt_digest, as_of: v.as_of };
+}
+
 function loadPin(st, pin) {
   if (pinVersionIssue(st, pin)) return null;
   try {
@@ -104,6 +121,7 @@ function loadPin(st, pin) {
       mandateHistory: hexList(pin?.mandate_history, 'mandate_history'),
       keyStatusSnapshots: hexList(pin?.key_status_snapshots, 'key_status_snapshots'),
       logCheckpoints: checkpoints(pin?.log_checkpoints),
+      receiptChainHead: chainHead(pin?.receipt_chain_head),
     };
   } catch (e) {
     reason(st, 'pin', 'E_PIN', e.message);
@@ -356,7 +374,10 @@ function evaluate(st, b, pin) {
   // MIP-PROTO-20: the receipt (store_id, writer_epoch) pair is among the revoked writer epochs → the receipt is not acceptable
   const wIssues = writerEpochIssues(receipt, o.revocation?.ok ? o.revocation.payload : null);
   st.reasons.push(...wIssues);
-  const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid && wIssues.length === 0);
+  // MIP 1.2av (MIP-VER-32): the receipt against the pinned receipt chain head; a contradiction makes the receipt not acceptable
+  const head = pin.receiptChainHead ? chainHeadRelation(pin.receiptChainHead, receipt, o.receipt.payloadBytes) : { field: null, issue: null };
+  if (head.issue) st.reasons.push(head.issue);
+  const executor = verdictRow(stateOf(o.receipt), receipt.get(6), anchorTime, o.receipt.sigValid && permitValid && wIssues.length === 0 && !head.issue);
   const issuer = permit ? verdictRow(stateOf(o.permit), permit.get(6), anchorTime, o.permit.sigValid && permitValid) : V.SIGNATURE_OR_PERMIT_INVALID;
   // MIP 1.2ao VER-29 precedence: an own proves above the row ceiling is MALFORMED only with an accepting executor verdict
   const overclaim = accepting(executor) ? overclaimIssue(receipt, rctx) : null;
@@ -371,7 +392,7 @@ function evaluate(st, b, pin) {
   return {
     receiptPayload: receipt, executor, issuer, countersigner: cs.verdict, countersign: cs.status,
     keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, proves: pv.proves, ceiling: pv.ceiling, caps: pv.caps, anchor,
-    logCompleteness: log.value,
+    logCompleteness: log.value, receiptChainHead: head.field,
   };
 }
 
@@ -405,6 +426,8 @@ function output(st, r) {
     proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
     ...(st.failureReport ? { failure_report: st.failureReport } : {}),
     ...(!malformed && r.receiptPayload?.get('solo') ? { solo: soloField(r.receiptPayload.get('solo')) } : {}),
+    // MIP 1.2av (MIP-VER-32, 5.1): only when the pin carries receipt_chain_head and the receipt is placed against it
+    ...(!malformed && r.receiptChainHead ? { receipt_chain_head: r.receiptChainHead } : {}),
   };
   let exitCode;
   if (malformed) exitCode = EXIT.UNJUDGEABLE;

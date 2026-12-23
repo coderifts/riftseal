@@ -1,0 +1,21 @@
+{
+  "bundle": "chain-head-at-head",
+  "conf": [
+    "MIP-CONF-899"
+  ],
+  "note": "MIP 1.2av: the pin head names the receipt_seq and the receipt-core digest of this receipt: at_head, membership proven; the verdict is that of valid-request.v1",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "chainHead": {
+      "relation": "at_head",
+      "membership": "proven"
+    }
+  }
+}

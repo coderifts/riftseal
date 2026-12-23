@@ -513,7 +513,29 @@ export function scenarios() {
   add('rotation-history-tail', ['MIP-CONF-879'], rotated('owner3', [{ version: 3, validFrom: T0 - DAY, digest: 'self', previous: V2, signer: 'owner3' }],
     [{ generation: 0, signer: 'owner', successor: 'owner2', head: V1 }, { generation: 1, signer: 'owner2', successor: 'owner3', head: V2 }]), permitInvalid('E_KEY_CHANGE_HEAD'),
   'MIP 1.2at U-200: both key changes, but the pin holds only the newest mandate history element: the heads are not on the chain, E_KEY_CHANGE_HEAD (the bundle or the pin carries the history up to the first head)');
+  // semakor-a-2 (MIP 1.2av, MIP-VER-32): the receipt chain head of the pin; the head names a receipt_seq and the receipt-core digest
+  const AT_HEAD = { relation: 'at_head', membership: 'proven' };
+  add('chain-head-at-head', ['MIP-CONF-899'], withHead((d) => ({ receipt_seq: 0, receipt_digest: hexOf(d.receipt_core), as_of: T0 + 300 })), ok('request', { ceiling: 'request_row', chainHead: AT_HEAD }),
+    'MIP 1.2av: the pin head names the receipt_seq and the receipt-core digest of this receipt: at_head, membership proven; the verdict is that of valid-request.v1');
+  add('chain-head-below', ['MIP-CONF-900'], withHead(() => ({ receipt_seq: 3, receipt_digest: hexOf(fixed('chain-head/later', 32)), as_of: T0 + 300 })), ok('request', { ceiling: 'request_row', chainHead: { relation: 'below_head', membership: 'unproven' } }),
+    'MIP 1.2av: the receipt_seq 0 is below the head\'s 3: below_head, membership unproven by the head alone');
+  add('chain-head-beyond', ['MIP-CONF-901'], {
+    receipt: set([['receipt_seq', 2], ['previous_receipt_core_digest', fixed('chain-head/previous', 32)]]),
+    ...withHead(() => ({ receipt_seq: 1, receipt_digest: hexOf(fixed('chain-head/earlier', 32)), as_of: T0 + 300 })),
+  }, ok('request', { ceiling: 'request_row', chainHead: { relation: 'beyond_head', membership: 'unproven' } }),
+  'MIP 1.2av: a receipt with receipt_seq 2 (a previous_receipt_core_digest, MIP-OBJ-23) beyond the head\'s 1: beyond_head, membership unproven');
+  add('chain-head-mismatch', ['MIP-CONF-902'], withHead(() => ({ receipt_seq: 0, receipt_digest: hexOf(fixed('chain-head/other-receipt', 32)), as_of: T0 + 300 })),
+    { exit: 1, executor: 'SIGNATURE_OR_PERMIT_INVALID', issuer: 'SIGNATURE_VALID', proves: 'none', reasons: ['E_RECEIPT_CHAIN_HEAD'] },
+    'MIP 1.2av: the head names this receipt_seq with another receipt-core digest: E_RECEIPT_CHAIN_HEAD, the receipt is not acceptable (exit 1)');
+  add('chain-head-bad-shape', ['MIP-CONF-903'], withHead((d) => ({ receipt_seq: -1, receipt_digest: hexOf(d.receipt_core), as_of: T0 + 300 })), malformed('E_PIN'),
+    'MIP 1.2av: a head whose receipt_seq is not an integer from 0 to 2^53 − 1: E_PIN, the bundle is not assessable (exit 2)');
   return S;
+}
+
+const hexOf = (b) => Buffer.from(b).toString('hex');
+/** semakor-a-2: the bundle options that put a receipt_chain_head into pin.json (built from the bundle's digests). */
+function withHead(head) {
+  return { post: (files, { d }) => { files['pin.json'] = { ...files['pin.json'], receipt_chain_head: head(d) }; } };
 }
 
 let KEYS_FOR_REGISTER = null;

@@ -1,0 +1,16 @@
+{
+  "bundle": "chain-head-mismatch",
+  "conf": [
+    "MIP-CONF-902"
+  ],
+  "note": "MIP 1.2av: the head names this receipt_seq with another receipt-core digest: E_RECEIPT_CHAIN_HEAD, the receipt is not acceptable (exit 1)",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_VALID",
+    "proves": "none",
+    "reasons": [
+      "E_RECEIPT_CHAIN_HEAD"
+    ]
+  }
+}

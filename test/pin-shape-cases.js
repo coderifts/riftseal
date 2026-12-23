@@ -2,6 +2,8 @@
 // same list (the three bad log_checkpoints pins of the bug hunt on log-consistency-bad-proof first).
 const LOG = 'conformance/bundles/log-consistency-bad-proof';
 const HIST = 'conformance/bundles/rotation-planned-1';
+const HEAD = 'conformance/bundles/valid-request.v1'; // semakor-a-2 (MIP 1.2av, MIP-VER-32): the receipt_chain_head element
+const HEAD_OK = { receipt_seq: 0, receipt_digest: '00'.repeat(32), as_of: 0 };
 const withField = (field, value) => (own) => ({ ...own, [field]: typeof value === 'function' ? value(own) : value });
 
 export const PIN_SHAPE_CASES = Object.freeze([
@@ -18,4 +20,10 @@ export const PIN_SHAPE_CASES = Object.freeze([
   { name: 'mandate_history [5]', bundle: HIST, pin: withField('mandate_history', [5]), message: 'pin: mandate_history[0] is not a hex string of whole bytes' },
   { name: 'key_status_snapshots not hex', bundle: HIST, pin: withField('key_status_snapshots', ['zz']), message: 'pin: key_status_snapshots[0] is not a hex string of whole bytes' },
   { name: 'key_status_snapshots an object', bundle: HIST, pin: withField('key_status_snapshots', { a: 1 }), message: 'pin: key_status_snapshots is not a list' },
+  { name: 'receipt_chain_head null', bundle: HEAD, pin: withField('receipt_chain_head', null), message: 'pin: receipt_chain_head is not an object with as_of, receipt_digest and receipt_seq' },
+  { name: 'receipt_chain_head without as_of', bundle: HEAD, pin: withField('receipt_chain_head', { receipt_seq: 0, receipt_digest: '00'.repeat(32) }), message: 'pin: receipt_chain_head is not an object with as_of, receipt_digest and receipt_seq' },
+  { name: 'receipt_chain_head an extra key', bundle: HEAD, pin: withField('receipt_chain_head', { ...HEAD_OK, extra: 1 }), message: 'pin: receipt_chain_head is not an object with as_of, receipt_digest and receipt_seq' },
+  { name: 'receipt_chain_head receipt_seq 1.5', bundle: HEAD, pin: withField('receipt_chain_head', { ...HEAD_OK, receipt_seq: 1.5 }), message: 'pin: receipt_chain_head.receipt_seq is not an integer from 0 to 2^53 − 1' },
+  { name: 'receipt_chain_head receipt_digest uppercase', bundle: HEAD, pin: withField('receipt_chain_head', { ...HEAD_OK, receipt_digest: 'AA'.repeat(32) }), message: 'pin: receipt_chain_head.receipt_digest is not 64 lowercase hex digits' },
+  { name: 'receipt_chain_head as_of a text', bundle: HEAD, pin: withField('receipt_chain_head', { ...HEAD_OK, as_of: '0' }), message: 'pin: receipt_chain_head.as_of is not an integer from 0 to 2^53 − 1' },
 ]);

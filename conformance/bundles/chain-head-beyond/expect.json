@@ -1,0 +1,21 @@
+{
+  "bundle": "chain-head-beyond",
+  "conf": [
+    "MIP-CONF-901"
+  ],
+  "note": "MIP 1.2av: a receipt with receipt_seq 2 (a previous_receipt_core_digest, MIP-OBJ-23) beyond the head's 1: beyond_head, membership unproven",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "chainHead": {
+      "relation": "beyond_head",
+      "membership": "unproven"
+    }
+  }
+}

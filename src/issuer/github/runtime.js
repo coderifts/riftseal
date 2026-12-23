@@ -42,7 +42,7 @@ import { lowS, verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
 import { Issuer } from '../issuer.js';
-import { Rejection } from '../rejection.js';
+import { Rejection, CODES as REJECTION_CODES } from '../rejection.js';
 import { LEEWAY } from '../constants.js';
 import { activateInProcess, openPermit } from '../activation.js';
 import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
@@ -507,8 +507,8 @@ async function trustedTime({ timeSource, iss, time, log }) {
 /**
  * hotfix-011-b2: the issuer's clock. `now()` is the process time outside a pinned call; `pinned(what, fn)` runs fn with one reading
  * of the trusted clock as the issuer's time (read at the first use inside the call, the same value for the rest of it). Before `up`
- * such a reading is E_NTS_CLOCK; a failed reading is refused by name: a Permit with the closed-list code E_PRECONDITION_FAILED
- * (MIP-PROTO-8; the time code in the hint, retryable), an activation as an unreachable issuer (HTTP 503: retry allowed), a
+ * such a reading is E_NTS_CLOCK; a failed reading is refused by name: a Permit with the time error's own code (semakor-a-2: the
+ * MIP-PROTO-8 list carries the MIP-PROTO-41 codes; a code outside it stays E_PRECONDITION_FAILED; retryable), an activation as an unreachable issuer (HTTP 503: retry allowed), a
  * countersignature as a failed receipt step (a configuration code is kept, so that one is not retried). The failed reading itself is
  * the guarded one, so it is the same single trusted_time_unavailable alert as at the consumption.
  */
@@ -516,7 +516,10 @@ function issuerScope(processNow) {
   let trusted = null; let scope = null;
   const refusal = (what, e) => {
     const why = `${e.code ?? 'E_TIME'}: the issuer's trusted time cannot be read (${e.message}); MIP-PROTO-41`;
-    if (what === 'permit') return new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'issued_at', hint: `${why}; no Permit is issued`, retryable: true, nextAction: 'retry' });
+    if (what === 'permit') {
+      const code = REJECTION_CODES.includes(e.code) ? e.code : 'E_PRECONDITION_FAILED';
+      return new Rejection(code, { fieldPath: 'issued_at', hint: "the issuer's trusted time cannot be read; MIP-PROTO-41; no Permit is issued", retryable: true, nextAction: 'retry' });
+    }
     if (what === 'activation') return Object.assign(new Error(`${why}; no activation`), { status: 503 });
     const err = new Error(`no countersignature: ${why}`);
     if (TIME_CONFIG_CODES.includes(e.code)) err.code = e.code;

@@ -11,6 +11,8 @@ from riftseal_verifier.verifier.core import verify_bundle
 
 LOG = "conformance/bundles/log-consistency-bad-proof"
 HIST = "conformance/bundles/rotation-planned-1"
+HEAD = "conformance/bundles/valid-request.v1"  # semakor-a-2 (MIP 1.2av, MIP-VER-32): the receipt_chain_head element
+HEAD_OK = {"receipt_seq": 0, "receipt_digest": "00" * 32, "as_of": 0}
 
 
 def _with(field, value):
@@ -35,6 +37,12 @@ CASES = [
     ("mandate_history [5]", HIST, _with("mandate_history", [5]), "pin: mandate_history[0] is not a hex string of whole bytes"),
     ("key_status_snapshots not hex", HIST, _with("key_status_snapshots", ["zz"]), "pin: key_status_snapshots[0] is not a hex string of whole bytes"),
     ("key_status_snapshots an object", HIST, _with("key_status_snapshots", {"a": 1}), "pin: key_status_snapshots is not a list"),
+    ("receipt_chain_head null", HEAD, _with("receipt_chain_head", None), "pin: receipt_chain_head is not an object with as_of, receipt_digest and receipt_seq"),
+    ("receipt_chain_head without as_of", HEAD, _with("receipt_chain_head", {"receipt_seq": 0, "receipt_digest": "00" * 32}), "pin: receipt_chain_head is not an object with as_of, receipt_digest and receipt_seq"),
+    ("receipt_chain_head an extra key", HEAD, _with("receipt_chain_head", {**HEAD_OK, "extra": 1}), "pin: receipt_chain_head is not an object with as_of, receipt_digest and receipt_seq"),
+    ("receipt_chain_head receipt_seq 1.5", HEAD, _with("receipt_chain_head", {**HEAD_OK, "receipt_seq": 1.5}), "pin: receipt_chain_head.receipt_seq is not an integer from 0 to 2^53 − 1"),
+    ("receipt_chain_head receipt_digest uppercase", HEAD, _with("receipt_chain_head", {**HEAD_OK, "receipt_digest": "AA" * 32}), "pin: receipt_chain_head.receipt_digest is not 64 lowercase hex digits"),
+    ("receipt_chain_head as_of a text", HEAD, _with("receipt_chain_head", {**HEAD_OK, "as_of": "0"}), "pin: receipt_chain_head.as_of is not an integer from 0 to 2^53 − 1"),
 ]
 
 
@@ -48,7 +56,7 @@ def test_pin_shape(name, bundle, pin, message):
 
 
 def test_own_pins_keep_their_verdict():
-    for bundle in (LOG, HIST):
+    for bundle in (LOG, HIST, HEAD):
         exp = load_json("conformance", "expected-outputs", f"{bundle.split('/')[-1]}.json")
         r = verify_bundle(load_bundle_dir(path(*bundle.split("/"))))
         assert (r["exit_code"], r["json"]) == (exp["exit_code"], exp["output_jcs"])

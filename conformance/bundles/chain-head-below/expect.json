@@ -1,0 +1,21 @@
+{
+  "bundle": "chain-head-below",
+  "conf": [
+    "MIP-CONF-900"
+  ],
+  "note": "MIP 1.2av: the receipt_seq 0 is below the head's 3: below_head, membership unproven by the head alone",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "chainHead": {
+      "relation": "below_head",
+      "membership": "unproven"
+    }
+  }
+}

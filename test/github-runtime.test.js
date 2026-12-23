@@ -1575,7 +1575,7 @@ test('hotfix-011 runtime: the receipt\'s iat and time_error_bound, the bundle\'s
   }
 });
 
-test('hotfix-011-b2 runtime: with the trusted clock unreadable no Permit is issued: E_PRECONDITION_FAILED (the MIP-PROTO-8 list) naming E_NTS_UNREACHABLE, retryable, and exactly one alerts.jsonl line', async () => {
+test('hotfix-011-b2 runtime: with the trusted clock unreadable no Permit is issued: the time error\'s own code E_NTS_UNREACHABLE (the MIP-PROTO-8 list, semakor-a-2), retryable, and exactly one alerts.jsonl line', async () => {
   const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;
   try {
@@ -1597,8 +1597,8 @@ test('hotfix-011-b2 runtime: with the trusted clock unreadable no Permit is issu
     assert.equal(run.code, 0, run.err);
     for (const res of [first, second]) {
       assert.equal(res.status, 422);
-      assert.equal(res.body.get('code'), 'E_PRECONDITION_FAILED');
-      assert.match(res.body.get('hint'), /^E_NTS_UNREACHABLE: the issuer's trusted time cannot be read \(.*\); MIP-PROTO-41; no Permit is issued$/);
+      assert.equal(res.body.get('code'), 'E_NTS_UNREACHABLE');
+      assert.equal(res.body.get('hint'), "the issuer's trusted time cannot be read; MIP-PROTO-41; no Permit is issued");
       assert.equal(res.body.get('retryable'), true);
       assert.equal(res.body.get('next_action'), 'retry');
     }

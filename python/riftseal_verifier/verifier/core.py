@@ -20,6 +20,7 @@ from .consume_leaf import consume_leaf_issues, consume_leaf_attempted_at
 from .writer_baseline import writer_baseline_issues
 from .key_change import key_chain, bind_history
 from ..digest import digest
+from .chain_head import chain_head_relation
 
 
 def _as_of(a):
@@ -113,6 +114,29 @@ def _checkpoints(v):
     return v
 
 
+_HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def _chain_head(v):
+    """MIP 1.2av (semakor-a-2, MIP-VER-32; the JS chainHead): the optional pin element `receipt_chain_head`: absent is no head (None),
+    else exactly {as_of, receipt_digest, receipt_seq}, two integers from 0 to 2^53 - 1 and 64 lowercase hex digits; another shape is
+    E_PIN with the field's path. Not bound to the pin's spec_version."""
+    if v is _ABSENT:
+        return None
+    at = "receipt_chain_head"
+    if not isinstance(v, dict) or sorted(v) != ["as_of", "receipt_digest", "receipt_seq"]:
+        raise ValueError(f"pin: {at} is not an object with as_of, receipt_digest and receipt_seq")
+    seq = _json_int(v["receipt_seq"])
+    if seq is None or not 0 <= seq <= 2 ** 53 - 1:
+        raise ValueError(f"pin: {at}.receipt_seq is not an integer from 0 to 2^53 − 1")
+    if not isinstance(v["receipt_digest"], str) or not _HEX_DIGEST.fullmatch(v["receipt_digest"]):
+        raise ValueError(f"pin: {at}.receipt_digest is not 64 lowercase hex digits")
+    as_of = _json_int(v["as_of"])
+    if as_of is None or not 0 <= as_of <= 2 ** 53 - 1:
+        raise ValueError(f"pin: {at}.as_of is not an integer from 0 to 2^53 − 1")
+    return {"receipt_seq": seq, "receipt_digest": v["receipt_digest"], "as_of": as_of}
+
+
 def _pin(st, pin):
     if _pin_version_issue(st, pin):
         return None
@@ -126,6 +150,7 @@ def _pin(st, pin):
             "mandate_history": _hex_list(pin.get("mandate_history", _ABSENT), "mandate_history"),
             "key_status_snapshots": _hex_list(pin.get("key_status_snapshots", _ABSENT), "key_status_snapshots"),
             "log_checkpoints": _checkpoints(pin.get("log_checkpoints", _ABSENT)),
+            "receipt_chain_head": _chain_head(pin.get("receipt_chain_head", _ABSENT)),
         }
     except (ValueError, KeyError, TypeError) as e:
         st.reason("pin", "E_PIN", str(e))
@@ -382,7 +407,12 @@ def _evaluate(st, b, pin):
     anchor_time = anchor["time"] if anchor is not None else None
     w_issues = rules.writer_epoch(receipt, o["revocation"].payload if o["revocation"] is not None and o["revocation"].ok else None)
     st.reasons.extend(w_issues)
-    executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues)
+    # MIP 1.2av (MIP-VER-32): the receipt against the pinned receipt chain head; a contradiction makes the receipt not acceptable
+    head_field, head_issue = (chain_head_relation(pin["receipt_chain_head"], receipt, o["receipt"].payload_bytes)
+                              if pin["receipt_chain_head"] is not None else (None, None))
+    if head_issue:
+        st.reasons.append(head_issue)
+    executor = verdict_row(state_of(o["receipt"]), receipt[6], anchor_time, o["receipt"].sig_valid and permit_valid and not w_issues and not head_issue)
     issuer = (verdict_row(state_of(o["permit"]), permit[6], anchor_time, o["permit"].sig_valid and permit_valid)
               if permit is not None else SIGNATURE_OR_PERMIT_INVALID)
     # MIP 1.2ao VER-29 precedence: an own proves above the row ceiling is MALFORMED only with an accepting executor verdict
@@ -400,7 +430,7 @@ def _evaluate(st, b, pin):
     })
     return {"receipt": receipt, "executor": executor, "issuer": issuer, "countersigner": countersigner, "countersign": cs_status,
             "key_status_evaluation": key_eval, "mandate_status_evaluation": mandate_eval, "proves": proves, "ceiling": ceiling,
-            "log_completeness": log_value, "anchor": anchor}
+            "log_completeness": log_value, "anchor": anchor, "receipt_chain_head": head_field}
 
 
 def _output(st, r):
@@ -430,6 +460,9 @@ def _output(st, r):
         cid = s["credential_id"]
         out["solo"] = {"profile": s["profile"], "substitutes": list(s["substitutes"]),
                        "credential_id": None if cid is None else base64.urlsafe_b64encode(cid).rstrip(b"=").decode("ascii")}
+    # MIP 1.2av (MIP-VER-32, 5.1): only when the pin carries receipt_chain_head and the receipt is placed against it
+    if not unjudgeable and r.get("receipt_chain_head") is not None:
+        out["receipt_chain_head"] = r["receipt_chain_head"]
     if unjudgeable:
         code = EXIT_UNJUDGEABLE
     else:

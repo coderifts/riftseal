@@ -102,6 +102,15 @@ const soloJson = {
   additionalProperties: false,
 };
 
+// MIP 1.2av (semakor-a-2, MIP-VER-32): the optional `receipt_chain_head` field, only when the pin carries the element
+const CHAIN_HEAD_RELATIONS = ['at_head', 'below_head', 'beyond_head'];
+const chainHeadJson = {
+  type: 'object',
+  properties: { relation: { type: 'string', enum: CHAIN_HEAD_RELATIONS }, membership: { type: 'string', enum: ['proven', 'unproven'] } },
+  required: ['relation', 'membership'],
+  additionalProperties: false,
+};
+
 export function verifierOutputCddl() {
   const { fields } = readTable51();
   const f = outputFields();
@@ -115,7 +124,11 @@ export function verifierOutputCddl() {
     '  ? "failure_report": failure-report-summary,',
     '  ; optional row of MIP 1.2ar 5.1: only for a receipt that carries a `solo` field (MIP-SOLO-8)',
     '  ? "solo": solo-summary,',
+    '  ; optional row of MIP 1.2av 5.1: only when the pin carries receipt_chain_head (MIP-VER-32)',
+    '  ? "receipt_chain_head": receipt-chain-head-summary,',
     '}',
+    '',
+    'receipt-chain-head-summary = { "relation": ' + alt(CHAIN_HEAD_RELATIONS) + ', "membership": "proven" / "unproven" }',
     '',
     'solo-summary = { "profile": "solo", "substitutes": [* (' + alt(SOLO_SUBSTITUTES) + ')], "credential_id": tstr / null }',
     '',
@@ -137,7 +150,7 @@ export function verifierOutputJsonSchema() {
     title: 'verifier-output (MIP-VER-29)',
     description: 'The MIP 1.2ar 5.1 verifier output; the document is JSON serialized per JCS (RFC 8785).',
     type: 'object',
-    properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson },
+    properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson, receipt_chain_head: chainHeadJson },
     required: fields,
     additionalProperties: false,
   };

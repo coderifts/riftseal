@@ -1,0 +1,15 @@
+{
+  "bundle": "chain-head-bad-shape",
+  "conf": [
+    "MIP-CONF-903"
+  ],
+  "note": "MIP 1.2av: a head whose receipt_seq is not an integer from 0 to 2^53 − 1: E_PIN, the bundle is not assessable (exit 2)",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PIN"
+    ]
+  }
+}
