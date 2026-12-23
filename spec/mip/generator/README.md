@@ -1,6 +1,6 @@
 # MIP generator
 
-This directory produces the MIP file (`spec/mip/riftseal-mip-v1.2at.md`, the default layer). The rule, test and table data in
+This directory produces the MIP file (`spec/mip/riftseal-mip-v1.2av.md`, the default layer). The rule, test and table data in
 `rules.py`, `tests.py` and the 1.2ap / 1.2aq layers is Hungarian; the English edition 1.2ar is composed onto it from
 `base12ar.md`, 1.2as, the first release on the English base, applies its items onto the 1.2ar text, and 1.2at (schema-4, the owner
 key rotation) applies its item onto the 1.2as text. Earlier releases (1.2ai to 1.2as) stay under `spec/mip/`. Every layer is kept,
@@ -36,7 +36,7 @@ so the generator still reproduces 1.2ap, 1.2aq (with its review copy, `spec/mip/
 
 ```
 cd spec/mip/generator
-python3 gen.py                   # → out/riftseal-mip-v1.2at.md and out/stats.json
+python3 gen.py                   # → out/riftseal-mip-v1.2av.md and out/stats.json
 MIP_LAYER=12aq python3 gen.py && MIP_LAYER=12aq python3 copy.py   # → the 1.2aq file and its review copy
 # copy.py refuses 12ar, 12as and 12at (exit 2): the English editions have no review copy
 ```
@@ -45,7 +45,7 @@ The output directory defaults to `out/` (git-ignored). Environment variables ove
 
 | variable | meaning |
 | --- | --- |
-| `MIP_LAYER` | `12at` (default), `12as`, `12ar`, `12aq` or `12ap` (each reproduces the published file of that release) |
+| `MIP_LAYER` | `12av` (default), `12au`, `12at`, `12as`, `12ar`, `12aq` or `12ap` (each reproduces the published file of that release) |
 | `MIP_OUTDIR` | the output directory |
 | `MIP_OUT` | the path of the internal file (`copy.py` reads it too) |
 | `MIP_STATS` | the path of `stats.json` |

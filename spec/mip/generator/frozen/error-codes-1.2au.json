@@ -1,0 +1,1930 @@
+{
+ "E_AAGUID": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_ACTION_DIGEST_CHANGED": [
+  "src/issuer/caid.js",
+  1
+ ],
+ "E_ACTIVATION_EVIDENCE": [
+  "src/broker/broker.js",
+  2
+ ],
+ "E_AGENT_CONFIG": [
+  "src/provision/steps.js",
+  3
+ ],
+ "E_AGENT_KEY_EXISTS": [
+  "src/provision/agent-cli.js",
+  1
+ ],
+ "E_AK_ATTRIBUTES": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_AK_BINDING": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_AK_ECDAA": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_AK_HIERARCHY": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_AK_SCHEME": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_ALG": [
+  "src/cose.js",
+  1
+ ],
+ "E_ANCHOR_FORK": [
+  "src/anchor/independence.js",
+  1
+ ],
+ "E_ANCHOR_FORMAT": [
+  "src/anchor-tsa.js",
+  33
+ ],
+ "E_ANCHOR_NOT_INDEPENDENT": [
+  "src/anchor/independence.js",
+  1
+ ],
+ "E_ANCHOR_OUTAGE": [
+  "src/anchor/obligation.js",
+  1
+ ],
+ "E_ANCHOR_PROOF": [
+  "src/verifier/anchor.js",
+  3
+ ],
+ "E_ANCHOR_SIGNATURE": [
+  "src/anchor-tsa.js",
+  3
+ ],
+ "E_ANCHOR_SOURCE": [
+  "src/anchor-tsa.js",
+  2
+ ],
+ "E_APPROVALS_FLAG": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVALS_THRESHOLD": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_CHALLENGE": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_CREDENTIAL": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_DECISION": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_DISPLAY": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_FORMAT": [
+  "src/verifier/approvals.js",
+  3
+ ],
+ "E_APPROVAL_KEY_CLASS": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_NONCE": [
+  "src/approver/approval.js",
+  3
+ ],
+ "E_APPROVAL_ORIGIN": [
+  "src/issuer/issuer.js",
+  2
+ ],
+ "E_APPROVAL_PACKAGE": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_ROLE": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_SIGNATURE": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_UNEXPECTED": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVAL_UV": [
+  "src/verifier/approvals.js",
+  1
+ ],
+ "E_APPROVER": [
+  "src/provision/approver-step.js",
+  2
+ ],
+ "E_APPROVER_DUPLICATE": [
+  "src/approver/service.js",
+  1
+ ],
+ "E_APPROVER_HOST": [
+  "src/approver/service.js",
+  1
+ ],
+ "E_APPROVER_HOSTS": [
+  "src/provision/approver-step.js",
+  1
+ ],
+ "E_APPROVER_INPUT": [
+  "src/approver/approval.js",
+  5
+ ],
+ "E_APPROVER_ISSUER": [
+  "src/approver/service.js",
+  1
+ ],
+ "E_APPROVER_NONCE": [
+  "src/approver/service.js",
+  1
+ ],
+ "E_APPROVER_ORIGIN": [
+  "src/approver/service.js",
+  1
+ ],
+ "E_APPROVER_REQUEST": [
+  "src/approver/service.js",
+  15
+ ],
+ "E_APPROVER_UNKNOWN": [
+  "src/approver/service.js",
+  2
+ ],
+ "E_APPS": [
+  "src/provision/steps.js",
+  6
+ ],
+ "E_APPS_CREATE": [
+  "src/provision/apps-create.js",
+  1
+ ],
+ "E_ASOF_ANCHOR": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_ASSERTION_MISMATCH": [
+  "src/approver/approval.js",
+  1
+ ],
+ "E_ASSURANCE_ABOVE_STORE": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_ATTEMPTED_AFTER_IAT": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_ATTESTATION_ALG": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_ATTESTATION_CHAIN": [
+  "src/issuer/attestation.js",
+  2
+ ],
+ "E_ATTESTATION_FORMAT": [
+  "src/issuer/attestation.js",
+  2
+ ],
+ "E_ATTESTATION_SIGNATURE": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_ATTESTATION_TYPE": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_AUDIENCE_MISMATCH": [
+  "src/executor/consumption-point.js",
+  4
+ ],
+ "E_AUTHENTICATOR": [
+  "src/provision/software-authenticator.js",
+  4
+ ],
+ "E_AUTHENTICATOR_EXISTS": [
+  "src/provision/steps.js",
+  1
+ ],
+ "E_AUTH_DATA": [
+  "src/issuer/attestation.js",
+  4
+ ],
+ "E_BACKUP_ELIGIBLE": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_BATCH_EMPTY": [
+  "src/anchor/batch.js",
+  1
+ ],
+ "E_BATCH_ROOT": [
+  "src/anchor/batch.js",
+  1
+ ],
+ "E_BATCH_WINDOW": [
+  "src/anchor/batch.js",
+  4
+ ],
+ "E_BINDING": [
+  "src/xlt/render.js",
+  1
+ ],
+ "E_BINDING_HELD": [
+  "src/issuer/permit.js",
+  7
+ ],
+ "E_BREAK_GLASS_WINDOW": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_BUDGET": [
+  "src/issuer/permit.js",
+  4
+ ],
+ "E_CANARY": [
+  "src/issuer/rejection.js",
+  1
+ ],
+ "E_CANARY_CONFIG": [
+  "src/store/soft/config.js",
+  1
+ ],
+ "E_CANARY_CONSUMED": [
+  "src/issuer/issuer.js",
+  1
+ ],
+ "E_CAS_CONFLICT": [
+  "src/executor/consumption-point.js",
+  3
+ ],
+ "E_CBOR": [
+  "src/cose.js",
+  4
+ ],
+ "E_CEDAR_PARSE": [
+  "src/issuer/policy-loader.js",
+  3
+ ],
+ "E_CERTIFY": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_CHALLENGE": [
+  "src/ui/test-authenticator.js",
+  2
+ ],
+ "E_CHALLENGE_ENCODING": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_CI_OIDC": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_CLAIM_BASIS": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_CLAIM_DUPLICATE": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_CLAIM_ENFORCE_PAIR": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_CLAIM_UNKNOWN": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_CLIENT_DATA": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_CNF": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_CNF_SCHEMA": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_CONSUME_LEAF_ANCHOR": [
+  "src/verifier/consume-leaf.js",
+  2
+ ],
+ "E_CONSUME_LEAF_FORMAT": [
+  "src/verifier/consume-leaf.js",
+  2
+ ],
+ "E_CONSUME_LEAF_JTI": [
+  "src/verifier/consume-leaf.js",
+  1
+ ],
+ "E_CONSUME_LEAF_PROOF": [
+  "src/verifier/consume-leaf.js",
+  2
+ ],
+ "E_CONSUME_LEAF_REJECTED": [
+  "src/verifier/consume-leaf.js",
+  1
+ ],
+ "E_CONSUME_LEAF_SCHEMA": [
+  "src/verifier/consume-leaf.js",
+  1
+ ],
+ "E_CONSUME_LEAF_STORE": [
+  "src/verifier/consume-leaf.js",
+  1
+ ],
+ "E_CONTENT": [
+  "src/ui/test-authenticator.js",
+  1
+ ],
+ "E_CONTENT_FORMAT": [
+  "src/issuer/webauthn.js",
+  1
+ ],
+ "E_CONTENT_SCHEMA": [
+  "src/issuer/owner.js",
+  1
+ ],
+ "E_CONTENT_TYPE": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_CONTINUATION_PARAMETER": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_CONTINUATION_SIGNATURE": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_CONVEYANCE": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_COUNTERSIGN_ANCHOR": [
+  "src/verifier/countersign.js",
+  3
+ ],
+ "E_COUNTERSIGN_DIGEST": [
+  "src/verifier/countersign.js",
+  1
+ ],
+ "E_COUNTERSIGN_INVALID": [
+  "src/verifier/countersign.js",
+  1
+ ],
+ "E_COUNTERSIGN_LATE": [
+  "src/verifier/countersign.js",
+  1
+ ],
+ "E_COUNTERSIGN_SIGNER": [
+  "src/verifier/countersign.js",
+  1
+ ],
+ "E_COUNTERSIGN_TIME": [
+  "src/verifier/countersign.js",
+  2
+ ],
+ "E_CREDENTIAL": [
+  "src/issuer/webauthn.js",
+  1
+ ],
+ "E_CREDENTIALS": [
+  "src/provision/objects.js",
+  12
+ ],
+ "E_CREDENTIALS_RP_ID": [
+  "src/provision/steps.js",
+  2
+ ],
+ "E_CREDENTIAL_ATTESTATION": [
+  "src/issuer/mandate.js",
+  1
+ ],
+ "E_CROSS_ORIGIN": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_DB_B_PRIME_REJECTED": [
+  "src/db/adapter.js",
+  1
+ ],
+ "E_DB_MATERIAL": [
+  "src/db/adapter.js",
+  1
+ ],
+ "E_DB_NO_TRANSACTION": [
+  "src/db/adapter.js",
+  1
+ ],
+ "E_DB_PIN_MISMATCH": [
+  "src/db/adapter.js",
+  2
+ ],
+ "E_DB_TRANSPORT": [
+  "src/db/adapter.js",
+  4
+ ],
+ "E_DB_UNPINNED": [
+  "src/db/adapter.js",
+  1
+ ],
+ "E_DEPTH": [
+  "src/cbor.js",
+  2
+ ],
+ "E_DER_BITSTRING": [
+  "src/der.js",
+  2
+ ],
+ "E_DER_BOOLEAN": [
+  "src/der.js",
+  1
+ ],
+ "E_DER_INDEFINITE": [
+  "src/der.js",
+  1
+ ],
+ "E_DER_INTEGER": [
+  "src/der.js",
+  2
+ ],
+ "E_DER_LENGTH": [
+  "src/der.js",
+  3
+ ],
+ "E_DER_NULL": [
+  "src/der.js",
+  1
+ ],
+ "E_DER_OID": [
+  "src/der.js",
+  2
+ ],
+ "E_DER_TAG": [
+  "src/der.js",
+  3
+ ],
+ "E_DER_TIME": [
+  "src/der.js",
+  2
+ ],
+ "E_DER_TRAILING": [
+  "src/der.js",
+  1
+ ],
+ "E_DER_TRUNCATED": [
+  "src/der.js",
+  6
+ ],
+ "E_DER_UNEXPECTED": [
+  "src/der.js",
+  4
+ ],
+ "E_DETACHED": [
+  "src/cose.js",
+  1
+ ],
+ "E_DIGEST_MISMATCH": [
+  "src/issuer/display.js",
+  5
+ ],
+ "E_DISPLAY_DIGEST": [
+  "src/issuer/github/runtime.js",
+  1
+ ],
+ "E_DISPLAY_MISMATCH": [
+  "src/ui/test-authenticator.js",
+  1
+ ],
+ "E_DUPLICATE_KEY": [
+  "src/cbor.js",
+  2
+ ],
+ "E_ECDAA": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_EK_CERT": [
+  "src/issuer/tpm-registration.js",
+  2
+ ],
+ "E_EK_CHAIN": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_EK_KEY": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_EK_REVOKED": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_ENFORCEMENT": [
+  "src/executor/github-hook/receipt.js",
+  1
+ ],
+ "E_ENFORCEMENT_ABOVE_STORE": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_ENFORCEMENT_ESCALATED": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_ENROLL_REQUEST": [
+  "src/provision/agent-cli.js",
+  11
+ ],
+ "E_ENV": [
+  "src/provision/env-file.js",
+  10
+ ],
+ "E_EPOCH_FILE": [
+  "src/issuer/epochs.js",
+  1
+ ],
+ "E_EPOCH_ORDER": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_EPOCH_REVOKED": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_EVIDENCE_CNF": [
+  "src/db/adapter.js",
+  1
+ ],
+ "E_EXECUTOR_REFUSED": [
+  "src/issuer/github/executor-api.js",
+  1
+ ],
+ "E_EXECUTOR_UNKNOWN": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_EXPECTED_DIGEST": [
+  "src/anchor/interop-tsa.js",
+  1
+ ],
+ "E_EXPIRED": [
+  "src/issuer/permit.js",
+  4
+ ],
+ "E_FIFO": [
+  "src/issuer/lease-queue.js",
+  1
+ ],
+ "E_FIXED_OUTCOME": [
+  "src/ui/interactive.js",
+  1
+ ],
+ "E_FLOAT": [
+  "src/cbor.js",
+  1
+ ],
+ "E_GITHUB": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_HANDLE_SINK": [
+  "src/broker/handles.js",
+  2
+ ],
+ "E_HANDLE_UNKNOWN": [
+  "src/broker/handles.js",
+  1
+ ],
+ "E_HARNESS_DELETION_RULE": [
+  "src/executor/harness-log.js",
+  1
+ ],
+ "E_HARNESS_FIELD": [
+  "src/executor/harness-log.js",
+  5
+ ],
+ "E_HARNESS_PERSONAL_DATA": [
+  "src/executor/harness-log.js",
+  1
+ ],
+ "E_HARNESS_STORE": [
+  "src/executor/harness-log.js",
+  1
+ ],
+ "E_HARNESS_UNENCRYPTED": [
+  "src/executor/harness-log.js",
+  1
+ ],
+ "E_HEADER_DUP": [
+  "src/broker/wire.js",
+  1
+ ],
+ "E_HEADER_NAME": [
+  "src/broker/wire.js",
+  1
+ ],
+ "E_HEADER_VALUE": [
+  "src/broker/wire.js",
+  1
+ ],
+ "E_HELD_FABRICATED": [
+  "src/adapter/mcp/outcome.js",
+  2
+ ],
+ "E_HELD_HEADER": [
+  "src/adapter/mcp/outcome.js",
+  1
+ ],
+ "E_HELD_MARK": [
+  "src/adapter/mcp/outcome.js",
+  1
+ ],
+ "E_HELD_STATUS": [
+  "src/adapter/mcp/outcome.js",
+  1
+ ],
+ "E_HOOK_CONFIG": [
+  "src/git-hook/mode.js",
+  1
+ ],
+ "E_HOST": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_HOST_NOT_ALLOWED": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_HUMAN_PENDING": [
+  "src/issuer/permit.js",
+  5
+ ],
+ "E_HUMAN_REQUIRED": [
+  "src/issuer/state-table.js",
+  2
+ ],
+ "E_IMPORT_NOT_EMPTY": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_INDEFINITE": [
+  "src/cbor.js",
+  2
+ ],
+ "E_INPUT": [
+  "src/cbor.js",
+  1
+ ],
+ "E_INVENTORY_ENFORCEMENT": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_INVENTORY_IMPROVED": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_INVENTORY_ISSUANCE": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_INVENTORY_WRITERS": [
+  "src/executor/github-hook/hosted-check.js",
+  1
+ ],
+ "E_IP_NOT_ALLOWED": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_ISSUER_LISTEN": [
+  "src/issuer/github/runtime.js",
+  1
+ ],
+ "E_ISSUER_SAN": [
+  "src/agent/request.js",
+  1
+ ],
+ "E_ISSUER_UNKNOWN": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_ISSUER_VERIFIED_FIELD": [
+  "src/verifier/countersign.js",
+  2
+ ],
+ "E_JOURNAL": [
+  "src/provision/journal.js",
+  3
+ ],
+ "E_KEY": [
+  "src/cose.js",
+  6
+ ],
+ "E_KEY_CHANGE_CHAIN": [
+  "src/provision/rotate.js",
+  1
+ ],
+ "E_KEY_CHANGE_DIGEST": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_ERA": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_GENERATION": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_HEAD": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_REASON_SIGNER": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_RECOVERY_MISSING": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_SIGNER": [
+  "src/verifier/key-change.js",
+  1
+ ],
+ "E_KEY_CHANGE_SUCCESSOR": [
+  "src/verifier/index.js",
+  2
+ ],
+ "E_KEY_CLASS": [
+  "src/issuer/webauthn.js",
+  1
+ ],
+ "E_KEY_CLOSED": [
+  "src/issuer/key-register.js",
+  1
+ ],
+ "E_KEY_ORDER": [
+  "src/cbor.js",
+  1
+ ],
+ "E_KEY_PLACEMENT": [
+  "src/provision/issuer-endpoint.js",
+  8
+ ],
+ "E_KEY_TYPE": [
+  "src/cbor.js",
+  2
+ ],
+ "E_KEY_UNKNOWN": [
+  "src/executor/consumption-point.js",
+  1
+ ],
+ "E_KID": [
+  "src/cose.js",
+  4
+ ],
+ "E_LEASE_EXPIRED": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_LEASE_HELD": [
+  "src/store/soft/controller.js",
+  1
+ ],
+ "E_LEASE_STATE": [
+  "src/store/soft/controller.js",
+  2
+ ],
+ "E_LEASE_STORE": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_LOG_CONSISTENCY": [
+  "src/verifier/log.js",
+  1
+ ],
+ "E_MANDATE": [
+  "src/provision/steps.js",
+  1
+ ],
+ "E_MANDATE_CREDENTIAL": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_DIGEST": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_EXPIRED": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_EXPIRED_AT_ISSUE": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_HISTORY": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_HISTORY_MISSING": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_ISSUER_SIGNED": [
+  "src/verifier/index.js",
+  2
+ ],
+ "E_MANDATE_MISSING": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_MANDATE_M_OF_N": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_NOT_CURRENT": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_NOT_YET": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_POLICY": [
+  "src/verifier/mandate.js",
+  1
+ ],
+ "E_MANDATE_SCHEMA": [
+  "src/issuer/mandate.js",
+  1
+ ],
+ "E_MANDATE_SCOPE": [
+  "src/issuer/permit.js",
+  4
+ ],
+ "E_MANDATE_SIGNATURE": [
+  "src/issuer/mandate.js",
+  1
+ ],
+ "E_MANDATE_SIGNED": [
+  "src/provision/steps.js",
+  2
+ ],
+ "E_MANDATE_SIGNER": [
+  "src/verifier/index.js",
+  4
+ ],
+ "E_MANDATE_VALIDITY": [
+  "src/issuer/mandate.js",
+  4
+ ],
+ "E_MANDATE_VERSION": [
+  "src/git-hook/service.js",
+  2
+ ],
+ "E_MANDATE_WORKLOADS": [
+  "src/issuer/mandate.js",
+  2
+ ],
+ "E_MATERIAL_MISMATCH": [
+  "src/issuer/display.js",
+  2
+ ],
+ "E_MCP_ARGUMENTS": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_MCP_CONTENT_TYPE": [
+  "src/adapter/mcp/outcome.js",
+  1
+ ],
+ "E_MCP_FRAME": [
+  "src/adapter/mcp/frame.js",
+  3
+ ],
+ "E_MCP_JSON": [
+  "src/adapter/mcp/frame.js",
+  1
+ ],
+ "E_MCP_METHOD": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_MCP_NAME": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_MCP_SSE": [
+  "src/adapter/mcp/outcome.js",
+  1
+ ],
+ "E_MEAS_CONTINUITY": [
+  "src/meas/inventory-continuity.js",
+  2
+ ],
+ "E_MEAS_POOLED": [
+  "src/meas/clopper-pearson.js",
+  3
+ ],
+ "E_MEAS_REPORT_FORM": [
+  "src/meas/clopper-pearson.js",
+  1
+ ],
+ "E_MERGE_GROUP_PRS": [
+  "src/executor/github-hook/receipt.js",
+  1
+ ],
+ "E_MERGE_GROUP_SIZE": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_METHOD": [
+  "src/broker/canonical.js",
+  2
+ ],
+ "E_MISSING_TOKEN": [
+  "src/anchor/interop-tsa.js",
+  1
+ ],
+ "E_M_OF_N": [
+  "src/issuer/mandate.js",
+  1
+ ],
+ "E_NEW_TIP_OID": [
+  "src/executor/github-hook/receipt.js",
+  2
+ ],
+ "E_NONCE": [
+  "src/issuer/webauthn.js",
+  1
+ ],
+ "E_NONCE_REUSED": [
+  "src/issuer/owner.js",
+  3
+ ],
+ "E_NON_PREFERRED": [
+  "src/cbor.js",
+  1
+ ],
+ "E_NOT_ADMIN": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_NOT_APPROVABLE": [
+  "src/approver/approval.js",
+  1
+ ],
+ "E_NOT_ASSERTION_RECORD": [
+  "src/issuer/webauthn.js",
+  2
+ ],
+ "E_NOT_CONFIRMED": [
+  "src/provision/issuer-endpoint.js",
+  3
+ ],
+ "E_NOT_HARDWARE_KEY": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_NOT_PREPARED": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_NOT_PROJECTION": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_NOT_REQUESTED": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_NOT_SUSPENDED": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_NO_AS_OF": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_NO_CERTIFY": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_NO_CHALLENGE": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_NO_CONTINUATION": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_NO_LEASE": [
+  "src/issuer/github/runtime.js",
+  3
+ ],
+ "E_NO_OUTBOX": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_NO_PROVISIONING_EXTEND": [
+  "src/issuer/tpm-registration.js",
+  2
+ ],
+ "E_NO_PROVISIONING_INCREMENT": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_NO_TRANSLATOR": [
+  "src/issuer/display.js",
+  7
+ ],
+ "E_NTP_FORMAT": [
+  "src/time/nts-client.js",
+  4
+ ],
+ "E_NTP_KISS": [
+  "src/time/nts-client.js",
+  2
+ ],
+ "E_NTP_ORIGIN": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTP_SOCKET": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTP_TIMEOUT": [
+  "src/time/nts-client.js",
+  3
+ ],
+ "E_NTP_UNSYNC": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_AEAD": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_ALPN": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_CLOSED": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_CONNECT": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_COOKIES": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_ERROR": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_PROTOCOL": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTSKE_RECORD": [
+  "src/time/nts-client.js",
+  3
+ ],
+ "E_NTSKE_TIMEOUT": [
+  "src/time/nts-client.js",
+  1
+ ],
+ "E_NTS_AUTH": [
+  "src/time/nts-client.js",
+  6
+ ],
+ "E_NTS_CLOCK": [
+  "src/issuer/github/runtime.js",
+  1
+ ],
+ "E_NTS_INDEPENDENCE": [
+  "src/issuer/github/runtime.js",
+  2
+ ],
+ "E_NTS_SOURCES": [
+  "src/issuer/github/runtime.js",
+  4
+ ],
+ "E_NTS_TABLE": [
+  "src/issuer/github/runtime.js",
+  5
+ ],
+ "E_NTS_UNREACHABLE": [
+  "src/time/nts.js",
+  1
+ ],
+ "E_NUMBER": [
+  "src/executor/package.js",
+  3
+ ],
+ "E_NV_CHAIN": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_NV_CHAIN_ATTRS": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_NV_COUNTER": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_NV_ORDERLY": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_OP": [
+  "src/issuer/key-register.js",
+  2
+ ],
+ "E_OPERATOR_INPUT": [
+  "src/provision/issuer-endpoint.js",
+  10
+ ],
+ "E_ORIGIN": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_OUTBOX_ONCE": [
+  "src/broker/outbox.js",
+  1
+ ],
+ "E_OUTBOX_PATH": [
+  "src/broker/outbox.js",
+  1
+ ],
+ "E_OUTBOX_UNKNOWN": [
+  "src/broker/outbox.js",
+  1
+ ],
+ "E_OVER_CEILING": [
+  "src/issuer/rejection.js",
+  1
+ ],
+ "E_OWNER_KEY": [
+  "src/provision/rotate.js",
+  2
+ ],
+ "E_OWNER_KEY_EXISTS": [
+  "src/provision/rotate.js",
+  2
+ ],
+ "E_OWNER_KEY_PRESENT": [
+  "src/provision/steps.js",
+  1
+ ],
+ "E_PAIRING_CODE": [
+  "src/provision/agent.js",
+  6
+ ],
+ "E_PASSPORT_CONTRADICTION": [
+  "src/sealer/passport.js",
+  2
+ ],
+ "E_PASSPORT_UNTESTED": [
+  "src/sealer/passport.js",
+  5
+ ],
+ "E_PATH": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_PAYLOAD": [
+  "src/cose.js",
+  3
+ ],
+ "E_PERMIT_AUD": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_PERMIT_DIGEST": [
+  "src/broker/broker.js",
+  2
+ ],
+ "E_PERMIT_ENUM": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_PERMIT_EXPIRED": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_PERMIT_FORMAT": [
+  "src/executor/consumption-point.js",
+  1
+ ],
+ "E_PERMIT_MISSING": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_PERMIT_NOT_YET": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_PERMIT_PACKAGE": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_PERMIT_REF": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_PERMIT_REPLAY": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_PERMIT_SIGNATURE": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_PERMIT_STRUCTURE": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_PERMIT_TIME": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_PERMIT_TIME_TRUSTED": [
+  "src/executor/consumption-point.js",
+  1
+ ],
+ "E_PERMIT_TTL": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_PG_AUTH": [
+  "src/db/pg-client.js",
+  4
+ ],
+ "E_PG_CONNECTION": [
+  "src/db/pg-client.js",
+  4
+ ],
+ "E_PG_PROTOCOL": [
+  "src/db/pg-client.js",
+  2
+ ],
+ "E_PG_RESPONSE_LOST": [
+  "src/db/adapter.js",
+  2
+ ],
+ "E_PIN": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_PINNED_KEY": [
+  "src/anchor/interop-tsa.js",
+  3
+ ],
+ "E_PIN_UNSIGNED_KEY": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_POLICY_ANCHOR_GRACE": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_POLICY_BATCH_MAX": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_POLICY_DENIED": [
+  "src/issuer/permit.js",
+  3
+ ],
+ "E_POLICY_DIGEST": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_POLICY_MISSING": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_POLICY_SIGNATURE": [
+  "src/git-hook/service.js",
+  1
+ ],
+ "E_POLICY_SIGNER": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_POLICY_TABLES": [
+  "src/broker/broker.js",
+  2
+ ],
+ "E_POLICY_TIME_ERROR": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_POLL": [
+  "src/executor/github-hook/fallback.js",
+  1
+ ],
+ "E_PORT": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_PRECONDITION_FAILED": [
+  "src/issuer/break-glass.js",
+  11
+ ],
+ "E_PREREG_DENOMINATOR": [
+  "src/meas/prereg.js",
+  1
+ ],
+ "E_PREREG_LATE": [
+  "src/meas/prereg.js",
+  1
+ ],
+ "E_PREREG_METRICS": [
+  "src/meas/prereg.js",
+  1
+ ],
+ "E_PREREG_REPORT_FORM": [
+  "src/meas/prereg.js",
+  1
+ ],
+ "E_PREREG_THRESHOLD": [
+  "src/meas/prereg.js",
+  1
+ ],
+ "E_PREREG_UNIT": [
+  "src/meas/prereg.js",
+  1
+ ],
+ "E_PROBE_CEILING": [
+  "src/broker/probe.js",
+  1
+ ],
+ "E_PROBE_TOKEN": [
+  "src/broker/probe.js",
+  3
+ ],
+ "E_PROBE_TOKEN_LIVE": [
+  "src/broker/probe.js",
+  1
+ ],
+ "E_PROJECTION_VERSION": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_PROTECTED": [
+  "src/cose.js",
+  7
+ ],
+ "E_PROVES_CEILING": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_PROVISIONING": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_QUERY": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_RANGE": [
+  "src/cbor.js",
+  2
+ ],
+ "E_REATTESTATION": [
+  "src/issuer/github/integration.js",
+  3
+ ],
+ "E_REATTESTATION_IDS": [
+  "src/issuer/tpm-registration.js",
+  1
+ ],
+ "E_REATTESTATION_REQUIRED": [
+  "src/issuer/github/runtime.js",
+  5
+ ],
+ "E_RECEIPT": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_RECEIPT_CHAIN": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_RECEIPT_DIR_DAMAGED": [
+  "src/issuer/github/runtime.js",
+  1
+ ],
+ "E_RECEIPT_DUPLICATE": [
+  "src/issuer/github/runtime.js",
+  1
+ ],
+ "E_RECEIPT_ENUM": [
+  "src/verifier/receipt.js",
+  4
+ ],
+ "E_RECEIPT_FIELD": [
+  "src/verifier/receipt.js",
+  5
+ ],
+ "E_RECEIPT_MISSING": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_RECONCILE_FIRST": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_RECONCILING": [
+  "src/store/soft/file-store.js",
+  4
+ ],
+ "E_RECORD_FORMAT": [
+  "src/issuer/webauthn.js",
+  2
+ ],
+ "E_RECOVERY_KEY": [
+  "src/provision/rotate.js",
+  2
+ ],
+ "E_RECOVERY_NOT_PINNED": [
+  "src/provision/rotate.js",
+  1
+ ],
+ "E_REGISTER_KID": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_REGISTRATION_DUPLICATE": [
+  "src/approver/registration.js",
+  1
+ ],
+ "E_REGISTRATION_INPUT": [
+  "src/approver/registration.js",
+  11
+ ],
+ "E_REGISTRATION_KEY": [
+  "src/approver/registration.js",
+  4
+ ],
+ "E_RELEASE_IN_VETO": [
+  "src/issuer/lease-queue.js",
+  1
+ ],
+ "E_RELEASE_MISMATCH": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_REPLAY": [
+  "src/issuer/rejection.js",
+  4
+ ],
+ "E_REPLICA": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_REPO": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_RESERVED": [
+  "src/cbor.js",
+  1
+ ],
+ "E_RESOURCE_TYPE": [
+  "src/anchor/obligation.js",
+  1
+ ],
+ "E_RESPONSE": [
+  "src/broker/wire.js",
+  2
+ ],
+ "E_RETIRE_COMPROMISED": [
+  "src/issuer/key-register.js",
+  1
+ ],
+ "E_REVOCATION_MISSING": [
+  "src/verifier/permit.js",
+  1
+ ],
+ "E_REVOKED_EPOCH": [
+  "src/executor/consumption-point.js",
+  2
+ ],
+ "E_REVOKED_JTI": [
+  "src/executor/consumption-point.js",
+  2
+ ],
+ "E_REVOKED_WRITER_EPOCH": [
+  "src/executor/consumption-point.js",
+  2
+ ],
+ "E_REVOKE_NOT_COMPROMISE": [
+  "src/issuer/key-register.js",
+  1
+ ],
+ "E_RISK_FLAG_REMOVED": [
+  "src/xlt/registry.js",
+  1
+ ],
+ "E_ROLE": [
+  "src/issuer/webauthn.js",
+  1
+ ],
+ "E_RP_ID": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_RULESETS": [
+  "src/provision/rulesets.js",
+  1
+ ],
+ "E_SALT_REPEAT": [
+  "src/sealer/structure.js",
+  1
+ ],
+ "E_SAMPLING_GAP": [
+  "src/issuer/solo.js",
+  2
+ ],
+ "E_SAMPLING_INTERVAL": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_SAMPLING_RATE": [
+  "src/issuer/solo.js",
+  3
+ ],
+ "E_SAMPLING_SCHEMA": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_SAMPLING_SIGNATURE": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_SCHEMA": [
+  "src/store/soft/record.js",
+  6
+ ],
+ "E_SCHEMA_UNPINNED": [
+  "src/xlt/registry.js",
+  1
+ ],
+ "E_SCHEME": [
+  "src/broker/canonical.js",
+  1
+ ],
+ "E_SEAL30_EXTERNAL_ENTITY": [
+  "src/issuer/policy-loader.js",
+  4
+ ],
+ "E_SEAL30_NONDETERMINISTIC": [
+  "src/issuer/policy-loader.js",
+  2
+ ],
+ "E_SEAL30_PERMIT_OVERRIDE": [
+  "src/issuer/policy-loader.js",
+  1
+ ],
+ "E_SEAL30_REFERENCE": [
+  "src/issuer/policy-loader.js",
+  1
+ ],
+ "E_SEAL_REJECTED": [
+  "src/issuer/rejection.js",
+  2
+ ],
+ "E_SECRET_IN_RECEIPT": [
+  "src/broker/receipt-guard.js",
+  2
+ ],
+ "E_SELF_ATTESTATION": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_SENTENCE_HUNK": [
+  "src/xlt/file-diff-2.js",
+  2
+ ],
+ "E_SEQ": [
+  "src/store/soft/store.js",
+  2
+ ],
+ "E_SERVER_STATEMENT": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_SERVER_UNTRUSTED": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_SIGNATURE": [
+  "src/cose.js",
+  4
+ ],
+ "E_SIGNER_UNKNOWN": [
+  "src/executor/consumption-point.js",
+  3
+ ],
+ "E_SIGN_COUNT": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_SIMPLE": [
+  "src/cbor.js",
+  2
+ ],
+ "E_SNAPSHOT_BEHIND": [
+  "src/verifier/index.js",
+  1
+ ],
+ "E_SNAPSHOT_STALE": [
+  "src/executor/consumption-point.js",
+  2
+ ],
+ "E_SOFT_STORE_MODE": [
+  "src/store/soft/config.js",
+  1
+ ],
+ "E_SPEC_VERSION_UNSUPPORTED": [
+  "src/spec-version.js",
+  1
+ ],
+ "E_STALE_EPOCH": [
+  "src/store/soft/store.js",
+  1
+ ],
+ "E_STATE": [
+  "src/issuer/state-table.js",
+  3
+ ],
+ "E_STEP_ORDER": [
+  "src/provision/issuer-endpoint.js",
+  9
+ ],
+ "E_STORE_COUNT": [
+  "src/store/soft/config.js",
+  1
+ ],
+ "E_STORE_EXISTS": [
+  "src/provision/steps.js",
+  1
+ ],
+ "E_STORE_FILE": [
+  "src/store/soft/file-store.js",
+  6
+ ],
+ "E_STORE_FILES": [
+  "src/store/soft/file-store.js",
+  1
+ ],
+ "E_STORE_ROLLBACK": [
+  "src/store/soft/file-store.js",
+  4
+ ],
+ "E_STRUCTURE": [
+  "src/cose.js",
+  7
+ ],
+ "E_SURFACE": [
+  "src/adapter/mcp/surface.js",
+  2
+ ],
+ "E_SURROGATE": [
+  "src/jcs.js",
+  2
+ ],
+ "E_SUSPENDED": [
+  "src/broker/broker.js",
+  1
+ ],
+ "E_TAG": [
+  "src/cbor.js",
+  1
+ ],
+ "E_TARGET_ROUTING": [
+  "src/issuer/caid.js",
+  1
+ ],
+ "E_TARGET_SCOPE": [
+  "src/git-hook/scope.js",
+  1
+ ],
+ "E_TARGET_SCOPE_SCHEMA": [
+  "src/executor/consumption-point.js",
+  1
+ ],
+ "E_TARGET_SOURCE": [
+  "src/issuer/caid.js",
+  1
+ ],
+ "E_TIME": [
+  "src/executor/consumption-point.js",
+  2
+ ],
+ "E_TIMELOCK": [
+  "src/issuer/solo.js",
+  1
+ ],
+ "E_TIME_ERROR_BOUND": [
+  "src/time/nts.js",
+  1
+ ],
+ "E_TIME_ERROR_BOUND_ZERO": [
+  "src/executor/consumption-point.js",
+  1
+ ],
+ "E_TIMING": [
+  "src/issuer/policy-loader.js",
+  3
+ ],
+ "E_TOP_ORIGIN": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_TRAILING": [
+  "src/cbor.js",
+  1
+ ],
+ "E_TRANSFORM_HOST": [
+  "src/broker/transform.js",
+  1
+ ],
+ "E_TRANSFORM_SHAPE": [
+  "src/broker/transform.js",
+  5
+ ],
+ "E_TRANSFORM_UNKNOWN": [
+  "src/broker/transform.js",
+  1
+ ],
+ "E_TRANSLATOR_NONDETERMINISTIC": [
+  "src/xlt/render.js",
+  1
+ ],
+ "E_TRANSLATOR_UNMEASURED": [
+  "src/xlt/registry.js",
+  3
+ ],
+ "E_TRANSLATOR_UNSIGNED": [
+  "src/xlt/registry.js",
+  1
+ ],
+ "E_TRANSLATOR_WASM": [
+  "src/xlt/registry.js",
+  1
+ ],
+ "E_TRUNCATED": [
+  "src/cbor.js",
+  1
+ ],
+ "E_TSA_IMPRINT": [
+  "src/anchor-tsa.js",
+  2
+ ],
+ "E_TUNNEL": [
+  "src/provision/tunnel.js",
+  1
+ ],
+ "E_TWO_WRITABLE_STORES": [
+  "src/store/soft/config.js",
+  1
+ ],
+ "E_TYP": [
+  "src/cose.js",
+  4
+ ],
+ "E_TYPE": [
+  "src/cbor.js",
+  3
+ ],
+ "E_UNKNOWN_AUTHENTICATOR": [
+  "src/issuer/attestation.js",
+  1
+ ],
+ "E_UNKNOWN_KEY": [
+  "src/issuer/key-register.js",
+  1
+ ],
+ "E_UNKNOWN_MIP_VERSION": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_UNKNOWN_PROJECTION_VERSION": [
+  "src/verifier/receipt.js",
+  1
+ ],
+ "E_UNPINNED": [
+  "src/anchor/interop-tsa.js",
+  1
+ ],
+ "E_UNPROTECTED": [
+  "src/cose.js",
+  1
+ ],
+ "E_UNRESOLVED": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_UNSUPPORTED": [
+  "src/ui/interactive.js",
+  1
+ ],
+ "E_UNSUPPORTED_VERSION": [
+  "src/issuer/permit.js",
+  3
+ ],
+ "E_UP": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_UTF8": [
+  "src/cbor.js",
+  2
+ ],
+ "E_UV": [
+  "src/webauthn/checks.js",
+  1
+ ],
+ "E_WEBHOOK_FOREIGN": [
+  "src/executor/github-hook/probe.js",
+  1
+ ],
+ "E_WEBHOOK_UNREACHABLE": [
+  "src/executor/github-hook/probe.js",
+  2
+ ],
+ "E_WIRE_DIGEST": [
+  "src/broker/receipt-guard.js",
+  1
+ ],
+ "E_WORKLOADS": [
+  "src/issuer/github/integration.js",
+  1
+ ],
+ "E_WRITER_BASELINE": [
+  "src/provision/steps.js",
+  4
+ ],
+ "E_WRITER_BASELINE_DIGEST": [
+  "src/verifier/writer-baseline.js",
+  1
+ ],
+ "E_WRITER_BASELINE_EXISTS": [
+  "src/provision/steps.js",
+  1
+ ],
+ "E_WRITER_BASELINE_SCHEMA": [
+  "src/issuer/github/writer-baseline.js",
+  2
+ ],
+ "E_WRITER_BASELINE_SCOPE": [
+  "src/issuer/github/writer-baseline.js",
+  1
+ ],
+ "E_WRITER_BASELINE_SIGNATURE": [
+  "src/issuer/github/writer-baseline.js",
+  2
+ ],
+ "E_WRITER_EPOCH_UNVERIFIABLE": [
+  "src/verifier/permit.js",
+  1
+ ]
+}

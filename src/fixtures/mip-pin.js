@@ -30,3 +30,8 @@ export const MIP_AT_SHA256 = 'de9677ad8e30905689c7ff54a7244bb00771725b6a3bf7168c
 // above is the reproduction target of MIP_LAYER=12at.
 export const MIP_AU_FILE = 'spec/mip/riftseal-mip-v1.2au.md';
 export const MIP_AU_SHA256 = 'd2d6381d70d8498d61b77e734a353f3840ff972c5236ef505ab436f4eda09dc7';
+// MIP 1.2av (semakor-a-1): the empty layer of the sémakör A series (changes12av.py over 1.2au, the 1.2au annex frozen), the
+// default layer of the generator. The P11 meta test (MIP-CONF-385, MIP-CONF-855, P13) reads it; the README numbers stay on 1.2au,
+// whose pin above is the reproduction target of MIP_LAYER=12au; every other consumer stays on 1.2at.
+export const MIP_AV_FILE = 'spec/mip/riftseal-mip-v1.2av.md';
+export const MIP_AV_SHA256 = '575e4f419f0cfcb64ea188c61628e5c2e5ca1151cf38de9c3ca8747864031635';
