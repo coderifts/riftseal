@@ -6,7 +6,7 @@
     {
       "object": "server-statement",
       "code": "E_SPEC_VERSION_UNSUPPORTED",
-      "message": "unsupported spec version \"9.9zz\" in the server-statement protected header: this verifier knows 1.2ar, 1.2as, 1.2at (and objects without the field, read as 1.2ar)"
+      "message": "unsupported spec version \"9.9zz\" in the server-statement protected header: this verifier knows 1.2ar, 1.2as, 1.2at, 1.2av (and objects without the field, read as 1.2ar)"
     }
   ]
 }

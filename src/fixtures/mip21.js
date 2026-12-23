@@ -1,7 +1,7 @@
 // Machine reading of the MIP 2.1 field table and the 5.1 output table (the English MIP 1.2as) (per object: field path, key, CBOR type) for the schema generator
 // and for measuring the fixtures against the table. 2.1 is normative (MIP-SEAL-24): the schema mirrors it.
 import { readFileSync } from 'node:fs';
-import { MIP_AT_FILE } from './mip-pin.js';
+import { MIP_AT_FILE, MIP_AV_FILE } from './mip-pin.js';
 
 const mipUrl = (file) => new URL(`../../${file ?? MIP_AT_FILE}`, import.meta.url);
 const NON_COSE = {
@@ -87,7 +87,8 @@ export function readTable21(file) {
 
 /** Field names of table 5.1 and the closed list of `proves_ceiling` (the codes of the closed-list paragraph, in order). */
 export function readTable51() {
-  const text = readFileSync(mipUrl(MIP_AT_FILE), 'utf8');
+  // semakor-a-3b (1.2av): the 5.1 table of the current edition (the optional receipt_chain_head row, the decision_auto ceiling)
+  const text = readFileSync(mipUrl(MIP_AV_FILE), 'utf8');
   const sec = text.slice(text.indexOf('### 5.1'), text.indexOf('## 6.'));
   const rows = [...sec.matchAll(/^\| `([a-z_]+)` \| (.*?) \|/gm)];
   // MIP 1.2ao: the optional row (failure_report) is not a required output field

@@ -7,9 +7,9 @@ import json
 SPEC_VERSION_LABEL = "spec_version"
 CRIT_LABEL = 2
 LEGACY_SPEC_VERSION = "1.2ar"
-CURRENT_SPEC_VERSION = "1.2as"  # schema-3 (1.2as U-198)
-SPEC_VERSIONS = ("1.2ar", "1.2as", "1.2at")  # schema-4 (1.2at U-200): the key change row of MIP-DEF-22
-LATEST_SPEC_VERSION = "1.2at"
+CURRENT_SPEC_VERSION = "1.2av"  # schema-3 (1.2as U-198); semakor-a-3b (1.2av, MIP-VER-33)
+SPEC_VERSIONS = ("1.2ar", "1.2as", "1.2at", "1.2av")  # schema-4 (1.2at U-200): the key change row of MIP-DEF-22; 1.2av: the Permit decision
+LATEST_SPEC_VERSION = "1.2av"
 KEY_CHANGE_TYP = "application/vnd.riftseal.key-change.v1+cwt"
 E_SPEC_VERSION_UNSUPPORTED = "E_SPEC_VERSION_UNSUPPORTED"
 TABLE_TYPS = (

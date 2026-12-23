@@ -161,6 +161,7 @@
         "none_invalid_receipt",
         "none_invalid_permit",
         "decision_observe",
+        "decision_auto",
         "decision_countersign",
         "decision_policy",
         "decision_time_error_bound",

@@ -11,15 +11,19 @@ export const SPEC_VERSION_LABEL = 'spec_version';
 export const CRIT_LABEL = 2;
 /** The table version of an object or a bundle without the field. */
 export const LEGACY_SPEC_VERSION = '1.2ar';
-/** The table version a producer writes now (schema-3, 1.2as U-198: the four receipt fields of D8 and the optional failure report fields). */
-export const CURRENT_SPEC_VERSION = '1.2as';
+/**
+ * The table version a producer writes now (schema-3, 1.2as U-198: the four receipt fields of D8 and the optional failure report fields;
+ * semakor-a-3b, 1.2av: the Permit `decision` and `auto_pattern` fields and the interactive pattern's three fields).
+ */
+export const CURRENT_SPEC_VERSION = '1.2av';
 /**
  * The table versions this implementation knows (the verifiers hold one closed table per version). schema-4 (1.2at U-200): 1.2at adds
- * the key change row of MIP-DEF-22; its other rows are those of 1.2as.
+ * the key change row of MIP-DEF-22; its other rows are those of 1.2as. semakor-a-3b (1.2av, MIP-VER-33): 1.2av changes the Permit rows
+ * (`decision`, `auto_pattern`) and the policy's `interactive_patterns` element; its other rows are those of 1.2at.
  */
-export const SPEC_VERSIONS = Object.freeze(['1.2ar', '1.2as', '1.2at']);
-/** schema-4 (1.2at U-200): the newest table version (the schemas/ files mirror it). */
-export const LATEST_SPEC_VERSION = '1.2at';
+export const SPEC_VERSIONS = Object.freeze(['1.2ar', '1.2as', '1.2at', '1.2av']);
+/** schema-4 (1.2at U-200), semakor-a-3b (1.2av): the newest table version (the schemas/ files mirror it). */
+export const LATEST_SPEC_VERSION = '1.2av';
 /** schema-4 (1.2at U-200): the owner key change object of MIP-DEF-22, a 2.1 object since table version 1.2at. */
 export const KEY_CHANGE_TYP = 'application/vnd.riftseal.key-change.v1+cwt';
 export const E_SPEC_VERSION_UNSUPPORTED = 'E_SPEC_VERSION_UNSUPPORTED';
@@ -43,7 +47,7 @@ export const TABLE_TYPS = Object.freeze([
  * schema-4 (1.2at U-200): an object carries its own table version: the version in which its row last changed. The key change object
  * is written as 1.2at (its row is new there); every other 2.1 object stays at 1.2as, whose rows 1.2at does not change.
  */
-const OWN_VERSION = Object.freeze({ [KEY_CHANGE_TYP]: '1.2at' });
+const OWN_VERSION = Object.freeze({ [KEY_CHANGE_TYP]: '1.2at', 'application/vnd.riftseal.permit.v1+cwt': '1.2av' });
 
 /** The spec version a producer writes for `typ` by default: the object's own table version on a 2.1 object, none elsewhere. */
 export const defaultSpecVersion = (typ) => (TABLE_TYPS.includes(typ) ? OWN_VERSION[typ] ?? CURRENT_SPEC_VERSION : null);

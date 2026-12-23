@@ -1,4 +1,4 @@
-; policy.v1.cddl: generated from the MIP 1.2at 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; policy.v1.cddl: generated from the MIP 1.2av 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 policy = {
   6: uint,  ; iat (2.1: uint)
@@ -12,7 +12,7 @@ policy = {
   "margin": uint,  ; margin (2.1: uint)
   "read_operations": [* any],  ; read_operations (2.1: array)
   "inference_egress": { * (tstr / int) => any },  ; inference_egress (2.1: map)
-  "interactive_patterns": [* any],  ; interactive_patterns (2.1: array)
+  "interactive_patterns": [* policy-interactive-patterns-elem],  ; interactive_patterns (2.1: array (map))
   "anchor_sources": [* { * (tstr / int) => any }],  ; anchor_sources (2.1: array (map))
   "countersign_deadline": uint,  ; countersign_deadline (2.1: uint)
   "classification_table": { * (tstr / int) => any },  ; classification_table (2.1: map)
@@ -33,6 +33,18 @@ policy = {
   "translator_digests": [* bstr .size 32],  ; translator_digests (2.1: array (bstr, 32))
   ? "db_servers": [* policy-db-servers-elem],  ; db_servers (2.1: array (map), optional)
   ? "model_provider_hosts": [* tstr],  ; model_provider_hosts (2.1: array (tstr), optional)
+}
+
+policy-interactive-patterns-elem = {
+  "name": tstr,  ; interactive_patterns[].name (2.1: tstr)
+  ? "count_limit": uint,  ; interactive_patterns[].count_limit (2.1: uint, optional)
+  ? "task_seconds": uint,  ; interactive_patterns[].task_seconds (2.1: uint, optional)
+  ? "host": tstr,  ; interactive_patterns[].host (2.1: tstr, optional)
+  ? "method": tstr,  ; interactive_patterns[].method (2.1: tstr, optional)
+  ? "route_template": tstr,  ; interactive_patterns[].route_template (2.1: tstr, optional)
+  ? "idempotent": bool,  ; interactive_patterns[].idempotent (2.1: bool, optional)
+  ? "reversibility": tstr,  ; interactive_patterns[].reversibility (2.1: tstr, optional)
+  ? "translator": tstr,  ; interactive_patterns[].translator (2.1: tstr, optional)
 }
 
 policy-db-servers-elem = {

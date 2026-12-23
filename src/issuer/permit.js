@@ -295,7 +295,10 @@ function buildPermit(iss, req, d, decision) {
     ['package_digest', d], ['policy_digest', iss.policy.digest], ['mandate_digest', iss.mandate.digest],
     ['policy_epoch', iss.policyEpoch], ['mandate_epoch', iss.mandateEpoch], ['secret_ref', req.get('secret_ref')],
     ['broker_transform', req.get('broker_transform')], ['attestation_profile', iss.config.attestationProfile],
-    ['approvals', decision.approvals], ['approvals_satisfied', !decision.auto && decision.approvals.length > 0], ['binding_index', req.get('binding_index')],
+    ['approvals', decision.approvals], ['approvals_satisfied', !decision.auto && decision.approvals.length > 0],
+    // semakor-a-3b (1.2av, MIP-VER-33): how the Permit was decided; an automatic one names the pattern autoAllowed read
+    ['decision', decision.auto ? 'auto' : 'human'], ...(decision.auto ? [['auto_pattern', req.get('interactive').get('pattern')]] : []),
+    ['binding_index', req.get('binding_index')],
     ['target_scope', req.get('target_scope')], ['inventory_state', iss.config.inventory(req.get('target_scope'))],
     ['enforcement', iss.config.enforcement], ['mip_version', MIP_VERSION],
   ]);

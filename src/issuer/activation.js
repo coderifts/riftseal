@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { verify as coseVerify } from '../cose.js';
 import { decode, encode } from '../cbor.js';
 import { digest } from '../digest.js';
-import { checkPayload } from '../verifier/schema.js';
+import { checkPayloadAt } from '../verifier/schema.js';
 import { BadRequest } from './rejection.js';
 import { checkBody, ACTIVATE_REQUEST } from './wire.js';
 import { TYP, MIP_VERSION, LEEWAY, MIN_NONCE, GIT_OID_LENGTH } from './constants.js';
@@ -59,8 +59,9 @@ function openEvidence(iss, bytes, permit) {
 /** The payload of a Permit signed with this issuer's key (checked against the 2.1 row), or null. */
 export function openPermit(iss, bytes) {
   try {
-    const payload = decode(coseVerify(bytes, iss.signer.publicKey, { expectedTyp: TYP.permit }).payload);
-    checkPayload('permit', payload);
+    const v = coseVerify(bytes, iss.signer.publicKey, { expectedTyp: TYP.permit });
+    const payload = decode(v.payload);
+    checkPayloadAt('permit', payload, v.specVersion); // semakor-a-3b: the Permit's own table version (1.2av: decision)
     return payload;
   } catch {
     return null;

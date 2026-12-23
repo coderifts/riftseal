@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/policy.v1.schema.json",
   "title": "policy (JSON projection)",
-  "description": "Generated from the MIP 1.2at 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
+  "description": "Generated from the MIP 1.2av 2.1 field table; projection: integer map key → decimal text key, bstr → unpadded base64url text (MIP-SEAL-24). The CDDL is normative for the CBOR object.",
   "type": "object",
   "properties": {
     "6": {
@@ -50,7 +50,44 @@
     },
     "interactive_patterns": {
       "type": "array",
-      "items": {}
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "count_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "task_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "host": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "route_template": {
+            "type": "string"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "reversibility": {
+            "type": "string"
+          },
+          "translator": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
     },
     "anchor_sources": {
       "type": "array",

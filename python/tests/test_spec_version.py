@@ -64,7 +64,7 @@ def test_unknown_version_is_unsupported_not_schema(name, obj, where):
 
 def test_shared_text():
     assert unsupported_message("the receipt protected header", "9.9zz") == (
-        'unsupported spec version "9.9zz" in the receipt protected header: this verifier knows 1.2ar, 1.2as, 1.2at '
+        'unsupported spec version "9.9zz" in the receipt protected header: this verifier knows 1.2ar, 1.2as, 1.2at, 1.2av '
         "(and objects without the field, read as 1.2ar)")
 
 

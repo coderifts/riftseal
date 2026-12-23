@@ -421,6 +421,9 @@ def effective_proves(x):
     if not accepting(x["issuer"]):
         caps.append(("none", "none_invalid_permit"))
     caps.append(x["row"])
+    # semakor-a-3b (1.2av, MIP-VER-33): an automatic decision of a 1.2av Permit: the request is not in the bundle, the ceiling is decision
+    if x.get("auto_decision"):
+        caps.append(("decision", "decision_auto"))
     if x["countersign"] != "valid":
         caps.append(("decision", "decision_countersign"))
     if not x["policy_accepted"]:

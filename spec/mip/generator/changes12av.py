@@ -5,7 +5,10 @@
 # section 0), applies the items of section 17.6 as exact, single-occurrence edits and regenerates annex 18 from the live grep of src/.
 # semakor-a-2: MIP-PROTO-8 lists the time-error codes of MIP-PROTO-41; the optional pin element `receipt_chain_head` (2.1, beside
 # `log_checkpoints[]`), the population of a pin, the new rule MIP-VER-32, the new tests MIP-CONF-899…MIP-CONF-903 and the optional
-# 5.1 field `receipt_chain_head`. The 2.1 object tables are unchanged and spec_version stays 1.2at. No U identifier is introduced.
+# 5.1 field `receipt_chain_head`. No U identifier is introduced.
+# semakor-a-3b: the 2.1 Permit rows `decision` and `auto_pattern`, the policy `interactive_patterns` element with its idempotent,
+# reversibility and translator fields, the new rule MIP-VER-33 with the proves ceiling `decision_auto`, the new tests
+# MIP-CONF-904…MIP-CONF-909; the 2.1 Permit and policy tables change and spec_version steps to 1.2av.
 # MIP_LAYER=12au keeps reproducing 1.2au byte for byte.
 import changes12aq as AQ
 import changes12as as AS
@@ -22,14 +25,19 @@ TIME_CODES = ["E_NTS_SOURCES", "E_NTS_INDEPENDENCE", "E_NTS_UNREACHABLE", "E_NTS
 
 RELEASE = ("the items of section 17.6: the receipt chain head of the pin (the optional pin element `receipt_chain_head`, the new rule "
            "MIP-VER-32, the new tests MIP-CONF-899…MIP-CONF-903, the new code E_RECEIPT_CHAIN_HEAD and the optional `receipt_chain_head` "
-           "field of the 5.1 output) and the time-error codes of MIP-PROTO-41 in the closed list of MIP-PROTO-8; the 2.1 object tables are "
-           "unchanged and `spec_version` stays `1.2at`")
+           "field of the 5.1 output), the time-error codes of MIP-PROTO-41 in the closed list of MIP-PROTO-8, and the Permit `decision` "
+           "(the new rule MIP-VER-33, the new tests MIP-CONF-904…MIP-CONF-909, the new codes E_PERMIT_DECISION and E_PERMIT_AUTO, the "
+           "proves ceiling `decision_auto`); the 2.1 Permit and policy tables change and spec_version steps to 1.2av")
 
 ITEMS_17_6 = [
     ("Pin", "normative", "receipt_chain_head element of the pin material; the population of a pin"),
     ("Verifier", "normative", "the receipt is placed against the pinned head; E_RECEIPT_CHAIN_HEAD on a contradiction"),
     ("Output", "normative", "the conditional receipt_chain_head object of the 5.1 output"),
     ("Issuer", "normative", "MIP-PROTO-8 lists the time-error codes of MIP-PROTO-41"),
+    ("Permit", "normative", "decision and auto_pattern in the 2.1 Permit table; the interactive pattern's idempotent, reversibility and "
+     "translator fields; table version 1.2av"),
+    ("Verifier", "normative", "MIP-VER-33: the automatic decision is checked against the mandate and the policy; its proves ceiling is "
+     "decision; E_PERMIT_DECISION and E_PERMIT_AUTO"),
 ]
 
 PROTO_8_CODES_OLD = (" and `E_SEAL_REJECTED` (the pre-seal rejection of the sealer, MIP-SEAL-17; beside the `field_path` the `rule` field is "
@@ -78,8 +86,68 @@ CONF_ROWS = [
 ]
 CONF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | T18 | 1.2av |" for n, kind, text in CONF_ROWS)
 
-OUT_51 = ("| `receipt_chain_head` | present only when the pin carries the element; an object with relation (at_head, "
-          "below_head, beyond_head) and membership (proven, unproven). | MIP-VER-32 |")
+OUT_51 = ("| `receipt_chain_head` | optional; present only when the pin carries the element and the receipt is placed against it; an "
+          "object with relation (at_head, below_head, beyond_head) and membership (proven, unproven). | MIP-VER-32 |")
+
+# semakor-a-3b (MIP-VER-33): the Permit decision, the interactive pattern's three fields, the auto proves ceiling
+DEC_CONF = [f"MIP-CONF-{n}" for n in range(904, 910)]
+PERMIT_ROWS = ("| `decision` | `decision` (tstr) | tstr ∈ {`human`, `auto`}, optional | required (1.2av); human or auto: how the Permit "
+               "was decided. MIP-UI-1, MIP-VER-33 |\n"
+               "| `auto_pattern` | `auto_pattern` (tstr) | tstr, optional | present if and only if decision is auto (1.2av); the name of "
+               "the auto_permit_allowlist entry of the mandate under which the Permit was issued. MIP-UI-1, MIP-VER-33 |")
+PATTERN_OLD = ("the classification by the broker and the disjunction of MIP-SEAL-18 are based on the `host` / `route_template` pair "
+               "(1.2aq U-142) |")
+PATTERN_NEW = ("the classification by the broker and the disjunction of MIP-SEAL-18 are based on the `host` / `route_template` pair "
+               "(1.2aq U-142); idempotent (bool), reversibility (tstr, exact or other), translator (tstr, the translator type the "
+               "pattern is bound to); normative since 1.2av; read by MIP-UI-1 and MIP-VER-33 |")
+PATTERN_ROWS = "\n".join([
+    "| `interactive_patterns[].name` | `name` (tstr) | tstr | the name of the pattern, the name the mandate's `auto_permit_allowlist` and a request's `interactive.pattern` use (MIP-UI-1) |",
+    "| `interactive_patterns[].count_limit` | `count_limit` (tstr) | uint, optional | the Permits per pattern and task (MIP-UI-2) |",
+    "| `interactive_patterns[].task_seconds` | `task_seconds` (tstr) | uint, optional | the time budget of the task from its first interactive Permit, integer seconds (MIP-UI-2) |",
+    "| `interactive_patterns[].host` | `host` (tstr) | tstr, optional | the host of the pattern (1.2aq U-142) |",
+    "| `interactive_patterns[].method` | `method` (tstr) | tstr, optional | the method of the pattern (1.2aq U-142) |",
+    "| `interactive_patterns[].route_template` | `route_template` (tstr) | tstr, optional | the route template of the pattern (1.2aq U-142) |",
+    "| `interactive_patterns[].idempotent` | `idempotent` (tstr) | bool, optional | whether the operation is idempotent; normative since 1.2av; an automatic Permit requires true (MIP-UI-1, MIP-VER-33) |",
+    "| `interactive_patterns[].reversibility` | `reversibility` (tstr) | tstr, optional | `exact` or other; normative since 1.2av; an automatic Permit requires `exact` (MIP-UI-1, MIP-VER-33) |",
+    "| `interactive_patterns[].translator` | `translator` (tstr) | tstr, optional | the translator type the pattern is bound to; normative since 1.2av; an automatic Permit requires `F2` (MIP-UI-1, MIP-VER-33) |",
+])
+VER_33 = ("| MIP-VER-33 | MUST | For a Permit of table version 1.2av or later the verifier reads decision. A Permit without decision, a "
+          "human Permit with auto_pattern, or a receipt whose decision differs from the Permit's is E_PERMIT_DECISION and the bundle is "
+          "invalid. For decision auto the verifier requires no approval assertions, auto_pattern named in the mandate's "
+          "auto_permit_allowlist, and the named pattern present in the policy's interactive_patterns with idempotent true, "
+          "reversibility exact and translator F2; any of these failing is E_PERMIT_AUTO and the bundle is invalid. The bundle does not "
+          "carry the request and the issuer does not match the request's content to the pattern (MIP-UI-1 reads the name the request "
+          "itself names), so for decision auto the proves ceiling is decision, not request, until a later profile carries the request "
+          "and its classification in the bundle (the broker, the broker round). For decision human the approval checks of MIP-VER-20 "
+          "apply unchanged. Permits of earlier table versions are checked as before. | 1.2av; MIP-UI-1; MIP-VER-28; MIP-OBJ-38 |")
+CEILING_OLD = "`decision_observe` → `decision` (MIP-VER-16 (1), MIP-VER-18); "
+CEILING_NEW = ("`decision_observe` → `decision` (MIP-VER-16 (1), MIP-VER-18); `decision_auto` → `decision` (a Permit of table version "
+               "1.2av or later with `decision` `auto`, MIP-VER-33); ")
+DEC_ROWS = [
+    ("904", "positive", "T26", "A Permit of table version 1.2av with `decision` `auto` and `auto_pattern` a name of the mandate's "
+     "`auto_permit_allowlist`, the policy's pattern of that name with `idempotent` true, `reversibility` `exact` and `translator` `F2`, "
+     "no approval assertion and a receipt with `decision` `auto`: valid, `proves` at most `decision` with `proves_ceiling` "
+     "`decision_auto` (MIP-VER-33)."),
+    ("905", "negative", "T26", "A Permit of table version 1.2av with `decision` `auto` whose `auto_pattern` is not in the mandate's "
+     "`auto_permit_allowlist` (the hotfix-011 bundle whose allowlist names another pattern): E_PERMIT_AUTO, invalid (exit 1) "
+     "(MIP-VER-33)."),
+    ("906", "negative", "T37", "A Permit of table version 1.2av with `decision` `auto` whose `auto_pattern` is listed, but the policy's "
+     "pattern of that name is not `idempotent` true, `reversibility` `exact` and `translator` `F2`: E_PERMIT_AUTO, invalid (exit 1) "
+     "(MIP-VER-33)."),
+    ("907", "negative", "T26", "A Permit of table version 1.2av without `decision`: E_PERMIT_DECISION, invalid (exit 1) (MIP-VER-33)."),
+    ("908", "negative", "T26", "A Permit of table version 1.2av with `decision` `human` and an `auto_pattern`: E_PERMIT_DECISION, invalid "
+     "(exit 1) (MIP-VER-33)."),
+    ("909", "negative", "T26", "A Permit of table version 1.2av with `decision` `human` and a receipt with `decision` `auto`: "
+     "E_PERMIT_DECISION, invalid (exit 1) (MIP-VER-33)."),
+]
+DEC_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | 1.2av |" for n, kind, t, text in DEC_ROWS)
+VER_33_TRACE = "| MIP-VER-33 | MUST | " + ", ".join(DEC_CONF) + " | — | — | T26, T37 | verifier |"
+T26_OLD = "| T26 | interactive mode, request outside the pattern | MIP-CONF-251, MIP-CONF-261, MIP-CONF-262, MIP-CONF-424, MIP-CONF-425 |"
+T37_OLD = ("| T37 | interactive mode for a non-idempotent or non-`exact` operation | MIP-CONF-129, MIP-CONF-261, MIP-CONF-380, "
+           "MIP-CONF-403, MIP-CONF-404 |")
+VERSION_OLD = "1.2as supersedes 1.2ar, the English edition of 1.2aq); the document revision is not the wire version"
+VERSION_NEW = ("1.2as supersedes 1.2ar, the English edition of 1.2aq); the 2.1 Permit and policy tables change and spec_version steps "
+               "to 1.2av; the document revision is not the wire version")
 
 VER_31_TRACE = "| MIP-VER-31 | MUST | MIP-CONF-888, MIP-CONF-889 | — | — | T34 | verifier |"
 VER_32_TRACE = "| MIP-VER-32 | MUST | " + ", ".join(NEW_CONF) + " | — | — | T18 | verifier |"
@@ -96,6 +164,14 @@ EDITS = [
     (VER_31_TRACE, VER_31_TRACE + "\n" + VER_32_TRACE),
     ("| T18 | forging log completeness (checkpoint) | MIP-CONF-211, MIP-CONF-333 |",
      "| T18 | forging log completeness (checkpoint) | MIP-CONF-211, MIP-CONF-333, " + ", ".join(NEW_CONF) + " |"),
+    (VERSION_OLD, VERSION_NEW),
+    (PATTERN_OLD, PATTERN_NEW),
+    ("| `interactive_patterns` | `interactive_patterns` (tstr) | array | the table of interactive patterns",
+     "| `interactive_patterns` | `interactive_patterns` (tstr) | array (map) | the table of interactive patterns"),
+    (CEILING_OLD, CEILING_NEW),
+    (VER_32_TRACE, VER_32_TRACE + "\n" + VER_33_TRACE),
+    (T26_OLD, T26_OLD[:-2] + ", " + ", ".join(d for d in DEC_CONF if d != "MIP-CONF-906") + " |"),
+    (T37_OLD, T37_OLD[:-2] + ", MIP-CONF-906 |"),
 ]
 
 
@@ -124,14 +200,19 @@ def apply(au_text):
     text = _after_line(text, "| MIP-VER-31 | MUST | The bundle has two forms", VER_32)
     text = _after_line(text, "| MIP-CONF-898 | ", CONF_LINES)
     text = _after_line(text, "| `solo` | optional, non-verdict field", OUT_51)
+    text = _after_line(text, "| `approvals_satisfied` | `approvals_satisfied` (tstr) | bool |", PERMIT_ROWS)
+    text = _after_line(text, "| `interactive_patterns` | `interactive_patterns` (tstr) | array (map) |", PATTERN_ROWS)
+    text = _after_line(text, VER_32[:60], VER_33)
+    text = _after_line(text, "| MIP-CONF-903 | ", DEC_LINES)
     return AS.live_annex(text, codes=AQ.error_codes())
 
 
 def adjust_stats(stats):
-    """semakor-a-2: 1.2av adds MIP-VER-32 (MUST) and five tests (MIP-CONF-899…MIP-CONF-903); spec_version stays 1.2at."""
+    """semakor-a-2: 1.2av adds MIP-VER-32 (MUST) and five tests (MIP-CONF-899…MIP-CONF-903); semakor-a-3b: MIP-VER-33 (MUST) and six
+    tests (MIP-CONF-904…MIP-CONF-909). The stats' version stays the label of the rule data (1.2at)."""
     kw = dict(stats["keywords"])
-    kw["MUST"] = kw.get("MUST", 0) + 1
+    kw["MUST"] = kw.get("MUST", 0) + 2
     area = dict(stats["per_area"])
-    area["VER"] = area.get("VER", 0) + 1
-    return dict(stats, rules=stats["rules"] + 1, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF),
-                must_total=stats["must_total"] + 1)
+    area["VER"] = area.get("VER", 0) + 2
+    return dict(stats, rules=stats["rules"] + 2, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(DEC_CONF),
+                must_total=stats["must_total"] + 2)

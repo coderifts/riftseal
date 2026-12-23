@@ -3,7 +3,7 @@
 // bstr → unpadded base64url text, everything else unchanged). `node src/fixtures/schemas.js` writes them.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { readTable21 } from './mip21.js';
-import { MIP_AR_FILE, MIP_AS_FILE, MIP_AT_FILE } from './mip-pin.js';
+import { MIP_AR_FILE, MIP_AS_FILE, MIP_AT_FILE, MIP_AV_FILE } from './mip-pin.js';
 import { LATEST_SPEC_VERSION, LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../spec-version.js';
 import { specialSchemaFiles } from './schemas-special.js';
 
@@ -21,7 +21,9 @@ export const TABLE41_SCHEMA_OBJECTS = ['activation-evidence', 'failure-report', 
 // measures the difference), and schemas/ follows 1.2as.
 // schema-4 (MIP 1.2at U-200): 1.2at adds the key change row of MIP-DEF-22 (the other rows are the 1.2as ones); schemas/ follows the
 // newest table version, 1.2at, while the producers keep writing the other objects as 1.2as (an object carries its own table version)
-export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE, '1.2as': MIP_AS_FILE, '1.2at': MIP_AT_FILE });
+// semakor-a-3b (MIP 1.2av, MIP-VER-33): 1.2av changes the Permit rows (decision, auto_pattern) and the policy's interactive pattern
+// element; schemas/ follows 1.2av
+export const TABLE_SOURCES = Object.freeze({ '1.2ar': MIP_AR_FILE, '1.2as': MIP_AS_FILE, '1.2at': MIP_AT_FILE, '1.2av': MIP_AV_FILE });
 const sourceOf = (v) => `MIP ${v} 2.1`;
 const SOURCE = sourceOf(LATEST_SPEC_VERSION);
 const ANY_MAP = '{ * (tstr / int) => any }';

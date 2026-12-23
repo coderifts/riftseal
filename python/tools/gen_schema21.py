@@ -16,7 +16,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # schema-4 (1.2at U-200): 1.2at adds the key change row of MIP-DEF-22
 TABLE_SOURCES = {"1.2ar": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2ar.md"),
                  "1.2as": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2as.md"),
-                 "1.2at": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2at.md")}
+                 "1.2at": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2at.md"),
+                 # semakor-a-3b (1.2av, MIP-VER-33): the Permit rows decision and auto_pattern, the interactive pattern element
+                 "1.2av": os.path.join(ROOT, "spec", "mip", "riftseal-mip-v1.2av.md")}
 LEGACY_SPEC_VERSION = "1.2ar"
 MIP = TABLE_SOURCES[LEGACY_SPEC_VERSION]
 OUT = os.path.join(ROOT, "python", "riftseal_verifier", "verifier", "schema21.py")

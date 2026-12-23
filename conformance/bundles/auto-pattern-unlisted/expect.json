@@ -1,0 +1,16 @@
+{
+  "bundle": "auto-pattern-unlisted",
+  "conf": [
+    "MIP-CONF-905"
+  ],
+  "note": "MIP 1.2av: the hotfix-011 bundle: decision auto, the auto_pattern is not on the mandate's allowlist (the allowlist names another pattern)",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_AUTO"
+    ]
+  }
+}

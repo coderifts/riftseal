@@ -53,8 +53,8 @@ def test_the_1_2at_pin(name):
 
 
 def test_the_1_2at_table():
-    assert SPEC_VERSIONS == ("1.2ar", "1.2as", "1.2at")
-    assert [("key-change" in SCHEMA21_BY_VERSION[v]) for v in SPEC_VERSIONS] == [False, False, True]
+    assert SPEC_VERSIONS == ("1.2ar", "1.2as", "1.2at", "1.2av")
+    assert [("key-change" in SCHEMA21_BY_VERSION[v]) for v in SPEC_VERSIONS] == [False, False, True, True]
     assert [f["path"] for f in SCHEMA21_BY_VERSION["1.2at"]["key-change"]["fields"]] == [
         "iat", "generation", "previous_change_digest", "successor_public_key", "reason", "mandate_history_head"]
     for slug, row in SCHEMA21_BY_VERSION["1.2as"].items():

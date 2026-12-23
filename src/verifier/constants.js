@@ -33,9 +33,12 @@ export const AS_OF_SOURCES = Object.freeze(['nts', 'anchored', 'self_asserted'])
 
 /** MIP-OBJ-34 closed enums; the `proves` order defines "at most". */
 export const PROVES = Object.freeze(['none', 'decision', 'request', 'resource_transition', 'complete_effect']);
-/** The closed 5.1 `proves_ceiling` list in precedence order (of several ceilings yielding the effective value, the first one applies). */
+/**
+ * The closed 5.1 `proves_ceiling` list in precedence order (of several ceilings yielding the effective value, the first one applies).
+ * semakor-a-3b (1.2av, MIP-VER-33): `decision_auto`, the ceiling of a 1.2av Permit with decision auto.
+ */
 export const PROVES_CEILINGS = Object.freeze([
-  'none_unjudgeable', 'none_invalid_receipt', 'none_invalid_permit', 'decision_observe', 'decision_countersign', 'decision_policy',
+  'none_unjudgeable', 'none_invalid_receipt', 'none_invalid_permit', 'decision_observe', 'decision_auto', 'decision_countersign', 'decision_policy',
   'decision_time_error_bound', 'decision_anchor_window', 'decision_grace', 'request_key_status', 'request_mandate', 'request_row',
   'resource_transition_row', 'complete_effect', 'receipt_claim',
 ]);

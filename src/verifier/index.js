@@ -22,6 +22,7 @@ import { verifyTsaToken } from '../anchor-tsa.js';
 import { logCompleteness } from './log.js';
 import { failureReportField } from './failure-report.js';
 import { chainHeadRelation } from './chain-head.js';
+import { readsDecision, decisionIssues } from './decision.js';
 import { E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupportedMessage } from '../spec-version.js';
 
 const RFC3161_CTT = 270; // RFC 9921 §3.1: the 3161-ctt unprotected header
@@ -324,6 +325,12 @@ function permitContentIssues(o, ctx) {
   }
   out.push(...checkMandateStatic({ mandate, mandateBytes: o.mandate.payloadBytes, permit, policy: ctx.policy }));
   if (ctx.mode !== 'none') out.push(...checkMandateAt({ mandate, permit, history: o.history, T: ctx.T }));
+  // semakor-a-3b (1.2av, MIP-VER-33): a Permit of table version 1.2av or later carries its decision; earlier ones as before
+  if (readsDecision(o.permit.specVersion)) {
+    const dIssues = decisionIssues({ permit, receipt: ctx.receipt, mandate, policy: ctx.policy });
+    out.push(...dIssues);
+    if (dIssues.length || permit.get('decision') !== 'human') return out;
+  }
   out.push(...checkApprovals({ mandate, permit, receipt: ctx.receipt, decision: ctx.receipt.get('decision') }));
   return out;
 }
@@ -388,6 +395,8 @@ function evaluate(st, b, pin) {
   const pv = effectiveProves({
     executor, issuer, countersign: cs.status, policyAccepted: Boolean(policy) && polIssues.length === 0, policy, permit, receipt,
     anchor, asOf: st.asOf, keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, row: rowCeiling(receipt, rctx),
+    // semakor-a-3b (MIP-VER-33): a 1.2av Permit with decision auto proves at most decision (the request is not in the bundle)
+    autoDecision: Boolean(permit && readsDecision(o.permit.specVersion) && permit.get('decision') === 'auto'),
   });
   return {
     receiptPayload: receipt, executor, issuer, countersigner: cs.verdict, countersign: cs.status,

@@ -1,0 +1,16 @@
+{
+  "bundle": "receipt-decision-mismatch",
+  "conf": [
+    "MIP-CONF-909"
+  ],
+  "note": "MIP 1.2av: a human Permit (with its approvals) and a receipt with decision auto",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_DECISION"
+    ]
+  }
+}

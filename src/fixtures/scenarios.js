@@ -529,9 +529,36 @@ export function scenarios() {
     'MIP 1.2av: the head names this receipt_seq with another receipt-core digest: E_RECEIPT_CHAIN_HEAD, the receipt is not acceptable (exit 1)');
   add('chain-head-bad-shape', ['MIP-CONF-903'], withHead((d) => ({ receipt_seq: -1, receipt_digest: hexOf(d.receipt_core), as_of: T0 + 300 })), malformed('E_PIN'),
     'MIP 1.2av: a head whose receipt_seq is not an integer from 0 to 2^53 − 1: E_PIN, the bundle is not assessable (exit 2)');
+  // semakor-a-3b (MIP 1.2av, MIP-VER-33): the Permit decision of table version 1.2av; the bundle does not carry the request, so an
+  // automatic Permit proves at most decision
+  const PATTERN = 'ui-confirm';
+  const pattern = (flags) => M([['name', PATTERN], ['host', 'api.example.test'], ['method', 'POST'], ['route_template', '/confirm'], ...flags]);
+  const F2_EXACT = [['idempotent', true], ['reversibility', 'exact'], ['translator', 'F2']];
+  const autoBundle = ({ allowlist = [PATTERN], flags = F2_EXACT, permit = id } = {}) => ({
+    spec: { permit: '1.2av' },
+    policy: set([['interactive_patterns', [pattern(flags)]]]),
+    mandate: (m) => { const c = new Map(m); c.set('scope', new Map(c.get('scope')).set('auto_permit_allowlist', allowlist)); return c; },
+    approvals: () => [],
+    permit: pipe(set([['approvals_satisfied', false], ['decision', 'auto'], ['auto_pattern', PATTERN]]), permit),
+    receipt: set([['decision', 'auto']]),
+  });
+  const humanBundle = (permit, extra = {}) => ({ spec: { permit: '1.2av' }, permit, ...extra });
+  add('auto-listed-decision-only', ['MIP-CONF-904'], autoBundle(), ok('decision', { ceiling: 'decision_auto' }),
+    'MIP 1.2av: an automatic Permit under a listed, idempotent, exact, F2 pattern: valid, proves at most decision (decision_auto: the request is not in the bundle)');
+  add('auto-pattern-unlisted', ['MIP-CONF-905'], autoBundle({ allowlist: ['pattern-not-bound-by-the-digests'] }), permitInvalid('E_PERMIT_AUTO'),
+    'MIP 1.2av: the hotfix-011 bundle: decision auto, the auto_pattern is not on the mandate\'s allowlist (the allowlist names another pattern)');
+  add('auto-pattern-flags-missing', ['MIP-CONF-906'], autoBundle({ flags: [['idempotent', false], ['reversibility', 'none'], ['translator', 'F1']] }), permitInvalid('E_PERMIT_AUTO'),
+    'MIP 1.2av: the auto_pattern is listed, but the policy\'s pattern is not idempotent, exact and F2');
+  add('permit-decision-missing', ['MIP-CONF-907'], humanBundle(id), permitInvalid('E_PERMIT_DECISION'),
+    'MIP 1.2av: a Permit of table version 1.2av without decision');
+  add('human-with-auto-pattern', ['MIP-CONF-908'], humanBundle(set([['decision', 'human'], ['auto_pattern', PATTERN]])), permitInvalid('E_PERMIT_DECISION'),
+    'MIP 1.2av: a human Permit that carries an auto_pattern');
+  add('receipt-decision-mismatch', ['MIP-CONF-909'], humanBundle(set([['decision', 'human']]), { receipt: set([['decision', 'auto']]) }), permitInvalid('E_PERMIT_DECISION'),
+    'MIP 1.2av: a human Permit (with its approvals) and a receipt with decision auto');
   return S;
 }
 
+const id = (x) => x;
 const hexOf = (b) => Buffer.from(b).toString('hex');
 /** semakor-a-2: the bundle options that put a receipt_chain_head into pin.json (built from the bundle's digests). */
 function withHead(head) {

@@ -21,6 +21,7 @@ from .writer_baseline import writer_baseline_issues
 from .key_change import key_chain, bind_history
 from ..digest import digest
 from .chain_head import chain_head_relation
+from .decision import reads_decision, decision_issues
 
 
 def _as_of(a):
@@ -336,6 +337,12 @@ def _permit_content(o, receipt, policy, mode, T, issuer_keys=(), owner_keys=(), 
     out += rules.mandate_static(mandate, o["mandate"].payload_bytes, permit, policy)
     if mode != "none":
         out += rules.mandate_at(mandate, permit, o["history"], T)
+    # semakor-a-3b (1.2av, MIP-VER-33): a Permit of table version 1.2av or later carries its decision; earlier ones as before
+    if reads_decision(o["permit"].spec_version):
+        d_issues = decision_issues(permit, receipt, mandate, policy)
+        out += d_issues
+        if d_issues or permit.get("decision") != "human":
+            return out
     out += rules.approvals(mandate, permit, receipt, receipt["decision"])
     return out
 
@@ -427,6 +434,8 @@ def _evaluate(st, b, pin):
         "executor": executor, "issuer": issuer, "countersign": cs_status, "policy_accepted": policy is not None and not pol_issues,
         "policy": policy, "permit": permit, "receipt": receipt, "anchor": anchor, "as_of": as_of,
         "key_status_evaluation": key_eval, "mandate_status_evaluation": mandate_eval, "row": rules.row_ceiling(receipt, rctx),
+        # semakor-a-3b (MIP-VER-33): a 1.2av Permit with decision auto proves at most decision (the request is not in the bundle)
+        "auto_decision": permit is not None and reads_decision(o["permit"].spec_version) and permit.get("decision") == "auto",
     })
     return {"receipt": receipt, "executor": executor, "issuer": issuer, "countersigner": countersigner, "countersign": cs_status,
             "key_status_evaluation": key_eval, "mandate_status_evaluation": mandate_eval, "proves": proves, "ceiling": ceiling,

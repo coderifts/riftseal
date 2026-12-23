@@ -1,4 +1,4 @@
-; mandate.v1.cddl: generated from the MIP 1.2at 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; mandate.v1.cddl: generated from the MIP 1.2av 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 mandate = {
   6: uint,  ; iat (2.1: uint)

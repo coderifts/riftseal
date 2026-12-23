@@ -1,0 +1,12 @@
+{
+  "bundle": "auto-pattern-flags-missing",
+  "exit_code": 1,
+  "output_jcs": "{\"as_of\":{\"source\":\"anchored\",\"value\":1794355400},\"countersign\":\"valid\",\"inputs\":[{\"digest\":\"DJKtjR0ajsZ6ilNJW9FSALjZLXqeKWQbKnFpyLKzeWg\",\"typ\":\"application/vnd.riftseal.anchor.v1+cbor\"},{\"digest\":\"zP8C061l1YWu71ecBtUA-rnUtbWGnfXYRndMAnGXgTo\",\"typ\":\"application/vnd.riftseal.countersignature.v1+cwt\"},{\"digest\":\"c7-EdxRMhMxtxC7W5owRcRc61NPZ9u5OexdPgCEgDkk\",\"typ\":\"application/vnd.riftseal.key-register.v1+cwt\"},{\"digest\":\"Iuvr0x1BzutcTgbcOfHY2aVAoEfZ2mXLBi6G4yQkCGQ\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"JpiVAYI9unvIIH2zessGZ0CoI3pUUHRBxvztqK_8-8o\",\"typ\":\"application/vnd.riftseal.key-status-snapshot.v1+cwt\"},{\"digest\":\"8nbSMCw24k-wuZk-CIAqAfZncQ0Q4MyBblgq-QSwczo\",\"typ\":\"application/vnd.riftseal.mandate-history.v1+cwt\"},{\"digest\":\"nzYLQKJG1zt_eXoG4Nc_t7OXUlCvG_lypOEfntCP0IQ\",\"typ\":\"application/vnd.riftseal.mandate.v1+cwt\"},{\"digest\":\"RfFeFTzMbE6IaN3cge5zWmYxkAwvoIM9e7ygT-Io1H8\",\"typ\":\"application/vnd.riftseal.permit.v1+cwt\"},{\"digest\":\"x9ZifE0j8RYvHWxsRRE9F3l77MvvEa-xlnsLZhAIuwI\",\"typ\":\"application/vnd.riftseal.policy.v1+cwt\"},{\"digest\":\"KhTtN9qHpv7vkIPJtacn-MvCQRtm0irrPpMJMgHVnF4\",\"typ\":\"application/vnd.riftseal.receipt.v1+cwt\"},{\"digest\":\"y1rRrL-4QLnQt6DG5nA7vujM-qAZbESuju6tsUltuz0\",\"typ\":\"application/vnd.riftseal.revocation-snapshot.v1+cwt\"}],\"key_status_evaluation\":\"evaluated\",\"log_completeness\":\"unproven\",\"mandate_status_evaluation\":\"evaluated\",\"mip_version\":\"riftseal-mip/1.0\",\"proves\":\"none\",\"proves_ceiling\":\"none_invalid_receipt\",\"receipt_verdict\":\"SIGNATURE_OR_PERMIT_INVALID\",\"signers\":{\"countersigner\":\"SIGNATURE_VALID\",\"executor\":\"SIGNATURE_OR_PERMIT_INVALID\",\"issuer\":\"SIGNATURE_OR_PERMIT_INVALID\"},\"verifier_version\":\"riftseal-verify/0.1.0\"}",
+  "reasons": [
+    {
+      "object": "permit",
+      "code": "E_PERMIT_AUTO",
+      "message": "the policy's pattern \"ui-confirm\" is not idempotent true, reversibility exact and translator F2 (MIP-VER-33)"
+    }
+  ]
+}

@@ -13,6 +13,8 @@ function ceilings(x) {
   if (!accepting(x.executor)) cap('none', 'none_invalid_receipt');
   if (!accepting(x.issuer)) cap('none', 'none_invalid_permit');
   cap(x.row.value, x.row.code);
+  // semakor-a-3b (1.2av, MIP-VER-33): an automatic decision of a 1.2av Permit: the request is not in the bundle, the ceiling is decision
+  if (x.autoDecision) cap('decision', 'decision_auto');
   if (x.countersign !== 'valid') cap('decision', 'decision_countersign');
   if (!x.policyAccepted) cap('decision', 'decision_policy');
   const notAfter = x.permit ? x.permit.get(4) : 0;

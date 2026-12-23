@@ -151,6 +151,7 @@ class Opened:
         self.entry = kw.get("entry")
         self.unprotected = kw.get("unprotected")
         self.signature_field = kw.get("signature_field")
+        self.spec_version = kw.get("spec_version")  # semakor-a-3b: the object's table version (None without the field)
 
 
 def open_signed(st, slug, data, candidates, obj=None, unknown_code="E_SIGNER_UNKNOWN"):
@@ -162,7 +163,8 @@ def open_signed(st, slug, data, candidates, obj=None, unknown_code="E_SIGNER_UNK
         st.envelope_reason(obj, e)
         return Opened(structural=True)
     entry = find_by_kid(candidates, head["kid"])
-    base = {"kid": head["kid"], "entry": entry, "signature_field": head["signature_field"], "unprotected": head["unprotected"]}
+    base = {"kid": head["kid"], "entry": entry, "signature_field": head["signature_field"], "unprotected": head["unprotected"],
+            "spec_version": head["spec_version"]}
     if entry is None:
         st.reason(obj, unknown_code, "the signer kid is not among the pinned / registered keys")
         try:

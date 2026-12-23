@@ -94,9 +94,9 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | | |
 |---|---|
 | MIP rules | 319 (`spec/mip/riftseal-mip-v1.2au.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 797 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 793 (`docs/reports/conf-coverage.md`) |
-| Verifier bundles | 208 (`conformance/bundles/`) |
+| MIP conformance tests (CONF) | 803 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 799 (`docs/reports/conf-coverage.md`) |
+| Verifier bundles | 214 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
 | JS tests | 1810 (`npm test`, the run of 2026-12-22, cleanup-1, Node 24 and Node 20; a run count, not generated) |
 | Python tests | 910 (`pytest python/tests`, the run of 2026-12-05, mip-close-1; a run count, not generated) |

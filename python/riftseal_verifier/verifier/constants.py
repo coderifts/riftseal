@@ -23,8 +23,9 @@ EXIT_VALID, EXIT_INVALID, EXIT_UNJUDGEABLE, EXIT_NO_AS_OF = 0, 1, 2, 3
 AS_OF_SOURCES = ("nts", "anchored", "self_asserted")
 
 PROVES = ("none", "decision", "request", "resource_transition", "complete_effect")
+# semakor-a-3b (1.2av, MIP-VER-33): decision_auto, the ceiling of a 1.2av Permit with decision auto
 PROVES_CEILINGS = (
-    "none_unjudgeable", "none_invalid_receipt", "none_invalid_permit", "decision_observe", "decision_countersign",
+    "none_unjudgeable", "none_invalid_receipt", "none_invalid_permit", "decision_observe", "decision_auto", "decision_countersign",
     "decision_policy", "decision_time_error_bound", "decision_anchor_window", "decision_grace", "request_key_status",
     "request_mandate", "request_row", "resource_transition_row", "complete_effect", "receipt_claim",
 )

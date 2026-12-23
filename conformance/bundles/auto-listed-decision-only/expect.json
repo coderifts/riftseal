@@ -1,0 +1,17 @@
+{
+  "bundle": "auto-listed-decision-only",
+  "conf": [
+    "MIP-CONF-904"
+  ],
+  "note": "MIP 1.2av: an automatic Permit under a listed, idempotent, exact, F2 pattern: valid, proves at most decision (decision_auto: the request is not in the bundle)",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "decision",
+    "ceiling": "decision_auto"
+  }
+}

@@ -44,7 +44,7 @@ export function openSigned(st, slug, bytes, candidates, { object = slug, unknown
     return { ok: false, structural: true, sigValid: false, unknownSigner: false };
   }
   const entry = findByKid(candidates, head.kid);
-  const base = { kid: head.kid, entry, signatureField: head.signatureField };
+  const base = { kid: head.kid, entry, signatureField: head.signatureField, specVersion: head.specVersion }; // semakor-a-3b: the object's table version
   if (!entry) {
     reason(st, object, unknownCode, 'the signer kid is not among the pinned / registered keys');
     try {

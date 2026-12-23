@@ -1,4 +1,4 @@
-; permit.v1.cddl: generated from the MIP 1.2at 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
+; permit.v1.cddl: generated from the MIP 1.2av 2.1 field table (src/fixtures/schemas.js); 2.1 is normative (MIP-SEAL-24).
 
 permit = {
   1: tstr,  ; iss (2.1: tstr)
@@ -18,6 +18,8 @@ permit = {
   "attestation_profile": tstr,  ; attestation_profile (2.1: tstr)
   "approvals": [* { * (tstr / int) => any }],  ; approvals (2.1: array (map))
   "approvals_satisfied": bool,  ; approvals_satisfied (2.1: bool)
+  ? "decision": ("human" / "auto"),  ; decision (2.1: tstr ∈ {`human`, `auto`}, optional)
+  ? "auto_pattern": tstr,  ; auto_pattern (2.1: tstr, optional)
   "binding_index": uint,  ; binding_index (2.1: uint)
   "target_scope": { * (tstr / int) => any },  ; target_scope (2.1: map)
   "inventory_state": ("clean" / "unknown" / "tainted"),  ; inventory_state (2.1: tstr ∈ {`clean`, `unknown`, `tainted`})

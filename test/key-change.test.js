@@ -83,14 +83,15 @@ test('MIP-CONF-879 schema-4b: the pin holds only the newest mandate history elem
   assert.ok(chainCodes(c).includes('E_KEY_CHANGE_HEAD'), JSON.stringify(c.codes));
 });
 
-test('MIP-CONF-881 a key change outside its 2.1 row (no spec version, or a reason outside the enum): E_SCHEMA, the chain ends before it; the row exists only in table version 1.2at, and a producer writes the key change as 1.2at, every other object as 1.2as', () => {
+test('MIP-CONF-881 a key change outside its 2.1 row (no spec version, or a reason outside the enum): E_SCHEMA, the chain ends before it; the row exists from table version 1.2at, and a producer writes the key change as 1.2at, the Permit and every other object as 1.2av (semakor-a-3b)', () => {
   for (const name of ['rotation-key-change-without-spec-version', 'rotation-key-change-reason-not-in-enum']) assert.deepEqual(chainCodes(codes(name)), ['E_SCHEMA'], name);
-  assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as', '1.2at']);
-  assert.deepEqual(SPEC_VERSIONS.map((v) => Object.hasOwn(SCHEMA21_BY_VERSION[v], 'key-change')), [false, false, true]);
+  assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as', '1.2at', '1.2av']);
+  assert.deepEqual(SPEC_VERSIONS.map((v) => Object.hasOwn(SCHEMA21_BY_VERSION[v], 'key-change')), [false, false, true, true]);
   assert.deepEqual(SCHEMA21_BY_VERSION['1.2at']['key-change'].fields.map((f) => f.path), ['iat', 'generation', 'previous_change_digest', 'successor_public_key', 'reason', 'mandate_history_head']);
   // the other rows of 1.2at are the 1.2as rows (the receipt keeps its 46 fields)
   for (const slug of Object.keys(SCHEMA21_BY_VERSION['1.2as'])) assert.deepEqual(SCHEMA21_BY_VERSION['1.2at'][slug], SCHEMA21_BY_VERSION['1.2as'][slug], slug);
   assert.equal(SCHEMA21_BY_VERSION['1.2at'].receipt.fields.length, 46);
   assert.equal(defaultSpecVersion(KEY_CHANGE_TYP), '1.2at');
-  assert.equal(defaultSpecVersion('application/vnd.riftseal.mandate.v1+cwt'), '1.2as');
+  assert.equal(defaultSpecVersion('application/vnd.riftseal.mandate.v1+cwt'), '1.2av');
+  assert.equal(defaultSpecVersion('application/vnd.riftseal.permit.v1+cwt'), '1.2av');
 });

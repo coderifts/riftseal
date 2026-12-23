@@ -1,0 +1,16 @@
+{
+  "bundle": "permit-decision-missing",
+  "conf": [
+    "MIP-CONF-907"
+  ],
+  "note": "MIP 1.2av: a Permit of table version 1.2av without decision",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_DECISION"
+    ]
+  }
+}

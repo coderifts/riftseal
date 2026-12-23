@@ -1,6 +1,6 @@
 // Payload schema per the 2.1 table (MIP-WIRE-15): the field list and the key type are fixed; a missing or extra field,
 // a text-keyed standard claim or an integer-keyed MIP field is a schema error; the type is the 2.1 CBOR type column.
-import { SCHEMA21, SCHEMA21_ANY } from './schema21.js';
+import { SCHEMA21, SCHEMA21_ANY, SCHEMA21_BY_VERSION } from './schema21.js';
 
 export class SchemaError extends Error {
   constructor(path, message) {
@@ -84,6 +84,16 @@ function checkMap(path, map, flds, fields) {
 export function checkFields(slug, payload, fields) {
   if (!(payload instanceof Map)) throw new SchemaError(slug, 'the payload must be a CWT claims map');
   checkMap(slug, payload, fields.filter((f) => !f.path.includes('.')), fields);
+}
+
+/**
+ * semakor-a-3b: the payload against the rows of its own table version (the protected header's spec version; null is the 1.2ar table),
+ * for a producer that opens its own objects (an issuer Permit is written as 1.2av).
+ */
+export function checkPayloadAt(slug, payload, specVersion) {
+  const v = SCHEMA21_BY_VERSION[specVersion ?? '1.2ar'];
+  if (!v || !v[slug]) throw new SchemaError(slug, `no 2.1 table of version ${String(specVersion)}`);
+  checkFields(slug, payload, v[slug].fields);
 }
 
 export function checkPayload(slug, payload) {

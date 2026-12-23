@@ -41,6 +41,8 @@ import { boundedAfter } from './bounded-after.js';
 import { digest } from '../src/digest.js';
 import { TimeError } from '../src/time/nts.js';
 import { ALERTS_FILE, readJsonl } from '../src/issuer/event-journal.js';
+import { loadBundleFile } from '../src/verifier/bundle-file.js';
+import { verifyBundle } from '../src/verifier/index.js';
 
 import { RUNTIME_MODULE, UID, deployment, cli, reattest, PINNED_POLICY } from './p3/hosted-runtime-world.js';
 
@@ -111,6 +113,16 @@ test('P4b runtime: first start provisions the store and stops for the owner re-a
     const out = JSON.parse(readFileSync(join(d.receiptDir, receipts[0], 'verifier-output.json'), 'utf8'));
     assert.equal(out.proves, 'decision', 'observe receipt from the software store');
     assert.ok(existsSync(join(d.receiptDir, receipts[0], 'receipt.cose')) && existsSync(join(d.receiptDir, receipts[0], 'permit.cose')));
+    // semakor-a-3b (MIP 1.2av, MIP-VER-33): the hosted Permit is a human decision of table version 1.2av (the receipt decision is
+    // approve), and the hosted pair is valid under the new rule with the same proves (the ceiling is not decision_auto)
+    const permitCose = readFileSync(join(d.receiptDir, receipts[0], 'permit.cose'));
+    assert.equal(decode(decode(permitCose)[0]).get('spec_version'), '1.2av');
+    const hostedPermit = decode(decode(permitCose)[2]);
+    assert.deepEqual([hostedPermit.get('decision'), hostedPermit.has('auto_pattern')], ['human', false]);
+    const again = verifyBundle(loadBundleFile(join(d.receiptDir, receipts[0], 'bundle.cbor')));
+    assert.equal(again.exitCode, 0, JSON.stringify(again.detail.reasons));
+    assert.deepEqual([again.output.proves, again.output.proves_ceiling === 'decision_auto'], [out.proves, false]);
+    assert.equal(again.output.proves_ceiling, out.proves_ceiling, 'the written verifier output and the verdict of the bundle file agree');
     const disk = decodeState(readFileSync(join(d.storeDir, STORE_FILES.disk), 'utf8'));
     const committed = disk.records.length;
     assert.ok(committed >= 2, `ATTEMPTED and COMMITTED records on disk (${committed})`);

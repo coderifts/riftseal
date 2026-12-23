@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { generateSchemas, SCHEMA_OBJECTS, NEXT_SCHEMA_OBJECTS, TABLE41_SCHEMA_OBJECTS, TABLE_SOURCES } from '../src/fixtures/schemas.js';
 import { SCHEMA21, SCHEMA21_BY_VERSION } from '../src/verifier/schema21.js';
 import { LEGACY_SPEC_VERSION, SPEC_VERSIONS } from '../src/spec-version.js';
-import { MIP_AR_FILE, MIP_AS_FILE, MIP_AT_FILE } from '../src/fixtures/mip-pin.js';
+import { MIP_AR_FILE, MIP_AS_FILE, MIP_AT_FILE, MIP_AV_FILE } from '../src/fixtures/mip-pin.js';
 import { readdirSync, existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { projectCddl, structural, normalize } from './p11/cddl-projection.js';
@@ -17,11 +17,11 @@ const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const NAMES = { EffectPackage: 'effect-package', ActionBinding: 'action-binding', SealRequest: 'seal-request', 'Adapter passport (the adapter declaration, not signed)': 'adapter-passport' };
 // MIP 1.2as: the source of the schemas is the 2.1 field table of the current English edition (U-163: closed enums, optional fields);
-// schema-4 (1.2at U-200): the 1.2at table, with the key change row
+// schema-4 (1.2at U-200): the 1.2at table, with the key change row; semakor-a-3b: the 1.2av table (the Permit decision, the pattern element)
 const OBJECTS = [...SCHEMA_OBJECTS, ...NEXT_SCHEMA_OBJECTS, ...TABLE41_SCHEMA_OBJECTS];
 
 function table21() {
-  const text = read(MIP_AT_FILE);
+  const text = read(MIP_AV_FILE);
   const sec = text.slice(text.indexOf('### 2.1'), text.indexOf('### 2.2'));
   const out = {};
   let cur = null;
@@ -210,17 +210,30 @@ test('MIP 1.2as U-196, U-198 (MIP-CONF-867, MIP-CONF-869): the 2.1 field tables 
   assert.deepEqual(as.filter(mgs), ['| `merge_group_size` | `merge_group_size` (tstr) | uint / null | the number of PRs in the hosted merge group; 1 with `required_check_post`; null on a non-hosted path (MIP-OBJ-23, MIP-DIV-8) |']);
   assert.deepEqual(atRows.map((l) => (mgs(l) ? as.find(mgs) : l)), as, 'without the key change block and the merge_group_size wording the 1.2at 2.1 table is the 1.2as table');
   // the versions of the tables and their sources
-  assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as', '1.2at']);
+  assert.deepEqual(SPEC_VERSIONS, ['1.2ar', '1.2as', '1.2at', '1.2av']);
   assert.deepEqual(Object.keys(TABLE_SOURCES), SPEC_VERSIONS);
   assert.equal(TABLE_SOURCES['1.2ar'], MIP_AR_FILE);
   assert.equal(TABLE_SOURCES['1.2as'], MIP_AS_FILE);
   assert.equal(TABLE_SOURCES['1.2at'], MIP_AT_FILE);
+  assert.equal(TABLE_SOURCES['1.2av'], MIP_AV_FILE);
+  // semakor-a-3b (1.2av, MIP-VER-33): the 1.2av 2.1 rows are the 1.2at rows with the two Permit rows after approvals_satisfied and
+  // the nine interactive pattern element rows after interactive_patterns (whose description gains the three fields)
+  const avAll = rows(read(MIP_AV_FILE));
+  // semakor-a-2 (MIP-VER-32): the receipt_chain_head pin element (its heading, the header and three rows) is pin material, not a 2.1 object
+  const pinHead = avAll.findIndex((l) => l.startsWith('**`receipt_chain_head` element of the pin material (JSON)**'));
+  assert.ok(pinHead > 0);
+  const av = [...avAll.slice(0, pinHead), ...avAll.slice(pinHead + 6)];
+  const isNew = (l) => l.startsWith('| `decision` | `decision` (tstr) | tstr ∈ {`human`, `auto`}') || /^\| `(auto_pattern|interactive_patterns\[\]\.[a-z_]+)` \|/.test(l);
+  assert.equal(av.filter(isNew).length, 11, 'two Permit rows and nine element rows');
+  const ipAt = at.find((l) => l.startsWith('| `interactive_patterns` |'));
+  assert.deepEqual(av.filter((l) => !isNew(l)).map((l) => (l.startsWith('| `interactive_patterns` |') ? ipAt : l)), at, 'without them the 1.2av 2.1 table is the 1.2at table');
+  assert.deepEqual(Object.keys(SCHEMA21_BY_VERSION['1.2av']).filter((k) => !isDeepStrictEqual(SCHEMA21_BY_VERSION['1.2av'][k], SCHEMA21_BY_VERSION['1.2at'][k])), ['permit', 'policy']);
   assert.deepEqual(Object.keys(SCHEMA21_BY_VERSION), SPEC_VERSIONS);
   assert.equal(SCHEMA21, SCHEMA21_BY_VERSION[LEGACY_SPEC_VERSION]);
   assert.equal(SCHEMA21_BY_VERSION['1.2ar'].receipt.fields.length + 4, SCHEMA21_BY_VERSION['1.2as'].receipt.fields.length);
   const files = generateSchemas();
-  assert.match(files['src/verifier/schema21.js'], /^\/\/ version \(MIP 1\.2as U-196\): 1\.2ar from the MIP 1\.2ar 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2ar\.md\); 1\.2as from the MIP 1\.2as 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2as\.md\); 1\.2at from the MIP 1\.2at 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2at\.md\)\.$/m);
-  // schemas/ follows the newest table version: the first line of every generated pair names MIP 1.2at 2.1
-  assert.match(files['schemas/receipt.v1.cddl'], /^; receipt\.v1\.cddl: generated from the MIP 1\.2at 2\.1 field table/m);
-  assert.match(files['schemas/key-change.v1.cddl'], /^; key-change\.v1\.cddl: generated from the MIP 1\.2at 2\.1 field table/m);
+  assert.match(files['src/verifier/schema21.js'], /^\/\/ version \(MIP 1\.2as U-196\): 1\.2ar from the MIP 1\.2ar 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2ar\.md\); 1\.2as from the MIP 1\.2as 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2as\.md\); 1\.2at from the MIP 1\.2at 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2at\.md\); 1\.2av from the MIP 1\.2av 2\.1 field table \(spec\/mip\/riftseal-mip-v1\.2av\.md\)\.$/m);
+  // schemas/ follows the newest table version: the first line of every generated pair names MIP 1.2av 2.1
+  assert.match(files['schemas/receipt.v1.cddl'], /^; receipt\.v1\.cddl: generated from the MIP 1\.2av 2\.1 field table/m);
+  assert.match(files['schemas/key-change.v1.cddl'], /^; key-change\.v1\.cddl: generated from the MIP 1\.2av 2\.1 field table/m);
 });

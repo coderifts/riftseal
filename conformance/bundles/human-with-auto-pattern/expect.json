@@ -1,0 +1,16 @@
+{
+  "bundle": "human-with-auto-pattern",
+  "conf": [
+    "MIP-CONF-908"
+  ],
+  "note": "MIP 1.2av: a human Permit that carries an auto_pattern",
+  "expect": {
+    "exit": 1,
+    "executor": "SIGNATURE_OR_PERMIT_INVALID",
+    "issuer": "SIGNATURE_OR_PERMIT_INVALID",
+    "proves": "none",
+    "reasons": [
+      "E_PERMIT_DECISION"
+    ]
+  }
+}

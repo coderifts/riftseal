@@ -168,7 +168,8 @@ test('conformance/verifier-conf.v1.json is derivable from the MIP 1.2ao 12.9 com
 });
 
 test('verifier: the closed list and order of proves_ceiling follow 5.1', () => {
-  const sec = read('spec/mip/riftseal-mip-v1.2ao.md').split('\n').find((l) => l.startsWith('**A `proves_ceiling` zárt listája**'));
+  // semakor-a-3b: the current edition (MIP 1.2av, with decision_auto, MIP-VER-33); before it the Hungarian 1.2ao list
+  const sec = read('spec/mip/riftseal-mip-v1.2av.md').split('\n').find((l) => l.startsWith('**The closed list of `proves_ceiling`**'));
   assert.deepEqual([...sec.matchAll(/`([a-z_]+)` →/g)].map((m) => m[1]), [...PROVES_CEILINGS]);
 });
 
