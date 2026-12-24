@@ -102,7 +102,7 @@ reads the tree of the protected ref's head (the binding's parent) and the reques
 changed path outside the scope (added, removed, modified, a mode change, either side of a rename) with `E_MANDATE_SCOPE`, without a
 Permit; a tree it cannot read or list completely gives no Permit (under a narrower scope the path check refuses it, under `/` the
 missing material does, and the refusal names the failed read). On the path run by you the issuer reads no tree,
-so only `/` gives a Permit there. The receipt does not carry the path check and the verifier does not repeat it: the guarantee is
+so only `/` gives a Permit there. The receipt does not carry the path check and the verifier does not repeat it: what holds it is
 the issuer's issuance rule with the tree binding of the required check, run by your deployment. The approver sees the changed paths: the git translator version
 3 lists every one after its two lines (sorted, their kind), each bidi and invisible character as `<U+XXXX>` in place and counted
 in its first line (render-hardening-1; version 2 listed at most 50 and the count of the rest). Its translator digest is not the

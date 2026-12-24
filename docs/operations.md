@@ -147,6 +147,9 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   `anchor_unavailable` line to `runtime/store/alerts.jsonl` per cause until a token is had again. The consumption is never
   stopped by the TSA: the receipt follows the COMMITTED record either way. A policy without a tsa element anchors nothing and
   raises no alert.
+- The TSA address may be `http`. A party on the path can drop or alter the reply, which leaves the receipt unanchored and
+  writes one `anchor_unavailable` alert, and it cannot place a token on the receipt, because the token is checked against the key
+  pinned in the policy before it is written.
 - The token pins the TSA's key directly (the SignerInfo names the key's RFC 9679 thumbprint as its subjectKeyIdentifier,
   MIP-DEF-23). A public TSA that names its certificate by issuer and serial number is not read by this profile yet; a qualified
   TSA with its certificate chain is the next round's.

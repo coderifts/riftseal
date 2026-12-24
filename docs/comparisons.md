@@ -20,7 +20,7 @@ writing process's, and the receipt can be verified outside the platform.
 
 Anthropic's Review and monitor agent sessions (https://platform.claude.com/docs/en/managed-agents/secure-deployment-monitoring,
 read 2026-12-11, beta) says:
-"An offline reviewer is a job you run, separate from the sessions it reviews, that reads each session’s events after they are written.",
+"An offline reviewer is a job you run, separate from the sessions it reviews, that reads each session's events after they are written.",
 "Long sessions have too many events for a person to read, so the job has Claude read them.", Session history:
 "Kept until you delete the session." and "Verify the signature on each delivery." There the review
 runs after the events are written, the operator deletes the record, and the signature binds the webhook delivery. Here the
@@ -28,7 +28,7 @@ approval stands before the effect, and the evidence, the receipt, is written at 
 its content signed by the executor's key and its link the digest of that content; a deletion by the operator shows as a missing
 link of the chain, but this release does not prove completeness (`log_completeness` unproven).
 
-Two vendors have published measurements of approval prompts and limits of automatic review. Anthropic's How we built Claude Code auto mode (2026-03-25) says of manual prompts: "in practice users accept 93% of them anyway." (anthropic.com/research/claude-code-auto-mode), and its How we contain Claude across products (2026-05-25) says: "Our telemetry showed users approved roughly 93% of permission prompts." and "any probabilistic defense has a non-zero miss rate." (anthropic.com/research/how-we-contain-claude). OpenAI's Auto-review of agent actions without synchronous human oversight (2026-04-30) says: "we do not expect this class of system to become a source of deterministic guarantees.", "it should not be understood as a mechanism for protecting against model scheming." and "Auto-review should not be treated as a guarantee of security." (openai.com/safety-alignment/auto-review)
+Two vendors have published measurements of approval prompts and limits of automatic review. Anthropic's How we built Claude Code auto mode (2026-03-25) says of manual prompts: "in practice users accept 93% of them anyway." (anthropic.com/research/claude-code-auto-mode), and its How we contain Claude across products (2026-05-25) says: "Our telemetry showed users approved roughly 93% of permission prompts." and "any probabilistic defense has a non-zero miss rate." (anthropic.com/research/how-we-contain-claude). OpenAI's Auto-review of agent actions without synchronous human oversight (2026-04-30) says that it does not expect this class of system to become a deterministic source of assurance, "it should not be understood as a mechanism for protecting against model scheming.", and that auto-review is not to be treated as an assurance of security (openai.com/safety-alignment/auto-review)
 
 RiftSeal is not a policy over who approves. It is an issuer that signs a Permit for one sealed tree only after the approvals the
 owner's signed mandate names, a check the merge queue consumes once, and a receipt two verifiers judge offline. The required
@@ -46,7 +46,7 @@ What a receipt does not prove is the list in [What it does NOT prove](../README.
 
 gittuf keeps the security policy of a repository in the repository itself and has changes signed against it with thresholds. Its
 documentation says: "gittuf policy metadata is stored in the repository." (design) and "Each rule can also be configured to specify the minimum number of approvals required to satisfy the rule." (gittuf.dev) Verification is open to every reader of the
-repository: "any developer who can read from the repository can use the gittuf tool to verify the policies were followed for the repository’s changes." (design) It is licensed Apache-2.0 (the GitHub API's license field), and "gittuf is an incubating project at the" OpenSSF (gittuf.dev). On the four documentation pages read on 2026-11-28 (gittuf.dev, policy, global-rules, design) the
+repository: "any developer who can read from the repository can use the gittuf tool to verify the policies were followed for the repository's changes." (design) It is licensed Apache-2.0 (the GitHub API's license field), and "gittuf is an incubating project at the" OpenSSF (gittuf.dev). On the four documentation pages read on 2026-11-28 (gittuf.dev, policy, global-rules, design) the
 words agent, single-use, one-time, nonce and replay do not occur; that is a count over those pages, not a statement about gittuf.
 Read on 2026-12-01, its latest release in the GitHub API is v0.18.0, published 2026-11-12, and gittuf.dev says: "gittuf is currently in beta."
 Its design document (`docs/design-document.md` in the repository; the term reference state log is not on the four gittuf.dev pages read) says: "when verifying changes in the repository, a workflow may only verify specific references rather than all state updates in the reference state log"

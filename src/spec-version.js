@@ -45,7 +45,8 @@ export const TABLE_TYPS = Object.freeze([
 
 /**
  * schema-4 (1.2at U-200): an object carries its own table version: the version in which its row last changed. The key change object
- * is written as 1.2at (its row is new there); every other 2.1 object stays at 1.2as, whose rows 1.2at does not change.
+ * keeps 1.2at (its row is new there, and 1.2av does not change it); the Permit is written as 1.2av (its decision and auto_pattern rows,
+ * semakor-a-3b); every other 2.1 object takes CURRENT_SPEC_VERSION, 1.2av.
  */
 const OWN_VERSION = Object.freeze({ [KEY_CHANGE_TYP]: '1.2at', 'application/vnd.riftseal.permit.v1+cwt': '1.2av' });
 

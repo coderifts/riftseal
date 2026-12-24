@@ -257,7 +257,7 @@ After the provision approver step of 6f5c06e, with the issuer `serve` and `rifts
 | m5, Safari | `security add-trusted-cert -r trustRoot -p ssl -s approve.riftseal.invalid -k login.keychain-db` (the provision command of 6f5c06e); `security verify-cert`: verification successful | `https://approve.riftseal.invalid:8444` opened without a warning; the page showed "RiftSeal approval … No pending requests." |
 | m6, Chrome | the same, at the same time, and after a full restart of Chrome | the "Your connection is not private" page (in the localized UI of the browser), `net::ERR_CERT_AUTHORITY_INVALID` |
 | m7, Chrome | replaced by the setting without the host-name restriction: `security add-trusted-cert -r trustRoot -p ssl -k login.keychain-db <cert>`, then a Chrome restart | the lock icon, the page as in Safari |
-| m8, Chrome | — | `https://approve.riftseal.invalid:8444` typed into the address bar of a new tab became a Google search; `open -a "Google Chrome" <url>` opened the page |
+| m8, Chrome | - | `https://approve.riftseal.invalid:8444` typed into the address bar of a new tab became a Google search; `open -a "Google Chrome" <url>` opened the page |
 | m9, Firefox | the setting without the host-name restriction (m7) in the login keychain | the page opened without a warning (2026-11-21). Firefox's own handling of the macOS keychain (its enterprise roots setting) was not read: the Mozilla page could not be downloaded, so this row is the measurement only |
 
 What it shows: Safari takes the host-name-restricted macOS trust setting and Chrome does not; Chrome takes the setting without

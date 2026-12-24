@@ -147,7 +147,7 @@ A verified receipt is evidence about one sealed effect, judged offline against t
   A receipt does not show that a deployment kept them.
 - **The approver page against the same OS user.** The integrity of the approver page's display against an agent running as the
   same OS user is not proven; what the hardware key still gives is the physical touch, so there is no silent self-approval. What
-  a signer sees is the attack surface of an approval; NCC Group's analysis of the Bybit hack says: "The attack compromised the transaction approval process by altering what Bybit’s signers saw when approving a cold wallet transaction, causing them to unknowingly authorize an transaction that resulted in a loss of funds."
+  a signer sees is the attack surface of an approval; NCC Group's analysis of the Bybit hack says: "The attack compromised the transaction approval process by altering what Bybit's signers saw when approving a cold wallet transaction, causing them to unknowingly authorize an transaction that resulted in a loss of funds."
 - **The approver sees the paths, not the code.** On a merge the approval page shows the git translator's render: the binding's
   two lines and every changed path with its kind (render-hardening-1, U-212), not the contents of the files. The Source track is in
   SLSA v1.2 (slsa.dev/spec/v1.2/source-requirements); the SLSA v1.0 specification page does not name it. The v1.2 source requirements say: "The primary purpose of the SLSA Source track is to provide producers and consumers with increasing levels of trust in the source code they produce and consume."
