@@ -5,10 +5,12 @@
 //   serve --runtime <module> [--env <file>]
 //                                the webhook service until `stop` resolves; the module's default export builds the runtime
 //                                (src/issuer/github/runtime.js is the one in this repository)
+//   pin-head [--env <file>]      semakor-a-4 (T4a, MIP-PROTO-49): the pin's receipt_chain_head element from the last signed checkpoint
+//                                of the receipt chain (src/issuer/github/receipt-checkpoint.js), as JSON on stdout; exit 1 with no receipt yet
 //   --env <file>                 audit-3 (M10): the provisioning's environment file over the process environment, read by the
 //                                strict KEY=value grammar (src/provision/env-file.js; E_ENV with the line, exit 2), never sourced
 // A usage or configuration error exits with 2.
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { preflight, formatLine } from './preflight.js';
 import { githubConfig, GithubConfigError } from './config.js';
@@ -16,8 +18,10 @@ import { appClients, readWebhookSecret, readWebhookTls } from './live.js';
 import { startHostedService, logLine } from '../../executor/github-hook/service.js';
 import { StoreError } from '../../store/soft/store.js';
 import { EnvFileError, readEnvPath } from '../../provision/env-file.js';
+import { runtimeConfig, readKey, signerOf, chainAtStart, RUNTIME_KEYS, RECEIPT_CHAIN_FILE } from './runtime.js';
+import { checkedHead, pinHeadOf } from './receipt-checkpoint.js';
 
-export const USAGE = 'usage: riftseal-github.js preflight [--env <file>] | riftseal-github.js serve --runtime <module> [--env <file>]\n';
+export const USAGE = 'usage: riftseal-github.js preflight [--env <file>] | riftseal-github.js serve --runtime <module> [--env <file>] | riftseal-github.js pin-head [--env <file>]\n';
 
 /**
  * @param args the arguments after the script name
@@ -42,6 +46,7 @@ export async function runCli(args, { env: processEnv, baseDir, now, uid, out, er
     for (const l of r.lines) out(`${formatLine(l)}\n`);
     return r.ok ? 0 : 1;
   }
+  if (cmd === 'pin-head' && rest.length === 0) return pinHead({ env, baseDir, out, err });
   if (cmd !== 'serve' || rest.length !== 2 || rest[0] !== '--runtime') { err(USAGE); return 2; }
   let svc;
   let runtime = null;
@@ -70,4 +75,23 @@ export async function runCli(args, { env: processEnv, baseDir, now, uid, out, er
   await stop;
   await svc.close();
   return 0;
+}
+
+/**
+ * semakor-a-4 (T4a): `pin-head`: the checkpoint record checked with the issuer key and matched against the receipt chain record; the
+ * last checkpoint as the pin's receipt_chain_head element (MIP-VER-32). @returns the exit code (0; 1 with no receipt; 2 on an error)
+ */
+function pinHead({ env, baseDir, out, err }) {
+  try {
+    const rc = runtimeConfig(env, baseDir);
+    const issuer = signerOf(readKey(baseDir, RUNTIME_KEYS.issuer));
+    const last = checkedHead({ storeDir: rc.storeDir, publicKeys: [issuer.publicKey], chain: chainAtStart(rc.receiptDir, join(rc.storeDir, RECEIPT_CHAIN_FILE)) });
+    if (!last) { err('pin-head: no receipt has been written yet: the receipt chain has no head to pin\n'); return 1; }
+    out(`${JSON.stringify(pinHeadOf(last))}\n`);
+    return 0;
+  } catch (e) {
+    if (e instanceof GithubConfigError) { err(`configuration: ${e.message}\n`); return 2; }
+    if (e?.name === 'RuntimeError') { err(`pin-head: ${e.message}\n`); return 2; }
+    throw e;
+  }
 }

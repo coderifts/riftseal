@@ -124,6 +124,13 @@ service install. The organization, the two repositories, the owner's token for t
 trust, starting the two processes, the agent's enrollment, the hardware keys, moving the owner key off the machine, and the
 preflight with the first change are as before.
 
+Optional, after the install: anchor the receipts with an RFC 3161 TSA of your choice. With the owner key connected, `node
+bin/riftseal-provision.js anchor-sources set-tsa <url> <TSA public key file>` names the TSA in the policy (its key) and in
+`runtime/riftseal.env` (its URL, `RIFTSEAL_RUNTIME_TSA_URL`); then the key is removed, the pin is extended with `pin-extend` and
+published, and `serve` is started again. Without it the receipts are written as before, unanchored; with it a receipt the TSA does
+not answer for is written unanchored too, and `runtime/store/alerts.jsonl` names the cause (docs/operations.md, Anchoring on the
+GitHub path).
+
 ## Self-test of a GitHub path solo deployment
 
 `bin/riftseal-selftest.js` (`src/selftest/`) runs next to a provisioned `bin/riftseal-github.js serve` and `riftseal-approver serve`

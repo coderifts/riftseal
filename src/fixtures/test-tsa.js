@@ -20,12 +20,12 @@ export function loadTestTsa() {
   return { kid, coseKey, publicKey: createPublicKey(privateKey), pinnedCoseKey: decode(new Uint8Array(Buffer.from(pin.cose_key, 'hex'))), signRaw: (m) => signP256(scalarFromJwk(jwk), m), doc: { jwk } };
 }
 
-/** @returns { coseKey, timestamp(imprint 32 bytes, genTime s) → token DER } */
+/** @returns { coseKey, timestamp(imprint 32 bytes, genTime s, { nonce }?) → token DER } */
 export function testTsa() {
   const key = loadTestTsa();
   let serial = 1;
   return {
     coseKey: key.coseKey, publicKey: key.publicKey,
-    timestamp: (imprint, genTime) => buildTsaToken({ tsa: key }, null, { signer: 'tsa', imprint, genTime, serial: serial++ }),
+    timestamp: (imprint, genTime, { nonce } = {}) => buildTsaToken({ tsa: key }, null, { signer: 'tsa', imprint, genTime, serial: serial++, nonce }),
   };
 }

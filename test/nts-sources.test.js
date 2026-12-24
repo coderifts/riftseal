@@ -193,7 +193,7 @@ test('provision-nts-1 usage: nts-sources without show or set, set without a name
     for (const args of [['nts-sources'], ['nts-sources', 'set'], ['nts-sources', 'show', 'x'], ['pin-extend'], ['pin-extend', 'a.json'], ['nts-sources', 'set', 'a', 'b', '--yes']]) {
       const r = await provision(gw, m, args);
       assert.equal(r.code, 2, args.join(' '));
-      assert.match(r.err, /^usage: riftseal-provision\.js .*nts-sources set <name> <name> \.\.\. \| pin-extend <current pin\.json> <new pin\.json>/m);
+      assert.match(r.err, /^usage: riftseal-provision\.js .*nts-sources set <name> <name> \.\.\. \| anchor-sources show \| anchor-sources set-tsa <url> <public key file> \| pin-extend <current pin\.json> <new pin\.json> \[--receipt-chain-head\]/m);
     }
   } finally { m.cleanup(); await gw.close(); }
 });

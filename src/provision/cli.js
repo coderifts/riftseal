@@ -43,8 +43,14 @@
 //   nts-sources set <name> <name> ...             the owner signs the policy with these nts_sources (nothing else in it changes but iat)
 //                                                 and with it the next mandate_version and its history element; the changed lines are
 //                                                 starred, signed after an explicit "yes"; not while a serve runs
-//   pin-extend <current pin.json> <new pin.json>  the published pin with the mandate history elements signed since (nothing else in it
-//                                                 changes); an existing target is not overwritten
+//   anchor-sources show                           semakor-a-4: the policy's anchor sources and the TSA URL of the environment file
+//   anchor-sources set-tsa <url> <key file>       the owner signs the policy with this RFC 3161 TSA (its key; any tsa element before is
+//                                                 replaced), the next mandate_version and its history element (starred, "yes"); the URL
+//                                                 goes into riftseal.env (RIFTSEAL_RUNTIME_TSA_URL); not while a serve runs
+//   pin-extend <current pin.json> <new pin.json> [--receipt-chain-head]
+//                                                 the published pin with the mandate history elements signed since (nothing else in it
+//                                                 changes); an existing target is not overwritten; semakor-a-4: with --receipt-chain-head
+//                                                 also the receipt_chain_head of the last signed receipt-chain checkpoint (MIP-VER-32)
 //   store                                          provision the store and sign its re-attestation (MIP-PROTO-43)
 //   approver                                       the approver service's hosts, page certificate, trust and client certificate,
 //                                                 each measured first; the root or keychain commands are printed for the operator
@@ -67,14 +73,15 @@ import { tunnelStep } from './tunnel.js';
 import { bookSign } from './sign-book.js';
 import { ntsSourcesSet, ntsSourcesShow } from './nts-sources.js';
 import { pinExtend } from './pin-extend.js';
+import { anchorSourcesSetTsa, anchorSourcesShow } from './anchor-sources.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | nts-sources show | nts-sources set <name> <name> ... | pin-extend <current pin.json> <new pin.json> | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | nts-sources show | nts-sources set <name> <name> ... | anchor-sources show | anchor-sources set-tsa <url> <public key file> | pin-extend <current pin.json> <new pin.json> [--receipt-chain-head] | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
 
 const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason', '--spiffe': 'spiffe', '--runtime': 'bookRuntime' };
-const FLAGS = { '--software-authenticator': 'softwareAuthenticator' };
+const FLAGS = { '--software-authenticator': 'softwareAuthenticator', '--receipt-chain-head': 'receiptChainHead' };
 
 function parse(args) {
   const o = {}; const words = [];
@@ -103,11 +110,12 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   const runtimeRel = o.runtimeDir ?? 'runtime';
   if (o.m !== undefined && !/^[1-9][0-9]*$/.test(o.m)) { err(`--m is a positive integer\n${USAGE}`); return 2; }
   // provision-nts-1: the two commands that take values as words: the names of nts-sources set, the two files of pin-extend
-  const takes = [['nts-sources', 'set'], ['pin-extend']].find((c) => c.every((w, i) => words[i] === w)) ?? words;
+  const takes = [['nts-sources', 'set'], ['pin-extend'], ['anchor-sources', 'set-tsa']].find((c) => c.every((w, i) => words[i] === w)) ?? words;
   const cmd = takes.join(' '); const operands = words.slice(takes.length);
-  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'nts-sources show', 'nts-sources set', 'pin-extend', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
+  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'nts-sources show', 'nts-sources set', 'anchor-sources show', 'anchor-sources set-tsa', 'pin-extend', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
   if (cmd === 'nts-sources set' && !operands.length) { err(`nts-sources set needs the names of the sources\n${USAGE}`); return 2; }
+  if (cmd === 'anchor-sources set-tsa' && operands.length !== 2) { err(`anchor-sources set-tsa needs the TSA URL and its public key file\n${USAGE}`); return 2; }
   if (cmd === 'pin-extend' && operands.length !== 2) { err(`pin-extend needs the current pin.json and the new pin.json\n${USAGE}`); return 2; }
   if (cmd === 'agent invite' && (!o.spiffe || !o.out)) { err(`agent invite needs --spiffe and --out\n${USAGE}`); return 2; }
   if (cmd === 'agent approve' && (!o.request || !o.out)) { err(`agent approve needs --request and --out\n${USAGE}`); return 2; }
@@ -116,6 +124,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   // audit-6 follow-up 1: book sign names its runtime directory (the serve's RIFTSEAL_RUNTIME_DIR), relative to --base
   if (cmd === 'book sign' && !o.bookRuntime) { err(`book sign needs --runtime <dir>\n${USAGE}`); return 2; }
   if (cmd !== 'book sign' && o.bookRuntime !== undefined) { err(`--runtime is an option of book sign\n${USAGE}`); return 2; }
+  if (cmd !== 'pin-extend' && o.receiptChainHead) { err(`--receipt-chain-head is an option of pin-extend\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
     const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, askSecret: askSecret ?? ask, transport, faults, hosts, platform, exec, interactive, ghTimeoutMs, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
@@ -135,7 +144,9 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'sign') await sign();
     else if (cmd === 'nts-sources show') ntsSourcesShow(ctx);
     else if (cmd === 'nts-sources set') await ntsSourcesSet(ctx, operands);
-    else if (cmd === 'pin-extend') pinExtend(ctx, { from: operands[0], to: operands[1] });
+    else if (cmd === 'anchor-sources show') anchorSourcesShow(ctx);
+    else if (cmd === 'anchor-sources set-tsa') await anchorSourcesSetTsa(ctx, operands);
+    else if (cmd === 'pin-extend') pinExtend(ctx, { from: operands[0], to: operands[1], receiptChainHead: Boolean(o.receiptChainHead) });
     else if (cmd === 'store') await storeStep(ctx);
     else if (cmd === 'approver') await approverStep(ctx);
     else if (cmd === 'env') await envStep(ctx);

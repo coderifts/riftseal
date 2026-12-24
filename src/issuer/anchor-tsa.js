@@ -9,9 +9,15 @@ export const RFC3161_CTT = 270;
 
 /** Anchors the receipt: the token covers the SHA-256 of the receipt signature field; the signature is unchanged. */
 export function anchorReceipt(tsa, receiptBytes, genTime) {
-  const [pb, , payload, sig] = decode(receiptBytes);
+  const sig = decode(receiptBytes)[3];
   const token = tsa.timestamp(anchorLeafData(sig), genTime);
-  return { bytes: encode([pb, new Map([[RFC3161_CTT, token]]), payload, sig]), token, signatureField: sig };
+  return { bytes: withToken(receiptBytes, token), token, signatureField: sig };
+}
+
+/** semakor-a-4 (T4b): the receipt with `token` in its 270 (3161-ctt) unprotected header; the protected header, payload and signature unchanged. */
+export function withToken(receiptBytes, token) {
+  const [pb, , payload, sig] = decode(receiptBytes);
+  return encode([pb, new Map([[RFC3161_CTT, token]]), payload, sig]);
 }
 
 /** Anchors the head: the token covers the anchored head's qualifying_data; the issuer checks it with the policy TSA pin. */

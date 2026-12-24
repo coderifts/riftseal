@@ -10,12 +10,15 @@ import { fixed } from './build.js';
 
 const hash = (alg, b) => new Uint8Array(createHash(alg).update(b).digest());
 
-/** @param o { genTime, signer?, imprint?: Uint8Array, badSignature?: boolean, malformedAttrs?: boolean, serial? } */
+/**
+ * @param o { genTime, signer?, imprint?: Uint8Array, badSignature?: boolean, malformedAttrs?: boolean, serial?, nonce? (semakor-a-4: the
+ *   TSTInfo nonce of RFC 3161 §2.4.2, after genTime; absent by default, so the golden tokens keep their bytes) }
+ */
 export function buildTsaToken(keys, receiptSignatureField, o) {
   const key = keys[o.signer ?? 'anchorTsa'];
   const ed = key.doc.jwk.kty === 'OKP';
   const imprint = o.imprint ?? anchorLeafData(receiptSignatureField);
-  const tst = seq(int(1), oid('2.999.1'), seq(seq(oid(OID.sha256)), octet(imprint)), int(o.serial ?? 1), genTime(o.genTime));
+  const tst = seq(int(1), oid('2.999.1'), seq(seq(oid(OID.sha256)), octet(imprint)), int(o.serial ?? 1), genTime(o.genTime), ...(o.nonce !== undefined ? [int(o.nonce)] : []));
   const digestOid = ed ? OID.sha512 : OID.sha256;
   const attrs = [
     seq(oid(OID.contentType), setOf(oid(OID.tstInfo))),

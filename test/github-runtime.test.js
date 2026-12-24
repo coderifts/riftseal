@@ -43,6 +43,10 @@ import { TimeError } from '../src/time/nts.js';
 import { ALERTS_FILE, readJsonl } from '../src/issuer/event-journal.js';
 import { loadBundleFile } from '../src/verifier/bundle-file.js';
 import { verifyBundle } from '../src/verifier/index.js';
+import { readCheckpoints, pinHeadOf, RECEIPT_CHECKPOINTS_FILE } from '../src/issuer/github/receipt-checkpoint.js';
+import { pinExtend } from '../src/provision/pin-extend.js';
+import { fakeTsa } from './p3/fake-tsa.js';
+import { createPublicKey } from 'node:crypto';
 
 import { RUNTIME_MODULE, UID, deployment, cli, reattest, PINNED_POLICY } from './p3/hosted-runtime-world.js';
 
@@ -1657,4 +1661,147 @@ test('hotfix-011-b2 runtime: a reading that fails at the receipt (after the cons
     d?.cleanup();
     await gw.close();
   }
+});
+
+// semakor-a-4 (T4a, MIP-PROTO-49; T4b, MIP-PROTO-50): the hosted runs of the receipt-chain checkpoints and the RFC 3161 anchoring
+const receiptsOf = (d) => readdirSync(d.receiptDir).filter((n) => /^\d{8}-[0-9a-f]{64}$/.test(n)).sort();
+const coseOf = (d, name, file) => decode(readFileSync(join(d.receiptDir, name, file)));
+const anchorAlerts = (d) => readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'anchor_unavailable');
+const issuerPublic = (d) => createPublicKey(readFileSync(join(d.baseDir, RUNTIME_KEYS.issuer)));
+
+async function hostedRun(fn, { env = {} } = {}) {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    Object.assign(d.env, env);
+    assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE])).code, 2);
+    reattest(gw, d);
+    await fn({ gw, d, serve: (count, from = 1) => cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      for (let i = 0; i < count; i += 1) assert.equal((await prToCommit(gw, d, svc, from + i)).state, 'COMMITTED');
+    }) });
+  } finally {
+    d?.cleanup();
+    await gw.close();
+  }
+}
+
+test('MIP-CONF-910, MIP-CONF-912 hosted: after every receipt one signed checkpoint, receipt_count and chain_head equal to receipt-chain.json, issued_at the receipt\'s iat; pin-head prints the last one as the pin\'s receipt_chain_head, and pin-extend --receipt-chain-head writes it: the last bundle is at_head and proven under the new pin, the first below_head', async () => {
+  await hostedRun(async ({ gw, d, serve }) => {
+    const run = await serve(2);
+    assert.equal(run.code, 0, run.err);
+    const cps = readCheckpoints(join(d.storeDir, RECEIPT_CHECKPOINTS_FILE), [issuerPublic(d)]);
+    const names = receiptsOf(d);
+    assert.deepEqual(cps.map((c) => c.receipt_count), [1, 2]);
+    const chain = JSON.parse(readFileSync(join(d.storeDir, 'receipt-chain.json'), 'utf8'));
+    assert.deepEqual([cps[1].receipt_count, cps[1].chain_head], [chain.seq, chain.previous_core_digest]);
+    names.forEach((n, i) => {
+      const payload = decode(coseOf(d, n, 'receipt.cose')[2]);
+      assert.equal(cps[i].issued_at, payload.get(6), 'issued_at is the receipt\'s trusted reading');
+      assert.equal(cps[i].chain_head, Buffer.from(digest('receipt-core', coseOf(d, n, 'receipt.cose')[2])).toString('hex'));
+    });
+    // pin-head
+    const ph = await cli(gw, d, ['pin-head']);
+    assert.equal(ph.code, 0, ph.err);
+    assert.deepEqual(JSON.parse(ph.out), pinHeadOf(cps[1]));
+    // pin-extend --receipt-chain-head over the bundle's own pin (its mandate history is already the whole one)
+    const last = join(d.receiptDir, names[1], 'bundle.cbor');
+    writeFileSync(join(d.baseDir, 'pin-old.json'), `${JSON.stringify(loadBundleFile(last).pin, null, 2)}\n`);
+    let out = '';
+    pinExtend({ baseDir: d.baseDir, runtimeDir: d.dir, out: (t) => { out += t; } }, { from: 'pin-old.json', to: 'pin-new.json', receiptChainHead: true });
+    assert.match(out, /receipt_chain_head receipt_seq 1 \([0-9a-f]{64}\), every other field unchanged/);
+    const pin = JSON.parse(readFileSync(join(d.baseDir, 'pin-new.json'), 'utf8'));
+    assert.deepEqual(pin.receipt_chain_head, pinHeadOf(cps[1]));
+    const atHead = verifyBundle(loadBundleFile(last, { pin }));
+    assert.equal(atHead.exitCode, 0, JSON.stringify(atHead.detail.reasons));
+    assert.deepEqual(atHead.output.receipt_chain_head, { relation: 'at_head', membership: 'proven' });
+    assert.deepEqual(verifyBundle(loadBundleFile(join(d.receiptDir, names[0], 'bundle.cbor'), { pin })).output.receipt_chain_head, { relation: 'below_head', membership: 'unproven' });
+  });
+});
+
+test('MIP-CONF-911 hosted: a changed checkpoint record stops the start (E_RECEIPT_CHECKPOINT, exit 2, nothing consumed); a record one checkpoint behind is continued at the start, and pin-head names a record that does not match the chain', async () => {
+  await hostedRun(async ({ gw, d, serve }) => {
+    assert.equal((await serve(1)).code, 0);
+    const file = join(d.storeDir, RECEIPT_CHECKPOINTS_FILE);
+    const good = readFileSync(file, 'utf8');
+    const line = JSON.parse(good);
+    writeFileSync(file, `${JSON.stringify({ ...line, issued_at: line.issued_at + 1 })}\n`);
+    const stopped = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(stopped.code, 2);
+    assert.match(stopped.err, /^runtime: E_RECEIPT_CHECKPOINT: .*receipt-checkpoints\.jsonl: line 1: the signature is not the issuer's$/m);
+    // pin-head refuses the same record by name
+    const ph = await cli(gw, d, ['pin-head']);
+    assert.equal(ph.code, 2);
+    assert.match(ph.err, /^pin-head: E_RECEIPT_CHECKPOINT: /m);
+    // one behind (an empty record over one receipt is the stop after the chain record): continued, and pin-head names it until then
+    writeFileSync(file, '');
+    const behind = await cli(gw, d, ['pin-head']);
+    assert.equal(behind.code, 2);
+    assert.match(behind.err, /does not match the receipt chain/);
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(run.code, 0, run.err);
+    assert.match(run.err, /the checkpoint of receipt 0 was missing \(a stop after the chain record\); appended from the receipt's iat/);
+    assert.deepEqual(readCheckpoints(file, [issuerPublic(d)]).map((c) => c.receipt_count), [1]);
+  });
+});
+
+test('MIP-CONF-913 hosted: with the policy\'s tsa source and RIFTSEAL_RUNTIME_TSA_URL the receipt carries the RFC 3161 token (270) before it is written, the countersignature is anchored with the same token, the bundle verifies (exit 0, anchor tsa); an as_of after the grace caps the unanchored receipt at decision_grace, not the anchored one', async (t) => {
+  await hostedRun(async ({ gw, d, serve }) => {
+    // the first receipt without a TSA URL: no token (and one anchor_unavailable alert), as before
+    assert.equal((await serve(1)).code, 0);
+    const tsa = await fakeTsa(gw.K, { now: gw.now });
+    try {
+      d.env.RIFTSEAL_RUNTIME_TSA_URL = tsa.url;
+      const run = await serve(1, 2);
+      assert.equal(run.code, 0, run.err);
+      assert.equal(tsa.requests.length, 1, 'one request for the one receipt');
+    } finally { await tsa.close(); }
+    const [plain, anchored] = receiptsOf(d);
+    const receipt = coseOf(d, anchored, 'receipt.cose');
+    assert.ok(receipt[1].get(270) instanceof Uint8Array, 'the token in the receipt header 270');
+    assert.equal(coseOf(d, plain, 'receipt.cose')[1].size, 0);
+    const cs = coseOf(d, anchored, 'countersignature.cose');
+    assert.equal(decode(cs[2]).get('countersign_time'), 'anchored');
+    assert.deepEqual(Buffer.from(cs[1].get(270)), Buffer.from(receipt[1].get(270)));
+    assert.equal(decode(coseOf(d, plain, 'countersignature.cose')[2]).get('countersign_time'), 'self_asserted');
+    // the directory name is the SHA-256 of the final bytes (the token included), and the published bundle carries them
+    assert.equal(anchored.slice(9), createHash('sha256').update(readFileSync(join(d.receiptDir, anchored, 'receipt.cose'))).digest('hex'));
+    const bundle = loadBundleFile(join(d.receiptDir, anchored, 'bundle.cbor'));
+    assert.deepEqual(Buffer.from(bundle.receipt), readFileSync(join(d.receiptDir, anchored, 'receipt.cose')));
+    const v = verifyBundle(bundle);
+    assert.equal(v.exitCode, 0, JSON.stringify(v.detail.reasons));
+    assert.deepEqual([v.detail.anchor_kind, v.output.countersign], ['tsa', 'valid']);
+    // the proves at the receipt's own time and after the grace (the measurement of the report)
+    const late = (b) => { const notAfter = decode(decode(b.permit)[2]).get(4); return verifyBundle({ ...b, asOf: { value: notAfter + 600, source: 'nts' } }); };
+    const lateAnchored = late(bundle);
+    const latePlain = late(loadBundleFile(join(d.receiptDir, plain, 'bundle.cbor')));
+    assert.ok(!lateAnchored.detail.caps.some((c) => c.code === 'decision_grace'), JSON.stringify(lateAnchored.detail.caps));
+    assert.ok(latePlain.detail.caps.some((c) => c.code === 'decision_grace'), JSON.stringify(latePlain.detail.caps));
+    const own = verifyBundle(loadBundleFile(join(d.receiptDir, plain, 'bundle.cbor')));
+    t.diagnostic(`measured: unanchored at its time ${own.output.proves}/${own.output.proves_ceiling} caps ${own.detail.caps.map((c) => c.code).join(',')} anchor ${own.detail.anchor_kind}; anchored ${v.output.proves}/${v.output.proves_ceiling} caps ${v.detail.caps.map((c) => c.code).join(',')}; after the grace anchored ${lateAnchored.output.proves}/${lateAnchored.output.proves_ceiling} caps ${lateAnchored.detail.caps.map((c) => c.code).join(',')}, unanchored ${latePlain.output.proves}/${latePlain.output.proves_ceiling} caps ${latePlain.detail.caps.map((c) => c.code).join(',')}`);
+  });
+});
+
+test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer and a token with another nonce give no token: the receipt without 270, a self_asserted countersignature, one anchor_unavailable alert per cause (two receipts, one line), and the consumption COMMITTED', async () => {
+  const port = await freePort();
+  await hostedRun(async ({ gw, d, serve }) => {
+    const run = await serve(2);
+    assert.equal(run.code, 0, run.err);
+    for (const n of receiptsOf(d)) {
+      assert.equal(coseOf(d, n, 'receipt.cose')[1].size, 0, n);
+      assert.equal(decode(coseOf(d, n, 'countersignature.cose')[2]).get('countersign_time'), 'self_asserted', n);
+    }
+    assert.deepEqual(anchorAlerts(d).map((a) => a.detail.code), ['E_TSA_UNAVAILABLE']);
+    assert.match(anchorAlerts(d)[0].detail.message, /cannot be reached/);
+    for (const [o, code, from] of [[{ signer: 'def18' }, 'E_ANCHOR_SOURCE', 3], [{ nonce: (n) => n + 1n }, 'E_TSA_UNAVAILABLE', 4]]) {
+      const tsa = await fakeTsa(gw.K, { now: gw.now, ...o });
+      try {
+        d.env.RIFTSEAL_RUNTIME_TSA_URL = tsa.url;
+        assert.equal((await serve(1, from)).code, 0);
+      } finally { await tsa.close(); }
+      const last = receiptsOf(d).at(-1);
+      assert.equal(coseOf(d, last, 'receipt.cose')[1].size, 0, code);
+      assert.equal(anchorAlerts(d).at(-1).detail.code, code);
+    }
+  }, { env: { RIFTSEAL_RUNTIME_TSA_URL: `http://127.0.0.1:${port}/tsa` } });
 });

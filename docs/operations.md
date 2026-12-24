@@ -125,6 +125,43 @@ while `clock_source` read `nts`; those receipts are unchanged and keep saying so
 - The `time_error_bound` includes the measured offset of the host clock (`|θ|`): a host clock far from the sources' time raises it,
   and above `max_time_error_bound` (250 ms in a provisioned policy) nothing is consumed. Keep the host clock synchronized.
 
+## Anchoring on the GitHub path
+
+The GitHub path runtime can anchor each receipt with an RFC 3161 timestamp before the receipt is written (MIP-PROTO-50, MIP-OBJ-28),
+so that the bytes it writes into the receipt directory and publishes on the receipt ref are the final ones. The TSA is the
+operator's choice: the policy's `anchor_sources` names it by its key (an element of kind `tsa`), and the deployment's environment
+file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` URL; the policy element carries no address).
+
+- `riftseal-provision anchor-sources set-tsa <url> <TSA public key file>` signs the policy with that element (the key of the file,
+  a PEM or DER SubjectPublicKeyInfo, Ed25519 or P-256; the URL's host as its name; a tsa element before is replaced, nothing else
+  in the policy changes but its `iat`), and with it the next `mandate_version` and its history element, as `nts-sources set` does:
+  every changed line is starred and the signature follows an explicit "yes". It then writes the URL line into
+  `runtime/riftseal.env`; the env step keeps that line when it writes the file again, and a later sign step keeps the
+  `anchor_sources`. `anchor-sources show` and `riftseal-provision status` print the element and the URL.
+- After a receipt is signed, the runtime sends a TimeStampReq (SHA-256 of the receipt's signature field, a fresh nonce,
+  `certReq` true) to the URL, waits at most 5 seconds, and takes the token only when the TSA granted it, its nonce is the
+  request's, and the verifier's own reader accepts it against the pinned key. The token goes into the receipt's 270 header, and
+  the issuer countersigns in `anchored` mode with the same token.
+- When there is no token (no URL, the TSA does not answer, a refused status, another nonce, a token the pinned key does not
+  verify) the receipt is written without one, the countersignature is `self_asserted` as before, and the issuer writes one
+  `anchor_unavailable` line to `runtime/store/alerts.jsonl` per cause until a token is had again. The consumption is never
+  stopped by the TSA: the receipt follows the COMMITTED record either way. A policy without a tsa element anchors nothing and
+  raises no alert.
+- The token pins the TSA's key directly (the SignerInfo names the key's RFC 9679 thumbprint as its subjectKeyIdentifier,
+  MIP-DEF-23). A public TSA that names its certificate by issuer and serial number is not read by this profile yet; a qualified
+  TSA with its certificate chain is the next round's.
+- On the hosted path, where the receipts are observe receipts, the token does not raise `proves` above `decision`; it fixes the
+  receipt's time by a third party, so that a verification after `not_after + anchor_grace` keeps that time.
+
+The runtime also writes a signed checkpoint of its receipt chain after every receipt (MIP-PROTO-49): one line of
+`runtime/store/receipt-checkpoints.jsonl` with the receipt count, the receipt-core digest of the last receipt, the digest of the
+previous line and the receipt's trusted time, signed with the issuer key. At its start the runtime checks the record (every
+signature, the chain of lines, and the last line against `receipt-chain.json`) and does not start when it does not hold
+(`E_RECEIPT_CHECKPOINT`); a record one line behind (a stop between the two writes) is continued from the last receipt's time. A
+removed record begins again at the current head (the log says so): the signature does not cover the file's removal.
+`riftseal-github pin-head --env runtime/riftseal.env` prints the last checkpoint as the pin's `receipt_chain_head` element
+(MIP-VER-32), and `riftseal-provision pin-extend <pin> <new pin> --receipt-chain-head` writes it into the pin you publish.
+
 ## The issuer's alerts and audit records
 
 Since 0.1.1 the GitHub path runtime writes the issuer's alerts and audit records next to the store, as well as keeping them in memory:
@@ -195,5 +232,13 @@ one more element. The steps in their order, from the deployment's base directory
 13. Make the first change (or run the self-test) and verify its receipt with the new pin:
     `node <checkout>/bin/riftseal-verify.js --bundle-file <receipt directory>/bundle.cbor --pin <the new pin.json>` exits 0. The
     receipt's `time_error_bound` is the measured bound, no longer the fixed 120.
+14. Optional, with the code of this tree (the next release): name an RFC 3161 TSA with the owner key connected as in step 5,
+    `node <checkout>/bin/riftseal-provision.js anchor-sources set-tsa <url> <TSA public key file>` (see
+    [Anchoring on the GitHub path](#anchoring-on-the-github-path)). Only `iat` and `anchor_sources` carry a star in the policy, and the
+    mandate lines of step 6. Then steps 7 to 10 again: the key removed, the pin extended and published, `serve` restarted.
+15. Optional, after a receipt: pin the head of the receipt chain. `node <checkout>/bin/riftseal-github.js pin-head --env
+    runtime/riftseal.env` prints it; `node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <the new pin.json>
+    --receipt-chain-head` writes it into the pin, and the verifier then places each receipt against it (`at_head`, `below_head` or
+    `beyond_head`). Publish that pin as in step 9.
 
 Neither service has a packaged daemon: a closed terminal or a restart of the machine ends both, and steps 10 to 12 start them again.

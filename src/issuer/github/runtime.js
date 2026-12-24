@@ -14,6 +14,8 @@
 //   RIFTSEAL_RUNTIME_APPROVAL_ORIGIN the https:// origin of the approver app
 //   RIFTSEAL_RUNTIME_RP_ID           the WebAuthn RP ID of the approver app
 //   RIFTSEAL_RUNTIME_WORKLOAD_ID     the SPIFFE ID of the hosted check (in the mandate's scope.workloads)
+//   RIFTSEAL_RUNTIME_TSA_URL         (optional, semakor-a-4) the http(s) URL of the RFC 3161 TSA the policy's anchor_sources tsa element
+//                                    pins; without it a policy tsa source gives no token (an anchor_unavailable alert)
 //   RIFTSEAL_RUNTIME_NTS_SOURCES_FILE (optional) the NTS source table, JSON [{ name, host, port?, operator, asn }], relative to the base
 //                                    directory (docs/operations.md); without it the demo deployment's two sources (src/time/nts-client.js)
 //   RIFTSEAL_ISSUER_LISTEN           host:port of the issuer endpoint (HTTPS, mTLS, MIP-WIRE-18): POST /v1/permit for the agent,
@@ -73,6 +75,9 @@ import { publishReceiptBundle } from '../../executor/github-hook/receipt-ref.js'
 import { httpOf } from './rest.js';
 import { liveClock, readSourceTable } from '../../time/nts-client.js';
 import { eventJournal } from '../event-journal.js';
+import { openReceiptCheckpoints } from './receipt-checkpoint.js';
+import { requestToken } from './tsa-client.js';
+import { withToken } from '../anchor-tsa.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -125,7 +130,10 @@ export function runtimeConfig(env, baseDir) {
   if (isIP(issuerListen.host) === 6) throw new GithubConfigError(`${E_ISSUER_LISTEN}: RIFTSEAL_ISSUER_LISTEN ${env.RIFTSEAL_ISSUER_LISTEN} is an IPv6 address: the certificate carries IPv4 addresses and DNS names; an IPv6 listen address is not supported`);
   // hotfix-011: the deployment's NTS source table (optional; without it the demo deployment's two sources)
   const ntsSourcesFile = env.RIFTSEAL_RUNTIME_NTS_SOURCES_FILE ? resolve(baseDir, env.RIFTSEAL_RUNTIME_NTS_SOURCES_FILE) : null;
-  return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+  // semakor-a-4 (T4b): the TSA's URL; the policy's tsa element pins its key, not its address (2.1)
+  const tsaUrl = env.RIFTSEAL_RUNTIME_TSA_URL || null;
+  if (tsaUrl !== null && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not an http:// or https:// URL`);
+  return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, tsaUrl, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
 }
 
 /** The files the runtime reads, with whether they are secret (mode, owner, placement) or only must exist. */
@@ -186,7 +194,7 @@ export function ownerKeyIssues({ ownerPem, ownerKey, keyFiles, baseDir, scanDirs
 }
 const PRIVATE_PEM = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 
-function readKey(baseDir, path) {
+export function readKey(baseDir, path) {
   try { return createPrivateKey(readFileSync(resolve(baseDir, path))); } catch { throw new GithubConfigError(`the key ${path} cannot be read`); }
 }
 
@@ -309,6 +317,20 @@ function receiptChain(receiptDir, chainFile) {
     }
   }
   throw new RuntimeError(E_RECEIPT_DIR_DAMAGED, `the receipt directory ${receiptDir} does not continue the receipt chain this runtime recorded (${chainFile}: last ${rec.last ?? 'none'}, next receipt_seq ${rec.seq}; the directory's last is ${last ?? 'none'}); no receipt is written until the directory is restored (a decision of the operator)`);
+}
+
+/**
+ * semakor-a-4 (T4a): the receipt chain at the start, for the checkpoint record: { seq, previousCoreDigest (hex or null), lastIat }, or
+ * null when the receipt directory does not continue the chain record (E_RECEIPT_DIR_DAMAGED, named again at the next receipt).
+ */
+export function chainAtStart(receiptDir, chainFile) {
+  let chain;
+  try { chain = receiptChain(receiptDir, chainFile); } catch (e) {
+    if (e.code === E_RECEIPT_DIR_DAMAGED) return null;
+    throw e;
+  }
+  const lastIat = chain.last ? decode(decode(new Uint8Array(readFileSync(join(receiptDir, chain.last, 'receipt.cose'))))[2]).get(6) : null;
+  return { seq: chain.seq, previousCoreDigest: chain.previousCoreDigest ? hex(chain.previousCoreDigest) : null, lastIat };
 }
 
 /** Writes the recorded chain head after a receipt (a temporary file renamed: the record is whole or the previous one). */
@@ -636,6 +658,11 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
 
   // audit-6 follow-up 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
   started.pidFile = writeServePid(rc.storeDir, faults, log);
+  // semakor-a-4 (T4a, MIP-PROTO-49): the signed receipt-chain checkpoints, checked at the start against the chain record, before the store
+  // is opened and the issuer endpoint listens; a record that does not verify or does not match stops the start (E_RECEIPT_CHECKPOINT).
+  // A receipt directory that does not continue the chain record is E_RECEIPT_DIR_DAMAGED at the next receipt, as before; the record is
+  // then checked on its own
+  const checkpoints = openReceiptCheckpoints({ storeDir: rc.storeDir, signer: issuerSigner, chain: chainAtStart(rc.receiptDir, join(rc.storeDir, RECEIPT_CHAIN_FILE)), log });
   const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
   const { store, fresh } = openFileStore({
@@ -744,6 +771,24 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   /** The hosted receipt (observe from the software store), countersigned by the issuer with its own fetch, verified, and written. */
   const chainFile = join(rc.storeDir, RECEIPT_CHAIN_FILE);
   const indexFile = join(rc.storeDir, RECEIPT_INDEX_FILE);
+  // semakor-a-4 (T4b, MIP-PROTO-50): the RFC 3161 token over a receipt's signature, before the receipt is written, when the policy names a
+  // tsa source; a token that cannot be had or does not verify leaves the receipt as it is (self_asserted countersignature) and raises one
+  // anchor_unavailable alert per cause until a token is had again; it never stops the consumption (the receipt follows COMMITTED)
+  let anchorAlerted = null;
+  const anchorWithTsa = async (receiptBytes) => {
+    const sources = iss.policy.payload.get('anchor_sources') ?? [];
+    if (!sources.some((x) => x instanceof Map && x.get('kind') === 'tsa')) return receiptBytes;
+    try {
+      const token = await requestToken({ url: rc.tsaUrl, signatureField: decode(receiptBytes)[3], anchorSources: sources });
+      anchorAlerted = null;
+      return withToken(receiptBytes, token);
+    } catch (e) {
+      const code = e.code ?? 'E_TSA_UNAVAILABLE';
+      if (code !== anchorAlerted) { anchorAlerted = code; iss.alert('anchor_unavailable', { code, message: e.message }); }
+      log(`receipt anchor: no RFC 3161 token (${e.message}); the receipt is written without one`);
+      return receiptBytes;
+    }
+  };
   const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
     // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
     // written again: one receipt directory per jti; the publication alone is the step that is repeated
@@ -794,7 +839,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       observedVia, writerBaselineDigest: writerBaseline?.digest ?? null, receiptSeq: chain.seq, previousCoreDigest: chain.previousCoreDigest, decision: 'approve', attestationDigest: null,
       enforcement: mode, newTipOid, prCount, solo: iss.soloDescriptor(permit.payload.get(7)), translatorDigests: rendered ? [rendered] : undefined,
     });
-    const bytes = signReceipt(payload, executorKey);
+    const bytes = await anchorWithTsa(signReceipt(payload, executorKey));
     const cs = integ ? await integ.countersignVerified(bytes) : { countersignature: null, issuerVerified: false, paired: false };
     const bundle = assembleBundle({
       receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss],
@@ -833,6 +878,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     writeReceiptIndex(indexFile, { ...indexed, [`${String(chain.seq).padStart(8, '0')}-${sha}`]: hex(permit.payload.get(7)) });
     // hosted-sweep-1 (8): the chain head is recorded after the receipt directory (a crash between the two is the one-step-ahead case)
     recordReceiptChain(chainFile, { seq: chain.seq + 1, previousCoreDigest: digest('receipt-core', decode(bytes)[2]), last: `${String(chain.seq).padStart(8, '0')}-${sha}` });
+    // semakor-a-4 (T4a, MIP-PROTO-49): the signed checkpoint of the chain after this receipt, with the receipt's own trusted reading
+    checkpoints.append({ receiptCount: chain.seq + 1, chainHead: hex(digest('receipt-core', decode(bytes)[2])), issuedAt: t.now });
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
     faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);

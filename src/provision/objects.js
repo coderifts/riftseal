@@ -22,13 +22,16 @@ export const TEMPLATE_ID = 'solo-coder-v1';
 /** A COSE_Sign1 of `payload` under the owner signer (src/issuer/github/runtime.js signerOf), with the 2.1 `typ` of the object. */
 export const signObject = (signer, slug, payload) => signWith({ alg: signer.alg, kid: signer.kid, typ: TYP[slug] ?? SCHEMA21[slug].typ, payload: encode(payload) }, signer.signRaw);
 
-/** @param o { now, ntsSources (provision-nts-1: the names the signed policy already carries; a first signature has none) } */
-export function policyPayload({ now, ntsSources = [] }) {
+/**
+ * @param o { now, ntsSources (provision-nts-1: the names the signed policy already carries; a first signature has none), anchorSources
+ *   (semakor-a-4: the anchor_sources the signed policy already carries, the owner's anchor-sources set-tsa; a first signature has none) }
+ */
+export function policyPayload({ now, ntsSources = [], anchorSources = [] }) {
   return M([
     [6, now],
     ['anchor_grace', 300], ['anchor_batch_max', 300], ['max_time_error_bound', 250], ['mandate_max_validity', 90 * DAY],
     ['delivery_bound', 30], ['veto_window', 0], ['lease_queue_max', 60], ['margin', 30], ['read_operations', []], ['inference_egress', M([['mode', 'off']])], ['interactive_patterns', []],
-    ['anchor_sources', []], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
+    ['anchor_sources', [...anchorSources]], ['countersign_deadline', 3600], ['classification_table', M([])], ['classification_labels', ['public', 'internal']],
     ['dedup_window', DAY], ['tpm_vendor_roots', []], ['tpm_ek_revoked_serials', []], ['retry_limit', 3], ['nts_sources', [...ntsSources]],
     ['anchor_mode', 'timestamp'], ['split_threshold_hunks', 50], ['split_threshold_files', 20],
     ['cedar_policy', 'permit(principal, action, resource);'], ['inference_allowlist', []],

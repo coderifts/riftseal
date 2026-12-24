@@ -38,6 +38,7 @@ import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/
 import { EnvFileError, envValueIssue, keptEnvVars } from './env-file.js';
 import { recoverSign, writeSignStaged } from './sign-staged.js';
 import { NTS_EMPTY, NTS_TABLE_VAR, policyStatusLines, signedNtsSources } from './nts-policy.js';
+import { anchorSourceLines, TSA_URL, TSA_URL_VAR } from './anchor-sources.js';
 import { readSourceTable } from '../time/nts-client.js';
 import { TimeError } from '../time/nts.js';
 
@@ -670,10 +671,10 @@ function signedMandateVersion(ctx) {
  * with nts-sources set; before, every signature wrote an empty one). No policy: none. A policy the owner key does not open is refused
  * by name (its list is not known), never taken as an empty one.
  */
-function keptNtsSources(ctx, owner) {
+function keptNtsSources(ctx, owner, field = 'nts_sources') {
   const file = join(ctx.runtimeDir, RUNTIME_FILES.policy);
   if (!existsSync(file)) return [];
-  try { return decode(coseVerify(new Uint8Array(readFileSync(file)), owner.publicKey, { expectedTyp: TYP.policy }).payload).get('nts_sources') ?? []; } catch (e) {
+  try { return decode(coseVerify(new Uint8Array(readFileSync(file)), owner.publicKey, { expectedTyp: TYP.policy }).payload).get(field) ?? []; } catch (e) {
     throw new ProvisionError(E_MANDATE, `the signed policy ${file} is not opened by the owner signing key (${e.message}): the nts_sources it names are not known; put the signed policy back, or move it away to sign one with an empty list`);
   }
 }
@@ -777,7 +778,8 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const rpId = software ? currentRpId(ctx) : credentialsRpIdCheck(ctx, list);
   const now = ctx.now();
   const owner = ownerSigner(ctx);
-  const policy = policyPayload({ now, ntsSources: keptNtsSources(ctx, owner) });
+  // semakor-a-4: the anchor_sources of the policy signed before are kept too (the owner's anchor-sources set-tsa)
+  const policy = policyPayload({ now, ntsSources: keptNtsSources(ctx, owner), anchorSources: keptNtsSources(ctx, owner, 'anchor_sources') });
   const config = provisionConfig(journal);
   const clients = appClients(config, { baseDir: ctx.baseDir, now: ctx.now, transport: ctx.transport });
   const agents = journal.agents().map((a) => a.spiffe_id);
@@ -1053,11 +1055,17 @@ const codeless = (e) => (e.code && e.message.startsWith(`${e.code}: `) ? e.messa
 function keptEnvLines(ctx, envPath) {
   const name = rel(ctx, envPath);
   let kept;
-  try { kept = keptEnvVars(envPath, [NTS_TABLE_VAR], name); } catch (e) {
+  try { kept = keptEnvVars(envPath, [NTS_TABLE_VAR, TSA_URL_VAR], name); } catch (e) {
     if (e instanceof EnvFileError) throw new ProvisionError(e.code, `${codeless(e)}; nothing was written`);
     throw e;
   }
   for (const [k, v] of kept) {
+    // semakor-a-4: the TSA's URL (anchor-sources set-tsa) is kept as it is
+    if (k === TSA_URL_VAR) {
+      if (!TSA_URL.test(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL; nothing was written`);
+      ctx.out(`env: ${k}=${v} is kept from ${name} (the deployment's RFC 3161 TSA)\n`);
+      continue;
+    }
     try { readSourceTable(resolve(ctx.baseDir, v)); } catch (e) {
       if (e instanceof TimeError) throw new ProvisionError(e.code, `${k} of ${name}: ${codeless(e)}; nothing was written`);
       throw e;
@@ -1065,6 +1073,18 @@ function keptEnvLines(ctx, envPath) {
     ctx.out(`env: ${k}=${v} is kept from ${name} (the deployment's NTS source table)\n`);
   }
   return kept;
+}
+
+/** semakor-a-4: the status lines of the policy's anchor_sources and the TSA URL of the environment file (read without a key). */
+function anchorStatusLines(ctx) {
+  let sources = null;
+  try { sources = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.policy))))[2]).get('anchor_sources') ?? []; } catch { return ['anchor_sources: no signed policy (sign)']; }
+  let url = null;
+  try { url = keptEnvVars(join(ctx.runtimeDir, ENV_FILE), [TSA_URL_VAR])[0]?.[1] ?? null; } catch (e) {
+    if (e instanceof EnvFileError) return [...anchorSourceLines(sources), `${TSA_URL_VAR}: ${codeless(e)}`];
+    throw e;
+  }
+  return [...anchorSourceLines(sources), ...(sources.some((s) => s.get('kind') === 'tsa') ? [`${TSA_URL_VAR}: ${url ?? 'not set (no receipt gets a token)'}`] : [])];
 }
 
 /** cleanup-1: the status line of the deployment's NTS source table, when the environment file names one. */
@@ -1244,6 +1264,7 @@ export function status(ctx) {
   // provision-nts-1: the policy's time sources (with the warning of an empty list) and the mandate's expiry
   lines.push(...policyStatusLines(ctx.runtimeDir, ctx.now()));
   lines.push(...ntsTableStatus(ctx));
+  lines.push(...anchorStatusLines(ctx));
   lines.push(`writer baseline: ${writerBaselineMarker(ctx)}`);
   lines.push(ownerKeyStatus(ctx));
   lines.push(issuerStatusLine(journal.issuer()));

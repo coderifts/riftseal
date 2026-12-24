@@ -4,11 +4,17 @@
 // mandate_history becomes the runtime directory's (the archived elements, then the current one), every other field stays as it is. The
 // current pin's history has to be the beginning of that one, element by element, so a pin of another deployment is refused. No key is
 // read, and an existing target is not overwritten.
+// semakor-a-4 (T4a, MIP-PROTO-49): with --receipt-chain-head the pin also gets the receipt_chain_head element (MIP-VER-32) from the last
+// signed checkpoint of the deployment's receipt chain (src/issuer/github/receipt-checkpoint.js), checked with the pin's own issuer keys
+// and matched against the receipt chain record; the mandate history may then be the whole one already.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readHistoryArchive } from '../issuer/github/owner-chain.js';
-import { RUNTIME_FILES } from '../issuer/github/runtime.js';
+import { RUNTIME_FILES, RECEIPT_CHAIN_FILE, chainAtStart } from '../issuer/github/runtime.js';
+import { checkedHead, pinHeadOf } from '../issuer/github/receipt-checkpoint.js';
+import { decode } from '../cbor.js';
+import { keyEntry } from '../verifier/keys.js';
 import { ProvisionError } from './journal.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -28,20 +34,35 @@ function historyOf(runtimeDir) {
   }
 }
 
-/** @param o { from, to } paths relative to the base directory @returns { before, after, sha256 } */
-export function pinExtend(ctx, { from, to }) {
+/** semakor-a-4: the pin's receipt_chain_head from the deployment's checkpoints, checked with the pin's issuer keys. */
+function chainHeadOf(ctx, pin) {
+  const keys = (Array.isArray(pin.issuer_keys) ? pin.issuer_keys : []).map((k) => { try { return keyEntry(decode(new Uint8Array(Buffer.from(k.cose_key, 'hex'))))?.key ?? null; } catch { return null; } }).filter(Boolean);
+  if (!keys.length) throw refuse('the current pin carries no readable issuer_keys to check the receipt-chain checkpoints with');
+  const storeDir = join(ctx.runtimeDir, 'store');
+  let last;
+  try { last = checkedHead({ storeDir, publicKeys: keys, chain: chainAtStart(join(ctx.runtimeDir, 'receipts'), join(storeDir, RECEIPT_CHAIN_FILE)) }); } catch (e) {
+    if (e?.name === 'RuntimeError') throw refuse(e.message);
+    throw e;
+  }
+  if (!last) throw refuse('no receipt has been written yet: the receipt chain has no head to pin');
+  return pinHeadOf(last);
+}
+
+/** @param o { from, to, receiptChainHead (semakor-a-4: also write the receipt_chain_head) } paths relative to the base directory @returns { before, after, sha256 } */
+export function pinExtend(ctx, { from, to, receiptChainHead = false }) {
   const source = resolve(ctx.baseDir, from); const target = resolve(ctx.baseDir, to);
   const pin = readPin(source);
   const history = historyOf(ctx.runtimeDir);
   const before = pin.mandate_history.length;
   if (before > history.length || pin.mandate_history.some((h, i) => h !== history[i])) throw refuse(`the mandate_history of ${source} (${before} element(s)) is not the beginning of this deployment's (${history.length} element(s))`);
-  if (before === history.length) throw refuse(`${source} already carries this deployment's whole mandate history (${before} element(s))`);
-  const text = `${JSON.stringify({ ...pin, mandate_history: history }, null, 2)}\n`;
+  if (before === history.length && !receiptChainHead) throw refuse(`${source} already carries this deployment's whole mandate history (${before} element(s))`);
+  const head = receiptChainHead ? chainHeadOf(ctx, pin) : null;
+  const text = `${JSON.stringify({ ...pin, mandate_history: history, ...(head ? { receipt_chain_head: head } : {}) }, null, 2)}\n`;
   try { writeFileSync(target, text, { flag: 'wx', mode: 0o644 }); } catch (e) {
     if (e.code === 'EEXIST') throw refuse(`${target} exists`);
     throw e;
   }
   const sha256 = createHash('sha256').update(text).digest('hex');
-  ctx.out(`pin: ${target}: mandate_history ${before} -> ${history.length} element(s), every other field unchanged; sha256 ${sha256}\n`);
+  ctx.out(`pin: ${target}: mandate_history ${before} -> ${history.length} element(s)${head ? `, receipt_chain_head receipt_seq ${head.receipt_seq} (${head.receipt_digest})` : ''}, every other field unchanged; sha256 ${sha256}\n`);
   return { before, after: history.length, sha256 };
 }

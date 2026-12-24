@@ -9,6 +9,8 @@
 # semakor-a-3b: the 2.1 Permit rows `decision` and `auto_pattern`, the policy `interactive_patterns` element with its idempotent,
 # reversibility and translator fields, the new rule MIP-VER-33 with the proves ceiling `decision_auto`, the new tests
 # MIP-CONF-904…MIP-CONF-909; the 2.1 Permit and policy tables change and spec_version steps to 1.2av.
+# semakor-a-4: the new rules MIP-PROTO-49 (the signed receipt-chain checkpoint of the hosted runtime) and MIP-PROTO-50 (the RFC 3161
+# token on the receipt before it is written), the new tests MIP-CONF-910…MIP-CONF-914.
 # MIP_LAYER=12au keeps reproducing 1.2au byte for byte.
 import changes12aq as AQ
 import changes12as as AS
@@ -27,7 +29,9 @@ RELEASE = ("the items of section 17.6: the receipt chain head of the pin (the op
            "MIP-VER-32, the new tests MIP-CONF-899…MIP-CONF-903, the new code E_RECEIPT_CHAIN_HEAD and the optional `receipt_chain_head` "
            "field of the 5.1 output), the time-error codes of MIP-PROTO-41 in the closed list of MIP-PROTO-8, and the Permit `decision` "
            "(the new rule MIP-VER-33, the new tests MIP-CONF-904…MIP-CONF-909, the new codes E_PERMIT_DECISION and E_PERMIT_AUTO, the "
-           "proves ceiling `decision_auto`); the 2.1 Permit and policy tables change and spec_version steps to 1.2av")
+           "proves ceiling `decision_auto`), and the hosted runtime's signed receipt-chain checkpoint and RFC 3161 anchoring before the "
+           "receipt is written (the new rules MIP-PROTO-49 and MIP-PROTO-50, the new tests MIP-CONF-910…MIP-CONF-914); the 2.1 Permit and "
+           "policy tables change and spec_version steps to 1.2av")
 
 ITEMS_17_6 = [
     ("Pin", "normative", "receipt_chain_head element of the pin material; the population of a pin"),
@@ -38,7 +42,45 @@ ITEMS_17_6 = [
      "translator fields; table version 1.2av"),
     ("Verifier", "normative", "MIP-VER-33: the automatic decision is checked against the mandate and the policy; its proves ceiling is "
      "decision; E_PERMIT_DECISION and E_PERMIT_AUTO"),
+    ("Issuer", "normative", "a signed receipt-chain checkpoint after every receipt; the source of the pin's receipt_chain_head"),
+    ("Issuer", "normative", "RFC 3161 anchoring of the receipt before it is written, when the policy names a tsa source"),
 ]
+
+# semakor-a-4 (T4a, T4b): the hosted runtime's receipt-chain checkpoint and its RFC 3161 anchoring before the receipt is written
+T4_CONF = [f"MIP-CONF-{n}" for n in range(910, 915)]
+PROTO_49 = ("| MIP-PROTO-49 | MUST | After every receipt the hosted runtime appends a signed checkpoint of the receipt chain to an append-only "
+            "record next to the store: receipt_count, chain_head (the receipt-core digest of the last receipt), prev_checkpoint (the digest of "
+            "the previous checkpoint's message, zero for the first) and issued_at (a reading of the trusted clock), signed by the issuer key. "
+            "The runtime refuses to start when the record does not verify or does not match the chain. The last checkpoint is the source of "
+            "the pin's receipt_chain_head element (MIP-VER-32). | 1.2av; MIP-VER-32; MIP-OBJ-23 |")
+PROTO_50 = ("| MIP-PROTO-50 | MUST | When the policy names an anchor source of kind tsa, the hosted runtime requests an RFC 3161 token over the "
+            "receipt's signature before the receipt is written, carries it in the receipt's 270 header (MIP-OBJ-28) and countersigns in "
+            "anchored mode; when the token cannot be obtained or does not verify against the pinned source, the receipt is written without "
+            "it, the countersignature is self_asserted, one alert names the cause, and consumption is not affected (MIP-PROTO-27). | 1.2av; "
+            "MIP-OBJ-28; MIP-OBJ-21; MIP-DEF-23 |")
+T4_ROWS = [
+    ("910", "positive", "T18", "After every receipt of the hosted runtime one line of the checkpoint record: `receipt_count`, `chain_head` "
+     "(the receipt-core digest of the last receipt), `prev_checkpoint` (the SHA-256 of the previous line's message, 64 zeros for the "
+     "first) and `issued_at` (the receipt's trusted reading), signed by the issuer key over the domain-separated message; the last line "
+     "equals the receipt chain record (MIP-PROTO-49)."),
+    ("911", "negative", "T18", "A checkpoint record with a changed field, a broken `prev_checkpoint` chain, a signature that is not the "
+     "issuer's, or a last line that does not match the receipt chain: the runtime does not start (E_RECEIPT_CHECKPOINT); a record one "
+     "checkpoint behind the chain (a stop between the two writes) is continued from the last receipt's `iat` (MIP-PROTO-49)."),
+    ("912", "positive", "T18", "The pin's `receipt_chain_head` taken from the last checkpoint (`receipt_seq` = `receipt_count` − 1, "
+     "`receipt_digest` = `chain_head`, `as_of` = `issued_at`): the deployment's last receipt is `at_head` and `proven` under that pin, an "
+     "earlier one `below_head` (MIP-PROTO-49, MIP-VER-32)."),
+    ("913", "positive", "T19", "With a policy tsa source the hosted receipt carries the RFC 3161 token over its signature field in header "
+     "270 before it is written (the TimeStampReq with a nonce, the token's nonce the request's, the token verified against the pinned "
+     "key), the countersignature is `anchored` with the same token, and the bundle of the receipt directory verifies with exit 0 "
+     "(MIP-PROTO-50, MIP-OBJ-28)."),
+    ("914", "negative", "T19", "An unreachable TSA, a token of another key and a token with another nonce: the receipt is written without "
+     "a token, the countersignature is `self_asserted`, one `anchor_unavailable` alert per cause, and the consumption is COMMITTED "
+     "(MIP-PROTO-50)."),
+]
+T4_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | 1.2av |" for n, kind, t, text in T4_ROWS)
+PROTO_48_TRACE = "| MIP-PROTO-48 | MUST | MIP-CONF-890 | — | — | T1 | issuer |"
+PROTO_49_TRACE = "| MIP-PROTO-49 | MUST | MIP-CONF-910, MIP-CONF-911, MIP-CONF-912 | — | — | T18 | issuer |"
+PROTO_50_TRACE = "| MIP-PROTO-50 | MUST | MIP-CONF-913, MIP-CONF-914 | — | — | T19 | issuer |"
 
 PROTO_8_CODES_OLD = (" and `E_SEAL_REJECTED` (the pre-seal rejection of the sealer, MIP-SEAL-17; beside the `field_path` the `rule` field is "
                      "the identifier of the violated MIP rule, for example `MIP-SEAL-1`), where E_PRECONDITION_FAILED")
@@ -172,6 +214,7 @@ EDITS = [
     (VER_32_TRACE, VER_32_TRACE + "\n" + VER_33_TRACE),
     (T26_OLD, T26_OLD[:-2] + ", " + ", ".join(d for d in DEC_CONF if d != "MIP-CONF-906") + " |"),
     (T37_OLD, T37_OLD[:-2] + ", MIP-CONF-906 |"),
+    (PROTO_48_TRACE, PROTO_48_TRACE + "\n" + PROTO_49_TRACE + "\n" + PROTO_50_TRACE),
 ]
 
 
@@ -181,6 +224,15 @@ def _after_line(text, prefix, insert):
     hits = [i for i, l in enumerate(lines) if l.startswith(prefix)]
     assert len(hits) == 1, f"changes12av: {len(hits)} lines start with {prefix[:70]!r}"
     lines[hits[0] + 1:hits[0] + 1] = insert.split("\n")
+    return "\n".join(lines)
+
+
+def _append_to_line(text, prefix, ids):
+    """Appends `ids` to the list cell of the one line that starts with `prefix` (a T row)."""
+    lines = text.split("\n")
+    hits = [i for i, l in enumerate(lines) if l.startswith(prefix)]
+    assert len(hits) == 1 and lines[hits[0]].endswith(" |"), f"changes12av: {len(hits)} lines start with {prefix[:70]!r}"
+    lines[hits[0]] = lines[hits[0]][:-2] + ", " + ", ".join(ids) + " |"
     return "\n".join(lines)
 
 
@@ -204,6 +256,11 @@ def apply(au_text):
     text = _after_line(text, "| `interactive_patterns` | `interactive_patterns` (tstr) | array (map) |", PATTERN_ROWS)
     text = _after_line(text, VER_32[:60], VER_33)
     text = _after_line(text, "| MIP-CONF-903 | ", DEC_LINES)
+    # semakor-a-4: MIP-PROTO-49, MIP-PROTO-50 after MIP-PROTO-48, their tests after MIP-CONF-909, the T rows
+    text = _after_line(text, "| MIP-PROTO-48 | MUST | The path scope", PROTO_49 + "\n" + PROTO_50)
+    text = _after_line(text, "| MIP-CONF-909 | ", T4_LINES)
+    text = _append_to_line(text, "| T18 | forging log completeness (checkpoint) |", T4_CONF[:3])
+    text = _append_to_line(text, "| T19 | time manipulation (anchor) |", T4_CONF[3:])
     return AS.live_annex(text, codes=AQ.error_codes())
 
 
@@ -211,8 +268,9 @@ def adjust_stats(stats):
     """semakor-a-2: 1.2av adds MIP-VER-32 (MUST) and five tests (MIP-CONF-899…MIP-CONF-903); semakor-a-3b: MIP-VER-33 (MUST) and six
     tests (MIP-CONF-904…MIP-CONF-909). The stats' version stays the label of the rule data (1.2at)."""
     kw = dict(stats["keywords"])
-    kw["MUST"] = kw.get("MUST", 0) + 2
+    kw["MUST"] = kw.get("MUST", 0) + 4
     area = dict(stats["per_area"])
     area["VER"] = area.get("VER", 0) + 2
-    return dict(stats, rules=stats["rules"] + 2, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(DEC_CONF),
-                must_total=stats["must_total"] + 2)
+    area["PROTO"] = area.get("PROTO", 0) + 2  # semakor-a-4: MIP-PROTO-49, MIP-PROTO-50
+    return dict(stats, rules=stats["rules"] + 4, keywords=kw, per_area=area, tests=stats["tests"] + len(NEW_CONF) + len(DEC_CONF) + len(T4_CONF),
+                must_total=stats["must_total"] + 4)
