@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** 0.1.0, the first release. Implements MIP 1.2au (`spec/mip/riftseal-mip-v1.2au.md`, 2.1 field table 1.2at); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.2.0. Implements MIP 1.2av (`spec/mip/riftseal-mip-v1.2av.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
@@ -93,13 +93,13 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 319 (`spec/mip/riftseal-mip-v1.2au.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP rules | 323 (`spec/mip/riftseal-mip-v1.2av.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
 | MIP conformance tests (CONF) | 808 (`docs/reports/conf-coverage.md`) |
 | CONF tests measured by this repository | 804 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 214 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1810 (`npm test`, the run of 2026-12-22, cleanup-1, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 910 (`pytest python/tests`, the run of 2026-12-05, mip-close-1; a run count, not generated) |
+| JS tests | 1845 (`npm test`, the run of 2026-12-24, release-020-prep, Node 24 and Node 20; a run count, not generated) |
+| Python tests | 948 (`pytest python/tests`, the run of 2026-12-24, release-020-prep; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -208,7 +208,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
-- [spec/mip/riftseal-mip-v1.2au.md](spec/mip/riftseal-mip-v1.2au.md): MIP 1.2au, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2av.md](spec/mip/riftseal-mip-v1.2av.md): MIP 1.2av, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2au.md](spec/mip/riftseal-mip-v1.2au.md): MIP 1.2au, the edition of 0.1.2.
 
 ## Security
 

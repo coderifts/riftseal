@@ -42,6 +42,7 @@
     "LICENSE",
     "spec/mip/riftseal-mip-v1.2at.md",
     "spec/mip/riftseal-mip-v1.2au.md",
+    "spec/mip/riftseal-mip-v1.2av.md",
     "conformance/bundles/valid.v1"
   ],
   "engines": {

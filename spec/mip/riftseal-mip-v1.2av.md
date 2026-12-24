@@ -2518,6 +2518,7 @@ The items of this release.
 | Verifier | normative | MIP-VER-33: the automatic decision is checked against the mandate and the policy; its proves ceiling is decision; E_PERMIT_DECISION and E_PERMIT_AUTO |
 | Issuer | normative | a signed receipt-chain checkpoint after every receipt; the source of the pin's receipt_chain_head |
 | Issuer | normative | RFC 3161 anchoring of the receipt before it is written, when the policy names a tsa source |
+| Identifiers | wording | the rules and names of the items above: MIP-VER-32 (the receipt against the pin's receipt_chain_head element; at_head, below_head, beyond_head), MIP-VER-33 (the Permit decision; the proves ceiling decision_auto), MIP-PROTO-8 (E_NTS_SOURCES, E_NTS_INDEPENDENCE, E_NTS_UNREACHABLE, E_NTS_AUTH, E_TIME_ERROR_BOUND), MIP-PROTO-49 (the signed receipt-chain checkpoint), MIP-PROTO-50 (the RFC 3161 token on the receipt); the Permit fields decision and auto_pattern; the policy element interactive_patterns[] (2.1) |
 
 ## 18. Annex: error codes by area (not normative)
 

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { confCounts, isRuleRow, mipRuleCount, mipRules, readmeNumbers, withNumbers } from '../src/fixtures/readme-numbers.js';
 import { confCoverage } from '../src/fixtures/conf-coverage.js';
-import { MIP_AU_FILE } from '../src/fixtures/mip-pin.js'; // hotfix-011-b2: the README names MIP 1.2au
+import { MIP_AV_FILE } from '../src/fixtures/mip-pin.js'; // release-020-prep: the README names MIP 1.2av (hotfix-011-b2: 1.2au)
 
 const ROOT = new URL('../', import.meta.url);
 const README = readFileSync(new URL('README.md', ROOT), 'utf8');
@@ -21,7 +21,7 @@ test('sweep-1 README Numbers: the generated rows are the current output of src/f
 });
 
 test('sweep-1 README Numbers: each number is its source\'s, counted independently of the README', () => {
-  const mip = readFileSync(new URL(MIP_AU_FILE, ROOT), 'utf8');
+  const mip = readFileSync(new URL(MIP_AV_FILE, ROOT), 'utf8');
   assert.equal(row('MIP rules'), mipRuleCount(mip));
   const cov = confCoverage();
   assert.deepEqual([row('MIP conformance tests (CONF)'), row('CONF tests measured by this repository')], [cov.total, cov.covered], 'the coverage generator itself, not only its report');
@@ -41,7 +41,7 @@ test('sweep-1 README Numbers: a typed number that differs from its source is rep
 });
 
 test('sweep-1b the MIP rule count: every rule row (identifier and keyword) outside the tests and the trace of 12.1–12.9, the MUST rows of 13 MEAS and 14 DIV included; none is left out, none twice', () => {
-  const text = readFileSync(new URL(MIP_AU_FILE, ROOT), 'utf8');
+  const text = readFileSync(new URL(MIP_AV_FILE, ROOT), 'utf8');
   const lines = text.split('\n');
   const from = lines.findIndex((l) => l.startsWith('### 12.1 '));
   const to = lines.findIndex((l) => l.startsWith('## 13.'));
@@ -58,7 +58,7 @@ test('sweep-1b the MIP rule count: every rule row (identifier and keyword) outsi
   for (const n of [1, 9]) assert.ok(r.ids.includes(`MIP-MEAS-${n}`), `MIP-MEAS-${n}`);
   for (const n of [1, 22]) assert.ok(r.ids.includes(`MIP-DIV-${n}`), `MIP-DIV-${n}`);
   assert.deepEqual(r.sections.filter((x) => ['13', '14'].includes(x)), ['13', '14']);
-  assert.ok(README.includes(`| MIP rules | ${r.count} (\`${MIP_AU_FILE}\`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |`));
+  assert.ok(README.includes(`| MIP rules | ${r.count} (\`${MIP_AV_FILE}\`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |`));
   // a synthetic text: the test and trace rows (12.1–12.9) and a row without a keyword (DEF) are not rules; 13 and 14 are
   const synthetic = ['## 1. OBJ', '| MIP-OBJ-1 | MUST | a |', '| MIP-OBJ-2 | MUST NOT | b |', '| MIP-UI-1 | SHOULD | c |', '## 12. CONF', '### 12.1 Positive',
     '| MIP-OBJ-1 | MUST | trace |', '| MIP-CONF-1 | positive |', '## 13. MEAS', '| MIP-MEAS-1 | MUST | m |', '## 14. DIV', '| MIP-DIV-1 | MUST | d |',

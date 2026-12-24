@@ -38,7 +38,7 @@ so the generator still reproduces 1.2ap, 1.2aq (with its review copy, `spec/mip/
 cd spec/mip/generator
 python3 gen.py                   # → out/riftseal-mip-v1.2av.md and out/stats.json
 MIP_LAYER=12aq python3 gen.py && MIP_LAYER=12aq python3 copy.py   # → the 1.2aq file and its review copy
-# copy.py refuses 12ar, 12as and 12at (exit 2): the English editions have no review copy
+# copy.py refuses 12ar, 12as, 12at, 12au and 12av (exit 2): the English editions have no review copy
 ```
 
 The output directory defaults to `out/` (git-ignored). Environment variables override it:
