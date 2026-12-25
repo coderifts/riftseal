@@ -17,7 +17,7 @@ import { APP_NAMES, LIVE_KEY_DIR, OPTIONAL_APPS, GithubConfigError, appNamesOf, 
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from '../issuer/github/live.js';
 import { HOOK_APPS, syncHookConfig } from './hook-config.js';
 import { installationMandate } from '../issuer/github/integration.js';
-import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf } from '../issuer/github/runtime.js';
+import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, STORE_ID, ownerKeyIssues, runtimeConfig, signerOf, TSA_AUTH_VAR } from '../issuer/github/runtime.js';
 import { openFileStore } from '../store/soft/file-store.js';
 import { restClient } from '../issuer/github/rest.js';
 import { OWNER_KEY_PRESENT, permissionIssues } from '../issuer/github/preflight.js';
@@ -38,7 +38,7 @@ import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/
 import { EnvFileError, envValueIssue, keptEnvVars } from './env-file.js';
 import { recoverSign, writeSignStaged } from './sign-staged.js';
 import { NTS_EMPTY, NTS_TABLE_VAR, policyStatusLines, signedNtsSources } from './nts-policy.js';
-import { anchorSourceLines, TSA_URL, TSA_URL_VAR } from './anchor-sources.js';
+import { anchorSourceLines, TSA_URL, TSA_URL_VAR, tsaAuthLine } from './anchor-sources.js';
 import { readSourceTable } from '../time/nts-client.js';
 import { TimeError } from '../time/nts.js';
 
@@ -906,7 +906,8 @@ function envInputs(ctx, vars, header) {
   ];
   const fileDigest = (f) => (existsSync(join(ctx.baseDir, f)) ? sha256Hex(readFileSync(join(ctx.baseDir, f))) : 'absent');
   return Object.fromEntries([
-    ...vars.map(([k, v]) => [k, sha256Hex(String(v))]),
+    // tsa-basic-auth: the TSA's credentials are no digest in the journal (a password's hash can be searched): only that they are set
+    ...vars.map(([k, v]) => [k, k === TSA_AUTH_VAR ? 'set' : sha256Hex(String(v))]),
     ...Object.entries(header).map(([k, v]) => [`header ${k}`, sha256Hex(v)]),
     ...files.map((f) => [`file ${f}`, fileDigest(f)]),
   ]);
@@ -1050,16 +1051,22 @@ const codeless = (e) => (e.code && e.message.startsWith(`${e.code}: `) ? e.messa
 /**
  * cleanup-1: the lines of the existing environment file the env step keeps when it writes the file again: the deployment's NTS
  * source table (NTS_TABLE_VAR, added by hand, docs/operations.md). The table is read as serve reads it, so a line that names a
- * missing or malformed table stops the step with the runtime's own code and nothing is written.
+ * missing or malformed table stops the step with the runtime's own code and nothing is written. semakor-a-4: the TSA URL;
+ * tsa-basic-auth: the TSA's Basic credentials (TSA_AUTH_VAR, added by hand), kept as they are and never printed.
  */
 function keptEnvLines(ctx, envPath) {
   const name = rel(ctx, envPath);
   let kept;
-  try { kept = keptEnvVars(envPath, [NTS_TABLE_VAR, TSA_URL_VAR], name); } catch (e) {
+  try { kept = keptEnvVars(envPath, [NTS_TABLE_VAR, TSA_URL_VAR, TSA_AUTH_VAR], name); } catch (e) {
     if (e instanceof EnvFileError) throw new ProvisionError(e.code, `${codeless(e)}; nothing was written`);
     throw e;
   }
   for (const [k, v] of kept) {
+    // tsa-basic-auth: the TSA's credentials, added by hand, are kept as they are; the value is never printed
+    if (k === TSA_AUTH_VAR) {
+      ctx.out(`env: ${k} is kept from ${name} (the TSA's Basic credentials; the value is not shown)\n`);
+      continue;
+    }
     // semakor-a-4: the TSA's URL (anchor-sources set-tsa) is kept as it is
     if (k === TSA_URL_VAR) {
       if (!TSA_URL.test(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL; nothing was written`);
@@ -1079,12 +1086,16 @@ function keptEnvLines(ctx, envPath) {
 function anchorStatusLines(ctx) {
   let sources = null;
   try { sources = decode(decode(new Uint8Array(readFileSync(join(ctx.runtimeDir, RUNTIME_FILES.policy))))[2]).get('anchor_sources') ?? []; } catch { return ['anchor_sources: no signed policy (sign)']; }
-  let url = null;
-  try { url = keptEnvVars(join(ctx.runtimeDir, ENV_FILE), [TSA_URL_VAR])[0]?.[1] ?? null; } catch (e) {
+  let url = null; let auth = false;
+  try {
+    const kept = new Map(keptEnvVars(join(ctx.runtimeDir, ENV_FILE), [TSA_URL_VAR, TSA_AUTH_VAR]));
+    url = kept.get(TSA_URL_VAR) ?? null;
+    auth = (kept.get(TSA_AUTH_VAR) ?? '') !== ''; // tsa-basic-auth: set or unset, never the value
+  } catch (e) {
     if (e instanceof EnvFileError) return [...anchorSourceLines(sources), `${TSA_URL_VAR}: ${codeless(e)}`];
     throw e;
   }
-  return [...anchorSourceLines(sources), ...(sources.some((s) => s.get('kind') === 'tsa') ? [`${TSA_URL_VAR}: ${url ?? 'not set (no receipt gets a token)'}`] : [])];
+  return [...anchorSourceLines(sources), ...(sources.some((s) => s.get('kind') === 'tsa') ? [`${TSA_URL_VAR}: ${url ?? 'not set (no receipt gets a token)'}`, tsaAuthLine(auth)] : [])];
 }
 
 /** cleanup-1: the status line of the deployment's NTS source table, when the environment file names one. */

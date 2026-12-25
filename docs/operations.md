@@ -150,6 +150,10 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
 - The TSA address may be `http`. A party on the path can drop or alter the reply, which leaves the receipt unanchored and
   writes one `anchor_unavailable` alert, and it cannot place a token on the receipt, because the token is checked against the key
   pinned in the policy before it is written.
+- A TSA that asks for HTTP Basic authentication gets it from `RIFTSEAL_RUNTIME_TSA_AUTH=user:password`, a line added by hand to
+  `runtime/riftseal.env` (the env step keeps it, `riftseal-provision status` and `anchor-sources show` print only `TSA auth: set` or
+  `unset`); the runtime sends it only to an `https://` TSA URL and does not start with it beside an `http://` one, and a 401 or 403
+  answer leaves the receipt unanchored with one `anchor_unavailable` alert.
 - The token pins the TSA's key directly (MIP-DEF-23). The SignerInfo names its signer either by the key's RFC 9679 thumbprint as
   its subjectKeyIdentifier, or by issuer and serial number; in the second form the token's own certificate with that issuer and
   serial number names the key, and that key is compared with the pinned one. The certificate is not checked: its signature, its
@@ -353,3 +357,6 @@ Optional permission: the check App may also carry Commit statuses: Read-only (`s
 receipt (`evidence.json`) needs to record the commit statuses of the other checks; without it the preflight prints one `WARN
 permissions` line and the permissions line stays PASS, and it becomes required when the evidence file is signed and published
 (backlog item T6c).
+
+A TSA that asks for a user name and a password takes them from the optional `RIFTSEAL_RUNTIME_TSA_AUTH=user:password` line of
+`runtime/riftseal.env`, sent only to an `https://` TSA URL (see [Anchoring on the GitHub path](#anchoring-on-the-github-path)).

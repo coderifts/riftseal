@@ -16,6 +16,9 @@
 //   RIFTSEAL_RUNTIME_WORKLOAD_ID     the SPIFFE ID of the hosted check (in the mandate's scope.workloads)
 //   RIFTSEAL_RUNTIME_TSA_URL         (optional, semakor-a-4) the http(s) URL of the RFC 3161 TSA the policy's anchor_sources tsa element
 //                                    pins; without it a policy tsa source gives no token (an anchor_unavailable alert)
+//   RIFTSEAL_RUNTIME_TSA_AUTH        (optional, tsa-basic-auth) `user:password` of the TSA's HTTP Basic authentication, sent only to
+//                                    an https:// TSA URL (with an http:// one the start stops); empty or absent: no Authorization header.
+//                                    The value is never printed, logged, alerted or written anywhere but this environment file
 //   RIFTSEAL_RUNTIME_NTS_SOURCES_FILE (optional) the NTS source table, JSON [{ name, host, port?, operator, asn }], relative to the base
 //                                    directory (docs/operations.md); without it the demo deployment's two sources (src/time/nts-client.js)
 //   RIFTSEAL_ISSUER_LISTEN           host:port of the issuer endpoint (HTTPS, mTLS, MIP-WIRE-18): POST /v1/permit for the agent,
@@ -133,7 +136,27 @@ export function runtimeConfig(env, baseDir) {
   // semakor-a-4 (T4b): the TSA's URL; the policy's tsa element pins its key, not its address (2.1)
   const tsaUrl = env.RIFTSEAL_RUNTIME_TSA_URL || null;
   if (tsaUrl !== null && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not an http:// or https:// URL`);
-  return { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, tsaUrl, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+  const tsaAuth = tsaAuthOf(env, tsaUrl);
+  const rc = { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, tsaUrl, tsaAuthSet: tsaAuth !== null, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+  // tsa-basic-auth: the credentials are a non-enumerable property, so that no printout, JSON or inspection of the configuration shows them
+  Object.defineProperty(rc, 'tsaAuth', { value: tsaAuth, enumerable: false });
+  return rc;
+}
+
+/** tsa-basic-auth: the environment variable of the TSA's Basic authentication (`user:password`). */
+export const TSA_AUTH_VAR = 'RIFTSEAL_RUNTIME_TSA_AUTH';
+
+/**
+ * tsa-basic-auth: RIFTSEAL_RUNTIME_TSA_AUTH, `user:password` (RFC 7617: the user without a colon, the password after the first
+ * one); empty or absent is none. Set beside an http:// TSA URL it stops the start: a password is not sent in cleartext. No message
+ * carries the value. @returns the `user:password` string or null
+ */
+function tsaAuthOf(env, tsaUrl) {
+  const v = env[TSA_AUTH_VAR];
+  if (v === undefined || v === '') return null;
+  if (typeof v !== 'string' || !/^[^:\s]+:\S+$/.test(v)) throw new GithubConfigError(`${TSA_AUTH_VAR} must be user:password (a user without a colon, a password, no whitespace); the value is not shown`);
+  if (tsaUrl !== null && !tsaUrl.startsWith('https://')) throw new GithubConfigError(`${TSA_AUTH_VAR} is set, but RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not https://: the TSA password is not sent in cleartext; name the TSA's https:// URL or remove ${TSA_AUTH_VAR}`);
+  return v;
 }
 
 /** The files the runtime reads, with whether they are secret (mode, owner, placement) or only must exist. */
@@ -586,7 +609,7 @@ export default async function runtime(o) {
   try { return await startRuntime(o, started); } catch (e) { removeServePid(started.pidFile); throw e; }
 }
 
-async function startRuntime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null, clock: givenClock = undefined, time = null }, started) {
+async function startRuntime({ config, clients, env = process.env, baseDir = process.cwd(), now = () => Math.floor(Date.now() / 1000), uid = process.getuid(), log = () => {}, step = () => {}, faults = null, clock: givenClock = undefined, time = null, tsaCa = null }, started) {
   const rc = runtimeConfig(env, baseDir);
   const workdirs = agentWorkdirs(env);
   const issues = runtimeFiles(rc).flatMap((f) => secretFileIssues(f.path, { baseDir, uid, workdirs, secret: f.secret }));
@@ -788,7 +811,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     const sources = iss.policy.payload.get('anchor_sources') ?? [];
     if (!sources.some((x) => x instanceof Map && x.get('kind') === 'tsa')) return receiptBytes;
     try {
-      const token = await requestToken({ url: rc.tsaUrl, signatureField: decode(receiptBytes)[3], anchorSources: sources });
+      // tsa-basic-auth: the Basic credentials (https only) and, in tests only, the CA of the loopback TSA's certificate
+      const token = await requestToken({ url: rc.tsaUrl, auth: rc.tsaAuth, ca: tsaCa, signatureField: decode(receiptBytes)[3], anchorSources: sources });
       anchorAlerted = null;
       return withToken(receiptBytes, token);
     } catch (e) {

@@ -13,7 +13,7 @@ import { verify as coseVerify } from '../cose.js';
 import { writeDurable } from '../durable-file.js';
 import { TYP } from '../issuer/constants.js';
 import { historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
-import { RUNTIME_FILES, SERVE_PID_FILE } from '../issuer/github/runtime.js';
+import { RUNTIME_FILES, SERVE_PID_FILE, TSA_AUTH_VAR } from '../issuer/github/runtime.js';
 import { openMandate } from '../issuer/mandate.js';
 import { holdPidFile, releasePidFile } from '../store-lock.js';
 import { E_LEASE_HELD } from '../store/soft/controller.js';
@@ -58,13 +58,29 @@ function tsaUrlOf(ctx) {
   }
 }
 
+/**
+ * tsa-basic-auth: whether the environment file sets RIFTSEAL_RUNTIME_TSA_AUTH (a non-empty value), read as serve reads it; the value
+ * itself is never returned to a caller that prints.
+ */
+export function tsaAuthSet(envPath) {
+  const v = keptEnvVars(envPath, [TSA_AUTH_VAR])[0]?.[1];
+  return typeof v === 'string' && v.length > 0;
+}
+/** tsa-basic-auth: the status line of the TSA's credentials: set or unset, never the value. */
+export const tsaAuthLine = (set) => `TSA auth: ${set ? 'set' : 'unset'}`;
+
 /** `anchor-sources show`. @returns { sources, url } */
 export function anchorSourcesShow(ctx) {
   if (!ctx.journal.done('sign')) throw new ProvisionError(E_STEP_ORDER, 'anchor-sources needs sign done first: there is no signed policy (riftseal-provision status)');
   const sources = openOwn(ctx, RUNTIME_FILES.policy, 'policy', ownerPublic(ctx)).get('anchor_sources') ?? [];
   const url = tsaUrlOf(ctx);
   const tsa = sources.some((s) => s.get('kind') === 'tsa');
-  ctx.out(`${[...anchorSourceLines(sources), `${TSA_URL_VAR}: ${url ?? 'not set'}`, ...(tsa && !url ? [`warning: the policy names a tsa source, but ${ENV_FILE} names no ${TSA_URL_VAR}: no receipt gets a token`] : [])].join('\n')}\n`);
+  let auth;
+  try { auth = tsaAuthSet(join(ctx.runtimeDir, ENV_FILE)); } catch (e) {
+    if (e instanceof EnvFileError) throw new ProvisionError(e.code, e.message);
+    throw e;
+  }
+  ctx.out(`${[...anchorSourceLines(sources), `${TSA_URL_VAR}: ${url ?? 'not set'}`, tsaAuthLine(auth), ...(tsa && !url ? [`warning: the policy names a tsa source, but ${ENV_FILE} names no ${TSA_URL_VAR}: no receipt gets a token`] : [])].join('\n')}\n`);
   return { sources, url };
 }
 

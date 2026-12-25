@@ -5,6 +5,9 @@
 // application/timestamp-reply TimeStampResp whose status is granted (0) or grantedWithMods (1) and whose TSTInfo carries the same nonce;
 // the token is then checked with the verifier's own reader (src/anchor-tsa.js verifyTsaToken) against the policy's pinned tsa key. Any
 // failure is a TsaError and no token: the receipt is written without one (src/issuer/github/runtime.js).
+// tsa-basic-auth: with the deployment's RIFTSEAL_RUNTIME_TSA_AUTH (`user:password`) the request carries `Authorization: Basic
+// base64(user:password)` (RFC 7617), only to an https:// URL (an http:// URL with credentials is refused before any connection, and
+// the runtime does not start with it); a 401 or 403 answer is E_TSA_UNAVAILABLE with its status. No message carries the credentials.
 import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -80,16 +83,26 @@ export function nonceOf(token) {
   return null;
 }
 
-function post(url, body, timeoutMs) {
+/** tsa-basic-auth: the Authorization header value of `user:password` (RFC 7617). */
+export const basicAuthorization = (auth) => `Basic ${Buffer.from(auth, 'utf8').toString('base64')}`;
+
+function post(url, body, timeoutMs, { auth = null, ca = null } = {}) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url); } catch { reject(unavailable(`the TSA URL ${url} is not a URL`)); return; }
     const send = u.protocol === 'https:' ? httpsRequest : u.protocol === 'http:' ? httpRequest : null;
     if (!send) { reject(unavailable(`the TSA URL ${url} is not http or https`)); return; }
-    const req = send(u, { method: 'POST', headers: { 'content-type': QUERY, 'content-length': body.length }, timeout: timeoutMs }, (res) => {
+    // tsa-basic-auth: the credentials only over TLS; never in cleartext (the runtime's start refuses this pair as well)
+    if (auth && u.protocol !== 'https:') { reject(unavailable(`the TSA credentials are not sent to ${url}: it is not https://`)); return; }
+    const headers = { 'content-type': QUERY, 'content-length': body.length, ...(auth ? { authorization: basicAuthorization(auth) } : {}) };
+    const req = send(u, { method: 'POST', headers, timeout: timeoutMs, ...(ca && u.protocol === 'https:' ? { ca } : {}) }, (res) => {
       const parts = []; let size = 0;
       res.on('data', (c) => { size += c.length; if (size > MAX_REPLY) req.destroy(unavailable(`the reply is larger than ${MAX_REPLY} bytes`)); else parts.push(c); });
       res.on('end', () => {
+        if (res.statusCode === 401 || res.statusCode === 403) {
+          reject(unavailable(`the TSA answered HTTP ${res.statusCode}: ${auth ? 'it refused the credentials of RIFTSEAL_RUNTIME_TSA_AUTH' : 'it asks for credentials, and RIFTSEAL_RUNTIME_TSA_AUTH is not set'}`));
+          return;
+        }
         if (res.statusCode !== 200) { reject(unavailable(`the TSA answered HTTP ${res.statusCode}`)); return; }
         const type = String(res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
         if (type !== REPLY) { reject(unavailable(`the reply is ${type || 'untyped'}, not ${REPLY}`)); return; }
@@ -105,11 +118,12 @@ function post(url, body, timeoutMs) {
 
 /**
  * The token for a receipt signature field, checked against the policy's anchor sources.
- * @param o { url, signatureField, anchorSources, timeoutMs, nonce (tests only) } @returns the token (DER) @throws TsaError
+ * @param o { url, auth (tsa-basic-auth: `user:password` or null), ca (tests only: the CA of a loopback https TSA), signatureField,
+ *   anchorSources, timeoutMs, nonce (tests only) } @returns the token (DER) @throws TsaError
  */
-export async function requestToken({ url, signatureField, anchorSources, timeoutMs = TSA_TIMEOUT_MS, nonce = BigInt(`0x${randomBytes(8).toString('hex')}`) | 1n }) {
+export async function requestToken({ url, auth = null, ca = null, signatureField, anchorSources, timeoutMs = TSA_TIMEOUT_MS, nonce = BigInt(`0x${randomBytes(8).toString('hex')}`) | 1n }) {
   if (!url) throw unavailable('the policy names a tsa source, but the deployment names no TSA URL (RIFTSEAL_RUNTIME_TSA_URL)');
-  const reply = await post(url, timeStampReq(imprintOf(signatureField), nonce), timeoutMs);
+  const reply = await post(url, timeStampReq(imprintOf(signatureField), nonce), timeoutMs, { auth, ca });
   const token = tokenOfReply(reply);
   let got;
   try { got = nonceOf(token); } catch (e) {

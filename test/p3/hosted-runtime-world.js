@@ -83,7 +83,8 @@ export async function cli(gw, d, args, session = async () => {}, faults = null) 
   let sessionError = null;
   const code = await runCli(args, {
     env: d.env, baseDir: d.baseDir, now: gw.now, uid: UID, out: (t) => { out += t; }, err: (t) => { err += t; }, stop,
-    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem') }, faults, clock: d.clock !== undefined ? d.clock : stubClock(gw),
+    // tsa-basic-auth: `d.tsaCa`, the CA of a loopback https TSA (test/p3/fake-tsa.js `tls`)
+    transport: { baseUrl: gw.mock.baseUrl, ca: gw.mock.ca, webhookCa: pem('ca.cert.pem'), ...(d.tsaCa ? { tsaCa: d.tsaCa } : {}) }, faults, clock: d.clock !== undefined ? d.clock : stubClock(gw),
     onListening: (svc) => {
       gw.mock.webhook = { url: `https://127.0.0.1:${svc.address.port}/webhook`, secret: WEBHOOK_SECRET, ca: pem('ca.cert.pem') };
       session(svc).catch((e) => { sessionError = e; }).finally(() => release());

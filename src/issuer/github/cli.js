@@ -26,7 +26,7 @@ export const USAGE = 'usage: riftseal-github.js preflight [--env <file>] | rifts
 /**
  * @param args the arguments after the script name
  * @param o { env, baseDir, now, uid, out (text), err (text), stop: Promise (serve stops when it resolves), transport (tests only:
- *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL), onListening (svc) (tests only), faults (tests only: { at(point) }, the failure points the runtime passes),
+ *   { baseUrl, ca } of the GitHub mock, webhookCa of the local public webhook URL, tsaCa of a loopback https TSA), onListening (svc) (tests only), faults (tests only: { at(point) }, the failure points the runtime passes),
  *   clock (tests only, hotfix-011: the trusted clock the runtime takes; with a transport and without a clock the runtime gets none and
  *   does not start, so a test never samples the network), time (the bin's process time: { now, attach(sampler) }, src/time/nts-client.js) }
  * @returns the exit code
@@ -61,7 +61,8 @@ export async function runCli(args, { env: processEnv, baseDir, now, uid, out, er
     // runtime notes are free text (store state, receipt digests): stderr; stdout carries only harness-log lines
     // hotfix-011: against the mock (a transport) the clock is the test's or none; from the command line the runtime builds the live one
     const timeOptions = transport ? { clock: clock ?? null } : { time };
-    runtime = await mod.default({ config, clients, env, baseDir, now, uid, faults, ...timeOptions, log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
+    // tsa-basic-auth: a test's loopback https TSA presents a certificate of the test CA (transport.tsaCa, tests only)
+    runtime = await mod.default({ config, clients, env, baseDir, now, uid, faults, ...timeOptions, ...(transport?.tsaCa ? { tsaCa: transport.tsaCa } : {}), log: (msg) => err(`runtime: ${msg}\n`), step: (s) => log(logLine({ at: now(), kind: 'step', step: s })) });
     svc = await startHostedService({ config, clients, runtime, tls, secret, now, log, probe: { ca: transport?.webhookCa } });
   } catch (e) {
     await runtime?.close?.(); // the issuer endpoint the runtime opened does not outlive a failed start
