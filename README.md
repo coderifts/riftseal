@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** 0.3.0. Implements MIP 1.2aw (`spec/mip/riftseal-mip-v1.2aw.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.3.1. Implements MIP 1.2aw (`spec/mip/riftseal-mip-v1.2aw.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
@@ -98,8 +98,8 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | CONF tests measured by this repository | 816 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1864 (`npm test`, the run of 2026-12-25, release-030-prep, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 972 (`pytest python/tests`, the run of 2026-12-25, release-030-prep; a run count, not generated) |
+| JS tests | 1875 (`npm test`, the run of 2026-12-25, release-031-prep, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 972 (`pytest python/tests`, the run of 2026-12-25, release-031-prep; a run count, not generated) |
 
 ## What it does NOT prove
 

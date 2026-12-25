@@ -153,7 +153,9 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
 - A TSA that asks for HTTP Basic authentication gets it from `RIFTSEAL_RUNTIME_TSA_AUTH=user:password`, a line added by hand to
   `runtime/riftseal.env` (the env step keeps it, `riftseal-provision status` and `anchor-sources show` print only `TSA auth: set` or
   `unset`); the runtime sends it only to an `https://` TSA URL and does not start with it beside an `http://` one, and a 401 or 403
-  answer leaves the receipt unanchored with one `anchor_unavailable` alert.
+  answer leaves the receipt unanchored with one `anchor_unavailable` alert. The value is read with the environment file's grammar
+  (`ENV_VALUE` of `src/provision/env-file.js`: `/^(?!=)[A-Za-z0-9._:/@%+,=-]*$/`), so the user name and the password use only
+  these characters, and the value does not begin with `=`.
 - The token pins the TSA's key directly (MIP-DEF-23). The SignerInfo names its signer either by the key's RFC 9679 thumbprint as
   its subjectKeyIdentifier, or by issuer and serial number; in the second form the token's own certificate with that issuer and
   serial number names the key, and that key is compared with the pinned one. The certificate is not checked: its signature, its

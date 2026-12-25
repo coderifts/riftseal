@@ -27,6 +27,7 @@
     "bin",
     "src",
     "!src/fixtures",
+    "!src/anchor/interop-tsa.js",
     "src/fixtures/build.js",
     "src/fixtures/der-write.js",
     "src/fixtures/diag.js",
