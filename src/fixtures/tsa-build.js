@@ -47,7 +47,10 @@ function issuerAndSerial(certificate, serialDelta = 0) {
  *   TSTInfo nonce of RFC 3161 §2.4.2, after genTime; absent by default, so the golden tokens keep their bytes),
  *   semakor-b-2: signerKey? (a signer object in place of keys[signer], p384TsaSigner()), sid? ('ski' default, or 'ias': the
  *   issuerAndSerialNumber of `iasCertificate`), iasCertificate? (DER), serialDelta?, certificates? ([DER]: the SignedData
- *   `certificates` set, absent by default), sigHash? (the P-384 signature over another hash than the OID's SHA-512) }
+ *   `certificates` set, absent by default), sigHash? (the P-384 signature over another hash than its profile's),
+ *   semakor-b-3b: hash? (the P-384 profile: 'sha512' default, ecdsa-with-SHA512; 'sha384', ecdsa-with-SHA384 and SHA-384), digestHash?
+ *   (the digestAlgorithms, SignerInfo digestAlgorithm and message-digest hash in place of the profile's), sigOid? (the
+ *   signatureAlgorithm OID in place of the profile's) }
  */
 export function buildTsaToken(keys, receiptSignatureField, o) {
   const key = o.signerKey ?? keys[o.signer ?? 'anchorTsa'];
@@ -55,19 +58,21 @@ export function buildTsaToken(keys, receiptSignatureField, o) {
   const ed = !p384 && key.doc.jwk.kty === 'OKP';
   const imprint = o.imprint ?? anchorLeafData(receiptSignatureField);
   const tst = seq(int(1), oid('2.999.1'), seq(seq(oid(OID.sha256)), octet(imprint)), int(o.serial ?? 1), genTime(o.genTime), ...(o.nonce !== undefined ? [int(o.nonce)] : []));
-  const digestOid = ed || p384 ? OID.sha512 : OID.sha256;
+  const profileHash = p384 ? (o.hash ?? 'sha512') : ed ? 'sha512' : 'sha256';
+  const digestHash = o.digestHash ?? profileHash;
+  const digestOid = OID[digestHash];
   const attrs = [
     seq(oid(OID.contentType), setOf(oid(OID.tstInfo))),
-    seq(oid(OID.messageDigest), setOf(octet(hash(ed || p384 ? 'sha512' : 'sha256', tst)))),
+    seq(oid(OID.messageDigest), setOf(octet(hash(digestHash, tst)))),
   ];
   if (o.malformedAttrs) attrs.push(setOf(octet(new Uint8Array(3)))); // non-SEQUENCE element in signedAttrs
   const signedAttrs = setOf(...attrs); // RFC 5652 §5.4: the signature input is the SET OF (0x31) form
-  let sig = p384 ? p1363ToDer384(key.signRaw(signedAttrs, o.sigHash ?? 'sha512')) : ed ? key.signRaw(signedAttrs) : p1363ToDer(key.signRaw(signedAttrs));
+  let sig = p384 ? p1363ToDer384(key.signRaw(signedAttrs, o.sigHash ?? profileHash)) : ed ? key.signRaw(signedAttrs) : p1363ToDer(key.signRaw(signedAttrs));
   if (o.badSignature) { sig = Uint8Array.from(sig); sig[sig.length - 1] ^= 0x01; }
   const implicitAttrs = Uint8Array.from(signedAttrs); implicitAttrs[0] = 0xa0; // [0] IMPLICIT
   const ias = o.sid === 'ias';
   const sid = ias ? issuerAndSerial(o.iasCertificate, o.serialDelta) : ctx(0, key.kid, false);
-  const sigOid = p384 ? OID.ecdsaWithSha512 : ed ? OID.ed25519 : OID.ecdsaWithSha256;
+  const sigOid = o.sigOid ?? (p384 ? (profileHash === 'sha384' ? OID.ecdsaWithSha384 : OID.ecdsaWithSha512) : ed ? OID.ed25519 : OID.ecdsaWithSha256);
   // RFC 5652 §5.3: SignerInfo version 1 with an issuerAndSerialNumber, 3 with a subjectKeyIdentifier
   const signerInfo = seq(int(ias ? 1 : 3), sid, seq(oid(digestOid)), implicitAttrs, seq(oid(sigOid)), octet(sig));
   // RFC 5652 §5.1: certificates [0] IMPLICIT CertificateSet (a SET OF: DER order of the encodings)

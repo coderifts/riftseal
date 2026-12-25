@@ -1,0 +1,22 @@
+{
+  "bundle": "tsa-p384-sha384-digest-mismatch",
+  "conf": [
+    "MIP-CONF-925"
+  ],
+  "note": "MIP-OBJ-28 (1.2aw): ecdsa-with-SHA384 with a SHA-512 digestAlgorithm is no signer profile",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_FORMAT",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

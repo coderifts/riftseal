@@ -40,4 +40,4 @@ export const MIP_AV_SHA256 = '39cf1be3e1b72bfac03b580149b3edea99f891fb70b8d9a6ed
 // default layer of the generator. The P11 meta test (MIP-CONF-385, MIP-CONF-855) reads it; the CONF coverage, the known CONF id
 // module and the README numbers stay on 1.2av, whose pin above is the reproduction target of MIP_LAYER=12av.
 export const MIP_AW_FILE = 'spec/mip/riftseal-mip-v1.2aw.md';
-export const MIP_AW_SHA256 = 'cc5dc79f5c65e1befd51ce047adcf959e8620e575711a7bb982ab7b8b85ac538';
+export const MIP_AW_SHA256 = '2c070008a228cea20c89607105a271ab434fb38bfc16644ba37812bb3311feda';

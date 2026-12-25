@@ -87,3 +87,19 @@ test('MIP-CONF-922 the P-384 key is read only in the TSA role: keyFromCose and k
   assert.equal(hexOf(tsaKeyEntry(keys.anchorTsa.coseKey).kid), hexOf(keys.anchorTsa.kid), 'the earlier TSA keys stay');
   assert.throws(() => pinnedKeys([{ kid: hexOf(P384.kid), cose_key: hexOf(encode(P384.coseKey)) }], 'issuer_keys'), /issuer_keys\[0\] is not a supported COSE_Key/);
 });
+
+// semakor-b-3b (MIP 1.2aw): the ecdsa-with-SHA384 profile of the P-384 TSA key and the combinations outside the four profiles
+test('MIP-CONF-924, MIP-CONF-925 ecdsa-with-SHA384 + SHA-384 with the pinned P-384 key (both sid forms); refused: ecdsa-with-SHA384 with a P-256 key, a SHA-384 digest in the P-256 profile, ecdsa-with-SHA512 with a SHA-384 digest, ecdsa-with-SHA384 with a SHA-512 digest, an RSA signature OID', () => {
+  const p384Sources = [M([['kind', 'tsa'], ['name', 'tsa-p384'], ['public_key', P384.coseKey]])];
+  assert.equal(verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0 + 7, signerKey: P384, hash: 'sha384' }), sig, p384Sources).time, T0 + 7);
+  assert.equal(verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0 + 8, signerKey: P384, hash: 'sha384', sid: 'ias', iasCertificate: P384.certificate, certificates: [P384.certificate] }), sig, p384Sources).time, T0 + 8);
+  const ecdsaWithSha384 = '1.2.840.10045.4.3.3';
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, sigOid: ecdsaWithSha384, digestHash: 'sha384' }), sig, sources)), 'E_ANCHOR_FORMAT');
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, digestHash: 'sha384' }), sig, sources)), 'E_ANCHOR_FORMAT');
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signerKey: P384, digestHash: 'sha384' }), sig, p384Sources)), 'E_ANCHOR_FORMAT');
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signerKey: P384, hash: 'sha384', digestHash: 'sha512' }), sig, p384Sources)), 'E_ANCHOR_FORMAT');
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, sigOid: '1.2.840.113549.1.1.11' }), sig, sources)), 'E_ANCHOR_FORMAT');
+  // a signature over SHA-384 under the SHA-512 OID (and the other way round) does not verify: the hash follows the OID
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signerKey: P384, sigHash: 'sha384' }), sig, p384Sources)), 'E_ANCHOR_SIGNATURE');
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signerKey: P384, hash: 'sha384', sigHash: 'sha512' }), sig, p384Sources)), 'E_ANCHOR_SIGNATURE');
+});

@@ -154,8 +154,8 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   its subjectKeyIdentifier, or by issuer and serial number; in the second form the token's own certificate with that issuer and
   serial number names the key, and that key is compared with the pinned one. The certificate is not checked: its signature, its
   validity, its extended key usage and its chain are not verified, so a token is accepted only under a pin of its key. The
-  signers read are ecdsa-with-SHA256 with a P-256 key, Ed25519, and ecdsa-with-SHA512 with a P-384 key; RSA and
-  ecdsa-with-SHA384 are not read. A qualified TSA with its certificate chain is the next round's.
+  signers read are ecdsa-with-SHA256 with a P-256 key, Ed25519, ecdsa-with-SHA384 with a P-384 key, and ecdsa-with-SHA512 with a
+  P-384 key, each with the digest of its own hash; RSA is not read. A qualified TSA with its certificate chain is the next round's.
 - On the hosted path, where the receipts are observe receipts, the token does not raise `proves` above `decision`; it fixes the
   receipt's time by a third party, so that a verification after `not_after + anchor_grace` keeps that time.
 

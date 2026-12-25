@@ -8,6 +8,8 @@
 # under the pinned key (the certificate itself is not checked); the note after the anchor tests names the three signer profiles
 # (ESP256, Ed25519, ES512 P-384); the new tests MIP-CONF-915…MIP-CONF-923 in 12.x, in the trace of MIP-OBJ-28 and MIP-PROTO-50 and in
 # the T19 row. No rule row, 2.1 field row or keyword changes: spec_version stays 1.2av. No U identifier is introduced.
+# semakor-b-3b: a fourth signer profile, ecdsa-with-SHA384 with a P-384 key and SHA-384 (the note names four profiles, "RSA is not
+# read"), the new tests MIP-CONF-924…MIP-CONF-926 (924, 925 in the trace of MIP-OBJ-28, 926 in that of MIP-PROTO-50, all in T19).
 import changes12aq as AQ
 import changes12as as AS
 import changes12av as AV
@@ -21,16 +23,21 @@ HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2aw — wire 
 ITEM_17_7 = "this layer is being built; the normative changes of 1.2aw land in the following commits of the sémakör B series"
 
 # semakor-b-2: the RFC 3161 token of a TSA that names its signer by issuerAndSerialNumber, and the ES512 P-384 signer profile
-NEW_CONF = [f"MIP-CONF-{n}" for n in range(915, 924)]
+NEW_CONF = [f"MIP-CONF-{n}" for n in range(915, 927)]
+OBJ_28_CONF = [f"MIP-CONF-{n}" for n in (*range(915, 923), 924, 925)]
+PROTO_50_CONF = ["MIP-CONF-923", "MIP-CONF-926"]
 RELEASE = ("the items of section 17.7: the issuerAndSerialNumber sid of the RFC 3161 token, matched to exactly one certificate of the "
            "token whose key is the pinned TSA key (MIP-DEF-23; the certificate's signature, validity, extended key usage and chain are not "
-           "checked), the ES512 P-384 signer profile in the TSA key role only, and the new tests MIP-CONF-915…MIP-CONF-923; " + ITEM_17_7)
+           "checked), the ES512 P-384 and ES384 P-384 signer profiles in the TSA key role only, and the new tests "
+           "MIP-CONF-915…MIP-CONF-926; " + ITEM_17_7)
 ITEMS_17_7 = [
     ("Verifier", "normative", "MIP-DEF-23: an issuerAndSerialNumber sid is matched to exactly one certificate of the token's "
      "certificates set (issuer Name byte-equal, serialNumber equal); the RFC 9679 thumbprint of its key is compared with the pinned "
      "key; none or more than one is E_ANCHOR_FORMAT; the certificate itself is not checked"),
     ("Verifier", "normative", "the ES512 P-384 signer profile of the RFC 3161 token (ecdsa-with-SHA512, a P-384 key, SHA-512), in the "
      "TSA key role only; the hashes follow the signer's OID"),
+    ("Verifier", "normative", "the ES384 P-384 signer profile of the RFC 3161 token (ecdsa-with-SHA384, a P-384 key, SHA-384), in the "
+     "TSA key role only"),
     ("in progress", "wording", ITEM_17_7),
 ]
 
@@ -54,9 +61,10 @@ NOTE_OLD = ("Note (1.2ap U-67): the EMILIA timestamp vectors (RSA, issuerAndSeri
             "the TSA verifier of the MIP path is ESP256 / Ed25519 and SKI pin.")
 NOTE_NEW = ("Note (1.2ap U-67, 1.2aw): the EMILIA timestamp vectors (RSA, issuerAndSerialNumber sid, SPKI pin) are measured by a separate "
             "interop profile; the TSA verifier of the MIP path reads the signer profiles ESP256 (ecdsa-with-SHA256, a P-256 key, SHA-256), "
-            "Ed25519 (SHA-512, RFC 8419) and ES512 P-384 (ecdsa-with-SHA512, a P-384 key, SHA-512; not the COSE ES512, which is P-521), "
-            "under a key pin, with a subjectKeyIdentifier sid or an issuerAndSerialNumber sid matched to a certificate of the token "
-            "(MIP-DEF-23); RSA and ecdsa-with-SHA384 are not read.")
+            "Ed25519 (SHA-512, RFC 8419), ES384 P-384 (ecdsa-with-SHA384, a P-384 key, SHA-384) and ES512 P-384 (ecdsa-with-SHA512, a "
+            "P-384 key, SHA-512; not the COSE ES512, which is P-521), under a key pin, with a subjectKeyIdentifier sid or an "
+            "issuerAndSerialNumber sid matched to a certificate of the token (MIP-DEF-23); any other combination of signature algorithm, "
+            "key and digest is E_ANCHOR_FORMAT; RSA is not read.")
 CONF_ROWS = [
     (915, "positive", "An RFC 3161 token whose SignerInfo names its signer by issuerAndSerialNumber, with the one certificate of that issuer and serialNumber in its certificates set, carrying the pinned TSA key: the receipt is anchored (MIP-DEF-23)."),
     (916, "negative", "An issuerAndSerialNumber sid and no certificates set: E_ANCHOR_FORMAT, the receipt is unanchored (MIP-DEF-23)."),
@@ -67,12 +75,15 @@ CONF_ROWS = [
     (921, "negative", "A P-384 signature over SHA-256 under the ecdsa-with-SHA512 OID: E_ANCHOR_SIGNATURE, the hash follows the OID (MIP-OBJ-28)."),
     (922, "negative", "A P-384 key outside the TSA key role (an `issuer_keys` entry of the pin) is not a supported COSE_Key: E_PIN (MIP-DEF-23)."),
     (923, "positive", "The hosted runtime with a TSA that answers with an issuerAndSerialNumber sid, its certificate and an ES512 P-384 signature: the receipt carries the token before it is written and the countersignature is anchored (MIP-PROTO-50)."),
+    (924, "positive", "An ES384 P-384 token (ecdsa-with-SHA384, SHA-384) of the pinned P-384 TSA key anchors the receipt (MIP-OBJ-28)."),
+    (925, "negative", "ecdsa-with-SHA384 with a SHA-512 digestAlgorithm, outside the four signer profiles: E_ANCHOR_FORMAT, the receipt is unanchored (MIP-OBJ-28)."),
+    (926, "positive", "The hosted runtime with a TSA that answers with an ES384 P-384 token: the receipt carries the token before it is written and the countersignature is anchored (MIP-PROTO-50)."),
 ]
 CONF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | T19 | 1.2aw |" for n, kind, text in CONF_ROWS)
 OBJ_28_TRACE_OLD = "MIP-CONF-315, MIP-CONF-435 | — | — | T19 | anchor |"
-OBJ_28_TRACE_NEW = "MIP-CONF-315, MIP-CONF-435, " + ", ".join(NEW_CONF[:8]) + " | — | — | T19 | anchor |"
+OBJ_28_TRACE_NEW = "MIP-CONF-315, MIP-CONF-435, " + ", ".join(OBJ_28_CONF) + " | — | — | T19 | anchor |"
 PROTO_50_TRACE_OLD = "| MIP-PROTO-50 | MUST | MIP-CONF-913, MIP-CONF-914 | — | — | T19 | issuer |"
-PROTO_50_TRACE_NEW = "| MIP-PROTO-50 | MUST | MIP-CONF-913, MIP-CONF-914, MIP-CONF-923 | — | — | T19 | issuer |"
+PROTO_50_TRACE_NEW = "| MIP-PROTO-50 | MUST | MIP-CONF-913, MIP-CONF-914, " + ", ".join(PROTO_50_CONF) + " | — | — | T19 | issuer |"
 
 EDITS = [
     (HEADER_OLD, HEADER),
@@ -105,5 +116,5 @@ def apply(av_text):
 
 
 def adjust_stats(stats):
-    """semakor-b-2: 1.2aw adds nine tests (MIP-CONF-915…MIP-CONF-923) and no rule or keyword."""
+    """semakor-b-2, semakor-b-3b: 1.2aw adds twelve tests (MIP-CONF-915…MIP-CONF-926) and no rule or keyword."""
     return dict(stats, tests=stats["tests"] + len(NEW_CONF))

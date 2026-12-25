@@ -6,7 +6,8 @@ in P1). ecdsa-with-SHA256 + SHA-256, or Ed25519 + SHA-512 digest (RFC 8419 §3.1
 semakor-b-2 (MIP 1.2aw, MIP-DEF-23): the sid is also an issuerAndSerialNumber, matched to exactly one certificate of the SignedData
 `certificates` set (issuer Name byte-equal, serialNumber equal); the RFC 9679 thumbprint of that certificate's key is the token's kid
 (x509_min.py; the certificate's signature, validity, extended key usage and chain are not checked). A third signer: ecdsa-with-SHA512
-with a P-384 key and SHA-512 (the TSA key role only, keys.tsa_key_entry); the hashes follow the signer's OID (the JS anchor-tsa.js)."""
+with a P-384 key and SHA-512 (the TSA key role only, keys.tsa_key_entry); the hashes follow the signer's OID (the JS anchor-tsa.js).
+semakor-b-3b: a fourth signer, ecdsa-with-SHA384 with a P-384 key and SHA-384 (the same key role)."""
 import hashlib
 
 from cryptography.exceptions import InvalidSignature
@@ -24,14 +25,17 @@ OID_TST_INFO = "1.2.840.113549.1.9.16.1.4"
 OID_CONTENT_TYPE = "1.2.840.113549.1.9.3"
 OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.4"
 OID_SHA256 = "2.16.840.1.101.3.4.2.1"
+OID_SHA384 = "2.16.840.1.101.3.4.2.2"
 OID_SHA512 = "2.16.840.1.101.3.4.2.3"
 OID_ECDSA_SHA256 = "1.2.840.10045.4.3.2"
+OID_ECDSA_SHA384 = "1.2.840.10045.4.3.3"
 OID_ECDSA_SHA512 = "1.2.840.10045.4.3.4"
 OID_ED25519 = "1.3.101.112"
 
 # semakor-b-2: the signer profiles (sig OID, key, curve, digestAlgorithm, the hash), the JS SIGNERS
 _SIGNERS = (
     (OID_ECDSA_SHA256, "ec", ec.SECP256R1, OID_SHA256, hashes.SHA256),
+    (OID_ECDSA_SHA384, "ec", ec.SECP384R1, OID_SHA384, hashes.SHA384),  # semakor-b-3b
     (OID_ECDSA_SHA512, "ec", ec.SECP384R1, OID_SHA512, hashes.SHA512),
     (OID_ED25519, "ed25519", None, OID_SHA512, None),
 )
@@ -186,8 +190,8 @@ def check_token_signature(signed_attrs, digest_alg, sig_alg, sig_params, signatu
             signer = (digest, hash_)
         break
     if signer is None:
-        _fail("E_ANCHOR_FORMAT", "unsupported signer: ecdsa-with-SHA256 + SHA-256 (P-256), ecdsa-with-SHA512 + SHA-512 (P-384), or Ed25519 + SHA-512 (RFC 8419 §3.1)")
-    expected_md = (hashlib.sha512 if signer[0] == OID_SHA512 else hashlib.sha256)(e_content).digest()
+        _fail("E_ANCHOR_FORMAT", "unsupported signer: ecdsa-with-SHA256 + SHA-256 (P-256), ecdsa-with-SHA384 + SHA-384 (P-384), ecdsa-with-SHA512 + SHA-512 (P-384), or Ed25519 + SHA-512 (RFC 8419 §3.1)")
+    expected_md = {OID_SHA256: hashlib.sha256, OID_SHA384: hashlib.sha384, OID_SHA512: hashlib.sha512}[signer[0]](e_content).digest()
     if md_value != expected_md:
         _fail("E_ANCHOR_FORMAT", "the message-digest attribute is not the hash of the eContent (RFC 5652 §11.2)")
     tbs = b"\x31" + signed_attrs.raw[1:]  # RFC 5652 §5.4: EXPLICIT SET OF tag instead of IMPLICIT [0]

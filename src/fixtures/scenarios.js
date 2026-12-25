@@ -354,6 +354,11 @@ export function scenarios() {
     'MIP-OBJ-28 (1.2aw): the P-384 signature is over SHA-256 while the signer OID names SHA-512: the hash follows the OID');
   add('tsa-p384-key-outside-tsa-role', ['MIP-CONF-922'], { pinIssuerExtra: [P384] }, malformed('E_PIN'),
     'MIP-DEF-23 (1.2aw): a P-384 key is read only as a TSA key; in the pin issuer_keys it is not a supported COSE_Key');
+  // semakor-b-3b (MIP 1.2aw): the ecdsa-with-SHA384 profile of the P-384 TSA key
+  add('tsa-p384-sha384-valid', ['MIP-CONF-924'], p384({ hash: 'sha384' }), TSA_OK,
+    'MIP-OBJ-28 (1.2aw): ecdsa-with-SHA384 with the pinned P-384 TSA key and the SHA-384 digest anchors the receipt');
+  add('tsa-p384-sha384-digest-mismatch', ['MIP-CONF-925'], p384({ hash: 'sha384', digestHash: 'sha512' }), tsaBroken('E_ANCHOR_FORMAT'),
+    'MIP-OBJ-28 (1.2aw): ecdsa-with-SHA384 with a SHA-512 digestAlgorithm is no signer profile');
   add('valid-log-consistent.v1', ['MIP-CONF-333'], { logConsistency: {} }, ok('request', { ceiling: 'request_row', log: 'proven' }),
     'MIP-VER-20: RFC 6962 §2.1.2 consistency proof from the pinned previous root (2 leaves) to the anchor root (4 leaves)');
   add('log-consistency-bad-proof', [], { logConsistency: { badPath: true } }, ok('request', { log: 'unproven', reasons: ['E_LOG_CONSISTENCY'] }), 'MIP-VER-20: bad consistency proof → unproven');

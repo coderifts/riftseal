@@ -1,0 +1,19 @@
+{
+  "bundle": "tsa-p384-sha384-valid",
+  "conf": [
+    "MIP-CONF-924"
+  ],
+  "note": "MIP-OBJ-28 (1.2aw): ecdsa-with-SHA384 with the pinned P-384 TSA key and the SHA-384 digest anchors the receipt",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "countersigner": "SIGNATURE_VALID",
+    "log": "unproven"
+  }
+}

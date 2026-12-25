@@ -1,7 +1,9 @@
 // semakor-b-2: deterministic ECDSA P-384 signing (RFC 6979 §3.2, HMAC-SHA-512 for k, qlen 384) for the fixture RFC 3161 tokens
 // of the P-384 TSA test key (conformance/keys/ca/tsa-p384.key.pem). node:crypto ECDSA signing uses a random nonce, the fixtures are
 // byte-fixed; verification is done by node:crypto (an independent implementation). The message hash is SHA-512 by default
-// (ecdsa-with-SHA512), or the one named (the fixture's wrong-hash case). Test keys only: no constant-time guarantee.
+// (ecdsa-with-SHA512), or the one named (the fixture's wrong-hash case). semakor-b-3b: with SHA-384 (ecdsa-with-SHA384) k comes from
+// HMAC-SHA-384 (RFC 6979 §3.2 with the message hash, hlen 384); every other hash keeps HMAC-SHA-512, so the earlier fixtures keep
+// their bytes. Test keys only: no constant-time guarantee.
 import { createHash, createHmac } from 'node:crypto';
 
 const P = 2n ** 384n - 2n ** 128n - 2n ** 96n + 2n ** 32n - 1n;
@@ -49,7 +51,7 @@ function mul(k, pt) {
 
 const toBig = (b) => BigInt('0x' + (Buffer.from(b).toString('hex') || '0'));
 const to48 = (x) => Buffer.from(x.toString(16).padStart(96, '0'), 'hex');
-const hmac = (k, ...parts) => { const h = createHmac('sha512', k); for (const p of parts) h.update(p); return h.digest(); };
+const hmacOf = (alg) => (k, ...parts) => { const h = createHmac(alg, k); for (const p of parts) h.update(p); return h.digest(); };
 
 /** RFC 6979 §2.3.2: the leftmost qlen bits of the bit string. */
 function bits2int(b) {
@@ -58,11 +60,13 @@ function bits2int(b) {
 }
 const bits2octets = (b) => to48(mod(bits2int(b), N));
 
-/** RFC 6979 §3.2 k for the private scalar d and the message hash h1 (HMAC-SHA-512). */
-export function rfc6979k(d, h1) {
+/** RFC 6979 §3.2 k for the private scalar d and the message hash h1 (HMAC-SHA-512, or `hmacHash`: sha384 for ecdsa-with-SHA384). */
+export function rfc6979k(d, h1, hmacHash = 'sha512') {
+  const hmac = hmacOf(hmacHash);
+  const hlen = hmacHash === 'sha384' ? 48 : 64;
   const x = to48(d);
-  let V = Buffer.alloc(64, 0x01);
-  let K = Buffer.alloc(64, 0x00);
+  let V = Buffer.alloc(hlen, 0x01);
+  let K = Buffer.alloc(hlen, 0x00);
   K = hmac(K, V, Buffer.from([0x00]), x, bits2octets(h1));
   V = hmac(K, V);
   K = hmac(K, V, Buffer.from([0x01]), x, bits2octets(h1));
@@ -86,7 +90,7 @@ export function scalarFromJwk384(jwk) {
 export function signP384(d, message, hash = 'sha512') {
   const h1 = createHash(hash).update(message).digest();
   const e = bits2int(h1);
-  const k = rfc6979k(d, h1);
+  const k = rfc6979k(d, h1, hash === 'sha384' ? 'sha384' : 'sha512');
   const R = mul(k, G);
   const r = mod(R[0], N);
   const s = mod(inv(k, N) * (e + r * d), N);

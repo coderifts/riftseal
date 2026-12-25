@@ -9,7 +9,8 @@
 // `certificates` set has that issuer Name (byte-equal) and serialNumber, and the RFC 9679 thumbprint of its subjectPublicKeyInfo
 // is the token's kid, compared with the pinned key as before; the certificate's signature, validity, extended key usage and chain
 // are not checked (src/x509-min.js). A third signer: ecdsa-with-SHA512 with a P-384 key and SHA-512 (the TSA key role only,
-// src/verifier/keys.js tsaKeyEntry); the message-digest and the signature hash follow the signer's OID.
+// src/verifier/keys.js tsaKeyEntry); the message-digest and the signature hash follow the signer's OID. semakor-b-3b: a fourth
+// signer, ecdsa-with-SHA384 with a P-384 key and SHA-384 (the same key role).
 import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { parse, sequence, set, explicit, expect, integer, oid, octets, time, DerError, TAG } from './der.js';
 import { tsaKeyEntry, sameBytes } from './verifier/keys.js';
@@ -23,8 +24,10 @@ export const OID = Object.freeze({
   contentType: '1.2.840.113549.1.9.3',
   messageDigest: '1.2.840.113549.1.9.4',
   sha256: '2.16.840.1.101.3.4.2.1',
+  sha384: '2.16.840.1.101.3.4.2.2',
   sha512: '2.16.840.1.101.3.4.2.3',
   ecdsaWithSha256: '1.2.840.10045.4.3.2',
+  ecdsaWithSha384: '1.2.840.10045.4.3.3',
   ecdsaWithSha512: '1.2.840.10045.4.3.4',
   ed25519: '1.3.101.112',
 });
@@ -32,6 +35,7 @@ export const OID = Object.freeze({
 /** semakor-b-2: the signer profiles: { sig OID, the key it needs, the digestAlgorithm, the hash of the signature (null: pure Ed25519) }. */
 const SIGNERS = Object.freeze([
   { sig: OID.ecdsaWithSha256, key: 'ec', curve: 'prime256v1', digest: OID.sha256, md: 'sha256', hash: 'sha256' },
+  { sig: OID.ecdsaWithSha384, key: 'ec', curve: 'secp384r1', digest: OID.sha384, md: 'sha384', hash: 'sha384' }, // semakor-b-3b
   { sig: OID.ecdsaWithSha512, key: 'ec', curve: 'secp384r1', digest: OID.sha512, md: 'sha512', hash: 'sha512' },
   { sig: OID.ed25519, key: 'ed25519', curve: null, digest: OID.sha512, md: 'sha512', hash: null, noParams: true },
 ]);
@@ -174,7 +178,7 @@ export function checkTokenSignature(t, entry) {
   const signer = SIGNERS.find((x) => x.sig === t.sigAlg.oid && x.key === key.asymmetricKeyType && (x.curve === null || x.curve === key.asymmetricKeyDetails?.namedCurve)
     && x.digest === t.digestAlg && !(x.noParams && t.sigAlg.params));
   if (!signer) {
-    fail('E_ANCHOR_FORMAT', 'unsupported signer: ecdsa-with-SHA256 + SHA-256 (P-256), ecdsa-with-SHA512 + SHA-512 (P-384), or Ed25519 + SHA-512 (RFC 8419 §3.1)');
+    fail('E_ANCHOR_FORMAT', 'unsupported signer: ecdsa-with-SHA256 + SHA-256 (P-256), ecdsa-with-SHA384 + SHA-384 (P-384), ecdsa-with-SHA512 + SHA-512 (P-384), or Ed25519 + SHA-512 (RFC 8419 §3.1)');
   }
   if (!md || !sameBytes(md, hash(signer.md, t.eContent))) fail('E_ANCHOR_FORMAT', 'the message-digest attribute is not the hash of the eContent (RFC 5652 §11.2)');
   // RFC 5652 §5.4: the signature input is the DER of signedAttrs with the EXPLICIT SET OF tag (0x31), not the IMPLICIT [0]
