@@ -275,7 +275,7 @@ export const settled = (gw) => Promise.all([...gw.pending]);
 
 export async function deliverPr(gw, pr, action = 'opened') {
   await settled(gw);
-  return gw.mock.deliver('pull_request', { action, number: pr.number, pull_request: { number: pr.number, head: { sha: pr.prHead, ref: `pr-${pr.number}` }, base: { sha: pr.parent, ref: 'main' } }, repository: repository(), installation: { id: gw.apps.check.installationId }, sender: { login: 'agent' } });
+  return gw.mock.deliver('pull_request', { action, number: pr.number, pull_request: { number: pr.number, html_url: `https://github.example/o/r/pull/${pr.number}`, head: { sha: pr.prHead, ref: `pr-${pr.number}` }, base: { sha: pr.parent, ref: 'main' } }, repository: repository(), installation: { id: gw.apps.check.installationId }, sender: { login: 'agent' } });
 }
 
 /**

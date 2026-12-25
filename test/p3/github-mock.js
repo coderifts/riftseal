@@ -613,7 +613,8 @@ export class GithubMock {
   }
 
   addPull({ number, head, base = 'main', baseSha, user = 'agent' }) {
-    this.repo.pulls.set(number, { number, head: { sha: head, ref: `pr-${number}` }, base: { ref: base, sha: baseSha }, user: { login: user }, state: 'open' });
+    // t6a-collect: the html_url GitHub's pull request objects carry (the evidence's pr_url)
+    this.repo.pulls.set(number, { number, html_url: `https://github.example/${this.repo.full_name}/pull/${number}`, head: { sha: head, ref: `pr-${number}` }, base: { ref: base, sha: baseSha }, user: { login: user }, state: 'open' });
   }
 
   commitPulls({ m }) {
@@ -912,7 +913,7 @@ export class GithubMock {
     const pr = { number, node_id: `PR_mock_${number}`, html_url: `https://github.example/${r.full_name}/pull/${number}`, head: { sha: head, ref: body.head }, base: { ref: body.base, sha: base }, user: { login: who.user ?? (who.inst?.slug ? `${who.inst.slug}[bot]` : 'agent') }, state: 'open', merged: false, title: body.title ?? '' };
     r.pulls.set(number, pr);
     if (this.automation) this.#foreignChecks(head);
-    this.#automate('pull_request', { action: 'opened', number, pull_request: { number, head: pr.head, base: pr.base }, repository: { id: r.id, full_name: r.full_name }, sender: { login: pr.user.login } });
+    this.#automate('pull_request', { action: 'opened', number, pull_request: { number, html_url: pr.html_url, head: pr.head, base: pr.base }, repository: { id: r.id, full_name: r.full_name }, sender: { login: pr.user.login } });
     return [201, pr];
   }
 

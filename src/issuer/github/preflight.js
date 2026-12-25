@@ -18,13 +18,14 @@
 // 12 mandate-history: the runtime directory's owner chain judged as the verifier judges a receipt bundle's (ci-hang-1). A pass
 // also counts the open pull requests on the protected branch with no riftseal check run yet (live-7d); a count that cannot be
 // read stays a pass.
-// A check that cannot run because an earlier one failed fails too.
+// A check that cannot run because an earlier one failed fails too. t6a-collect: an App without one of its OPTIONAL_PERMISSIONS is a
+// WARN line after the permissions line, which stays PASS (the result's `warnings`, not one of the twelve lines).
 import { createPublicKey, X509Certificate } from 'node:crypto';
 import { ApproverConfigError, approverConfig, approverConfigured } from '../../approver/config.js';
 import { measureTrust, pageCertIssue, trustCommand } from '../../provision/approver-step.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { APP_NAMES, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, appNamesOf, requiredRepos, githubConfig } from './config.js';
+import { APP_NAMES, OPTIONAL_PERMISSIONS, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, appNamesOf, requiredRepos, githubConfig } from './config.js';
 import { agentWorkdirs, appClients, configFiles, readWebhookSecret, secretFileIssues } from './live.js';
 import { Inventory, listAll } from './inventory.js';
 import { loadWriterBaseline, writerAdvice, WriterBaselineError } from './writer-baseline.js';
@@ -50,13 +51,21 @@ export const OWNER_KEY_PRESENT = (path) => `the owner signing key is still on th
 
 const pass = (check, detail) => ({ check, ok: true, detail });
 const fail = (check, detail) => ({ check, ok: false, detail });
+/** t6a-collect: a warning line; it does not change ok (preflight's `warnings`, printed as WARN after the line of its check). */
+const warn = (check, detail) => ({ check, ok: true, warn: true, detail });
 
-/** Permission difference: [missing or lower, extra] against the required map; levels compare exactly. */
-export function permissionDiff(have, want) {
+/**
+ * Permission difference: [missing or lower, extra] against the required map; levels compare exactly. t6a-collect: `optional` (an
+ * App's OPTIONAL_PERMISSIONS) is not extra at exactly its level; one that is not carried at that level is `optionalMissing` (the
+ * key only when `optional` names a permission, so the two-key answer of an App without one stays as it was).
+ */
+export function permissionDiff(have, want, optional = {}) {
   const h = Object.fromEntries(Object.entries(have ?? {}).filter(([, v]) => v && v !== 'none'));
   const missing = Object.entries(want).filter(([k, v]) => h[k] !== v).map(([k, v]) => `${k}: ${v} (has ${h[k] ?? 'none'})`);
-  const extra = Object.keys(h).filter((k) => !(k in want)).map((k) => `${k}: ${h[k]}`);
-  return { missing, extra };
+  const extra = Object.keys(h).filter((k) => !(k in want) && optional[k] !== h[k]).map((k) => `${k}: ${h[k]}`);
+  if (!Object.keys(optional).length) return { missing, extra };
+  const optionalMissing = Object.entries(optional).filter(([k, v]) => h[k] !== v && !(k in want)).map(([k, v]) => `${k}: ${v} (has ${h[k] ?? 'none'})`);
+  return { missing, extra, optionalMissing };
 }
 
 function configCheck(env, { baseDir, uid }) {
@@ -75,7 +84,7 @@ function configCheck(env, { baseDir, uid }) {
 /** The names of the permissions on the App settings page (Repository permissions; `organization_*`: Organization permissions). */
 const PERMISSION_LABELS = Object.freeze({
   metadata: 'Metadata', contents: 'Contents', checks: 'Checks', pull_requests: 'Pull requests', merge_queues: 'Merge queues',
-  administration: 'Administration', organization_administration: 'Administration',
+  administration: 'Administration', organization_administration: 'Administration', statuses: 'Commit statuses',
 });
 const LEVEL_LABELS = Object.freeze({ read: 'Read-only', write: 'Read and write' });
 /** The names of the events in the App settings, Subscribe to events. */
@@ -102,13 +111,26 @@ export function permissionFix({ org, slug, installationId, missing }) {
  * missing permission or event is named with the App slug and the owner's fix. @returns [issue text]
  */
 export async function permissionIssues(clients, org) {
-  const bad = [];
+  return (await permissionReport(clients, org)).bad;
+}
+
+/**
+ * permissionIssues with t6a-collect's warnings: per App an OPTIONAL_PERMISSIONS entry it does not carry at its level is one warning
+ * (what is lost without it, and the owner's fix); a warning never fails the permissions line. @returns { bad, warnings }
+ */
+export async function permissionReport(clients, org) {
+  const bad = []; const warnings = [];
   for (const name of APP_NAMES.filter((n) => clients[n])) {
     const lease = await clients[name].token();
     if (!lease) { bad.push(`${name}: no installation token`); continue; }
-    const { missing, extra } = permissionDiff(lease.permissions, REQUIRED_PERMISSIONS[name]);
+    const optional = OPTIONAL_PERMISSIONS[name] ?? {};
+    const { missing, extra, optionalMissing = [] } = permissionDiff(lease.permissions, REQUIRED_PERMISSIONS[name], optional);
     const inst = await clients[name].appCall('GET', `/app/installations/${clients[name].installationId}`);
     const slug = inst.status === 200 && typeof inst.body?.app_slug === 'string' ? inst.body.app_slug : clients[name].slug;
+    if (optionalMissing.length) {
+      const want = Object.fromEntries(Object.entries(optional).filter(([k]) => optionalMissing.some((m) => m.startsWith(`${k}:`))));
+      warnings.push(`${name} lacks the optional ${optionalMissing.join(', ')}: the evidence beside each receipt carries no commit status of the other checks (null with its reason, an evidence_degraded alert); T6c makes it required; fix: ${permissionFix({ org, slug, installationId: clients[name].installationId, missing: want })}`);
+    }
     if (missing.length) {
       const want = Object.fromEntries(Object.entries(REQUIRED_PERMISSIONS[name]).filter(([k]) => missing.some((m) => m.startsWith(`${k}:`))));
       bad.push(`${name} missing ${missing.join(', ')}; fix: ${permissionFix({ org, slug, installationId: clients[name].installationId, missing: want })}`);
@@ -123,12 +145,14 @@ export async function permissionIssues(clients, org) {
       }
     }
   }
-  return bad;
+  return { bad, warnings };
 }
 
+/** The permissions line, and t6a-collect's warnings (WARN lines after it; the line itself stays PASS). */
 async function permissionsCheck(clients, org) {
-  const bad = await permissionIssues(clients, org);
-  return bad.length ? fail('permissions', bad.join('; ')) : pass('permissions', 'every App token carries exactly the required permissions, and every App is subscribed to its required events');
+  const { bad, warnings } = await permissionReport(clients, org);
+  const line = bad.length ? fail('permissions', bad.join('; ')) : pass('permissions', 'every App token carries exactly the required permissions, and every App is subscribed to its required events');
+  return { line, warnings: warnings.map((detail) => warn('permissions', detail)) };
 }
 
 async function reposCheck(clients, scope) {
@@ -323,7 +347,8 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
     for (const c of PREFLIGHT_CHECKS.slice(2)) lines.push(fail(c, 'not run: an App key cannot be loaded'));
     return { ok: false, lines };
   }
-  lines.push(await permissionsCheck(clients, config.scope.org));
+  const permissions = await permissionsCheck(clients, config.scope.org);
+  lines.push(permissions.line);
   lines.push(await reposCheck(clients, config.scope));
   const inventory = await inventoryCheck(clients, config, { env, baseDir });
   lines.push(inventory.line);
@@ -335,7 +360,7 @@ export async function preflight({ env, baseDir, uid, now, transport = null, plat
   lines.push(ownerKeyCheck(env, baseDir));
   lines.push(await issuerEndpointCheck(env, baseDir));
   lines.push(mandateHistoryCheck(env, baseDir, now));
-  return { ok: lines.every((l) => l.ok), lines };
+  return { ok: lines.every((l) => l.ok), lines, warnings: permissions.warnings };
 }
 
 /**
@@ -492,5 +517,8 @@ export function approverCheck(env, { baseDir, now, platform = process.platform, 
   return pass('approver', `${base}; trust ${trust.state === 'verified' ? 'verified' : 'not measured'} (${trust.detail})`);
 }
 
-/** One output line per check: `PASS <check>: <detail>` or `FAIL <check>: <reason>`. */
-export const formatLine = (l) => `${l.ok ? 'PASS' : 'FAIL'} ${l.check}: ${l.detail}`;
+/** One output line per check: `PASS <check>: <detail>` or `FAIL <check>: <reason>`; t6a-collect: `WARN <check>: <detail>`. */
+export const formatLine = (l) => `${l.warn ? 'WARN' : l.ok ? 'PASS' : 'FAIL'} ${l.check}: ${l.detail}`;
+
+/** The output lines of a preflight result: every check's line, each followed by the warnings of its check (t6a-collect). */
+export const outputLines = (r) => r.lines.flatMap((l) => [l, ...(r.warnings ?? []).filter((w) => w.check === l.check)]).map(formatLine);

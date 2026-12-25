@@ -17,7 +17,7 @@ import { listenZero } from './free-port.js';
 import { join } from 'node:path';
 import { runProvisionCli } from '../src/provision/cli.js';
 import { JOURNAL_FILE, Journal } from '../src/provision/journal.js';
-import { REQUIRED_EVENTS, REQUIRED_PERMISSIONS, APP_NAMES } from '../src/issuer/github/config.js';
+import { OPTIONAL_PERMISSIONS, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, APP_NAMES } from '../src/issuer/github/config.js';
 import { MERGE_QUEUE, RULESET_NAMES, chainRuleset, rulesetDigest, rulesetForm, workRuleset } from '../src/provision/rulesets.js';
 import { MAC_DAEMON_PLIST, TUNNEL_CONFIG, tunnelCommands, tunnelId } from '../src/provision/tunnel.js';
 import { githubWorld, SCOPE, addPrApp } from './p3/github-world.js';
@@ -112,7 +112,8 @@ test('installer-1 apps create: five Apps from the manifest flow with exactly the
     assert.deepEqual(r.manifests.map((x) => x.name), APP_NAMES.map((n) => `riftseal-o-${n}`));
     for (const [i, n] of APP_NAMES.entries()) {
       const x = r.manifests[i];
-      assert.deepEqual([x.default_permissions, x.default_events, x.public, x.url], [{ ...REQUIRED_PERMISSIONS[n] }, [...REQUIRED_EVENTS[n]], false, 'https://github.com/o']);
+      // t6a-collect: the manifest asks for the optional permissions too (the check App's statuses: read)
+      assert.deepEqual([x.default_permissions, x.default_events, x.public, x.url], [{ ...REQUIRED_PERMISSIONS[n], ...OPTIONAL_PERMISSIONS[n] }, [...REQUIRED_EVENTS[n]], false, 'https://github.com/o']);
       assert.match(x.redirect_url, /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
       assert.deepEqual(x.hook_attributes ?? null, ['check', 'inventory'].includes(n) ? { url: m.env[PUBLIC_URL], active: true } : null);
     }

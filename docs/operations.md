@@ -348,3 +348,8 @@ node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <t
 Publish the new pin before the first new receipt, as in step 7 of the 0.2.0 upgrade, and start `serve` again (step 3). A verifier
 of 0.2.x does not read such a token: it verifies a receipt anchored by it with exit 0, but with `proves` `decision` and the
 countersignature `pending`; a verifier of 0.3.0 reads the token.
+
+Optional permission: the check App may also carry Commit statuses: Read-only (`statuses: read`), which the evidence file beside each
+receipt (`evidence.json`) needs to record the commit statuses of the other checks; without it the preflight prints one `WARN
+permissions` line and the permissions line stays PASS, and it becomes required when the evidence file is signed and published
+(backlog item T6c).

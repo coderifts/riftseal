@@ -92,6 +92,8 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     // agent-auth-2a (MIP-GIT-23): the writers outside the executor and the observe rule, read at the moment of consumption
     writersAtConsumption: () => integ.writersAtConsumption(), observeAllowed: () => integ.observeAllowed(),
     attesting: runtime.attesting === true, writeReceipt: runtime.writeReceipt, onPush: (p) => integ.onEvent('push', p),
+    // t6a-collect: the evidence beside each receipt, collected by the observer with the check App; the runtime alerts its causes
+    evidence: runtime.evidence ?? null,
     log: (m) => runtime.note?.(m), // live-6: the activation rejection with its code and hint, next to the *.denied step
     // MIP 1.2as U-190: the transition observer; the pending activations of the previous run go on with the rest of their window
     observe: { ...OBSERVE_DEFAULTS, ...(config.observe ?? {}), file: runtime.observeFile ?? null, log: (m) => runtime.note?.(m), step: write,

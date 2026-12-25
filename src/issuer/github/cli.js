@@ -12,7 +12,7 @@
 // A usage or configuration error exits with 2.
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { preflight, formatLine } from './preflight.js';
+import { preflight, outputLines } from './preflight.js';
 import { githubConfig, GithubConfigError } from './config.js';
 import { appClients, readWebhookSecret, readWebhookTls } from './live.js';
 import { startHostedService, logLine } from '../../executor/github-hook/service.js';
@@ -43,7 +43,7 @@ export async function runCli(args, { env: processEnv, baseDir, now, uid, out, er
   }
   if (cmd === 'preflight' && rest.length === 0) {
     const r = await preflight({ env, baseDir, uid, now, transport, platform, exec });
-    for (const l of r.lines) out(`${formatLine(l)}\n`);
+    for (const l of outputLines(r)) out(`${l}\n`);
     return r.ok ? 0 : 1;
   }
   if (cmd === 'pin-head' && rest.length === 0) return pinHead({ env, baseDir, out, err });

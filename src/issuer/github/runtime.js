@@ -250,7 +250,10 @@ export function earlierReceipt(receiptDir, permit, { index = null, onDecoded = (
   } catch (e) {
     throw damaged(mine[0], `is damaged (${e.message})`);
   }
-  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true } };
+  // t6a-collect: the evidence written with that receipt, when it was (no part of the receipt: a missing or unreadable one is none)
+  let evidence = null;
+  try { evidence = JSON.parse(readFileSync(join(dir, EVIDENCE_FILE), 'utf8')); } catch { evidence = null; }
+  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true, ...(evidence ? { evidence } : {}) } };
 }
 
 /** sweep-1 (3): two receipt directories for one jti, or one with other Permit bytes. */
@@ -795,7 +798,18 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       return receiptBytes;
     }
   };
-  const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null }) => {
+  // t6a-collect: one evidence_degraded alert per cause (a call kind and its answer, evidence.js) until that kind of call answers
+  // again, as anchor_unavailable is alerted; the receipt is written either way
+  const evidenceAlerted = new Set();
+  const evidenceReport = ({ degraded = [], answered = [] }) => {
+    for (const cause of [...evidenceAlerted]) if (answered.includes(cause.split(' ')[0])) evidenceAlerted.delete(cause);
+    for (const d of degraded) {
+      if (evidenceAlerted.has(d.cause)) continue;
+      evidenceAlerted.add(d.cause);
+      iss.alert('evidence_degraded', { cause: d.cause, message: d.message });
+    }
+  };
+  const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null, evidence = undefined }) => {
     // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
     // written again: one receipt directory per jti; the publication alone is the step that is repeated
     // hygiene-2 (2): the index names the directories' jtis; the ones it does not name are read, and added to it
@@ -858,6 +872,11 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // receipt-ref-2 (D10): the bundle as one file, the bytes the receipt ref carries (and the receipt directory, a second copy)
     const bundleBytes = bundleFileBytes(bundleFiles(bundle));
     const sha = createHash('sha256').update(bytes).digest('hex');
+    // t6a-collect: the evidence beside the receipt, completed with this receipt's own trusted reading: observed_at_ms before the cut
+    // to whole seconds (the receipt's iat), and its time_error_bound; nothing of it is in the receipt or the bundle
+    const sidecar = evidence ? { ...evidence, observed_at_ms: Number.isSafeInteger(t.nowMs) ? t.nowMs : t.now * 1000, time_error_bound: t.timeErrorBound } : null;
+    // tests only: the receipt and bundle bytes before the disk write (t6a-collect: the same bytes with and without evidence)
+    faults?.at?.('receipt:before-write', { bytes, bundleBytes });
     const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
     // sweep-1 (3): the directory is written under a temporary name and renamed: the receipt directory is complete or absent;
     // hosted-sweep-1 (8): a failure on the way removes this run's temporary directory (no *.tmp-<pid> is left behind)
@@ -873,6 +892,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       writeSynced(join(tmp, BUNDLE_FILE_NAME), bundleBytes);
       // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
       if (observation) writeSynced(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`);
+      // t6a-collect: unsigned in this step (T6c signs and publishes it)
+      if (sidecar) writeSynced(join(tmp, EVIDENCE_FILE), `${JSON.stringify(sidecar)}\n`);
       syncDir(tmp);
       renameSync(tmp, out);
     } catch (e) {
@@ -889,7 +910,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
     faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
-    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes };
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(sidecar ? { evidence: sidecar } : {}) };
   };
   // receipt-ref-2 (MIP-GIT-30): the receipt bundle on the receipt ref of the Permit repository, with the executor's publishing App (its
   // contents: write on that repository, the same permission as the Permit chain); the observer retries it with the same bytes
@@ -901,6 +922,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
 
   return {
     iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    // t6a-collect: the hosted check collects the evidence beside each receipt; its degraded causes are alerted here
+    evidence: { report: evidenceReport },
     trustedClock: trusted, ntsSampler: timeSource.sampler,
     startWriter, writerStarted: () => lease !== null, writerEpochNote,
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
@@ -916,6 +939,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
 
 /** The observation file of a receipt directory: the jti, the source and the two instants, ISO UTC. */
 export const OBSERVATION_FILE = 'observation.json';
+/** t6a-collect: the evidence file of a receipt directory (src/executor/github-hook/evidence.js), unsigned until T6c. */
+export const EVIDENCE_FILE = 'evidence.json';
 const isoAt = (t) => (Number.isFinite(t) ? new Date(t * 1000).toISOString() : null);
 /** An issuer state file's error (E_EPOCH_FILE) as the runtime's named stop. */
 function issuerState(f) {

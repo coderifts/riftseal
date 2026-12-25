@@ -32,6 +32,7 @@ import { RECEIPT_REF } from './receipt-ref.js';
 import { httpOf } from '../../issuer/github/rest.js';
 import { isOid, oidBytes, OID_REASON } from '../../git-oid.js';
 import { newTipError } from './receipt.js';
+import { collectEvidence } from './evidence.js';
 
 /** receipt-ref-2: the summary line while the receipt bundle is not on the receipt ref (fixed). */
 export const RECEIPT_REF_MISSING = `Receipt bundle: not published on ${RECEIPT_REF} yet; the runtime retries the publication and its log names every attempt.`;
@@ -88,10 +89,12 @@ export class TransitionObserver {
    *   publishReceipt (receipt-ref-2: async { jti, bytes } → { url, commit }, the receipt ref publication; null: none),
    *   receiptJtis (hosted-sweep-1: () → { jtis: the Set of the jtis (hex) the receipt directory holds a receipt of, unreadable: the
    *   receipt directories whose jti cannot be read }; null: no receipt directory is known to this observer),
+   *   evidence (t6a-collect: { report ({ degraded, answered }) } to collect the evidence beside each receipt, evidence.js; null:
+   *   none is collected and writeReceipt gets none),
    *   faults { at (point) }: only for fault injection in tests (a crash between the steps of a transition) }
    */
-  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, receiptJtis = null, faults = null }) {
-    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, receiptJtis, faults });
+  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, receiptJtis = null, evidence = null, faults = null }) {
+    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, receiptJtis, evidence, faults });
     this.pending = new Map(); // jti hex → entry
     this.results = new Map(); // jti hex → the result (COMMITTED is replaced once its receipt is written)
     this.headResults = new Map(); // group head → the result
@@ -178,13 +181,29 @@ export class TransitionObserver {
   }
 
   /** A deferred activation: the group head and what the receipt needs. */
-  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], sizeUnknown = null, checkRunId, startedAt, observedBy = undefined }) {
+  add({ jti, head, base, permitBytes, prCount, inventory, writers = null, writerKeys = [], sizeUnknown = null, checkRunId, startedAt, observedBy = undefined, evidence = undefined }) {
     // audit-7-f1 (U-217): the group head is the receipt's new tip, a 20-byte OID; another form writes no observation (the receipt's code)
     if (!isOid(head)) throw newTipError(`the merge group head of ${jti}: ${OID_REASON}`);
     // agent-auth-2a: `writers`, the writer count outside the executor at consumption (the receipt's INVENTORY_CLEAN needs 0), and
     // their keys for the check run summary. hosted-sweep-1 (1): the hosted check's readback path adds the entry before the
     // consumption point's COMMITTED (`observedBy` 'readback'), so that a crash after that commit finds it on the next load
-    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, ...(sizeUnknown ? { size_unknown: sizeUnknown } : {}), check_run_id: checkRunId, started_at: startedAt, ...(observedBy ? { observed_by: observedBy } : {}), phase: OBSERVING });
+    // t6a-collect: `evidence`, the consumption's part of the evidence (evidence.js evidenceSeed); the receipt's write completes it
+    return this.#put({ jti, head, base, permit: hex(permitBytes), pr_count: prCount, inventory, writers, writer_keys: writerKeys, ...(sizeUnknown ? { size_unknown: sizeUnknown } : {}), check_run_id: checkRunId, started_at: startedAt, ...(observedBy ? { observed_by: observedBy } : {}), ...(evidence ? { evidence } : {}), phase: OBSERVING });
+  }
+
+  /**
+   * t6a-collect: the evidence at this receipt write (every attempt collects again), kept in the entry before the write; the
+   * degraded causes go to the runtime's report (one evidence_degraded alert per cause) and to the log. Never throws.
+   */
+  async #evidence(e) {
+    let c;
+    try { c = await collectEvidence({ app: this.app, scope: this.scope, entry: e }); } catch (err) {
+      this.log(`evidence: not collected for ${e.jti} (${err.message}); the receipt is written without it`);
+      return { entry: e, evidence: undefined };
+    }
+    try { this.evidence.report?.(c); } catch (err) { this.log(`evidence: the report of ${e.jti} failed (${err.message})`); }
+    if (c.degraded.length) this.log(`evidence: ${e.jti}: ${c.degraded.map((d) => d.message).join('; ')}`);
+    return { entry: this.#put({ ...e, evidence: c.evidence }), evidence: c.evidence };
   }
 
   /** The hosted check's readback saw the group head and the consumption point wrote COMMITTED: only the receipt follows. */
@@ -307,11 +326,16 @@ export class TransitionObserver {
     }
     const attempt = (e.receipt_attempts ?? 0) + 1;
     const enforce = this.enforceFor(e);
+    // t6a-collect: the evidence beside the receipt (not in it); the entry from here on carries it
+    let evidence;
+    if (this.evidence) ({ entry: e, evidence } = await this.#evidence(e));
     try {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
       const tip = oidBytes(e.head);
       if (!tip) throw newTipError(`the observed head of ${e.jti}: ${OID_REASON}`);
-      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: tip, observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at } });
+      const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: tip, observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at }, ...(evidence ? { evidence } : {}) });
+      // t6a-collect: the evidence as written beside the receipt (with the trusted reading's observed_at_ms and time_error_bound)
+      if (receipt.evidence) e = { ...e, evidence: receipt.evidence };
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
       // hosted-sweep-1 (5): a receipt its own verifier does not accept (exit 0) is not published and not retried; it stays where the
       // writer put it, for inspection, and the entry stops as receipt_invalid

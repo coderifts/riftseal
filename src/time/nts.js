@@ -59,7 +59,10 @@ export function independent(sources) {
 export class TrustedClock {
   constructor(o) { Object.assign(this, o); }
 
-  /** @returns { now (s, median time of the sources), timeErrorBound (ms) }, or TimeError: no activation */
+  /**
+   * @returns { now (s, median time of the sources), timeErrorBound (ms), nowMs (t6a-collect: the same median before the cut to
+   *   whole seconds, in whole milliseconds; the evidence's observed_at_ms) }, or TimeError: no activation
+   */
   read() {
     const named = new Set(this.policy.get('nts_sources'));
     const sources = this.sources.filter((s) => named.has(s.name));
@@ -75,6 +78,6 @@ export class TrustedClock {
     // source time: local time + measured offset; the median (the mean for two sources) is the decision time
     const times = samples.map((x) => local + x.theta / 1000).sort((a, b) => a - b);
     const mid = times.length % 2 ? times[(times.length - 1) / 2] : (times[times.length / 2 - 1] + times[times.length / 2]) / 2;
-    return { now: Math.floor(mid), timeErrorBound: bound };
+    return { now: Math.floor(mid), timeErrorBound: bound, nowMs: Math.floor(mid * 1000) };
   }
 }

@@ -37,6 +37,21 @@ export const REQUIRED_PERMISSIONS = Object.freeze({
 });
 
 /**
+ * t6a-collect: the permissions an App may carry beside REQUIRED_PERMISSIONS, at exactly this level. The check App's `statuses: read`
+ * reads the commit statuses of the other checks on the merge group head and the PR head (GET …/commits/{sha}/status) for the
+ * evidence beside each receipt; without it that part of the evidence is null with its reason and an evidence_degraded alert. The
+ * preflight measures it with a WARN line (the permissions line stays PASS); the provisioning's App manifest asks for it. T6c (the
+ * signed and published evidence) makes it required.
+ */
+export const OPTIONAL_PERMISSIONS = Object.freeze({
+  check: Object.freeze({ statuses: 'read' }),
+  issuer: Object.freeze({}),
+  inventory: Object.freeze({}),
+  executor: Object.freeze({}),
+  pr: Object.freeze({}),
+});
+
+/**
  * The webhook events each App must be subscribed to (live-6, measured 2026-11-20: the check App had merge_queue_entry instead of
  * merge_group, so GitHub delivered no merge_group event); the preflight measures them from GET /app/installations/{id} `events`.
  */

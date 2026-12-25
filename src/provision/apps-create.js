@@ -1,6 +1,7 @@
 // installer-1: `riftseal-provision apps create`: the five GitHub Apps from the GitHub App Manifest flow
 // (docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest), each with exactly the permissions and the
-// events the deployment requires (REQUIRED_PERMISSIONS, REQUIRED_EVENTS: the same tables the apps step and the preflight measure).
+// events the deployment requires (REQUIRED_PERMISSIONS, REQUIRED_EVENTS: the same tables the apps step and the preflight measure),
+// and, t6a-collect, the optional ones (OPTIONAL_PERMISSIONS: the check App's statuses: read).
 // A one-shot local page on 127.0.0.1 (a random port) posts the manifest to github.com/organizations/<org>/settings/apps/new with a
 // random `state`; GitHub redirects the operator's browser back to the page's callback with a one-time `code`, which is exchanged with
 // POST /app-manifests/{code}/conversions (no authentication). The private key goes straight into .coderifts/keys/github-app-<name>.pem
@@ -14,7 +15,7 @@ import { createServer } from 'node:http';
 import { createPrivateKey, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { APP_NAMES, LIVE_BASE_URL, LIVE_KEY_DIR, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, publicUrlIssue, requiredRepos } from '../issuer/github/config.js';
+import { APP_NAMES, LIVE_BASE_URL, LIVE_KEY_DIR, OPTIONAL_PERMISSIONS, REQUIRED_EVENTS, REQUIRED_PERMISSIONS, publicUrlIssue, requiredRepos } from '../issuer/github/config.js';
 import { restClient } from '../issuer/github/rest.js';
 import { GithubApp } from '../issuer/github/app.js';
 import { permissionDiff } from '../issuer/github/preflight.js';
@@ -40,7 +41,8 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 export function appManifest(name, { appName, org, redirectUrl, hookUrl }) {
   return {
     name: appName, url: `${GITHUB_WEB}/${org}`, redirect_url: redirectUrl, public: false,
-    default_permissions: { ...REQUIRED_PERMISSIONS[name] }, default_events: [...REQUIRED_EVENTS[name]],
+    // t6a-collect: the optional permissions too (the check App's statuses: read, for the evidence beside each receipt)
+    default_permissions: { ...REQUIRED_PERMISSIONS[name], ...OPTIONAL_PERMISSIONS[name] }, default_events: [...REQUIRED_EVENTS[name]],
     ...(HOOK_APPS.includes(name) ? { hook_attributes: { url: hookUrl, active: true } } : {}),
   };
 }
@@ -156,7 +158,8 @@ async function createApp(ctx, { name, scope, prefix, hookUrl, page, rest }) {
   if (issues.length) throw fail(`${keyRel}: ${issues.join('; ')}`);
   ctx.out(`apps create: ${name}: App ${app.id} (${app.slug}) created; its private key is in ${keyRel} (0600)\n`);
   // the manifest's tables as GitHub registered them (the operator may have edited the form)
-  const { missing, extra } = permissionDiff(app.permissions, REQUIRED_PERMISSIONS[name]);
+  // t6a-collect: an optional permission removed on the form is no refusal (the preflight's WARN line names it)
+  const { missing, extra } = permissionDiff(app.permissions, REQUIRED_PERMISSIONS[name], OPTIONAL_PERMISSIONS[name]);
   const diff = [...missing.map((x) => `missing ${x}`), ...extra.map((x) => `extra ${x}`)];
   const events = [...app.events].sort().join(',') === [...REQUIRED_EVENTS[name]].sort().join(',');
   if (diff.length || !events) throw fail(`${app.slug} was registered with other ${diff.length ? `permissions (${diff.join('; ')})` : ''}${diff.length && !events ? ' and ' : ''}${events ? '' : `events (${app.events.join(', ') || 'none'}, not ${REQUIRED_EVENTS[name].join(', ') || 'none'})`}; set them in ${GITHUB_WEB}/organizations/${scope.org}/settings/apps/${app.slug}/permissions, then run apps create again`);

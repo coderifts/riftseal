@@ -24,6 +24,7 @@ import { TransitionObserver } from './observer.js';
 import { COMPARE_PAGE, readComparePages } from './compare-pages.js';
 import { LEEWAY } from '../../issuer/constants.js';
 import { isOid, oidBytes, OID_REASON } from '../../git-oid.js';
+import { evidenceSeed } from './evidence.js';
 
 export const CHECK_NAME = 'riftseal';
 /** agent-auth-2a (MIP-GIT-23): a consumption in observe with writers outside the executor, refused by name. */
@@ -38,6 +39,8 @@ const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 // another form (the 64 of a SHA-256 repository among them) is refused before any OID is turned into bytes (audit-7-f1: the one gate,
 // src/git-oid.js; `raw` below is for the jti, an OID goes through oidBytes after the gate)
 const oidsOk = isOid;
+/** t6a-collect: the PR heads whose pull_request payload this process kept for the evidence (the oldest goes first). */
+export const PR_SEEN_MAX = 256;
 
 /** Reads the evidence (COSE_Sign1) payload without verification: the nonce and the target_scope_hash (the issuer verifies). */
 function evidenceFields(proof) {
@@ -54,6 +57,7 @@ export class HostedCheck {
    *   refreshInventory(), enforceAllowed(), attesting (whether the store has a TPM), writeReceipt(async o), onPush(payload),
    *   observe { pollS, windowS, file, log, step } (the transition observer, U-190), writersAtConsumption () => { count, keys } and
    *   observeAllowed () => bool (agent-auth-2a, MIP-GIT-23: the inventory's writer count outside the executor and its observe rule),
+   *   evidence (t6a-collect: { report } for the observer's evidence beside each receipt, evidence.js; absent: none collected),
    *   faults { permitSource(digestHex), packageSource(digestHex) }: only for fault injection in tests }
    */
   constructor(o) {
@@ -62,8 +66,9 @@ export class HostedCheck {
     this.audit = [];
     this.runs = [];
     this.inflight = new Map(); // live-7: `${kind}:${head}` → the run in flight (kind: pr, mg)
+    this.prSeen = new Map(); // t6a-collect: PR head → { number, html_url } of its reading check's pull_request payload
     this.observer = new TransitionObserver({
-      app: o.app, scope: o.scope, cp: o.cp, writeReceipt: (r) => this.writeReceipt(r), now: () => o.cp.now(), ...(o.observe ?? {}),
+      app: o.app, scope: o.scope, cp: o.cp, writeReceipt: (r) => this.writeReceipt(r), now: () => o.cp.now(), ...(o.observe ?? {}), evidence: o.evidence ?? null,
       enforceFor: (e) => this.attesting === true && e.pr_count === 1 && this.enforceAllowed(),
     });
   }
@@ -164,6 +169,7 @@ export class HostedCheck {
   async pullRequest(payload) {
     const head = payload.pull_request.head.sha;
     if (!oidsOk(head)) return this.#deny(String(head), OID_REASON);
+    this.#notePr(head, payload.pull_request);
     const x = await this.#proofOf(head);
     if (x.error) return this.#deny(head, x.error, { jti: x.t?.jti ?? null });
     if (!oidsOk(x.commit.tree?.sha, ...x.commit.parents.map((p) => p.sha))) return this.#deny(head, OID_REASON, { jti: x.t.jti });
@@ -174,6 +180,21 @@ export class HostedCheck {
     if (!r.activated) return this.#deny(head, `reading ${this.#denied(r)}`, { jti: x.t.jti, kind: 'activation_denied' });
     await this.#checkRun(head, { conclusion: 'success', title: 'RiftSeal: reading check', summary: 'the Permit is valid; the reading check does not consume, consumption happens on the merge_group check (MIP-GIT-17)' });
     return { ok: true, read: true };
+  }
+
+  /** t6a-collect: the PR number and URL of a reading check's payload, for the evidence of its merge group (bounded, PR_SEEN_MAX). */
+  #notePr(head, pr) {
+    if (!Number.isSafeInteger(pr?.number)) return;
+    this.prSeen.delete(head);
+    this.prSeen.set(head, { number: pr.number, html_url: typeof pr.html_url === 'string' ? pr.html_url : null });
+    while (this.prSeen.size > PR_SEEN_MAX) this.prSeen.delete(this.prSeen.keys().next().value);
+  }
+
+  /** t6a-collect: the consumption's part of the evidence (evidence.js): the PR head, the Permit-Proof nonce, a kept PR payload. */
+  #seed(ctx) {
+    if (!this.evidence) return undefined;
+    const prHead = ctx.head.parents[1].sha;
+    return evidenceSeed({ prHead, parent: ctx.x.parent, tree: ctx.x.tree, pr: this.prSeen.get(prHead) ?? null });
   }
 
   /**
@@ -359,7 +380,7 @@ export class HostedCheck {
     st.firstSha = ref.status === 200 ? ref.body.object.sha : null;
     if (st.firstSha === mg.head_sha) {
       // hosted-sweep-1 (1): the entry before the consumption point's COMMITTED, so that a crash after it is resumed at the receipt
-      this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now(), observedBy: 'readback' });
+      this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now(), evidence: this.#seed(ctx), observedBy: 'readback' });
       return { outcome: 'TRANSITION_OBSERVED' };
     }
     return { deferred: true };
@@ -412,14 +433,14 @@ export class HostedCheck {
     }
     if (r.deferred) {
       // ATTEMPTED: the observer decides (push, merge_group destroyed, poll); the readback above is its first poll
-      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
+      const e = this.observer.add({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now(), evidence: this.#seed(ctx) });
       const first = await this.observer.catchUp(e, st.firstSha);
       return first ?? { ok: null, state: 'ATTEMPTED', pending: true, jti, prCount, inventory, checkRunId: st.merged.id };
     }
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, reason: r.reason, detail: st.reason, prCount, inventory, failureReport: st.failureReport };
     // the readback saw the group head: COMMITTED is written; the receipt goes through the observer (a failure stays receipt_pending)
     this.faults?.at?.('readback:after-commit'); // tests only: a crash between the store's COMMITTED and the observer's take-over
-    return this.observer.committed({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now() });
+    return this.observer.committed({ jti, head: mg.head_sha, base: mg.base_sha, permitBytes: x.permit.bytes, prCount, inventory, writers: w.count, writerKeys: w.keys, sizeUnknown, checkRunId: st.merged.id, startedAt: this.cp.store.recordOf(raw(jti))?.get('attempted_at') ?? this.cp.now(), evidence: this.#seed(ctx) });
   }
 
   /** The final result of a merge group activation: immediately, or when the observer decides (a pending result). */
