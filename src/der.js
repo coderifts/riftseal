@@ -49,26 +49,31 @@ function readHeader(b, off) {
   return { cls, constructed, tag, start: off, valueStart: p, end: p + len };
 }
 
-function node(b, h) {
+// release-021-1: the deepest nesting read (the outer element is level 1); a deeper element is refused before it is read, so that
+// an input of nested constructed elements cannot exhaust the stack. The conformance bundles' DER reaches level 9 (measured).
+export const MAX_DEPTH = 32;
+
+function node(b, h, depth) {
+  if (depth > MAX_DEPTH) throw new DerError('E_DER_UNEXPECTED', `nesting deeper than ${MAX_DEPTH} levels`);
   const n = { cls: h.cls, constructed: h.constructed, tag: h.tag, bytes: b.subarray(h.start, h.end), value: b.subarray(h.valueStart, h.end) };
   if (h.constructed) {
     n.children = [];
     let off = h.valueStart;
     while (off < h.end) {
       const ch = readHeader(b.subarray(0, h.end), off);
-      n.children.push(node(b, ch));
+      n.children.push(node(b, ch, depth + 1));
       off = ch.end;
     }
   }
   return n;
 }
 
-/** The bytes are exactly one DER element; returns the tree with its children. */
+/** The bytes are exactly one DER element, nested at most MAX_DEPTH levels; returns the tree with its children. */
 export function parse(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const h = readHeader(b, 0);
   if (h.end !== b.length) throw new DerError('E_DER_TRAILING', 'bytes after the element');
-  return node(b, h);
+  return node(b, h, 1);
 }
 
 /** Checks the class, tag number and form of the element. */

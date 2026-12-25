@@ -1,7 +1,7 @@
 # Bírálati másolat a belső 1.0a fájlból: azonos tartalom, a megnevezett cserékkel és a bírálói blokkal.
 import os, re, json, sys
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-# a réteg (gen.py): `MIP_LAYER=12ap` az 1.2ap, az alapértelmezett `12aq` az 1.2aq bírálati másolata
+# a réteg (gen.py): `MIP_LAYER=12ap` az 1.2ap, a `12aq` az 1.2aq bírálati másolata; az alapértelmezett `12av` rétegnek, mint a 12ar…12au rétegeknek, nincs bírálati másolata
 LAYER = os.environ.get("MIP_LAYER", "12av")  # release-020-prep: the default layer of gen.py (MIP 1.2av)
 # MIP 1.2ar, 1.2as, 1.2at, 1.2au, 1.2av: the English editions have no review copy; the review copies exist only for the Hungarian 1.2ap and
 # 1.2aq editions

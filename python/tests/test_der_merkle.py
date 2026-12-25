@@ -21,6 +21,29 @@ def test_der_rejects_non_der(data, code):
     assert e.value.code == code
 
 
+def _nested(levels):
+    # release-021-1: `levels` nested SEQUENCEs (the outer one is level 1)
+    b = b"\x30\x00"
+    for _ in range(levels - 1):
+        n = len(b)
+        length = bytes([n]) if n < 0x80 else bytes([0x80 | ((n.bit_length() + 7) // 8)]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
+        b = b"\x30" + length + b
+    return b
+
+
+def test_der_nesting_limit():
+    assert der.MAX_DEPTH == 32
+    n, depth = der.parse(_nested(32)), 1
+    while n.children:
+        n, depth = n.children[0], depth + 1
+    assert depth == 32
+    for levels in (33, 5000):
+        with pytest.raises(der.DerError) as e:
+            der.parse(_nested(levels))
+        assert e.value.code == "E_DER_UNEXPECTED"
+        assert "nesting deeper than 32 levels" in e.value.message
+
+
 def test_der_values():
     assert der.integer(der.parse(h("0202ff7f"))) == -129
     with pytest.raises(der.DerError):

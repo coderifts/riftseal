@@ -4,14 +4,14 @@ from rules import R, DEF
 from tests import T as TESTS
 from changes12ap import CHANGES, NOTES, TEST_COMPONENT, PENDING
 import statetable
-# A réteg: `MIP_LAYER=12ap` az 1.2ap bájtra azonos reprodukciója, az alapértelmezett `12aq` az 1.2aq réteg (changes12aq.py) ráépítve.
-# MIP 1.2ar (English edition): `MIP_LAYER=12ar` (default) builds the 1.2aq text in memory and composes the English base onto it
+# A réteg: `MIP_LAYER=12ap` az 1.2ap bájtra azonos reprodukciója, a `12aq` az 1.2aq réteg (changes12aq.py) ráépítve.
+# MIP 1.2ar (English edition): `MIP_LAYER=12ar` builds the 1.2aq text in memory and composes the English base onto it
 # (changes12ar.py, base12ar.md); `12aq` and `12ap` reproduce the Hungarian editions byte for byte.
-# MIP 1.2as: `MIP_LAYER=12as` (default) builds the 1.2ar text in memory and applies the 1.2as changes onto it (changes12as.py);
+# MIP 1.2as: `MIP_LAYER=12as` builds the 1.2ar text in memory and applies the 1.2as changes onto it (changes12as.py);
 # `12ar` reproduces the English 1.2ar byte for byte.
-# MIP 1.2at (schema-4): `MIP_LAYER=12at` (default) builds the 1.2as text in memory and applies the 1.2at changes onto it
+# MIP 1.2at (schema-4): `MIP_LAYER=12at` builds the 1.2as text in memory and applies the 1.2at changes onto it
 # (changes12at.py); `12as` reproduces 1.2as byte for byte.
-# MIP 1.2au (hotfix-011-b2): `MIP_LAYER=12au` (default) builds the 1.2at text in memory (with its frozen annex) and regenerates
+# MIP 1.2au (hotfix-011-b2): `MIP_LAYER=12au` builds the 1.2at text in memory (with its frozen annex) and regenerates
 # annex 18 onto it (changes12au.py); `12at` reproduces 1.2at byte for byte.
 # MIP 1.2av (semakor-a-1): `MIP_LAYER=12av` (default) builds the 1.2au text in memory (with its frozen annex) and applies the 1.2av
 # layer onto it (changes12av.py); `12au` reproduces 1.2au byte for byte.

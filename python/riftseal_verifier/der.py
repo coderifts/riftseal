@@ -69,7 +69,14 @@ def _header(b, off, end):
     return cls, constructed, tag, off, p, p + length
 
 
-def _node(b, h):
+# release-021-1: the deepest nesting read (the outer element is level 1), as src/der.js: a deeper element is refused before it is
+# read, so that nested constructed elements cannot reach the recursion limit
+MAX_DEPTH = 32
+
+
+def _node(b, h, depth):
+    if depth > MAX_DEPTH:
+        raise DerError("E_DER_UNEXPECTED", f"nesting deeper than {MAX_DEPTH} levels")
     cls, constructed, tag, start, vstart, end = h
     n = Node(cls, constructed, tag, b[start:end], b[vstart:end])
     if constructed:
@@ -77,7 +84,7 @@ def _node(b, h):
         off = vstart
         while off < end:
             ch = _header(b, off, end)
-            n.children.append(_node(b, ch))
+            n.children.append(_node(b, ch, depth + 1))
             off = ch[5]
     return n
 
@@ -87,7 +94,7 @@ def parse(data):
     h = _header(b, 0, len(b))
     if h[5] != len(b):
         raise DerError("E_DER_TRAILING", "bytes after the element")
-    return _node(b, h)
+    return _node(b, h, 1)
 
 
 def expect(n, tag, cls="universal", constructed=None):

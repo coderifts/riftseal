@@ -92,8 +92,10 @@ export function checkedHead({ storeDir, publicKeys, chain }) {
  * The chain is { seq (the receipts written), previousCoreDigest (hex or null), lastIat (the last receipt's iat, null without one) }.
  * A record one checkpoint behind the chain (a stop between the chain record and the checkpoint) and a missing record over a chain
  * with receipts (a deployment from before this round) are continued with the checkpoint of the current head, from the last receipt's
- * iat, and the log says so; any other difference stops the start.
- * @param o { storeDir, signer ({ signRaw, publicKey }), chain, log } @returns { lines, append({ receiptCount, chainHead, issuedAt }), head() }
+ * iat, and the log says so; any other difference stops the start. release-021-1: such a continuation is also returned as `continued`
+ * ({ kind: 'checkpoint_missing' (no record) | 'checkpoint_behind' (one line behind), receipt_count, chain_head }), the alert the runtime
+ * writes into alerts.jsonl once per start; null when nothing was continued (an empty chain, a fresh deployment, is not one).
+ * @param o { storeDir, signer ({ signRaw, publicKey }), chain, log } @returns { lines, append({ receiptCount, chainHead, issuedAt }), head(), continued }
  */
 export function openReceiptCheckpoints({ storeDir, signer, chain, log = () => {} }) {
   const file = join(storeDir, RECEIPT_CHECKPOINTS_FILE);
@@ -107,6 +109,7 @@ export function openReceiptCheckpoints({ storeDir, signer, chain, log = () => {}
     lines.push(line);
     return line;
   };
+  let continued = null;
   if (chain) {
     const last = lines.at(-1) ?? null;
     const atHead = (c) => c && c.receipt_count === chain.seq && c.chain_head === chain.previousCoreDigest;
@@ -118,7 +121,8 @@ export function openReceiptCheckpoints({ storeDir, signer, chain, log = () => {}
       if (!behind || chain.lastIat === null) throw new CheckpointError(`${file} does not match the receipt chain (its last checkpoint: ${last ? `${last.receipt_count} receipt(s), head ${last.chain_head}` : 'none'}; the chain: ${chain.seq} receipt(s), head ${chain.previousCoreDigest})`);
       append({ receiptCount: chain.seq, chainHead: chain.previousCoreDigest, issuedAt: chain.lastIat });
       log(existed ? `${file}: the checkpoint of receipt ${chain.seq - 1} was missing (a stop after the chain record); appended from the receipt's iat` : `${file}: no checkpoint record; it begins at the current head (receipt ${chain.seq - 1})`);
+      continued = { kind: existed ? 'checkpoint_behind' : 'checkpoint_missing', receipt_count: chain.seq, chain_head: chain.previousCoreDigest };
     }
   }
-  return { file, lines, append, head: () => lines.at(-1) ?? null };
+  return { file, lines, append, head: () => lines.at(-1) ?? null, continued };
 }

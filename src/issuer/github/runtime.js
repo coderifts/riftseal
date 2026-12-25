@@ -677,6 +677,12 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   }
   // hotfix-011: the issuer's alerts and audit records also into alerts.jsonl and audit.jsonl next to the store (event-journal.js)
   iss.config = { ...iss.config, journal: eventJournal({ dir: rc.storeDir, onError: (e, stream) => log(`journal: a line of ${stream}.jsonl was not written (${e.message}); the record stays in memory`) }) };
+  // release-021-1: a checkpoint record continued at this start (missing over a chain with receipts, or one line behind) is one alert,
+  // as anchor_unavailable is; the start goes on as before
+  if (checkpoints.continued) {
+    const { kind, receipt_count: receiptCount, chain_head: chainHead } = checkpoints.continued;
+    iss.alert(kind, { receipt_count: receiptCount, chain_head: chainHead, message: kind === 'checkpoint_missing' ? `${checkpoints.file} was missing; the record begins again at the current head` : `${checkpoints.file} was one checkpoint behind the receipt chain; continued from the last receipt's iat` });
+  }
   const trusted = await trustedTime({ timeSource, iss, time, log });
   issuerTime.up(trusted);
   // the three entry points whose time is evidence: the Permit's issued_at / not_before / not_after, the countersignature's time

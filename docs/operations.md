@@ -161,7 +161,9 @@ The runtime also writes a signed checkpoint of its receipt chain after every rec
 previous line and the receipt's trusted time, signed with the issuer key. At its start the runtime checks the record (every
 signature, the chain of lines, and the last line against `receipt-chain.json`) and does not start when it does not hold
 (`E_RECEIPT_CHECKPOINT`); a record one line behind (a stop between the two writes) is continued from the last receipt's time. A
-removed record begins again at the current head (the log says so): the signature does not cover the file's removal.
+removed record begins again at the current head (the log says so): the signature does not cover the file's removal. Either
+continuation writes one alert to `runtime/store/alerts.jsonl` at that start, `checkpoint_behind` or `checkpoint_missing`, with the
+chain's `receipt_count` and `chain_head`, and the start goes on; a fresh deployment, whose chain has no receipt, raises neither.
 `riftseal-github pin-head --env runtime/riftseal.env` prints the last checkpoint as the pin's `receipt_chain_head` element
 (MIP-VER-32), and `riftseal-provision pin-extend <pin> <new pin> --receipt-chain-head` writes it into the pin you publish.
 
@@ -245,3 +247,63 @@ one more element. The steps in their order, from the deployment's base directory
     `beyond_head`). Publish that pin as in step 9.
 
 Neither service has a packaged daemon: a closed terminal or a restart of the machine ends both, and steps 10 to 12 start them again.
+
+## Upgrading a deployment to 0.2.0
+
+0.2.0 adds the signed checkpoint of the receipt chain and the optional RFC 3161 anchor (see
+[Anchoring on the GitHub path](#anchoring-on-the-github-path)). A deployment from 0.1.2 has no checkpoint record: the first start of
+the 0.2.0 runtime begins it at the current head of the receipt chain, and before that start `pin-head` and
+`pin-extend --receipt-chain-head` refuse (`E_RECEIPT_CHECKPOINT`, the record does not match the receipt chain). The steps in their
+order, from the deployment's base directory, with `<checkout>` the directory of the 0.2.0 code (a clone at the tag `v0.2.0`, or the
+`riftseal` package directory of an npm installation of 0.2.0, absolute) and Node 22 or newer:
+
+1. Stop `serve` and the approver service (Ctrl-C or SIGTERM), the ones you started, after the open merges have ended:
+   `runtime/store/observations.json` reads `[]` when none is pending.
+2. Check out the 0.2.0 code. In a clone:
+
+   ```
+   git -C <checkout> fetch --tags
+   git -C <checkout> checkout v0.2.0
+   ```
+
+3. Optional: name an RFC 3161 TSA. Connect the medium with the owner signing key, so that the key is at the path the journal names,
+   then sign and record the removal of the medium:
+
+   ```
+   node <checkout>/bin/riftseal-provision.js anchor-sources set-tsa <url> <TSA public key file>
+   node <checkout>/bin/riftseal-provision.js owner-key removed
+   ```
+
+   Only `iat` and `anchor_sources` carry a star in the policy, and the mandate lines of step 6 of the 0.1.2 upgrade with the new
+   history element. Answer anything but "yes" if another line does.
+4. Start `serve` once, so that the checkpoint record begins, and stop it again (Ctrl-C) before a change is merged:
+
+   ```
+   node <checkout>/bin/riftseal-github.js serve --runtime <checkout>/src/issuer/github/runtime.js --env runtime/riftseal.env
+   ```
+
+   It prints `runtime: <store>/receipt-checkpoints.jsonl: no checkpoint record; it begins at the current head (receipt <n>)` and
+   writes one `checkpoint_missing` line to `runtime/store/alerts.jsonl`; at this upgrade that line is expected.
+5. Print the head of the receipt chain: `node <checkout>/bin/riftseal-github.js pin-head --env runtime/riftseal.env` (one JSON line,
+   `receipt_seq`, `receipt_digest`, `as_of`).
+6. Extend the pin you publish. The step writes the head as `receipt_chain_head` and, after step 3, the new `mandate_history` element;
+   every other field stays, an existing target is not overwritten, and it prints the new file's SHA-256:
+
+   ```
+   node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <the new pin.json> --receipt-chain-head
+   ```
+
+7. Publish the new pin before the first new receipt, where the verifiers of your receipts take it from (the demo deployment: the
+   `main` branch of the `coderifts/demo-permits` repository). Under the new pin the last receipt is `at_head` and an earlier one
+   `below_head`.
+8. Start `serve` and, in a second terminal, the approver service:
+
+   ```
+   node <checkout>/bin/riftseal-github.js serve --runtime <checkout>/src/issuer/github/runtime.js --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-approver.js serve --env runtime/riftseal.env
+   ```
+
+9. Run the preflight: `node <checkout>/bin/riftseal-github.js preflight --env runtime/riftseal.env`, twelve PASS.
+10. Make the first change (or run the self-test) and verify its receipt with the new pin:
+    `node <checkout>/bin/riftseal-verify.js --bundle-file <receipt directory>/bundle.cbor --pin <the new pin.json>` exits 0, and
+    its `receipt_chain_head` is `beyond_head`: the pin names the head before it.

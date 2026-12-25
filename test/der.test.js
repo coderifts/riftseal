@@ -3,7 +3,7 @@
 // TSTInfo structure (encoded with the fixture DER writer).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, sequence, set, explicit, expect, integer, oid, octets, bitString, boolean, nul, time, DerError, TAG } from '../src/der.js';
+import { parse, sequence, set, explicit, expect, integer, oid, octets, bitString, boolean, nul, time, DerError, TAG, MAX_DEPTH } from '../src/der.js';
 import { seq, setOf, octet, ctx, int, oid as woid, genTime } from '../src/fixtures/der-write.js';
 
 const h = (s) => new Uint8Array(Buffer.from(s.replace(/\s/g, ''), 'hex'));
@@ -68,6 +68,21 @@ test('non-DER form rejected: indefinite, non-minimal length, non-minimal INTEGER
   assert.equal(code(() => time(parse(new Uint8Array([0x18, 17, ...Buffer.from('20261111000000.0Z')])))), 'E_DER_TIME');
   assert.equal(code(() => time(parse(new Uint8Array([0x18, 15, ...Buffer.from('20260230000000Z')])))), 'E_DER_TIME');
   assert.equal(code(() => expect(parse(h('020100')), TAG.SEQUENCE)), 'E_DER_UNEXPECTED');
+});
+
+// release-021-1: the nesting limit (src/der.js MAX_DEPTH, 32): 32 nested SEQUENCEs are read, 33 are refused with E_DER_UNEXPECTED
+const nested = (levels) => { let b = seq(); for (let i = 1; i < levels; i += 1) b = seq(b); return b; };
+const levels = (n) => (n.children?.length ? 1 + levels(n.children[0]) : 1);
+
+test('nesting limit: 32 nested SEQUENCEs read, 33 refused (E_DER_UNEXPECTED), 5000 refused', () => {
+  assert.equal(MAX_DEPTH, 32);
+  assert.equal(levels(parse(nested(32))), 32);
+  assert.equal(code(() => parse(nested(33))), 'E_DER_UNEXPECTED');
+  assert.throws(() => parse(nested(33)), /nesting deeper than 32 levels/);
+  // a deep input built by hand (its length fields grow): refused at level 33, not read further
+  let deep = Uint8Array.of(0x30, 0x00);
+  for (let i = 1; i < 5000; i += 1) deep = seq(deep);
+  assert.equal(code(() => parse(deep)), 'E_DER_UNEXPECTED');
 });
 
 test('RFC 3161 §2.4.2 TSTInfo structure: version, policy, messageImprint, serialNumber, genTime read back', () => {

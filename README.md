@@ -35,14 +35,14 @@ The repository `github.com/coderifts/riftseal` is public from the 0.1.0 release.
 
 ```
 npm install -g riftseal
-riftseal-verify --bundle "$(npm root -g)/riftseal/conformance/bundles/valid.v1" --trust-bundle-pin   # JS, Node 20+
+riftseal-verify --bundle "$(npm root -g)/riftseal/conformance/bundles/valid.v1" --trust-bundle-pin   # JS, Node 22+
 ```
 
 From a clone of the repository: the `python/` directory is in the clone, not in the npm package.
 
 ```
 git clone https://github.com/coderifts/riftseal && cd riftseal
-node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1 --trust-bundle-pin                # JS, Node 20+
+node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1 --trust-bundle-pin                # JS, Node 22+
 python -m pip install -e python/ && riftseal-verify --bundle conformance/bundles/valid.v1 --trust-bundle-pin   # Python 3.10+
 ```
 
@@ -98,8 +98,8 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | CONF tests measured by this repository | 804 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 214 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1845 (`npm test`, the run of 2026-12-24, release-020-prep, Node 24 and Node 20; a run count, not generated) |
-| Python tests | 948 (`pytest python/tests`, the run of 2026-12-24, release-020-prep; a run count, not generated) |
+| JS tests | 1846 (`npm test`, the run of 2026-12-25, release-021-1, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 949 (`pytest python/tests`, the run of 2026-12-25, release-021-1; a run count, not generated) |
 
 ## What it does NOT prove
 

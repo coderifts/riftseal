@@ -35,4 +35,4 @@ export const MIP_AU_SHA256 = 'd2d6381d70d8498d61b77e734a353f3840ff972c5236ef505a
 // it (semakor-a-2: MIP-CONF-899…903); the README rule row stays on 1.2au, whose pin above is the reproduction target of
 // MIP_LAYER=12au; the 2.1 field tables, the 5.1 schema table and the golden vectors stay on 1.2at.
 export const MIP_AV_FILE = 'spec/mip/riftseal-mip-v1.2av.md';
-export const MIP_AV_SHA256 = '01bfb8821a7e216822f9fd1aedb007878df6c9adb3c6438ef2e0cd8ba76dc38c';
+export const MIP_AV_SHA256 = '39cf1be3e1b72bfac03b580149b3edea99f891fb70b8d9a6ed94a6f59408e971';

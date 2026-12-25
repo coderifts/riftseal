@@ -46,7 +46,7 @@
     "conformance/bundles/valid.v1"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "lint": "eslint src/ test/ test-e2e/ bin/ --max-warnings 0",

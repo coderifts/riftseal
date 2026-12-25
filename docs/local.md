@@ -7,7 +7,7 @@ From a clone of the repository: the `python/` directory is in the clone, not in 
 
 ```
 npm ci
-npm run lint && npm test                                            # JS: Node 20 and 24
+npm run lint && npm test                                            # JS: Node 22 and 24
 python -m pip install -e 'python/[test]' && python -m pytest python/tests   # Python parity on every bundle
 npm run fixtures                                                    # regenerate every bundle, vector and schema
 ```

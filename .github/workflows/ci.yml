@@ -1,7 +1,7 @@
 name: ci
 
 # Peter's decision (live-6): a push to main and a pull request run the light matrix (Node 24, Python 3.12); a tag push and the
-# weekly schedule run the full matrix (Node 20 and 24, Python 3.10 and 3.12)
+# weekly schedule run the full matrix (Node 22 and 24, Python 3.10 and 3.12)
 on:
   push:
     branches: [main]
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ${{ (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) && fromJSON('[20, 24]') || fromJSON('[24]') }}
+        node: ${{ (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) && fromJSON('[22, 24]') || fromJSON('[24]') }}
     # P10: the DB adapter tests (test/db-*.test.js) run against the real PostgreSQL service; with RIFTSEAL_PG_URL set the test helper
     # does not start its own container (test/p10/pg-server.js); the password differs per run
     services:

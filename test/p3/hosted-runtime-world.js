@@ -100,5 +100,10 @@ export function reattest(gw, d) {
   writeFileSync(join(d.dir, RUNTIME_FILES.reattestation), reattestation(gw.K.owner, { counterId: tpm.counterId, chainId: tpm.chainId }));
 }
 
-/** The owner policy of the hosted runtime tests: the real translator hashes (MIP-XLT-9), so the issuer can render (MIP-XLT-10). */
-export const PINNED_POLICY = (p) => { p.set('translator_digests', translatorDigests()); return p; };
+/**
+ * The owner policy of the hosted runtime tests: the real translator hashes (MIP-XLT-9), so the issuer can render (MIP-XLT-10).
+ * release-021-1 f1: without the fixture policy's tsa element (src/fixtures/build.js), so a receipt asks no TSA and raises no
+ * anchor_unavailable alert; TSA_POLICY keeps the element, for the tests of the RFC 3161 anchor (MIP-PROTO-50).
+ */
+export const TSA_POLICY = (p) => { p.set('translator_digests', translatorDigests()); return p; };
+export const PINNED_POLICY = (p) => { TSA_POLICY(p); p.set('anchor_sources', p.get('anchor_sources').filter((x) => !(x instanceof Map && x.get('kind') === 'tsa'))); return p; };

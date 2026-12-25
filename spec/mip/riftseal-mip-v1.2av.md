@@ -2702,7 +2702,7 @@ The error codes of the reference implementation `src/` (without `src/fixtures/`)
 | `E_DER_TIME` | `src/der.js` | 2 | — |
 | `E_DER_TRAILING` | `src/der.js` | 1 | — |
 | `E_DER_TRUNCATED` | `src/der.js` | 6 | — |
-| `E_DER_UNEXPECTED` | `src/der.js` | 4 | — |
+| `E_DER_UNEXPECTED` | `src/der.js` | 5 | — |
 
 **src/executor** (26)
 

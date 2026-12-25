@@ -29,7 +29,6 @@ import { runApproveCli } from '../src/approver/cli.js';
 import { approverRequest } from '../src/approver/approval.js';
 import { assertionRecord, nextSignCount } from '../src/fixtures/build.js';
 import { BUILTINS, descriptorOf } from '../src/xlt/registry.js';
-import { translatorDigests } from '../src/fixtures/render-cases.js';
 import { p1363ToDer } from '../src/fixtures/ecdsa-p256.js';
 import { encode, decode } from '../src/cbor.js';
 import { createHash } from 'node:crypto';
@@ -48,7 +47,7 @@ import { pinExtend } from '../src/provision/pin-extend.js';
 import { fakeTsa } from './p3/fake-tsa.js';
 import { createPublicKey } from 'node:crypto';
 
-import { RUNTIME_MODULE, UID, deployment, cli, reattest, PINNED_POLICY } from './p3/hosted-runtime-world.js';
+import { RUNTIME_MODULE, UID, deployment, cli, reattest, PINNED_POLICY, TSA_POLICY } from './p3/hosted-runtime-world.js';
 
 /** PR → merge group through the service; the Permit comes from the runtime's issuer (svc.integ.iss). */
 const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
@@ -633,7 +632,8 @@ async function approve(dir, args) {
 
 test('P4d approver: the approver tool renders the binding through the owner-pinned translator, the records it builds on the issuer nonce (POST /v1/approval) issue the Permit, which is consumed with the receipt; the display_digest is the rendered text\'s; wrong origin, wrong RP ID and BE = 1 are rejected (MIP-SOLO-9)', async () => {
   // the owner policy pins the real translator hashes (MIP-XLT-9), so the approver's registry admits the built-in git translator
-  const gw = await githubWorld({ policy: (p) => { p.set('translator_digests', translatorDigests()); return p; } });
+  // (release-021-1 f1: PINNED_POLICY, the same policy without the tsa element)
+  const gw = await githubWorld({ policy: PINNED_POLICY });
   let d = null;
   try {
     d = await deployment(gw);
@@ -1667,10 +1667,11 @@ test('hotfix-011-b2 runtime: a reading that fails at the receipt (after the cons
 const receiptsOf = (d) => readdirSync(d.receiptDir).filter((n) => /^\d{8}-[0-9a-f]{64}$/.test(n)).sort();
 const coseOf = (d, name, file) => decode(readFileSync(join(d.receiptDir, name, file)));
 const anchorAlerts = (d) => readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'anchor_unavailable');
+const checkpointAlerts = (d) => readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => /^checkpoint_/.test(a.kind));
 const issuerPublic = (d) => createPublicKey(readFileSync(join(d.baseDir, RUNTIME_KEYS.issuer)));
 
-async function hostedRun(fn, { env = {} } = {}) {
-  const gw = await githubWorld({ policy: PINNED_POLICY });
+async function hostedRun(fn, { env = {}, policy = PINNED_POLICY } = {}) {
+  const gw = await githubWorld({ policy });
   let d = null;
   try {
     d = await deployment(gw);
@@ -1693,6 +1694,8 @@ test('MIP-CONF-910, MIP-CONF-912 hosted: after every receipt one signed checkpoi
     const cps = readCheckpoints(join(d.storeDir, RECEIPT_CHECKPOINTS_FILE), [issuerPublic(d)]);
     const names = receiptsOf(d);
     assert.deepEqual(cps.map((c) => c.receipt_count), [1, 2]);
+    // release-021-1: a fresh deployment (an empty chain at the start) raises no checkpoint alert
+    assert.deepEqual(checkpointAlerts(d), []);
     const chain = JSON.parse(readFileSync(join(d.storeDir, 'receipt-chain.json'), 'utf8'));
     assert.deepEqual([cps[1].receipt_count, cps[1].chain_head], [chain.seq, chain.previous_core_digest]);
     names.forEach((n, i) => {
@@ -1719,7 +1722,7 @@ test('MIP-CONF-910, MIP-CONF-912 hosted: after every receipt one signed checkpoi
   });
 });
 
-test('MIP-CONF-911 hosted: a changed checkpoint record stops the start (E_RECEIPT_CHECKPOINT, exit 2, nothing consumed); a record one checkpoint behind is continued at the start, and pin-head names a record that does not match the chain', async () => {
+test('MIP-CONF-911 hosted: a changed checkpoint record stops the start (E_RECEIPT_CHECKPOINT, exit 2, nothing consumed); a record one checkpoint behind is continued at the start, and pin-head names a record that does not match the chain; a continued record (behind, or removed over a receipt) is one checkpoint_behind or checkpoint_missing alert and the serve runs', async () => {
   await hostedRun(async ({ gw, d, serve }) => {
     assert.equal((await serve(1)).code, 0);
     const file = join(d.storeDir, RECEIPT_CHECKPOINTS_FILE);
@@ -1742,6 +1745,20 @@ test('MIP-CONF-911 hosted: a changed checkpoint record stops the start (E_RECEIP
     assert.equal(run.code, 0, run.err);
     assert.match(run.err, /the checkpoint of receipt 0 was missing \(a stop after the chain record\); appended from the receipt's iat/);
     assert.deepEqual(readCheckpoints(file, [issuerPublic(d)]).map((c) => c.receipt_count), [1]);
+    // release-021-1: the continuation is one alert with the chain's head and receipt count
+    const head = JSON.parse(readFileSync(join(d.storeDir, 'receipt-chain.json'), 'utf8'));
+    assert.deepEqual(checkpointAlerts(d).map((a) => [a.kind, a.detail.receipt_count, a.detail.chain_head]), [['checkpoint_behind', 1, head.previous_core_digest]]);
+    // the record removed over one receipt: checkpoint_missing, the serve runs and consumes, the record begins at the head
+    rmSync(file);
+    // the state of a deployment from 0.1.2 (receipts, no record): pin-head refuses until a start begins the record
+    const none = await cli(gw, d, ['pin-head']);
+    assert.equal(none.code, 2);
+    assert.match(none.err, /^pin-head: E_RECEIPT_CHECKPOINT: .*does not match the receipt chain \(its last checkpoint: none; the chain: 1 receipt\(s\)/m);
+    const again = await serve(1, 2);
+    assert.equal(again.code, 0, again.err);
+    assert.match(again.err, /no checkpoint record; it begins at the current head \(receipt 0\)/);
+    assert.deepEqual(checkpointAlerts(d).map((a) => [a.kind, a.detail.receipt_count, a.detail.chain_head]), [['checkpoint_behind', 1, head.previous_core_digest], ['checkpoint_missing', 1, head.previous_core_digest]]);
+    assert.deepEqual(readCheckpoints(file, [issuerPublic(d)]).map((c) => c.receipt_count), [1, 2]);
   });
 });
 
@@ -1779,10 +1796,10 @@ test('MIP-CONF-913 hosted: with the policy\'s tsa source and RIFTSEAL_RUNTIME_TS
     assert.ok(latePlain.detail.caps.some((c) => c.code === 'decision_grace'), JSON.stringify(latePlain.detail.caps));
     const own = verifyBundle(loadBundleFile(join(d.receiptDir, plain, 'bundle.cbor')));
     t.diagnostic(`measured: unanchored at its time ${own.output.proves}/${own.output.proves_ceiling} caps ${own.detail.caps.map((c) => c.code).join(',')} anchor ${own.detail.anchor_kind}; anchored ${v.output.proves}/${v.output.proves_ceiling} caps ${v.detail.caps.map((c) => c.code).join(',')}; after the grace anchored ${lateAnchored.output.proves}/${lateAnchored.output.proves_ceiling} caps ${lateAnchored.detail.caps.map((c) => c.code).join(',')}, unanchored ${latePlain.output.proves}/${latePlain.output.proves_ceiling} caps ${latePlain.detail.caps.map((c) => c.code).join(',')}`);
-  });
+  }, { policy: TSA_POLICY });
 });
 
-test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer and a token with another nonce give no token: the receipt without 270, a self_asserted countersignature, one anchor_unavailable alert per cause (two receipts, one line), and the consumption COMMITTED', async () => {
+test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer, a token with another nonce and a reply nested deeper than the DER reader reads give no token: the receipt without 270, a self_asserted countersignature, one anchor_unavailable alert per cause (two receipts, one line), and the consumption COMMITTED', async () => {
   const port = await freePort();
   await hostedRun(async ({ gw, d, serve }) => {
     const run = await serve(2);
@@ -1793,7 +1810,10 @@ test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer and a t
     }
     assert.deepEqual(anchorAlerts(d).map((a) => a.detail.code), ['E_TSA_UNAVAILABLE']);
     assert.match(anchorAlerts(d)[0].detail.message, /cannot be reached/);
-    for (const [o, code, from] of [[{ signer: 'def18' }, 'E_ANCHOR_SOURCE', 3], [{ nonce: (n) => n + 1n }, 'E_TSA_UNAVAILABLE', 4]]) {
+    // release-021-1: a reply of 33 nested SEQUENCEs (src/der.js MAX_DEPTH 32)
+    let deep = Uint8Array.of(0x30, 0x00);
+    for (let i = 1; i < 33; i += 1) deep = Uint8Array.of(0x30, deep.length, ...deep);
+    for (const [o, code, from] of [[{ signer: 'def18' }, 'E_ANCHOR_SOURCE', 3], [{ nonce: (n) => n + 1n }, 'E_TSA_UNAVAILABLE', 4], [{ reply: deep }, 'E_TSA_UNAVAILABLE', 5]]) {
       const tsa = await fakeTsa(gw.K, { now: gw.now, ...o });
       try {
         d.env.RIFTSEAL_RUNTIME_TSA_URL = tsa.url;
@@ -1803,5 +1823,7 @@ test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer and a t
       assert.equal(coseOf(d, last, 'receipt.cose')[1].size, 0, code);
       assert.equal(anchorAlerts(d).at(-1).detail.code, code);
     }
-  }, { env: { RIFTSEAL_RUNTIME_TSA_URL: `http://127.0.0.1:${port}/tsa` } });
+    assert.match(anchorAlerts(d).at(-1).detail.message, /the reply is not a TimeStampResp \(nesting deeper than 32 levels\)/);
+    assert.equal(anchorAlerts(d).length, 4, 'one line per cause');
+  }, { env: { RIFTSEAL_RUNTIME_TSA_URL: `http://127.0.0.1:${port}/tsa` }, policy: TSA_POLICY });
 });
