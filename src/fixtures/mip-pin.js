@@ -37,7 +37,8 @@ export const MIP_AU_SHA256 = 'd2d6381d70d8498d61b77e734a353f3840ff972c5236ef505a
 export const MIP_AV_FILE = 'spec/mip/riftseal-mip-v1.2av.md';
 export const MIP_AV_SHA256 = '39cf1be3e1b72bfac03b580149b3edea99f891fb70b8d9a6ed94a6f59408e971';
 // MIP 1.2aw (semakor-b-1): the empty layer of the sémakör B series (changes12aw.py over 1.2av, the 1.2av annex frozen), the
-// default layer of the generator. The P11 meta test (MIP-CONF-385, MIP-CONF-855) reads it; the CONF coverage, the known CONF id
-// module and the README numbers stay on 1.2av, whose pin above is the reproduction target of MIP_LAYER=12av.
+// default layer of the generator. The P11 meta test (MIP-CONF-385, MIP-CONF-855) reads it; since release-030-prep the CONF coverage,
+// the known CONF id module, the README numbers and the 5.1 table reader read it too (the edition 0.3.0 implements); the 2.1 field
+// tables keep their table version 1.2av (TABLE_SOURCES), and the 1.2av pin above is the reproduction target of MIP_LAYER=12av.
 export const MIP_AW_FILE = 'spec/mip/riftseal-mip-v1.2aw.md';
-export const MIP_AW_SHA256 = '2c070008a228cea20c89607105a271ab434fb38bfc16644ba37812bb3311feda';
+export const MIP_AW_SHA256 = 'bf2b11cf5346910d820b16a1167e5ac2b108c26c711874636477cb8110d0790a';

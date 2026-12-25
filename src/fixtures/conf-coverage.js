@@ -6,7 +6,7 @@
 // `test('MIP-CONF-` start; the prefixed form (e.g. "verifier: MIP-CONF-117 ...") was added in P5c.
 // `node src/fixtures/conf-coverage.js` writes the report.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { MIP_AV_FILE as MIP_FILE, MIP_AV_SHA256 as MIP_SHA256 } from './mip-pin.js'; // semakor-a-2 (MIP 1.2av): 12.9 comes from the current edition
+import { MIP_AW_FILE as MIP_FILE, MIP_AW_SHA256 as MIP_SHA256 } from './mip-pin.js'; // release-030-prep (MIP 1.2aw; semakor-a-2: 1.2av): 12.9 comes from the current edition
 import { componentsOf } from './issuer-conf.js';
 import { coverage } from './coverage.js';
 

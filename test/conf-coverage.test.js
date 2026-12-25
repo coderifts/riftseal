@@ -1,16 +1,17 @@
 // Covers: no CONF row; report consistency for docs/reports/conf-coverage.md (the MIP 1.2at 783-row coverage table: the 1.2ap 747 − 3
 // deleted (252, 267, 338) + 7 new in 1.2aq (850–856) + 14 new in 1.2as (857–870) − 1 retired in 1.2as (212, U-181) + 11 new in 1.2at
-// (871–881, U-200) + 8 new in 1.2at (882–889, U-201); since semakor-a-2 the MIP 1.2av table with the 5 new rows 899–903, semakor-a-3b the 6 rows 904–909, semakor-a-4 the 5 rows 910–914).
+// (871–881, U-200) + 8 new in 1.2at (882–889, U-201); since semakor-a-2 the MIP 1.2av table with the 5 new rows 899–903, semakor-a-3b the 6 rows 904–909, semakor-a-4 the 5 rows 910–914;
+// since release-030-prep the MIP 1.2aw table with the 12 rows 915–926 of semakor-b-2 and semakor-b-3b).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { confCoverage, confCoverageMarkdown, namedIds, COMPONENTS } from '../src/fixtures/conf-coverage.js';
 
-test('docs/reports/conf-coverage.md is the current generator output; the 808 rows (MIP 1.2av; semakor-1 added MIP-CONF-896 to 898, semakor-a-2 MIP-CONF-899 to 903, semakor-a-3b MIP-CONF-904 to 909, semakor-a-4 MIP-CONF-910 to 914) add up per component', () => {
+test('docs/reports/conf-coverage.md is the current generator output; the 820 rows (MIP 1.2aw; semakor-1 added MIP-CONF-896 to 898, semakor-a-2 MIP-CONF-899 to 903, semakor-a-3b MIP-CONF-904 to 909, semakor-a-4 MIP-CONF-910 to 914, semakor-b-2 and semakor-b-3b MIP-CONF-915 to 926) add up per component', () => {
   assert.equal(readFileSync(new URL('../docs/reports/conf-coverage.md', import.meta.url), 'utf8'), confCoverageMarkdown());
   const c = confCoverage();
-  assert.equal(c.total, 808);
-  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 808);
+  assert.equal(c.total, 820);
+  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 820);
   assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].covered, 0), c.covered);
 });
 

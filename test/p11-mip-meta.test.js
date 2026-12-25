@@ -209,7 +209,8 @@ test('MIP-CONF-855: Meta: annex 18 (error codes by area) equals the current erro
 test('P13 (MIP-SEAL-28): the generated src/sealer/known-conf-ids.js holds every non-deleted CONF id of MIP 1.2at 12.9, and is the current generator output', () => {
   assert.equal(readFileSync(join(ROOT, KNOWN_CONF_IDS_FILE), 'utf8'), knownConfIdsModule(), 'run: npm run fixtures');
   // independent read: the CONF coverage rows (componentsOf) give the same set
-  const text = readFileSync(join(ROOT, MIP_AV_FILE), 'utf8');
+  // release-030-prep: the known CONF ids come from the current edition, 1.2aw
+  const text = readFileSync(join(ROOT, MIP_AW_FILE), 'utf8');
   assert.deepEqual([...KNOWN_CONF_IDS].sort(), [...componentsOf(text).keys()].sort());
   assert.equal(new Set(KNOWN_CONF_IDS).size, KNOWN_CONF_IDS.length);
   assert.ok(Object.isFrozen(KNOWN_CONF_IDS));

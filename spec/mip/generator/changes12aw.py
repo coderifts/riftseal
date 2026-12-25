@@ -1,9 +1,10 @@
-# MIP 1.2aw (semakor-b-1): the empty layer of the sémakör B series, on top of 1.2av (changes12av.py).
+# MIP 1.2aw (semakor-b-1, semakor-b-2, semakor-b-3b, release-030-prep): the sémakör B series, on top of 1.2av (changes12av.py).
 #
 # apply() takes the 1.2av text that gen.py composes in memory (changes12av.apply, with the frozen 1.2av annex,
 # frozen/error-codes-1.2av.json) and changes only the version label (the header line, the release sentence and the Version item of
 # section 0), adds section 17.7, and regenerates annex 18 from the live grep of src/. semakor-b-1 opened it empty (one "in progress"
-# item, no rule, test or field change). MIP_LAYER=12av keeps reproducing 1.2av byte for byte.
+# item, no rule, test or field change); release-030-prep replaced that item by the named items of the layer. MIP_LAYER=12av keeps
+# reproducing 1.2av byte for byte.
 # semakor-b-2: MIP-DEF-23 reads the issuerAndSerialNumber sid of an RFC 3161 token, matched to exactly one certificate of the token,
 # under the pinned key (the certificate itself is not checked); the note after the anchor tests names the three signer profiles
 # (ESP256, Ed25519, ES512 P-384); the new tests MIP-CONF-915…MIP-CONF-923 in 12.x, in the trace of MIP-OBJ-28 and MIP-PROTO-50 and in
@@ -20,25 +21,29 @@ OUT_NAME = "riftseal-mip-v1.2aw.md"
 HEADER_OLD = AV.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2aw — wire identifier riftseal-mip/1.0 — supersedes 1.2av"
 
-ITEM_17_7 = "this layer is being built; the normative changes of 1.2aw land in the following commits of the sémakör B series"
-
 # semakor-b-2: the RFC 3161 token of a TSA that names its signer by issuerAndSerialNumber, and the ES512 P-384 signer profile
 NEW_CONF = [f"MIP-CONF-{n}" for n in range(915, 927)]
 OBJ_28_CONF = [f"MIP-CONF-{n}" for n in (*range(915, 923), 924, 925)]
 PROTO_50_CONF = ["MIP-CONF-923", "MIP-CONF-926"]
-RELEASE = ("the items of section 17.7: the issuerAndSerialNumber sid of the RFC 3161 token, matched to exactly one certificate of the "
-           "token whose key is the pinned TSA key (MIP-DEF-23; the certificate's signature, validity, extended key usage and chain are not "
-           "checked), the ES512 P-384 and ES384 P-384 signer profiles in the TSA key role only, and the new tests "
-           "MIP-CONF-915…MIP-CONF-926; " + ITEM_17_7)
+RELEASE = ("the items of section 17.7: the two sid forms of the RFC 3161 token under the pinned TSA key (MIP-DEF-23: the "
+           "subjectKeyIdentifier, and the issuerAndSerialNumber matched to exactly one certificate of the token, whose signature, "
+           "validity, extended key usage and chain are not checked), the ES512 P-384 and ES384 P-384 signer profiles in the TSA key role "
+           "only, the note on the four signer profiles, and the new tests MIP-CONF-915…MIP-CONF-926")
+# release-030-prep: the "in progress" item of semakor-b-1 is replaced by the named items of the layer
 ITEMS_17_7 = [
-    ("Verifier", "normative", "MIP-DEF-23: an issuerAndSerialNumber sid is matched to exactly one certificate of the token's "
-     "certificates set (issuer Name byte-equal, serialNumber equal); the RFC 9679 thumbprint of its key is compared with the pinned "
-     "key; none or more than one is E_ANCHOR_FORMAT; the certificate itself is not checked"),
+    ("Verifier", "normative", "MIP-DEF-23: the two sid forms of the RFC 3161 token, the subjectKeyIdentifier and the issuerAndSerialNumber; "
+     "an issuerAndSerialNumber is matched to exactly one certificate of the token's certificates set (issuer Name byte-equal, "
+     "serialNumber equal), the RFC 9679 thumbprint of its key is compared with the pinned key, none or more than one is "
+     "E_ANCHOR_FORMAT; the certificate's signature, validity, extended key usage and chain are not checked"),
     ("Verifier", "normative", "the ES512 P-384 signer profile of the RFC 3161 token (ecdsa-with-SHA512, a P-384 key, SHA-512), in the "
      "TSA key role only; the hashes follow the signer's OID"),
     ("Verifier", "normative", "the ES384 P-384 signer profile of the RFC 3161 token (ecdsa-with-SHA384, a P-384 key, SHA-384), in the "
      "TSA key role only"),
-    ("in progress", "wording", ITEM_17_7),
+    ("Note", "wording", "the note after the anchor tests names the four signer profiles (ESP256, Ed25519, ES384 P-384, ES512 P-384); "
+     "any other combination is E_ANCHOR_FORMAT; RSA is not read"),
+    ("Tests", "normative", "MIP-CONF-915…MIP-CONF-926: the issuerAndSerialNumber cases, the P-384 profiles, the P-384 key outside the TSA "
+     "role and the two hosted runs; MIP-CONF-915…922, 924 and 925 in the trace of MIP-OBJ-28, 923 and 926 in that of MIP-PROTO-50, all in "
+     "T19"),
 ]
 
 DEF_23_OLD = ("| MIP-DEF-23 | “TSA certificate chain”: the reference verifier verifies the RFC 3161 timestamp token with a direct key pin "

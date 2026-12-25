@@ -310,3 +310,41 @@ order, from the deployment's base directory, with `<checkout>` the directory of 
 10. Make the first change (or run the self-test) and verify its receipt with the new pin:
     `node <checkout>/bin/riftseal-verify.js --bundle-file <receipt directory>/bundle.cbor --pin <the new pin.json>` exits 0, and
     its `receipt_chain_head` is `beyond_head`: the pin names the head before it.
+
+## Upgrading a deployment to 0.3.0
+
+0.3.0 implements MIP 1.2aw. Its 2.1 field tables keep the table version 1.2av, so the objects a 0.2.x deployment wrote and the pin it
+published stay as they are, and from 0.2.x there is no required step: the code is replaced and the services are started again. From
+the deployment's base directory, with `<checkout>` the directory of the 0.3.0 code and Node 22 or newer:
+
+1. Stop `serve` and the approver service (Ctrl-C or SIGTERM), the ones you started, after the open merges have ended:
+   `runtime/store/observations.json` reads `[]` when none is pending.
+2. Check out the 0.3.0 code. In a clone:
+
+   ```
+   git -C <checkout> fetch --tags
+   git -C <checkout> checkout v0.3.0
+   ```
+
+3. Start `serve` and, in a second terminal, the approver service, and run the preflight:
+
+   ```
+   node <checkout>/bin/riftseal-github.js serve --runtime <checkout>/src/issuer/github/runtime.js --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-approver.js serve --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-github.js preflight --env runtime/riftseal.env
+   ```
+
+Optional: name an RFC 3161 TSA that identifies its signer by issuer and serial number, or one with a P-384 key (see
+[Anchoring on the GitHub path](#anchoring-on-the-github-path)). Stop `serve` again, connect the medium with the owner signing key,
+and sign with the TSA's public key file (a PEM or DER SubjectPublicKeyInfo, for example the key of the TSA's certificate; the
+certificate itself is not checked):
+
+```
+node <checkout>/bin/riftseal-provision.js anchor-sources set-tsa <url> <TSA public key file>
+node <checkout>/bin/riftseal-provision.js owner-key removed
+node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <the new pin.json>
+```
+
+Publish the new pin before the first new receipt, as in step 7 of the 0.2.0 upgrade, and start `serve` again (step 3). A verifier
+of 0.2.x does not read such a token: it verifies a receipt anchored by it with exit 0, but with `proves` `decision` and the
+countersignature `pending`; a verifier of 0.3.0 reads the token.

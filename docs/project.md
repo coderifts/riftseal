@@ -1,7 +1,7 @@
 # Project: editions, OpenSSF standing and CI
 Moved from README.md of 47dc614 unchanged; the README links here.
 
-Implements MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`, which supersedes 1.2as, the first release on
+Implements MIP 1.2aw (`spec/mip/riftseal-mip-v1.2aw.md`, which supersedes 1.2av; 1.2as was the first release on
 the English base; 1.2ar is the English edition of the Hungarian 1.2aq). The wire identifier in receipts and endpoint messages is `riftseal-mip/1.0`.
 The earlier editions (1.2ai–1.2aq) and the review copies (`spec/mip/review/`) are frozen history in Hungarian; from 1.2ar on, the
 text is in English.

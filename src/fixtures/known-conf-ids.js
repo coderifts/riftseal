@@ -3,7 +3,7 @@
 // passport.js reads no MIP file at runtime; test/p11-mip-meta.test.js checks that the generated module matches 12.9 and
 // this generator's output. Written by `node src/fixtures/known-conf-ids.js`.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { MIP_AV_FILE, MIP_AV_SHA256 } from './mip-pin.js'; // semakor-a-2: the current edition (MIP 1.2av, MIP-CONF-899…903)
+import { MIP_AW_FILE, MIP_AW_SHA256 } from './mip-pin.js'; // release-030-prep: the current edition (MIP 1.2aw, MIP-CONF-915…926; semakor-a-2: 1.2av)
 
 const ROOT = new URL('../../', import.meta.url);
 export const KNOWN_CONF_IDS_FILE = 'src/sealer/known-conf-ids.js';
@@ -22,12 +22,12 @@ export function mipConfIds(text) {
 
 /** Text of the generated module (deterministic: ten ids per line). */
 export function knownConfIdsModule() {
-  const ids = mipConfIds(readFileSync(new URL(MIP_AV_FILE, ROOT), 'utf8'));
+  const ids = mipConfIds(readFileSync(new URL(MIP_AW_FILE, ROOT), 'utf8'));
   const rows = [];
   for (let i = 0; i < ids.length; i += 10) rows.push(`  ${ids.slice(i, i + 10).map((x) => `'${x}'`).join(', ')},`);
   return [
     '// GENERATED FILE (src/fixtures/known-conf-ids.js): every CONF id of the MIP 1.2as 12.9 trace table, deleted ids excluded.',
-    `// Source: ${MIP_AV_FILE} (sha256 ${MIP_AV_SHA256}). Do not edit by hand; run \`npm run fixtures\`.`,
+    `// Source: ${MIP_AW_FILE} (sha256 ${MIP_AW_SHA256}). Do not edit by hand; run \`npm run fixtures\`.`,
     `export const KNOWN_CONF_IDS = Object.freeze([`,
     ...rows,
     ']);',
