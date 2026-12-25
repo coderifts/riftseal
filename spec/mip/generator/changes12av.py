@@ -12,6 +12,10 @@
 # semakor-a-4: the new rules MIP-PROTO-49 (the signed receipt-chain checkpoint of the hosted runtime) and MIP-PROTO-50 (the RFC 3161
 # token on the receipt before it is written), the new tests MIP-CONF-910…MIP-CONF-914.
 # MIP_LAYER=12au keeps reproducing 1.2au byte for byte.
+# semakor-b-1 (1.2aw): the published 1.2av annex now comes from a frozen snapshot of the grep (the src/ error codes as of commit
+# 4b065de, release 0.2.1, frozen/error-codes-1.2av.json, 487 codes), so a new or moved code in src/ changes only the 1.2aw annex
+# (changes12aw.py) and MIP_LAYER=12av keeps reproducing 1.2av byte for byte.
+import os
 import changes12aq as AQ
 import changes12as as AS
 import changes12au as AU
@@ -20,6 +24,14 @@ VERSION = "1.2av"
 OUT_NAME = "riftseal-mip-v1.2av.md"
 
 HEADER_OLD = AU.HEADER
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2av.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2av snapshot (commit 4b065de), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2av — wire identifier riftseal-mip/1.0 — supersedes 1.2au"
 
 NEW_CONF = [f"MIP-CONF-{n}" for n in range(899, 904)]
@@ -267,7 +279,7 @@ def apply(au_text):
     text = _after_line(text, "| MIP-CONF-909 | ", T4_LINES)
     text = _append_to_line(text, "| T18 | forging log completeness (checkpoint) |", T4_CONF[:3])
     text = _append_to_line(text, "| T19 | time manipulation (anchor) |", T4_CONF[3:])
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

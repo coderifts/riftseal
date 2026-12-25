@@ -13,26 +13,31 @@ import statetable
 # (changes12at.py); `12as` reproduces 1.2as byte for byte.
 # MIP 1.2au (hotfix-011-b2): `MIP_LAYER=12au` builds the 1.2at text in memory (with its frozen annex) and regenerates
 # annex 18 onto it (changes12au.py); `12at` reproduces 1.2at byte for byte.
-# MIP 1.2av (semakor-a-1): `MIP_LAYER=12av` (default) builds the 1.2au text in memory (with its frozen annex) and applies the 1.2av
+# MIP 1.2av (semakor-a-1): `MIP_LAYER=12av` builds the 1.2au text in memory (with its frozen annex) and applies the 1.2av
 # layer onto it (changes12av.py); `12au` reproduces 1.2au byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12av")
+# MIP 1.2aw (semakor-b-1): `MIP_LAYER=12aw` (default) builds the 1.2av text in memory (with its frozen annex) and applies the 1.2aw
+# layer onto it (changes12aw.py); `12av` reproduces 1.2av byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12aw")
 AQ = None
 AR = None
 AS = None
 AT = None
 AU = None
 AV = None
-if LAYER in ("12ar", "12as", "12at", "12au", "12av"):
+AW = None
+if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw"):
     import changes12ar as AR
-if LAYER in ("12as", "12at", "12au", "12av"):
+if LAYER in ("12as", "12at", "12au", "12av", "12aw"):
     import changes12as as AS
-if LAYER in ("12at", "12au", "12av"):
+if LAYER in ("12at", "12au", "12av", "12aw"):
     import changes12at as AT
-if LAYER in ("12au", "12av"):
+if LAYER in ("12au", "12av", "12aw"):
     import changes12au as AU
-if LAYER == "12av":
+if LAYER in ("12av", "12aw"):
     import changes12av as AV
-if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av"):
+if LAYER == "12aw":
+    import changes12aw as AW
+if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -46,7 +51,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -248,6 +253,8 @@ if AU:
     text = AU.apply(text)
 if AV:
     text = AV.apply(text)
+if AW:
+    text = AW.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -270,5 +277,7 @@ if AU:
     stats = AU.adjust_stats(stats)
 if AV:
     stats = AV.adjust_stats(stats)
+if AW:
+    stats = AW.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))
