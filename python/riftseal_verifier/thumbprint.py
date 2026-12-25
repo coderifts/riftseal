@@ -8,7 +8,8 @@ from cryptography.hazmat.primitives import serialization
 from .cbor import encode, CborError
 
 KTY_OKP, KTY_EC2 = 1, 2
-CRV_P256, CRV_ED25519 = 1, 6
+# semakor-b-2: P-384 (COSE crv 2) for the RFC 3161 TSA key only (keys.tsa_key_entry); the other key roles stay P-256 / Ed25519
+CRV_P256, CRV_P384, CRV_ED25519 = 1, 2, 6
 
 
 def _is(v, n):
@@ -47,6 +48,9 @@ def cose_key_from_public(key):
     if isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP256R1):
         n = key.public_numbers()
         return {1: KTY_EC2, -1: CRV_P256, -2: n.x.to_bytes(32, "big"), -3: n.y.to_bytes(32, "big")}
+    if isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP384R1):
+        n = key.public_numbers()
+        return {1: KTY_EC2, -1: CRV_P384, -2: n.x.to_bytes(48, "big"), -3: n.y.to_bytes(48, "big")}
     raise CborError("E_KEY", "unsupported key")
 
 
@@ -60,6 +64,21 @@ def public_key_from_cose(cose_key):
             return ed25519.Ed25519PublicKey.from_public_bytes(x)
         if _is(kty, KTY_EC2) and _is(crv, CRV_P256) and isinstance(x, bytes) and isinstance(y, bytes) and len(x) == 32 and len(y) == 32:
             return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), ec.SECP256R1()).public_key()
+    except ValueError:
+        return None
+    return None
+
+
+def tsa_public_key_from_cose(cose_key):
+    """semakor-b-2 (MIP-DEF-23): the key of an RFC 3161 TSA: the keys of public_key_from_cose and, for this role only, EC2 P-384
+    (crv 2, x and y 48 bytes each); the JS tsaKeyFromCose. No other key role reads it."""
+    key = public_key_from_cose(cose_key)
+    if key is not None or not isinstance(cose_key, dict):
+        return key
+    kty, crv, x, y = cose_key.get(1), cose_key.get(-1), cose_key.get(-2), cose_key.get(-3)
+    try:
+        if _is(kty, KTY_EC2) and _is(crv, CRV_P384) and isinstance(x, bytes) and isinstance(y, bytes) and len(x) == 48 and len(y) == 48:
+            return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), ec.SECP384R1()).public_key()
     except ValueError:
         return None
     return None

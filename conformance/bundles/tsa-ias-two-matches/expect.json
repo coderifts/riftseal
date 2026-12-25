@@ -1,0 +1,22 @@
+{
+  "bundle": "tsa-ias-two-matches",
+  "conf": [
+    "MIP-CONF-919"
+  ],
+  "note": "MIP-DEF-23 (1.2aw): two certificates of the token have the sid issuer and serial: the key is not decided",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_FORMAT",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

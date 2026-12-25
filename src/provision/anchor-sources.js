@@ -4,7 +4,7 @@
 // with that element in place of any tsa element before (a log element stays) and nothing else changed but its iat, and with it the next
 // mandate_version and its history element, as nts-sources set does (src/provision/nts-sources.js); the changed lines are starred and
 // signed after an explicit "yes"; then the URL line goes into riftseal.env. The key file is a PEM public key (SPKI) or its DER, Ed25519
-// or P-256 (the token signers the verifier reads, src/anchor-tsa.js). No TSA is asked here (no network).
+// or P-256, and since semakor-b-2 P-384 (the token signers the verifier reads, src/anchor-tsa.js). No TSA is asked here (no network).
 import { createPublicKey } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -68,7 +68,7 @@ export function anchorSourcesShow(ctx) {
   return { sources, url };
 }
 
-/** The TSA key of a PEM or DER public key file: Ed25519 or P-256. */
+/** The TSA key of a PEM or DER public key file: Ed25519, P-256 or (semakor-b-2) P-384. */
 function tsaKey(ctx, file) {
   const path = resolve(ctx.baseDir, file);
   let key;
@@ -76,8 +76,8 @@ function tsaKey(ctx, file) {
     const bytes = readFileSync(path);
     key = /-----BEGIN [A-Z ]*PUBLIC KEY-----/.test(bytes.toString('latin1')) ? createPublicKey(bytes) : createPublicKey({ key: bytes, format: 'der', type: 'spki' });
   } catch (e) { throw new ProvisionError(null, `anchor-sources set-tsa: ${path} is not a public key (PEM or DER SubjectPublicKeyInfo: ${e.code ?? e.message}); nothing was written`); }
-  const p256 = key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1';
-  if (key.asymmetricKeyType !== 'ed25519' && !p256) throw new ProvisionError(null, `anchor-sources set-tsa: the key of ${path} is ${key.asymmetricKeyType}, not Ed25519 or P-256 (the TSA signers the verifier reads); nothing was written`);
+  const ec = key.asymmetricKeyType === 'ec' && ['prime256v1', 'secp384r1'].includes(key.asymmetricKeyDetails?.namedCurve);
+  if (key.asymmetricKeyType !== 'ed25519' && !ec) throw new ProvisionError(null, `anchor-sources set-tsa: the key of ${path} is ${key.asymmetricKeyType}${key.asymmetricKeyDetails?.namedCurve ? ` ${key.asymmetricKeyDetails.namedCurve}` : ''}, not Ed25519, P-256 or P-384 (the TSA signers the verifier reads); nothing was written`);
   return key;
 }
 

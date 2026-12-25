@@ -1,0 +1,15 @@
+{
+  "bundle": "tsa-p384-key-outside-tsa-role",
+  "conf": [
+    "MIP-CONF-922"
+  ],
+  "note": "MIP-DEF-23 (1.2aw): a P-384 key is read only as a TSA key; in the pin issuer_keys it is not a supported COSE_Key",
+  "expect": {
+    "exit": 2,
+    "executor": "MALFORMED",
+    "issuer": "MALFORMED",
+    "reasons": [
+      "E_PIN"
+    ]
+  }
+}

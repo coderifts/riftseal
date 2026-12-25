@@ -1,7 +1,7 @@
 {
  "seed": 20261128,
  "per_bundle": 8,
- "bundles": 107,
+ "bundles": 111,
  "pinned": [
   {
    "bundle": "approval-short-nonce",
@@ -7946,644 +7946,964 @@
    "output_sha256": "33e16db01a780216dec73a74be970f46e1bc2e4df2f681fdda832bb05ecea0bb"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "mandate",
    "mode": 1,
    "pos": 951,
    "bit": 7,
    "value": 120,
    "exit_code": 1,
-   "output_sha256": "775b513a8a6ce555db4241bb75b3e43ccfa74f10f3cf222e587e70ff9758db36"
+   "output_sha256": "6e818f878cbbd660abed1e77b32508640814138c5783987546795d9e9473d0d6"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "mandate",
    "mode": 2,
    "pos": 551,
    "bit": 5,
    "value": 96,
    "exit_code": 1,
-   "output_sha256": "81b4d9e42601e9a650643be6db89ccaa6e73d14ebfa4478dcf9eb7394a514a0a"
+   "output_sha256": "46c83ae1a034528c28cad328fba41e4357b1bfb00fe036ca24bdbeda367dd09d"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "receipt",
    "mode": 0,
-   "pos": 295,
+   "pos": 935,
    "bit": 1,
    "value": 133,
-   "exit_code": 0,
-   "output_sha256": "3ccc965d1023672d90554175e5fdb1f6f8e0df93b1e495a8ac069316635ece61"
+   "exit_code": 2,
+   "output_sha256": "4b5bdad2929eaad2d4349af48b8563fdea9862bcf66c83f99aef023af066ec04"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "mandate",
    "mode": 0,
    "pos": 1061,
    "bit": 5,
    "value": 71,
    "exit_code": 1,
-   "output_sha256": "28f13e0fec63bd4ba991c618a6c7c28fb035f28c52f9d6b73c51e9243fd27fac"
+   "output_sha256": "ab39ae2e44ba63491c1130f6b684c6df2104bf4793173c5b779e0cc5a155fb99"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "keyRegister",
    "mode": 1,
    "pos": 490,
    "bit": 5,
    "value": 108,
    "exit_code": 1,
-   "output_sha256": "13b9d5228b561b877130e51d3c20dfd6034ae3e99a3e2fb13d88b20e4a121339"
+   "output_sha256": "3a580ecf6c3791ce2ae961c07e883daacfaaa29c51ab17cc5b35a96359afdf68"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "keyRegister",
    "mode": 1,
    "pos": 430,
    "bit": 1,
    "value": 218,
    "exit_code": 1,
-   "output_sha256": "2d4be48a3d640a897ca898f443b1391f18d8363906789c550cabc9638bc02a3d"
+   "output_sha256": "6effe9ecdbab5262aaff5ef6e96f931a9c4aec859c5529d61bca33df85634524"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "receipt",
    "mode": 1,
-   "pos": 967,
+   "pos": 1572,
    "bit": 7,
    "value": 168,
    "exit_code": 2,
-   "output_sha256": "136d984cb84b0f5a1ac1ced2efabe54328b3393c3835187aad23ff7eb999ad35"
+   "output_sha256": "47a17e8c059278d3f3257c33e4c26da602d534ceee17356017309460946d43c2"
   },
   {
-   "bundle": "tsa-unlisted-source",
+   "bundle": "tsa-ias-no-certificate",
    "object": "receipt",
    "mode": 2,
-   "pos": 1254,
+   "pos": 278,
    "bit": 1,
    "value": 27,
    "exit_code": 2,
-   "output_sha256": "2f06334cefefc2dd57ad66968b086376132174aa3884305822ba873b92bfa300"
+   "output_sha256": "ea18ccc6ca88e0f0e201b899a181810a136f434f7e3452e233d1f60026d10120"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "mandate",
    "mode": 2,
    "pos": 60,
    "bit": 3,
    "value": 106,
    "exit_code": 1,
-   "output_sha256": "d33e4549119fa64350b63d5591dd272a9f6232ef2f8f6f38fdacfad1255f8e5b"
+   "output_sha256": "0ef28f29878f49ef5f0827c3cab873dddee52becce2ecdd93208790464217d60"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "countersignature",
    "mode": 0,
-   "pos": 302,
+   "pos": 551,
    "bit": 3,
    "value": 93,
    "exit_code": 0,
-   "output_sha256": "cef45013ba329826601afffa515deb3834af535a201ffaa9be645d5efaf0a88e"
+   "output_sha256": "0c89d331c3ced548aee73f0eb82d5a4bf7e2aad5716441633338561025c81609"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "receipt",
    "mode": 1,
-   "pos": 36,
+   "pos": 796,
    "bit": 0,
    "value": 180,
    "exit_code": 2,
-   "output_sha256": "bd2f413caddc73f928b75aad380086603b1998fa437147eba67a6429f3b9c949"
+   "output_sha256": "58bbbfd95e122e21caf6dcefd623d1126f527cde4f8e06ced233e77ef67b05dc"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "keyRegister",
    "mode": 2,
    "pos": 389,
    "bit": 3,
    "value": 186,
    "exit_code": 1,
-   "output_sha256": "a6657b9692ef5cf08c8f7808c0d3a5d8aa12ed035193a1ec1a3cdbfe5684eea7"
+   "output_sha256": "6c0df51cd30c9071859282564482bb0573272ac8b2c5dddf4de4139034c025d9"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "receipt",
    "mode": 1,
-   "pos": 1287,
+   "pos": 1956,
    "bit": 3,
    "value": 23,
    "exit_code": 2,
-   "output_sha256": "f892f23b41995afb480510842073d22e7e3fc12789561d4cd1526371b6d34342"
+   "output_sha256": "e7e9208a5b066a522ecf7650809593379288dc7638f8d1b968c6ec74bb001a9f"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "permit",
    "mode": 2,
    "pos": 1422,
    "bit": 1,
    "value": 145,
    "exit_code": 1,
-   "output_sha256": "0420ad77f22bc84e9728410969ba2ceed582d1b0e0128ffeedad2361cfe36544"
+   "output_sha256": "871abc14b5bf8dccfa15632c755f4ac9bad873d926abfe09d29b5e2155d09a06"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "policy",
    "mode": 1,
    "pos": 976,
    "bit": 6,
    "value": 16,
    "exit_code": 0,
-   "output_sha256": "61ebc9b9a4c5ccea72436a33b3d41ed5917fa2e3d9a98acda8d9ba08cac3d782"
+   "output_sha256": "a785818cf667833d66f36fdffec9873a46b68934967f0262a4c11191de243e6a"
   },
   {
-   "bundle": "unanchored-after-grace",
+   "bundle": "tsa-ias-two-matches",
    "object": "countersignature",
    "mode": 0,
-   "pos": 305,
+   "pos": 917,
    "bit": 0,
    "value": 242,
    "exit_code": 0,
-   "output_sha256": "5c39358058f5b448b07dac85a64689324a91eb3824c484beac447019a8a3d8ce"
+   "output_sha256": "44916e13347b437e14dae73807bc01c7d8bf1697c5794da5398f539f03b1dbec"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "permit",
    "mode": 0,
    "pos": 1248,
    "bit": 2,
    "value": 7,
    "exit_code": 1,
-   "output_sha256": "c749caa28e09a4f9553b11aba450de93a5b7420b898d062ddcdd5eb15ad912c1"
+   "output_sha256": "7f0f53e7bb3a32d1bfd77944770411c254875cff828c3406c5c3f8a55fd4338f"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "policy",
    "mode": 2,
    "pos": 35,
    "bit": 4,
    "value": 150,
    "exit_code": 0,
-   "output_sha256": "67e3158829fdb9665f0b0b0607195b4721889fe6583089c5370502aee2a18444"
+   "output_sha256": "84022895803e1d720d79d01b7cdd197defb0472c94feccf66293402d1083ffcc"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "keyRegister",
    "mode": 1,
    "pos": 532,
    "bit": 7,
    "value": 183,
    "exit_code": 1,
-   "output_sha256": "846ea2686b21de7d40a035c84c8f260a8cbb283ab4cee766d97c48e3495d9b3a"
+   "output_sha256": "f0ff3e467570d9bfbc54d224f4e8bcd85cfa864939701e93006d6155198de42b"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "policy",
    "mode": 0,
    "pos": 1052,
    "bit": 2,
    "value": 173,
    "exit_code": 0,
-   "output_sha256": "1c806de8fa548d32a6bc52ed93af7c7dff60a21946f731151ba356fe557e4965"
+   "output_sha256": "40cc96f0a2bd7bf48a6ffc9c970b1fbd2bbf32969c440be50d243f188436a2f8"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "permit",
    "mode": 1,
    "pos": 173,
    "bit": 0,
    "value": 59,
    "exit_code": 1,
-   "output_sha256": "52f1483c0b5565e0b524cac37f3b445c207f7101d513eb7f22336b043a40c2ba"
+   "output_sha256": "72b83d32a547ed8cc31040140a22cccb67af6433a87745e1c577f1a924f0d81f"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "countersignature",
    "mode": 2,
-   "pos": 60,
+   "pos": 415,
    "bit": 6,
    "value": 211,
    "exit_code": 0,
-   "output_sha256": "ec5f7d6499cfb80d36b020cef25f30772480af48ce7935c79b8cafad88980627"
+   "output_sha256": "8f508d3cb719cc8089fe3a65da8792008799ea2e5abca290852f4ee3b7533c51"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "keyRegister",
    "mode": 2,
    "pos": 145,
    "bit": 5,
    "value": 38,
    "exit_code": 1,
-   "output_sha256": "2a86c62c0edb6218b3ced33a23c1183313c8434e03a243c3c9b2839dddf6c405"
+   "output_sha256": "023fdd59798ddb02dc36cae9b0cd6cccd0c3176fe4dea54873ae1b3ce6115f42"
   },
   {
-   "bundle": "unanchored-self-asserted-countersign",
+   "bundle": "tsa-malformed-signed-attributes",
    "object": "permit",
    "mode": 2,
    "pos": 291,
    "bit": 5,
    "value": 163,
    "exit_code": 1,
-   "output_sha256": "f935c812570f655afde074be2721b63b31fd16cb0c6503d271aee687ec46f7d7"
+   "output_sha256": "35e4e70c4d76b23ab3c4828f693ba3d9a61e5552282353ab3683e44787b8f094"
   },
   {
-   "bundle": "unknown-mip-version",
+   "bundle": "tsa-p384-sha512-valid",
    "object": "countersignature",
    "mode": 2,
-   "pos": 226,
+   "pos": 1242,
    "bit": 0,
    "value": 144,
-   "exit_code": 2,
-   "output_sha256": "b095fa53f5e451b8be1c09bd7adc3e6bf30e67de6072dc3c8e82988500fc2a07"
+   "exit_code": 0,
+   "output_sha256": "b74706abc502fa2c52cc3679d1895986328ddd878b3fcf3fd5f3204e6ee642d6"
   },
   {
-   "bundle": "unknown-mip-version",
+   "bundle": "tsa-p384-sha512-valid",
    "object": "receipt",
    "mode": 1,
-   "pos": 318,
+   "pos": 2350,
    "bit": 0,
    "value": 200,
    "exit_code": 2,
-   "output_sha256": "989d63394af3d56b4bd6c8b697200f5286bbf4c58918321ce32641a5b1bc46bb"
+   "output_sha256": "81457d73ee0841f3a94f62086c4afb29deda9c76bed1cca0feecf38ad3352fd2"
   },
   {
-   "bundle": "unknown-mip-version",
-   "object": "countersignature",
-   "mode": 1,
-   "pos": 167,
-   "bit": 7,
-   "value": 202,
-   "exit_code": 2,
-   "output_sha256": "878764aea860d4b3f1b264f7fd93f314169380699c16d22c8acdfbd6428f2919"
-  },
-  {
-   "bundle": "unknown-mip-version",
-   "object": "anchor",
-   "mode": 0,
-   "pos": 155,
-   "bit": 7,
-   "value": 142,
-   "exit_code": 2,
-   "output_sha256": "be0d27dd0f93e535f8cfa8cde335f9737f07859e2dd0f3c237e2686b3a332a04"
-  },
-  {
-   "bundle": "unknown-mip-version",
-   "object": "policy",
-   "mode": 0,
-   "pos": 596,
-   "bit": 4,
-   "value": 251,
-   "exit_code": 2,
-   "output_sha256": "f45ee598b97df14d7bdcf5d7b0f1aa367ffa3c72571c985c362dc6be26cb0ef2"
-  },
-  {
-   "bundle": "unknown-mip-version",
+   "bundle": "tsa-p384-sha512-valid",
    "object": "keyRegister",
    "mode": 1,
-   "pos": 595,
-   "bit": 0,
-   "value": 40,
-   "exit_code": 2,
-   "output_sha256": "348567ce472755eba932b4c4f987ea0fc91c744b1f14df42ec8e888d86155307"
+   "pos": 572,
+   "bit": 7,
+   "value": 202,
+   "exit_code": 1,
+   "output_sha256": "a99e052d5b9d75481576b0af87cedb1dbc62f1717d55bd915347d36ff43490cd"
   },
   {
-   "bundle": "unknown-mip-version",
-   "object": "anchor",
-   "mode": 2,
-   "pos": 178,
-   "bit": 2,
-   "value": 208,
-   "exit_code": 2,
-   "output_sha256": "be0d27dd0f93e535f8cfa8cde335f9737f07859e2dd0f3c237e2686b3a332a04"
+   "bundle": "tsa-p384-sha512-valid",
+   "object": "countersignature",
+   "mode": 0,
+   "pos": 385,
+   "bit": 7,
+   "value": 142,
+   "exit_code": 0,
+   "output_sha256": "ff1f2c23847b7519a84c2249111a3ea096ba3eaf982086ce92f536db3c3fbbb8"
   },
   {
-   "bundle": "unknown-mip-version",
-   "object": "receipt",
-   "mode": 2,
-   "pos": 737,
-   "bit": 1,
-   "value": 213,
-   "exit_code": 2,
-   "output_sha256": "b65a739c9c7076b848b8c6479afc112f7510c0c3f02ddc5c078825afbb911f66"
+   "bundle": "tsa-p384-sha512-valid",
+   "object": "countersignature",
+   "mode": 0,
+   "pos": 1066,
+   "bit": 4,
+   "value": 251,
+   "exit_code": 0,
+   "output_sha256": "322617697c114b1ded79e32db7048945d8ff93ff98edb3b94c3f49736afd53f2"
   },
   {
-   "bundle": "untrusted-server-overclaim",
+   "bundle": "tsa-p384-sha512-valid",
    "object": "permit",
    "mode": 1,
-   "pos": 613,
-   "bit": 6,
-   "value": 17,
+   "pos": 1327,
+   "bit": 0,
+   "value": 40,
    "exit_code": 1,
-   "output_sha256": "ddf583eba1cfc1a4fbac6fb531c21704cd0799869e57ffce7475e52923d5265c"
+   "output_sha256": "996dce9b47d89bf911b7ca4310cb3afad9ed77903cd7b6273b1da328e83bb30f"
   },
   {
-   "bundle": "untrusted-server-overclaim",
+   "bundle": "tsa-p384-sha512-valid",
+   "object": "mandate",
+   "mode": 2,
+   "pos": 958,
+   "bit": 2,
+   "value": 208,
+   "exit_code": 1,
+   "output_sha256": "3378fe31d51436d617dffb4c40ddac825afbfb2e8ecb5aac2b4d9439e724934b"
+  },
+  {
+   "bundle": "tsa-p384-sha512-valid",
+   "object": "keyRegister",
+   "mode": 2,
+   "pos": 82,
+   "bit": 1,
+   "value": 213,
+   "exit_code": 1,
+   "output_sha256": "59d1255caf31101714a7e20c66d2044182d11a34ff9881182b5ff9ebdd880236"
+  },
+  {
+   "bundle": "tsa-unlisted-source",
+   "object": "policy",
+   "mode": 1,
+   "pos": 631,
+   "bit": 6,
+   "value": 17,
+   "exit_code": 0,
+   "output_sha256": "04dd76557448f18ba9d5a7d76271a2f567349c2ddd3b405f2695e0860774067a"
+  },
+  {
+   "bundle": "tsa-unlisted-source",
    "object": "receipt",
    "mode": 0,
-   "pos": 456,
+   "pos": 880,
    "bit": 4,
    "value": 62,
    "exit_code": 2,
-   "output_sha256": "1fba4d3c5ff65ec885f5f24b4dc838bf1f352cd7685cc5816e735221aa693270"
+   "output_sha256": "316f2004b2960d1ccb7429a054c10aa9175c59a1d312c141797d29b17decb5f7"
   },
   {
-   "bundle": "untrusted-server-overclaim",
-   "object": "policy",
+   "bundle": "tsa-unlisted-source",
+   "object": "receipt",
    "mode": 1,
-   "pos": 918,
+   "pos": 781,
    "bit": 2,
    "value": 208,
    "exit_code": 2,
-   "output_sha256": "37f58cca4f9914562720c9df37b3eab6151d2bf257402e032d7ae2b4a5044e5b"
+   "output_sha256": "0c5a2894465497b4ecf036622c3e62c926dcb72b828811e78d54ba183c05a1db"
   },
   {
-   "bundle": "untrusted-server-overclaim",
-   "object": "receipt",
-   "mode": 1,
-   "pos": 1214,
-   "bit": 5,
-   "value": 65,
-   "exit_code": 2,
-   "output_sha256": "0fdcc18bf36753bfe10a706fccee50804c27671b248cb66db05aa2f4297939e7"
-  },
-  {
-   "bundle": "untrusted-server-overclaim",
+   "bundle": "tsa-unlisted-source",
    "object": "permit",
    "mode": 1,
-   "pos": 807,
+   "pos": 1138,
+   "bit": 5,
+   "value": 65,
+   "exit_code": 1,
+   "output_sha256": "b8bfc10c0fa27ca369de0c97976906b7fa389ffeef29fa843471fb8564d60f58"
+  },
+  {
+   "bundle": "tsa-unlisted-source",
+   "object": "keyRegister",
+   "mode": 1,
+   "pos": 540,
    "bit": 7,
    "value": 175,
    "exit_code": 1,
-   "output_sha256": "48f5daeb021e2e6cb97281f0f3a415baa03490b41438ffd1e7bc2a8c4e28d11f"
+   "output_sha256": "4b7795654d6febdda7e68294310ec7e08d19e0c50ff26cb1b77cfce92af9ada0"
   },
   {
-   "bundle": "untrusted-server-overclaim",
-   "object": "policy",
-   "mode": 0,
-   "pos": 1063,
-   "bit": 0,
-   "value": 64,
-   "exit_code": 2,
-   "output_sha256": "5a76fc81a79626cb0d04707da8ae9a09a07e6602ee8c62ba81cf682644730a52"
-  },
-  {
-   "bundle": "untrusted-server-overclaim",
-   "object": "countersignature",
-   "mode": 2,
-   "pos": 108,
-   "bit": 1,
-   "value": 229,
-   "exit_code": 2,
-   "output_sha256": "c17099a00ddc840e31bb32b866d7176c4bd76c927d476c0d921b453d8ca2589c"
-  },
-  {
-   "bundle": "untrusted-server-overclaim",
-   "object": "policy",
-   "mode": 0,
-   "pos": 380,
-   "bit": 0,
-   "value": 12,
-   "exit_code": 2,
-   "output_sha256": "ac19701a922405f271bc35e0f46bf328746b5892de0e75d588e0949d82246bfd"
-  },
-  {
-   "bundle": "valid-request.v1",
+   "bundle": "tsa-unlisted-source",
    "object": "keyRegister",
    "mode": 0,
-   "pos": 10,
+   "pos": 344,
+   "bit": 0,
+   "value": 64,
+   "exit_code": 1,
+   "output_sha256": "e0dd9dd30c33fe290cf82e04493c8e7eba8f99a114a371d7d8340e241b263d63"
+  },
+  {
+   "bundle": "tsa-unlisted-source",
+   "object": "keyRegister",
+   "mode": 2,
+   "pos": 75,
+   "bit": 1,
+   "value": 229,
+   "exit_code": 1,
+   "output_sha256": "32a9b97e0eb3b92bcd1d2dbdd40a10d71b29a9a4856e63c1ca9a6591f2f7f69f"
+  },
+  {
+   "bundle": "tsa-unlisted-source",
+   "object": "receipt",
+   "mode": 0,
+   "pos": 1262,
+   "bit": 0,
+   "value": 12,
+   "exit_code": 1,
+   "output_sha256": "e8f685683a5e03c37b261dcee7fedb3d66af7153c6e337e83580d48cc98c4a1a"
+  },
+  {
+   "bundle": "unanchored-after-grace",
+   "object": "policy",
+   "mode": 0,
+   "pos": 144,
    "bit": 0,
    "value": 89,
-   "exit_code": 1,
-   "output_sha256": "a2a0654928b45b2227ca24a08963bd9f3a5b614ec1e814990aafce70f5a529fb"
+   "exit_code": 0,
+   "output_sha256": "60b5bdafd58fa66d35b86adf1e6c63c21ff11951ac57c82f987cde038d41db94"
   },
   {
-   "bundle": "valid-request.v1",
-   "object": "receipt",
+   "bundle": "unanchored-after-grace",
+   "object": "permit",
    "mode": 1,
-   "pos": 1076,
+   "pos": 1172,
    "bit": 6,
    "value": 86,
-   "exit_code": 2,
-   "output_sha256": "930207d286a7e54152e0d5b5dd22fada6cd839f860d2bee26aa6e88c9f63bc0d"
+   "exit_code": 1,
+   "output_sha256": "2b4c7d6d41f03730d141f02c4443388f39d5bacd3bbfe32dfa136dcb50722375"
   },
   {
-   "bundle": "valid-request.v1",
-   "object": "policy",
+   "bundle": "unanchored-after-grace",
+   "object": "mandate",
    "mode": 1,
-   "pos": 299,
+   "pos": 678,
    "bit": 7,
    "value": 155,
-   "exit_code": 0,
-   "output_sha256": "84b38489c44f8357de7a0e1a671239164fb960bc8096ccc7126fc93504d171c2"
+   "exit_code": 1,
+   "output_sha256": "aaceb073e01c0f77cc2ccd56baabb9737fac9f623a9461f97a3dc55824cd4f1b"
   },
   {
-   "bundle": "valid-request.v1",
+   "bundle": "unanchored-after-grace",
    "object": "keyRegister",
    "mode": 0,
    "pos": 464,
    "bit": 1,
    "value": 4,
    "exit_code": 1,
-   "output_sha256": "86f82b977869a19262b585a8fa2c5296732a90f925aacdf324155fd3bbf15774"
+   "output_sha256": "57d995050e23ea4a31a8e51aebd7b0dbd4a850fa31943e41c61ecd26f5361281"
   },
   {
-   "bundle": "valid-request.v1",
-   "object": "receipt",
+   "bundle": "unanchored-after-grace",
+   "object": "policy",
    "mode": 2,
-   "pos": 146,
+   "pos": 542,
    "bit": 2,
    "value": 22,
-   "exit_code": 2,
-   "output_sha256": "5415e44a9d5f8ca683c9f5aa07e779190273115d21ddb7fb99820b8b0e3b006c"
+   "exit_code": 0,
+   "output_sha256": "9fe153b181108e4d9e774222d076d18c2925d3e0819c2e673ac4517f2f32f276"
   },
   {
-   "bundle": "valid-request.v1",
-   "object": "permit",
+   "bundle": "unanchored-after-grace",
+   "object": "receipt",
    "mode": 0,
-   "pos": 658,
+   "pos": 298,
    "bit": 7,
    "value": 68,
-   "exit_code": 1,
-   "output_sha256": "48f71338ef4c470c98df27906eacb036d314b22baa7a20803447e647a1924a91"
+   "exit_code": 2,
+   "output_sha256": "1b527f52d3b66d816ee9038c193f44475c938ec98765a4ff285ed8fb7200ae33"
   },
   {
-   "bundle": "valid-request.v1",
-   "object": "mandate",
+   "bundle": "unanchored-after-grace",
+   "object": "receipt",
    "mode": 0,
-   "pos": 1276,
+   "pos": 734,
    "bit": 4,
    "value": 57,
-   "exit_code": 1,
-   "output_sha256": "d06d3e69877efe6c1d741fc9e8dc30f57893a6dd44958db986e895fc7da5f863"
+   "exit_code": 2,
+   "output_sha256": "6de74a13ec2ff3c22cd451fcb2aab14c63ec5415ec41c18825866ce4a7cb516f"
   },
   {
-   "bundle": "valid-request.v1",
+   "bundle": "unanchored-after-grace",
    "object": "mandate",
    "mode": 0,
    "pos": 223,
    "bit": 4,
    "value": 80,
    "exit_code": 1,
-   "output_sha256": "30f0888ceef7d8d8c5ae23bdbfb5fbccfc0b7bde55180de6fae9b81973042377"
+   "output_sha256": "9a5a31dd0ee1b6bef0b6446501b0159d41446eeeb104e5df6b3600872bcd2f98"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "receipt",
    "mode": 0,
-   "pos": 1547,
+   "pos": 1097,
    "bit": 7,
    "value": 186,
    "exit_code": 2,
-   "output_sha256": "7011e7303602a5a645eb0c2fa2e4e76fce664907bf2b6fb74b429cac05c8618d"
+   "output_sha256": "31148f044ca8a5fd3985f50790bc14e16ad5bc07946855d1ec47387606aa9b29"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "keyRegister",
    "mode": 2,
    "pos": 215,
    "bit": 6,
    "value": 161,
    "exit_code": 1,
-   "output_sha256": "05f1a14b90b1508466f33c891cbb5bc9ecee24e5d71ff9a9f7066670c5bb0cd3"
+   "output_sha256": "02e5833ebd0c3341a39d8b42bc780c8ac1dc9a51b734efbd30b632ce95b6a7be"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "keyRegister",
    "mode": 1,
    "pos": 520,
    "bit": 5,
    "value": 128,
    "exit_code": 1,
-   "output_sha256": "87c4b7f73967315190222fcdd386b53667c47da31b781487331e4b5b12e3900b"
+   "output_sha256": "4f8c7d64ad88d7a164631dbb6a68c2b16b1f38889810e1dbfe8497f85a03288b"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "permit",
    "mode": 0,
    "pos": 425,
    "bit": 6,
    "value": 184,
    "exit_code": 1,
-   "output_sha256": "260adfdf7da2307c5d8489a1f5b4e761c644b43bf2e682526bd7aa206c5ff657"
+   "output_sha256": "7890ceb7d1f93127fffda9043e27fdde6a67e1960656039ba507611fdafdd352"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "mandate",
    "mode": 0,
    "pos": 43,
    "bit": 0,
    "value": 135,
    "exit_code": 1,
-   "output_sha256": "22f12b00406826c0310773d7c59df47ca6468c1c7ace4d124b7fc24c1ec6f824"
+   "output_sha256": "77adafebdd9b75464db8a088e0cec77ed53dd06d2dbf0510eea612dc0101b64b"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "policy",
    "mode": 2,
    "pos": 173,
    "bit": 5,
    "value": 230,
    "exit_code": 0,
-   "output_sha256": "fab1a63f141062e661ad46327fbc4d4b96e64fc7f8c2f62c5cb7ede836467936"
+   "output_sha256": "b55d3584a3a82802448ee6c71bf9b33d3723d903f1c2296470cb906017d99be9"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "receipt",
    "mode": 2,
-   "pos": 95,
+   "pos": 281,
    "bit": 5,
    "value": 58,
    "exit_code": 2,
-   "output_sha256": "a58a9927d90cd9ed29eb12f3c0d2f2cd478495caa0e91419854ede38ffe4a8d1"
+   "output_sha256": "66e010075846842e6135459788767eb5cfb93402786160b07ab0b03e54ef79e7"
   },
   {
-   "bundle": "valid-tsa.v1",
+   "bundle": "unanchored-self-asserted-countersign",
    "object": "receipt",
    "mode": 0,
-   "pos": 1638,
+   "pos": 1146,
    "bit": 4,
    "value": 88,
    "exit_code": 2,
-   "output_sha256": "f61f42dad72a2c8bbbcdeeaf361e7c2fc4cc9003752cc11bbbc3f6b22d93ec3a"
+   "output_sha256": "a126e07695f11aee9e83e1cb09296beadc15057871942528620cceaccaab970f"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "anchor",
    "mode": 2,
    "pos": 180,
    "bit": 6,
    "value": 217,
-   "exit_code": 0,
-   "output_sha256": "b40118ff4f53f798437ace6245e17ed865aff218f304f458d629cbefc526d926"
+   "exit_code": 2,
+   "output_sha256": "be0d27dd0f93e535f8cfa8cde335f9737f07859e2dd0f3c237e2686b3a332a04"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "policy",
    "mode": 1,
    "pos": 594,
    "bit": 0,
    "value": 176,
-   "exit_code": 0,
-   "output_sha256": "649f328eb6239c5d78c50b61cda083d740e5a5f76044ea8422038911c29dc8af"
+   "exit_code": 2,
+   "output_sha256": "ca5d5f7950f0f519386b17d6af002b204af2ad5638836fa0465075959ca1b70a"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "receipt",
    "mode": 1,
    "pos": 344,
    "bit": 1,
    "value": 174,
    "exit_code": 2,
-   "output_sha256": "fc14ff1aaa6eb0628d486faa0ab4181d7b6513c9a7fa6e188c367c241b303c74"
+   "output_sha256": "7a21327be42c7ace60b3ce46d160351d21b47281c5c134d04ac7100cbf6219ce"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "mandate",
    "mode": 1,
    "pos": 504,
    "bit": 5,
    "value": 230,
-   "exit_code": 1,
-   "output_sha256": "a8c0b849b74427e87f08543d7f680b642d8b34a4ce6489b1a029a8e73124d1ea"
+   "exit_code": 2,
+   "output_sha256": "8a06330de25e6b6b65991b68130fc612863348459a2d22680cff1b56f92962d1"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "receipt",
    "mode": 2,
    "pos": 157,
    "bit": 7,
    "value": 171,
    "exit_code": 2,
-   "output_sha256": "cc5b9b3b68d3714078c65830531d0b3b34a2b23f7633841fd2ffc80939ec2681"
+   "output_sha256": "4afe0347a916406e5a31a1a6cc85ab7c491019e715ac5bdae40e1a11c3a9c37b"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "countersignature",
    "mode": 0,
    "pos": 141,
    "bit": 7,
    "value": 192,
-   "exit_code": 1,
-   "output_sha256": "87b9cc90aa0d5647b9026bef39c43ee3cf839cf1c6feb4270b892318a43ca69f"
+   "exit_code": 2,
+   "output_sha256": "64ce3ce05bbc7099c0ea184beaec69c259bf90c8d66324f1133cbba7bdbc98d3"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "policy",
    "mode": 0,
    "pos": 275,
    "bit": 5,
    "value": 213,
-   "exit_code": 0,
-   "output_sha256": "06c8c63f672632926988dc73f41c6216b9e6077c132366135e2563f02ff1269f"
+   "exit_code": 2,
+   "output_sha256": "199dc82633c46a5e65b00c554e4d19bf039afb5b071bc7ced47f2f3d0eff42a2"
   },
   {
-   "bundle": "verifier-newer-snapshot-revokes",
+   "bundle": "unknown-mip-version",
    "object": "anchor",
    "mode": 2,
    "pos": 126,
    "bit": 6,
    "value": 69,
+   "exit_code": 2,
+   "output_sha256": "be0d27dd0f93e535f8cfa8cde335f9737f07859e2dd0f3c237e2686b3a332a04"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "keyRegister",
+   "mode": 2,
+   "pos": 174,
+   "bit": 3,
+   "value": 171,
+   "exit_code": 1,
+   "output_sha256": "59578b97fe10f321c9bf07e4107b91ba0c68117d90ea00d0a9b18776a0db1f17"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "countersignature",
+   "mode": 2,
+   "pos": 393,
+   "bit": 6,
+   "value": 116,
+   "exit_code": 2,
+   "output_sha256": "511e5387ea98dcfb10c663890149385dde7df9510f0ab29d25fe796d2a4272ec"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "policy",
+   "mode": 2,
+   "pos": 925,
+   "bit": 1,
+   "value": 198,
+   "exit_code": 2,
+   "output_sha256": "fb5d7cbc0e679a5b16cb0c4d586418f5beb1ee676620f14493ed4e58d6f1be1d"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "policy",
+   "mode": 2,
+   "pos": 436,
+   "bit": 7,
+   "value": 7,
+   "exit_code": 2,
+   "output_sha256": "069d450e140bff1e341e7ab6724ce688561fc4f9e77a8789989a274cf9e6cc83"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "mandate",
+   "mode": 2,
+   "pos": 663,
+   "bit": 7,
+   "value": 155,
+   "exit_code": 1,
+   "output_sha256": "87057dffc11460ac42336eca5dc46ec2c2bf641583317bb58c5c2c4a6b89ee28"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "policy",
+   "mode": 1,
+   "pos": 1048,
+   "bit": 2,
+   "value": 20,
+   "exit_code": 2,
+   "output_sha256": "e708e39ae960dca37bc105a177b7935afed6c0dff0d69d882848b41064da813e"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "anchor",
+   "mode": 1,
+   "pos": 115,
+   "bit": 6,
+   "value": 50,
+   "exit_code": 2,
+   "output_sha256": "556354e324389cf74a089045bb49f33bb03a5600db3b9f60e1328e186f87cbb4"
+  },
+  {
+   "bundle": "untrusted-server-overclaim",
+   "object": "permit",
+   "mode": 2,
+   "pos": 173,
+   "bit": 6,
+   "value": 200,
+   "exit_code": 1,
+   "output_sha256": "8eecb8bd7b20be9b1ed8b2339770e75e487652fb1f34d8c500348f8927662fd2"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "receipt",
+   "mode": 1,
+   "pos": 532,
+   "bit": 7,
+   "value": 175,
+   "exit_code": 2,
+   "output_sha256": "1c92c218c2c9973adca071de1cc44860ccfe2f25fa31ea01e7d9f1dae1fd3305"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "receipt",
+   "mode": 2,
+   "pos": 659,
+   "bit": 3,
+   "value": 230,
+   "exit_code": 2,
+   "output_sha256": "c0145fed8afdae5ddb4562c0c47107451ce8f693327226bacc7254e013e657d8"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "mandate",
+   "mode": 1,
+   "pos": 475,
+   "bit": 4,
+   "value": 92,
+   "exit_code": 1,
+   "output_sha256": "d1c92f3cb3f3ed9bbde7fea6546a41339611f51108d8da4412f806e499d25c79"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "policy",
+   "mode": 2,
+   "pos": 256,
+   "bit": 4,
+   "value": 19,
    "exit_code": 0,
-   "output_sha256": "9d0f62c82db286a035563d8c88ca9145d0fcdeb8a554555e1cc007de9bd8ee7f"
+   "output_sha256": "cf2257321971c715bfb4662795f071747311cb9cd5a68e5bb7e1840a2ff6887d"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "receipt",
+   "mode": 2,
+   "pos": 734,
+   "bit": 4,
+   "value": 170,
+   "exit_code": 2,
+   "output_sha256": "64a40935eb13084c92cfd3b788417438e75ff9c2748194db045662e1326e2d7c"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "policy",
+   "mode": 2,
+   "pos": 574,
+   "bit": 5,
+   "value": 167,
+   "exit_code": 0,
+   "output_sha256": "45441f2d1cd37687825d338255a5adf8a4771a6b831bd3476b81c1bfbf637630"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "mandate",
+   "mode": 1,
+   "pos": 504,
+   "bit": 4,
+   "value": 26,
+   "exit_code": 1,
+   "output_sha256": "b86927d02873decfa8f285f02894b4e622fd2dc6f40c3049ce9ecd2cedc61db2"
+  },
+  {
+   "bundle": "valid-request.v1",
+   "object": "permit",
+   "mode": 2,
+   "pos": 1350,
+   "bit": 2,
+   "value": 3,
+   "exit_code": 1,
+   "output_sha256": "f3cae4cd7fbdb349697613d977ed89ccd310a2e04a949d38177907c1d6463aff"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "mandate",
+   "mode": 2,
+   "pos": 70,
+   "bit": 2,
+   "value": 209,
+   "exit_code": 1,
+   "output_sha256": "f9995963323a11da5698d1bbb247d1ac9bbdbc2ee6b837dd391542a0f4438f42"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "countersignature",
+   "mode": 2,
+   "pos": 451,
+   "bit": 0,
+   "value": 66,
+   "exit_code": 0,
+   "output_sha256": "2d8074580fed76f65658d0697d826cb39a8b02676a28cbb4fccf8497ecf2fddc"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "keyRegister",
+   "mode": 2,
+   "pos": 57,
+   "bit": 4,
+   "value": 95,
+   "exit_code": 1,
+   "output_sha256": "33a1a95d0f02bfa3586ce48619202d41f0a86410eb6e282fcfa487c3bddded92"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "permit",
+   "mode": 1,
+   "pos": 57,
+   "bit": 2,
+   "value": 94,
+   "exit_code": 1,
+   "output_sha256": "a4d05b072f0c21313dff6de730019a828c1fa83de2ed57301e79f7f9a6ee1540"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "countersignature",
+   "mode": 0,
+   "pos": 164,
+   "bit": 4,
+   "value": 151,
+   "exit_code": 0,
+   "output_sha256": "aa45fd7dc2bc237841cf5fe4b7d88d48501cf5f9d2d6bac9663509859152f995"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "countersignature",
+   "mode": 0,
+   "pos": 199,
+   "bit": 7,
+   "value": 91,
+   "exit_code": 0,
+   "output_sha256": "838b8557c3496e6d732dcfb7a3de1628bf334f5392ae4bba14a2737c43cef5e8"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "keyRegister",
+   "mode": 0,
+   "pos": 334,
+   "bit": 3,
+   "value": 32,
+   "exit_code": 1,
+   "output_sha256": "03c8f508b6b60358cd49c03d94f44c5baa7c2c4dd9d8bf36a311b9162f4b4206"
+  },
+  {
+   "bundle": "valid-tsa.v1",
+   "object": "permit",
+   "mode": 0,
+   "pos": 1,
+   "bit": 1,
+   "value": 220,
+   "exit_code": 1,
+   "output_sha256": "faab4ccd1a11656bd37c18fcc13663f1397a0ab040cc34040bdfbbcfcb1d7d0a"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "policy",
+   "mode": 2,
+   "pos": 118,
+   "bit": 5,
+   "value": 134,
+   "exit_code": 0,
+   "output_sha256": "51c57e8cb95fb1c84e4780ac86a31dd3d95ec62297c6bf35111face42ed36df3"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "receipt",
+   "mode": 0,
+   "pos": 871,
+   "bit": 4,
+   "value": 80,
+   "exit_code": 1,
+   "output_sha256": "dadf16346ccfad5b8c6fe94b9d8d94aaef72cfdeddf5e7b261de924d4a606b61"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "policy",
+   "mode": 0,
+   "pos": 669,
+   "bit": 3,
+   "value": 210,
+   "exit_code": 0,
+   "output_sha256": "db3d58cf875d21c1c52d65521df77cf01214eb7c672f076b5f2e736d7a2f4d17"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "keyRegister",
+   "mode": 1,
+   "pos": 522,
+   "bit": 5,
+   "value": 163,
+   "exit_code": 1,
+   "output_sha256": "0ba4bc6d7c574dd9628a6f26a0e7f06528b20630e2bbdae92567d00b11746287"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "countersignature",
+   "mode": 0,
+   "pos": 132,
+   "bit": 2,
+   "value": 26,
+   "exit_code": 1,
+   "output_sha256": "0622a8e0605dc0b570473964ecef33d15969f32d3f7758311236cd2c90f35ab6"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "receipt",
+   "mode": 0,
+   "pos": 202,
+   "bit": 0,
+   "value": 49,
+   "exit_code": 2,
+   "output_sha256": "74a18dc2323d39bcb4f231f8e69e982392255271f68ce5a1f9ba6c9024bfc061"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "permit",
+   "mode": 2,
+   "pos": 862,
+   "bit": 4,
+   "value": 48,
+   "exit_code": 1,
+   "output_sha256": "78eaba935adf31eadb2d7009eae8e159958db7094e7009e73772188683791355"
+  },
+  {
+   "bundle": "verifier-newer-snapshot-revokes",
+   "object": "receipt",
+   "mode": 1,
+   "pos": 256,
+   "bit": 5,
+   "value": 56,
+   "exit_code": 2,
+   "output_sha256": "c8097338db1146e0b77d6e8e48c038f29f105974d8a4311ab338f1ebabee3764"
   }
  ]
 }

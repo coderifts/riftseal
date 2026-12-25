@@ -5,10 +5,17 @@
 // RFC 9679 thumbprint of the key as subjectKeyIdentifier. P1 simplification: the TSA certificate chain, ESSCertIDv2 (RFC 5816)
 // and id-kp-timeStamping are not checked (see the P1-4 report). Signer: ecdsa-with-SHA256 (ESP256 key) or
 // Ed25519 (RFC 8419: digestAlgorithm id-sha512, message-digest SHA-512 over the eContent).
+// semakor-b-2 (MIP 1.2aw, MIP-DEF-23): the sid is also an issuerAndSerialNumber. Then exactly one certificate of the SignedData
+// `certificates` set has that issuer Name (byte-equal) and serialNumber, and the RFC 9679 thumbprint of its subjectPublicKeyInfo
+// is the token's kid, compared with the pinned key as before; the certificate's signature, validity, extended key usage and chain
+// are not checked (src/x509-min.js). A third signer: ecdsa-with-SHA512 with a P-384 key and SHA-512 (the TSA key role only,
+// src/verifier/keys.js tsaKeyEntry); the message-digest and the signature hash follow the signer's OID.
 import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { parse, sequence, set, explicit, expect, integer, oid, octets, time, DerError, TAG } from './der.js';
-import { keyEntry, sameBytes } from './verifier/keys.js';
+import { tsaKeyEntry, sameBytes } from './verifier/keys.js';
 import { AnchorError, anchorLeafData } from './verifier/anchor.js';
+import { certificateParts, coseKeyFromSpki } from './x509-min.js';
+import { thumbprint } from './thumbprint.js';
 
 export const OID = Object.freeze({
   signedData: '1.2.840.113549.1.7.2',
@@ -18,8 +25,16 @@ export const OID = Object.freeze({
   sha256: '2.16.840.1.101.3.4.2.1',
   sha512: '2.16.840.1.101.3.4.2.3',
   ecdsaWithSha256: '1.2.840.10045.4.3.2',
+  ecdsaWithSha512: '1.2.840.10045.4.3.4',
   ed25519: '1.3.101.112',
 });
+
+/** semakor-b-2: the signer profiles: { sig OID, the key it needs, the digestAlgorithm, the hash of the signature (null: pure Ed25519) }. */
+const SIGNERS = Object.freeze([
+  { sig: OID.ecdsaWithSha256, key: 'ec', curve: 'prime256v1', digest: OID.sha256, md: 'sha256', hash: 'sha256' },
+  { sig: OID.ecdsaWithSha512, key: 'ec', curve: 'secp384r1', digest: OID.sha512, md: 'sha512', hash: 'sha512' },
+  { sig: OID.ed25519, key: 'ed25519', curve: null, digest: OID.sha512, md: 'sha512', hash: null, noParams: true },
+]);
 
 const hash = (alg, b) => new Uint8Array(createHash(alg).update(b).digest());
 const fail = (code, message) => { throw new AnchorError(code, message); };
@@ -63,6 +78,23 @@ export function attributes(signedAttrsNode) {
   return out;
 }
 
+/**
+ * semakor-b-2: the kid of an issuerAndSerialNumber sid: the thumbprint of the key of the one certificate of `certificates` that has
+ * the sid's issuer and serialNumber (null for a key the TSA role does not read: no source matches it); none or more than one is a
+ * format error.
+ */
+function certificateKid(sid, certificates) {
+  const ias = sequence(sid);
+  if (ias.length !== 2) fail('E_ANCHOR_FORMAT', 'issuerAndSerialNumber: issuer and serialNumber');
+  const issuer = expect(ias[0], TAG.SEQUENCE).bytes;
+  integer(ias[1]);
+  const serial = ias[1].value;
+  const matches = certificates.filter((c) => { const p = certificateParts(c); return sameBytes(p.issuer, issuer) && sameBytes(p.serial, serial); });
+  if (matches.length !== 1) fail('E_ANCHOR_FORMAT', `issuerAndSerialNumber: ${matches.length ? 'more than one certificate' : 'no certificate'} of the token has the sid's issuer and serialNumber (MIP-DEF-23)`);
+  const coseKey = coseKeyFromSpki(certificateParts(matches[0]).spki);
+  return coseKey ? thumbprint(coseKey) : null;
+}
+
 /** The token structure; `sidAny`: the interop profile (src/anchor/interop-tsa.js) also accepts an issuerAndSerialNumber sid. */
 export function parseToken(token, { sidAny = false } = {}) {
   const ci = sequence(parse(token));
@@ -78,12 +110,21 @@ export function parseToken(token, { sidAny = false } = {}) {
   // SignerInfo: version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature, [1] unsignedAttrs?
   if (si.length < 6) fail('E_ANCHOR_FORMAT', 'SignerInfo: signedAttrs required');
   const sid = si[1];
-  if (!sidAny && !(sid.cls === 'context' && sid.tag === 0 && !sid.constructed)) fail('E_ANCHOR_FORMAT', 'sid must be a subjectKeyIdentifier ([0]) (key pin)');
+  const ski = sid.cls === 'context' && sid.tag === 0 && !sid.constructed;
+  const ias = sid.cls === 'universal' && sid.tag === TAG.SEQUENCE && sid.constructed;
+  if (!sidAny && !ski && !ias) fail('E_ANCHOR_FORMAT', 'sid must be a subjectKeyIdentifier ([0]) or an issuerAndSerialNumber (MIP-DEF-23)');
+  // semakor-b-2: the [0] IMPLICIT certificates set between encapContentInfo and signerInfos (RFC 5652 §5.1), read only for an
+  // issuerAndSerialNumber sid; its plain Certificate elements (SEQUENCE), the other CertificateChoices are not candidates
+  let kid = sid.value;
+  if (!sidAny && ias) {
+    const field = sd.slice(3, -1).find((n) => n.cls === 'context' && n.tag === 0 && n.constructed);
+    kid = certificateKid(sid, (field?.children ?? []).filter((n) => n.cls === 'universal' && n.tag === TAG.SEQUENCE && n.constructed));
+  }
   const digestAlg = algId(si[2]).oid;
   const signedAttrs = expect(si[3], 0, { cls: 'context', constructed: true });
   const sigAlg = algId(si[4]);
   const signature = octets(si[5]);
-  return { eContent, kid: sid.value, digestAlg, signedAttrs, sigAlg, signature };
+  return { eContent, kid, digestAlg, signedAttrs, sigAlg, signature };
 }
 
 /**
@@ -104,9 +145,19 @@ export function verifyTsaToken(token, receiptSignatureField, anchorSources) {
   }
   // audit-5 (H11): a source list that is not a list is no source (E_ANCHOR_SOURCE), as in the Python verifier, not a TypeError
   const src = (Array.isArray(anchorSources) ? anchorSources : []).filter((s) => s instanceof Map && s.get('kind') === 'tsa')
-    .map((s) => ({ name: s.get('name'), entry: keyEntry(s.get('public_key')) }))
+    .map((s) => ({ name: s.get('name'), entry: tsaKeyEntry(s.get('public_key')) }))
     .find((s) => s.entry && sameBytes(s.entry.kid, t.kid));
   if (!src) fail('E_ANCHOR_SOURCE', 'the token was not issued by a TSA on the policy anchor_sources list');
+  checkTokenSignature(t, src.entry);
+  return { kind: 'tsa', time: info.genTime, source: src.name, token };
+}
+
+/**
+ * semakor-b-2: the signed attributes, the signer profile, the message-digest and the signature of a parsed token (parseToken)
+ * against the key entry of its source (tsaKeyEntry); the step of verifyTsaToken after the source, also called on its own by the
+ * measurement of a token whose imprint is not over a receipt. @throws AnchorError
+ */
+export function checkTokenSignature(t, entry) {
   // a DER error in signedAttrs is also a format error, not an exception (P1b: caught by the Python parity check)
   let md;
   try {
@@ -119,15 +170,15 @@ export function verifyTsaToken(token, receiptSignatureField, anchorSources) {
     if (e instanceof DerError) fail('E_ANCHOR_FORMAT', `DER: ${e.message}`);
     throw e;
   }
-  const keyType = src.entry.key.asymmetricKeyType;
-  const ed = t.sigAlg.oid === OID.ed25519;
-  if (ed ? keyType !== 'ed25519' || t.digestAlg !== OID.sha512 || t.sigAlg.params : t.sigAlg.oid !== OID.ecdsaWithSha256 || keyType !== 'ec' || t.digestAlg !== OID.sha256) {
-    fail('E_ANCHOR_FORMAT', 'unsupported signer: ecdsa-with-SHA256 + SHA-256, or Ed25519 + SHA-512 (RFC 8419 §3.1)');
+  const key = entry.key;
+  const signer = SIGNERS.find((x) => x.sig === t.sigAlg.oid && x.key === key.asymmetricKeyType && (x.curve === null || x.curve === key.asymmetricKeyDetails?.namedCurve)
+    && x.digest === t.digestAlg && !(x.noParams && t.sigAlg.params));
+  if (!signer) {
+    fail('E_ANCHOR_FORMAT', 'unsupported signer: ecdsa-with-SHA256 + SHA-256 (P-256), ecdsa-with-SHA512 + SHA-512 (P-384), or Ed25519 + SHA-512 (RFC 8419 §3.1)');
   }
-  if (!md || !sameBytes(md, hash(ed ? 'sha512' : 'sha256', t.eContent))) fail('E_ANCHOR_FORMAT', 'the message-digest attribute is not the hash of the eContent (RFC 5652 §11.2)');
+  if (!md || !sameBytes(md, hash(signer.md, t.eContent))) fail('E_ANCHOR_FORMAT', 'the message-digest attribute is not the hash of the eContent (RFC 5652 §11.2)');
   // RFC 5652 §5.4: the signature input is the DER of signedAttrs with the EXPLICIT SET OF tag (0x31), not the IMPLICIT [0]
   const tbs = new Uint8Array(t.signedAttrs.bytes); tbs[0] = 0x31;
-  const ok = ed ? cryptoVerify(null, tbs, src.entry.key, t.signature) : cryptoVerify('sha256', tbs, src.entry.key, t.signature);
+  const ok = cryptoVerify(signer.hash, tbs, key, t.signature);
   if (!ok) fail('E_ANCHOR_SIGNATURE', 'the TSA signature is invalid');
-  return { kind: 'tsa', time: info.genTime, source: src.name, token };
 }

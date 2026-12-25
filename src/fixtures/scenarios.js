@@ -7,7 +7,7 @@ import { sigStructure, signWith } from '../cose.js';
 import { digest } from '../digest.js';
 import { T0, M, fixed, JTI, fixtureRecord, keyEntry } from './build.js';
 import { kstate, DEFAULT_KSS, signObject } from './bundle-build.js';
-import { otherImprint } from './tsa-build.js';
+import { otherImprint, p384TsaSigner, caCertificate } from './tsa-build.js';
 
 const set = (pairs) => (m) => { const c = new Map(m); for (const [k, v] of pairs) c.set(k, v); return c; };
 const pipe = (...fns) => (m, ctx) => fns.reduce((x, f) => f(x, ctx), m);
@@ -330,6 +330,30 @@ export function scenarios() {
   add('tsa-bad-signature', [], { anchor: null, tsa: { badSignature: true } }, tsaBroken('E_ANCHOR_SIGNATURE'), 'RFC 5652 §5.4: the TSA signature is invalid');
   add('tsa-malformed-signed-attributes', [], { anchor: null, tsa: { malformedAttrs: true } }, tsaBroken('E_ANCHOR_FORMAT'),
     'MIP-VER-29 (1.2ak): a DER error in the anchor is a format error, the receipt is unanchored (the P1b Python parity caught the JS exception)');
+  // semakor-b-2 (MIP 1.2aw, MIP-DEF-23): the issuerAndSerialNumber sid matched to a certificate of the token, and the P-384 signer
+  const ANCHOR_CERT = caCertificate('anchor-tsa.cert.pem');
+  const OTHER_CERT = caCertificate('tsa.cert.pem');
+  const P384 = p384TsaSigner();
+  const ias = (o = {}) => ({ anchor: null, tsa: { sid: 'ias', iasCertificate: ANCHOR_CERT, certificates: [ANCHOR_CERT, OTHER_CERT], ...o } });
+  const tsaP384 = (p) => { const c = new Map(p); c.set('anchor_sources', [...p.get('anchor_sources').filter((x) => x.get('kind') !== 'tsa'), M([['kind', 'tsa'], ['name', 'tsa-p384-test'], ['public_key', P384.coseKey]])]); return c; };
+  const p384 = (o = {}) => ({ anchor: null, policy: tsaP384, tsa: { signerKey: P384, sid: 'ias', iasCertificate: P384.certificate, certificates: [P384.certificate], ...o } });
+  const TSA_OK = ok('request', { ceiling: 'request_row', countersigner: 'SIGNATURE_VALID', log: 'unproven' });
+  add('tsa-ias-cert-match', ['MIP-CONF-915'], ias(), TSA_OK,
+    'MIP-DEF-23 (1.2aw): an issuerAndSerialNumber sid; the one certificate of the token with that issuer and serial carries the pinned key, so the token anchors the receipt');
+  add('tsa-ias-no-certificate', ['MIP-CONF-916'], ias({ certificates: undefined }), tsaBroken('E_ANCHOR_FORMAT'),
+    'MIP-DEF-23 (1.2aw): an issuerAndSerialNumber sid and no certificates set: no certificate names the key');
+  add('tsa-ias-serial-mismatch', ['MIP-CONF-917'], ias({ serialDelta: 1, certificates: [ANCHOR_CERT] }), tsaBroken('E_ANCHOR_FORMAT'),
+    'MIP-DEF-23 (1.2aw): the certificate has the sid issuer and another serialNumber: no certificate matches');
+  add('tsa-ias-unpinned-key', ['MIP-CONF-918'], ias({ iasCertificate: OTHER_CERT, certificates: [OTHER_CERT] }), tsaBroken('E_ANCHOR_SOURCE'),
+    'MIP-DEF-23 (1.2aw): the matching certificate carries a key the policy anchor_sources does not pin');
+  add('tsa-ias-two-matches', ['MIP-CONF-919'], ias({ certificates: [ANCHOR_CERT, ANCHOR_CERT] }), tsaBroken('E_ANCHOR_FORMAT'),
+    'MIP-DEF-23 (1.2aw): two certificates of the token have the sid issuer and serial: the key is not decided');
+  add('tsa-p384-sha512-valid', ['MIP-CONF-920'], p384(), TSA_OK,
+    'MIP-OBJ-28 (1.2aw): ecdsa-with-SHA512 with the pinned P-384 TSA key and the SHA-512 digest anchors the receipt');
+  add('tsa-p384-wrong-hash', ['MIP-CONF-921'], p384({ sigHash: 'sha256' }), tsaBroken('E_ANCHOR_SIGNATURE'),
+    'MIP-OBJ-28 (1.2aw): the P-384 signature is over SHA-256 while the signer OID names SHA-512: the hash follows the OID');
+  add('tsa-p384-key-outside-tsa-role', ['MIP-CONF-922'], { pinIssuerExtra: [P384] }, malformed('E_PIN'),
+    'MIP-DEF-23 (1.2aw): a P-384 key is read only as a TSA key; in the pin issuer_keys it is not a supported COSE_Key');
   add('valid-log-consistent.v1', ['MIP-CONF-333'], { logConsistency: {} }, ok('request', { ceiling: 'request_row', log: 'proven' }),
     'MIP-VER-20: RFC 6962 §2.1.2 consistency proof from the pinned previous root (2 leaves) to the anchor root (4 leaves)');
   add('log-consistency-bad-proof', [], { logConsistency: { badPath: true } }, ok('request', { log: 'unproven', reasons: ['E_LOG_CONSISTENCY'] }), 'MIP-VER-20: bad consistency proof → unproven');

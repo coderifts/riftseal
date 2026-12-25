@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { encode, CborError } from './cbor.js';
 
 export const KTY = { OKP: 1, EC2: 2 };
-export const CRV = { P256: 1, Ed25519: 6 };
+// semakor-b-2: P-384 (COSE crv 2) for the RFC 3161 TSA key only (src/verifier/keys.js tsaKeyFromCose); the other key roles stay P-256 / Ed25519
+export const CRV = { P256: 1, P384: 2, Ed25519: 6 };
 
 function bstr(v, name) {
   if (!(v instanceof Uint8Array)) throw new CborError('E_KEY', `the ${name} parameter must be a bstr`);
@@ -30,10 +31,11 @@ export function thumbprint(coseKey) {
 
 function b64u(s) { return new Uint8Array(Buffer.from(s, 'base64url')); }
 
-/** The COSE_Key form of a node:crypto public (or private) KeyObject (Ed25519 to OKP, P-256 to EC2). */
+/** The COSE_Key form of a node:crypto public (or private) KeyObject (Ed25519 to OKP, P-256 and, semakor-b-2, P-384 to EC2). */
 export function coseKeyFromKeyObject(keyObject) {
   const jwk = keyObject.export({ format: 'jwk' });
   if (jwk.kty === 'OKP' && jwk.crv === 'Ed25519') return new Map([[1, KTY.OKP], [-1, CRV.Ed25519], [-2, b64u(jwk.x)]]);
   if (jwk.kty === 'EC' && jwk.crv === 'P-256') return new Map([[1, KTY.EC2], [-1, CRV.P256], [-2, b64u(jwk.x)], [-3, b64u(jwk.y)]]);
+  if (jwk.kty === 'EC' && jwk.crv === 'P-384') return new Map([[1, KTY.EC2], [-1, CRV.P384], [-2, b64u(jwk.x)], [-3, b64u(jwk.y)]]);
   throw new CborError('E_KEY', `unsupported key: ${jwk.kty}/${jwk.crv}`);
 }

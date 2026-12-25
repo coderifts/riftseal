@@ -2,14 +2,15 @@
 // (src/issuer/github/tsa-client.js timeStampReq), signs a token with the fixture builder (src/fixtures/tsa-build.js) and the conformance
 // test TSA key (conformance/keys/anchor-tsa.esp256.json, the policy's tsa element in the fixture policy), and answers a TimeStampResp.
 // The options make the faults of the tests: another signer, another nonce, a refused status, another HTTP status, and (release-021-1)
-// a reply of the test's own bytes in place of the TimeStampResp.
+// a reply of the test's own bytes in place of the TimeStampResp, and (semakor-b-2) `token`, more options of the token builder (src/fixtures/
+// tsa-build.js: signerKey, sid, iasCertificate, certificates).
 import { createServer } from 'node:http';
 import { parse, sequence, integer, octets } from '../../src/der.js';
 import { buildTsaToken } from '../../src/fixtures/tsa-build.js';
 import { seq, int } from '../../src/fixtures/der-write.js';
 
-/** @param o { now () => s, signer ('anchorTsa'), nonce (n) => n, status (0), http (200), reply (null: the TimeStampResp) } @returns { url, requests, close } */
-export async function fakeTsa(keys, { now, signer = 'anchorTsa', nonce = (n) => n, status = 0, http = 200, reply: given = null } = {}) {
+/** @param o { now () => s, signer ('anchorTsa'), nonce (n) => n, status (0), http (200), reply (null: the TimeStampResp), token ({}: more buildTsaToken options) } @returns { url, requests, close } */
+export async function fakeTsa(keys, { now, signer = 'anchorTsa', nonce = (n) => n, status = 0, http = 200, reply: given = null, token: more = {} } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     const parts = [];
@@ -20,7 +21,7 @@ export async function fakeTsa(keys, { now, signer = 'anchorTsa', nonce = (n) => 
       const imprint = octets(sequence(r[1])[1]);
       const n = integer(r[2]);
       requests.push({ type: req.headers['content-type'], imprint, nonce: n });
-      const token = buildTsaToken(keys, null, { signer, imprint, genTime: now(), nonce: nonce(n) });
+      const token = buildTsaToken(keys, null, { signer, imprint, genTime: now(), nonce: nonce(n), ...more });
       const reply = given ?? (status === 0 ? seq(seq(int(0)), token) : seq(seq(int(status))));
       res.writeHead(http, { 'content-type': 'application/timestamp-reply' });
       res.end(Buffer.from(reply));

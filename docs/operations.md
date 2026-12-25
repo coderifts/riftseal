@@ -133,7 +133,7 @@ operator's choice: the policy's `anchor_sources` names it by its key (an element
 file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` URL; the policy element carries no address).
 
 - `riftseal-provision anchor-sources set-tsa <url> <TSA public key file>` signs the policy with that element (the key of the file,
-  a PEM or DER SubjectPublicKeyInfo, Ed25519 or P-256; the URL's host as its name; a tsa element before is replaced, nothing else
+  a PEM or DER SubjectPublicKeyInfo, Ed25519, P-256 or, since 0.3.0, P-384; the URL's host as its name; a tsa element before is replaced, nothing else
   in the policy changes but its `iat`), and with it the next `mandate_version` and its history element, as `nts-sources set` does:
   every changed line is starred and the signature follows an explicit "yes". It then writes the URL line into
   `runtime/riftseal.env`; the env step keeps that line when it writes the file again, and a later sign step keeps the
@@ -150,9 +150,12 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
 - The TSA address may be `http`. A party on the path can drop or alter the reply, which leaves the receipt unanchored and
   writes one `anchor_unavailable` alert, and it cannot place a token on the receipt, because the token is checked against the key
   pinned in the policy before it is written.
-- The token pins the TSA's key directly (the SignerInfo names the key's RFC 9679 thumbprint as its subjectKeyIdentifier,
-  MIP-DEF-23). A public TSA that names its certificate by issuer and serial number is not read by this profile yet; a qualified
-  TSA with its certificate chain is the next round's.
+- The token pins the TSA's key directly (MIP-DEF-23). The SignerInfo names its signer either by the key's RFC 9679 thumbprint as
+  its subjectKeyIdentifier, or by issuer and serial number; in the second form the token's own certificate with that issuer and
+  serial number names the key, and that key is compared with the pinned one. The certificate is not checked: its signature, its
+  validity, its extended key usage and its chain are not verified, so a token is accepted only under a pin of its key. The
+  signers read are ecdsa-with-SHA256 with a P-256 key, Ed25519, and ecdsa-with-SHA512 with a P-384 key; RSA and
+  ecdsa-with-SHA384 are not read. A qualified TSA with its certificate chain is the next round's.
 - On the hosted path, where the receipts are observe receipts, the token does not raise `proves` above `decision`; it fixes the
   receipt's time by a third party, so that a verification after `not_after + anchor_grace` keeps that time.
 

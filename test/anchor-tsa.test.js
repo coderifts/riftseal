@@ -32,3 +32,58 @@ test('rejected: other imprint, other receipt, unlisted TSA, bad signature, the l
   assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signer: 'anchorLog' }), sig, sources)), 'E_ANCHOR_SOURCE');
   assert.equal(code(() => verifyTsaToken(new Uint8Array([0x30, 0x80, 0, 0]), sig, sources)), 'E_ANCHOR_FORMAT');
 });
+
+// semakor-b-2 (MIP 1.2aw, MIP-DEF-23): the issuerAndSerialNumber sid, the certificate set, the P-384 signer and its role limit
+import { generateKeyPairSync } from 'node:crypto';
+import { parseToken } from '../src/anchor-tsa.js';
+import { p384TsaSigner, caCertificate } from '../src/fixtures/tsa-build.js';
+import { keyFromCose, keyEntry, tsaKeyEntry, pinnedKeys } from '../src/verifier/keys.js';
+import { coseKeyFromSpki, certificateParts } from '../src/x509-min.js';
+import { thumbprint } from '../src/thumbprint.js';
+import { parse } from '../src/der.js';
+import { encode } from '../src/cbor.js';
+
+const P384 = p384TsaSigner();
+const ANCHOR_CERT = caCertificate('anchor-tsa.cert.pem');
+const hexOf = (b) => Buffer.from(b).toString('hex');
+
+test('MIP-CONF-915 issuerAndSerialNumber sid: the kid is the RFC 9679 thumbprint of the one matching certificate\'s key; a subjectKeyIdentifier sid keeps its value', () => {
+  const ias = parseToken(buildTsaToken(keys, sig, { genTime: T0, sid: 'ias', iasCertificate: ANCHOR_CERT, certificates: [ANCHOR_CERT, caCertificate('tsa.cert.pem')] }));
+  assert.equal(hexOf(ias.kid), hexOf(keys.anchorTsa.kid));
+  assert.equal(hexOf(parseToken(buildTsaToken(keys, sig, { genTime: T0 })).kid), hexOf(keys.anchorTsa.kid));
+  // the certificate parts: serial 08 (conformance/keys/ca/anchor-tsa.cert.pem), the key of the anchor TSA test key
+  const parts = certificateParts(parse(ANCHOR_CERT));
+  assert.equal(hexOf(parts.serial), '08');
+  assert.equal(hexOf(thumbprint(coseKeyFromSpki(parts.spki))), hexOf(keys.anchorTsa.kid));
+});
+
+test('MIP-CONF-916, MIP-CONF-917, MIP-CONF-918, MIP-CONF-919 issuerAndSerialNumber refusals: no certificates set, another serial, an unpinned certificate key, two matching certificates, a certificate that is not DER of a Certificate', () => {
+  const t = (o) => code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, sid: 'ias', iasCertificate: ANCHOR_CERT, ...o }), sig, sources));
+  assert.equal(t({}), 'E_ANCHOR_FORMAT');
+  assert.equal(t({ serialDelta: 1, certificates: [ANCHOR_CERT] }), 'E_ANCHOR_FORMAT');
+  assert.equal(t({ iasCertificate: caCertificate('tsa.cert.pem'), certificates: [caCertificate('tsa.cert.pem')] }), 'E_ANCHOR_SOURCE');
+  assert.equal(t({ certificates: [ANCHOR_CERT, ANCHOR_CERT] }), 'E_ANCHOR_FORMAT');
+  // a SEQUENCE in the set that is not a Certificate: a format error, not an exception
+  assert.equal(t({ certificates: [ANCHOR_CERT, Uint8Array.of(0x30, 0x03, 0x02, 0x01, 0x01)] }), 'E_ANCHOR_FORMAT');
+  // a certificate key the TSA role does not read (RSA) gives no kid: no source
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' });
+  assert.equal(coseKeyFromSpki(parse(new Uint8Array(rsa))), null);
+});
+
+test('MIP-CONF-920, MIP-CONF-921 P-384 signer: ecdsa-with-SHA512 + SHA-512 with the pinned P-384 key (both sid forms); a signature over SHA-256 under the SHA-512 OID and ecdsa-with-SHA256 with a P-384 key are refused', () => {
+  const p384Sources = [M([['kind', 'tsa'], ['name', 'tsa-p384'], ['public_key', P384.coseKey]])];
+  assert.equal(verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0 + 5, signerKey: P384 }), sig, p384Sources).time, T0 + 5);
+  assert.equal(verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0 + 6, signerKey: P384, sid: 'ias', iasCertificate: P384.certificate, certificates: [P384.certificate] }), sig, p384Sources).time, T0 + 6);
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signerKey: P384, sigHash: 'sha256' }), sig, p384Sources)), 'E_ANCHOR_SIGNATURE');
+  // the P-256 profile does not take a P-384 key: the anchorTsa token checked against the P-384 key's thumbprint (kid swapped)
+  const wrongProfile = { ...P384, kid: P384.kid, curve: 'P-256', doc: { jwk: { kty: 'EC' } }, signRaw: keys.anchorTsa.signRaw };
+  assert.equal(code(() => verifyTsaToken(buildTsaToken(keys, sig, { genTime: T0, signerKey: wrongProfile }), sig, p384Sources)), 'E_ANCHOR_FORMAT');
+});
+
+test('MIP-CONF-922 the P-384 key is read only in the TSA role: keyFromCose and keyEntry (issuer, owner, executor, pin keys) refuse it, tsaKeyEntry reads it; a pin issuer_keys entry with it is not a supported COSE_Key', () => {
+  assert.equal(keyFromCose(P384.coseKey), null);
+  assert.equal(keyEntry(P384.coseKey), null);
+  assert.equal(hexOf(tsaKeyEntry(P384.coseKey).kid), hexOf(P384.kid));
+  assert.equal(hexOf(tsaKeyEntry(keys.anchorTsa.coseKey).kid), hexOf(keys.anchorTsa.kid), 'the earlier TSA keys stay');
+  assert.throws(() => pinnedKeys([{ kid: hexOf(P384.kid), cose_key: hexOf(encode(P384.coseKey)) }], 'issuer_keys'), /issuer_keys\[0\] is not a supported COSE_Key/);
+});

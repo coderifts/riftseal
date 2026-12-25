@@ -1,0 +1,22 @@
+{
+  "bundle": "tsa-ias-unpinned-key",
+  "conf": [
+    "MIP-CONF-918"
+  ],
+  "note": "MIP-DEF-23 (1.2aw): the matching certificate carries a key the policy anchor_sources does not pin",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_SOURCE",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

@@ -1,12 +1,13 @@
 // Covers: no CONF row; semakor-a-4 (T4b, MIP-PROTO-50): `riftseal-provision anchor-sources show | set-tsa <url> <key file>`
 // (src/provision/anchor-sources.js) on a synthetic deployment against the P3 mock GitHub: the policy with the tsa element (its key, the
 // URL's host as its name), the next mandate version and its chained history element, the URL line in riftseal.env; the refusals (before
-// sign, a URL that is not http(s), a key that is not Ed25519 or P-256, an answer that is not "yes"); a later sign keeps the anchor_sources;
-// status and show name them; and the env step keeps the URL line.
+// sign, a URL that is not http(s), a key that is not Ed25519, P-256 or P-384, an answer that is not "yes"); a later sign keeps the anchor_sources;
+// status and show name them; and the env step keeps the URL line. semakor-b-2: a P-384 key (PEM and DER SubjectPublicKeyInfo) is accepted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
 import { join } from 'node:path';
 import { decode } from '../src/cbor.js';
 import { coseKeyFromKeyObject, thumbprint } from '../src/thumbprint.js';
@@ -68,13 +69,14 @@ test('semakor-a-4 anchor-sources set-tsa: the policy\'s anchor_sources gets the 
   });
 });
 
-test('semakor-a-4 anchor-sources set-tsa refusals: a URL that is not http(s), a key file that is not a public key or not Ed25519 / P-256, an answer that is not "yes"; nothing is written', async () => {
+test('semakor-a-4 anchor-sources set-tsa refusals: a URL that is not http(s), a key file that is not a public key or not Ed25519 / P-256 / P-384, an answer that is not "yes"; nothing is written', async () => {
   await signedDeployment(async ({ gw, m }) => {
     const policy = readFileSync(join(m.runtimeDir, 'policy.cose'));
     writeFileSync(join(m.baseDir, 'rsa.pem'), generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' }));
     writeFileSync(join(m.baseDir, 'junk.pem'), 'not a key\n');
+    writeFileSync(join(m.baseDir, 'p521.pem'), generateKeyPairSync('ec', { namedCurve: 'secp521r1' }).publicKey.export({ type: 'spki', format: 'pem' }));
     for (const [args, re] of [[['ftp://tsa.example.test', 'tsa.pem'], /is not an http:\/\/ or https:\/\/ URL/], [['https://tsa.example.test', 'junk.pem'], /is not a public key/],
-      [['https://tsa.example.test', 'rsa.pem'], /is rsa, not Ed25519 or P-256/]]) {
+      [['https://tsa.example.test', 'rsa.pem'], /is rsa, not Ed25519, P-256 or P-384/], [['https://tsa.example.test', 'p521.pem'], /is ec secp521r1, not Ed25519, P-256 or P-384/]]) {
       const r = await provision(gw, m, ['anchor-sources', 'set-tsa', ...args]);
       assert.equal(r.code, 1, args.join(' '));
       assert.match(r.err, re);
@@ -85,5 +87,21 @@ test('semakor-a-4 anchor-sources set-tsa refusals: a URL that is not http(s), a 
     assert.deepEqual(readFileSync(join(m.runtimeDir, 'policy.cose')), policy, 'nothing was written');
     const usage = await provision(gw, m, ['anchor-sources', 'set-tsa', 'https://tsa.example.test']);
     assert.equal(usage.code, 2);
+  });
+});
+
+test('semakor-b-2 anchor-sources set-tsa: a P-384 TSA key, as a PEM and as a DER SubjectPublicKeyInfo (the key of conformance/keys/ca/tsa-p384.cert.pem), becomes the policy tsa element: EC2, crv 2, its RFC 9679 thumbprint the certificate key\'s', async () => {
+  await signedDeployment(async ({ gw, m }) => {
+    const key = new X509Certificate(readFileSync(new URL('../conformance/keys/ca/tsa-p384.cert.pem', import.meta.url))).publicKey;
+    writeFileSync(join(m.baseDir, 'p384.pem'), key.export({ type: 'spki', format: 'pem' }));
+    writeFileSync(join(m.baseDir, 'p384.der'), key.export({ type: 'spki', format: 'der' }));
+    for (const file of ['p384.pem', 'p384.der']) {
+      gw.clock.t += 60;
+      const r = await provision(gw, m, ['anchor-sources', 'set-tsa', 'https://tsa-p384.example.test/tsr', file], YES);
+      assert.equal(r.code, 0, r.err);
+      const tsa = policyOf(m).get('anchor_sources').find((s) => s.get('kind') === 'tsa');
+      assert.deepEqual([tsa.get('public_key').get(1), tsa.get('public_key').get(-1), tsa.get('public_key').get(-2).length], [2, 2, 48], file);
+      assert.equal(hex(thumbprint(tsa.get('public_key'))), hex(thumbprint(coseKeyFromKeyObject(key))), file);
+    }
   });
 });

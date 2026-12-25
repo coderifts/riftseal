@@ -1,0 +1,22 @@
+{
+  "bundle": "tsa-ias-no-certificate",
+  "conf": [
+    "MIP-CONF-916"
+  ],
+  "note": "MIP-DEF-23 (1.2aw): an issuerAndSerialNumber sid and no certificates set: no certificate names the key",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "pending",
+    "countersigner": "SIGNATURE_OR_PERMIT_INVALID",
+    "key": "not_evaluated",
+    "mandate": "not_evaluated",
+    "proves": "decision",
+    "ceiling": "decision_countersign",
+    "reasons": [
+      "E_ANCHOR_FORMAT",
+      "E_COUNTERSIGN_ANCHOR"
+    ]
+  }
+}

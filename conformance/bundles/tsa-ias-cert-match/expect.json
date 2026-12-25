@@ -1,0 +1,19 @@
+{
+  "bundle": "tsa-ias-cert-match",
+  "conf": [
+    "MIP-CONF-915"
+  ],
+  "note": "MIP-DEF-23 (1.2aw): an issuerAndSerialNumber sid; the one certificate of the token with that issuer and serial carries the pinned key, so the token anchors the receipt",
+  "expect": {
+    "exit": 0,
+    "executor": "SIGNATURE_VALID",
+    "issuer": "SIGNATURE_VALID",
+    "countersign": "valid",
+    "key": "evaluated",
+    "mandate": "evaluated",
+    "proves": "request",
+    "ceiling": "request_row",
+    "countersigner": "SIGNATURE_VALID",
+    "log": "unproven"
+  }
+}

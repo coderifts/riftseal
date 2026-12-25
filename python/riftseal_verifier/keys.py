@@ -2,7 +2,7 @@
 import re
 
 from .cbor import decode
-from .thumbprint import thumbprint, public_key_from_cose
+from .thumbprint import thumbprint, public_key_from_cose, tsa_public_key_from_cose
 
 
 class KeyEntry:
@@ -17,6 +17,14 @@ def key_entry(cose_key, extra=None):
     if key is None:
         return None
     return KeyEntry(thumbprint(cose_key), cose_key, key, extra)
+
+
+def tsa_key_entry(cose_key):
+    """semakor-b-2: the key entry of a TSA key (tsa_public_key_from_cose: also P-384), or None; the JS tsaKeyEntry."""
+    key = tsa_public_key_from_cose(cose_key)
+    if key is None:
+        return None
+    return KeyEntry(thumbprint(cose_key), cose_key, key)
 
 
 # audit-5 (M19): a hex string of whole bytes, either case (the pin's hex list rule); no prefix, no whitespace, not empty

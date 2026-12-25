@@ -45,6 +45,7 @@ import { verifyBundle } from '../src/verifier/index.js';
 import { readCheckpoints, pinHeadOf, RECEIPT_CHECKPOINTS_FILE } from '../src/issuer/github/receipt-checkpoint.js';
 import { pinExtend } from '../src/provision/pin-extend.js';
 import { fakeTsa } from './p3/fake-tsa.js';
+import { p384TsaSigner } from '../src/fixtures/tsa-build.js';
 import { createPublicKey } from 'node:crypto';
 
 import { RUNTIME_MODULE, UID, deployment, cli, reattest, PINNED_POLICY, TSA_POLICY } from './p3/hosted-runtime-world.js';
@@ -1826,4 +1827,34 @@ test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer, a toke
     assert.match(anchorAlerts(d).at(-1).detail.message, /the reply is not a TimeStampResp \(nesting deeper than 32 levels\)/);
     assert.equal(anchorAlerts(d).length, 4, 'one line per cause');
   }, { env: { RIFTSEAL_RUNTIME_TSA_URL: `http://127.0.0.1:${port}/tsa` }, policy: TSA_POLICY });
+});
+
+// semakor-b-2 (MIP 1.2aw, MIP-DEF-23): the hosted anchoring with a token of the P-384 TSA key that names its signer by
+// issuerAndSerialNumber and carries its certificate (the public TSA shape)
+test('MIP-CONF-923 hosted: a TSA answering with an issuerAndSerialNumber sid, its certificate in the token and an ecdsa-with-SHA512 P-384 signature: the receipt carries the token (270) before it is written, the countersignature is anchored with the same token, the bundle verifies (exit 0, anchor tsa)', async () => {
+  const P384 = p384TsaSigner();
+  const policy = (p) => {
+    TSA_POLICY(p);
+    p.set('anchor_sources', [...p.get('anchor_sources').filter((x) => x.get('kind') !== 'tsa'), new Map([['kind', 'tsa'], ['name', 'tsa-p384-test'], ['public_key', P384.coseKey]])]);
+    return p;
+  };
+  await hostedRun(async ({ gw, d, serve }) => {
+    const tsa = await fakeTsa(gw.K, { now: gw.now, token: { signerKey: P384, sid: 'ias', iasCertificate: P384.certificate, certificates: [P384.certificate] } });
+    try {
+      d.env.RIFTSEAL_RUNTIME_TSA_URL = tsa.url;
+      const run = await serve(1);
+      assert.equal(run.code, 0, run.err);
+      assert.equal(tsa.requests.length, 1);
+    } finally { await tsa.close(); }
+    const [name] = receiptsOf(d);
+    const receipt = coseOf(d, name, 'receipt.cose');
+    assert.ok(receipt[1].get(270) instanceof Uint8Array, 'the token in the receipt header 270');
+    const cs = coseOf(d, name, 'countersignature.cose');
+    assert.equal(decode(cs[2]).get('countersign_time'), 'anchored');
+    assert.deepEqual(Buffer.from(cs[1].get(270)), Buffer.from(receipt[1].get(270)));
+    const v = verifyBundle(loadBundleFile(join(d.receiptDir, name, 'bundle.cbor')));
+    assert.equal(v.exitCode, 0, JSON.stringify(v.detail.reasons));
+    assert.deepEqual([v.detail.anchor_kind, v.output.countersign], ['tsa', 'valid']);
+    assert.deepEqual(anchorAlerts(d), [], 'no anchor_unavailable alert');
+  }, { policy });
 });

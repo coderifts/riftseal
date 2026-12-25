@@ -154,7 +154,8 @@ export function buildBundle(keys, o = {}) {
   const pinKey = (k) => ({ kid: hex(k.kid), cose_key: hex(encode(k.coseKey)) });
   files['pin.json'] = {
     owner_keys: (o.pinOwners ?? ['owner']).map((n) => pinKey(keys[n])),
-    issuer_keys: ['issuer', 'issuer2'].map((n) => pinKey(keys[n])),
+    // semakor-b-2: `pinIssuerExtra`, key objects appended to issuer_keys (the P-384 key outside the TSA role); none by default
+    issuer_keys: [...['issuer', 'issuer2'].map((n) => pinKey(keys[n])), ...(o.pinIssuerExtra ?? []).map(pinKey)],
     mandate_history: ownHistory.map(hex),
     key_status_snapshots: ownKss.map(hex),
     ...(o.pinSpec !== undefined ? { spec_version: o.pinSpec } : {}),

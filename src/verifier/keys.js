@@ -29,6 +29,32 @@ export function keyEntry(coseKey) {
   return { kid: thumbprint(coseKey), coseKey, key };
 }
 
+/**
+ * semakor-b-2 (MIP-DEF-23): the key of an RFC 3161 TSA (the policy `anchor_sources` `kind: tsa` entry, the token's signer): the keys
+ * of keyFromCose and, for this role only, EC2 P-384 (crv 2, x and y 48 bytes each). No other key role reads it: the issuer, owner,
+ * executor and pin keys stay Ed25519 / P-256 (keyFromCose).
+ */
+export function tsaKeyFromCose(coseKey) {
+  const key = keyFromCose(coseKey);
+  if (key || !(coseKey instanceof Map)) return key;
+  try {
+    const kty = coseKey.get(1); const crv = coseKey.get(-1); const x = coseKey.get(-2); const y = coseKey.get(-3);
+    if (kty === KTY.EC2 && crv === CRV.P384 && x instanceof Uint8Array && y instanceof Uint8Array && x.length === 48 && y.length === 48) {
+      return createPublicKey({ key: { kty: 'EC', crv: 'P-384', x: b64u(x), y: b64u(y) }, format: 'jwk' });
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** semakor-b-2: the key entry of a TSA key (tsaKeyFromCose), {kid, coseKey, key}, or null. */
+export function tsaKeyEntry(coseKey) {
+  const key = tsaKeyFromCose(coseKey);
+  if (!key) return null;
+  return { kid: thumbprint(coseKey), coseKey, key };
+}
+
 /** audit-5 (M19): a hex string of whole bytes, either case (the pin's hexList rule); no prefix, no whitespace, not empty. */
 export const HEX_BYTES = /^(?:[0-9a-fA-F]{2})+$/;
 
