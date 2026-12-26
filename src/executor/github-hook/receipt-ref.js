@@ -21,6 +21,8 @@ const failed = (message, r) => Object.assign(new ChainError(message), { httpStat
 /** The receipt ref, a branch of the Permit repository (GitHub rulesets protect refs/heads/ patterns only, U-187). */
 export const RECEIPT_REF = RECEIPT_BRANCH;
 export const receiptPath = (jtiHex) => `receipts/${jtiHex}/bundle.cbor`;
+/** t6b-sidecar (MIP-GIT-31): the evidence sidecar of the receipt, beside its bundle. */
+export const sidecarPath = (jtiHex) => `receipts/${jtiHex}/sidecar.cose`;
 /** The default web address of the repositories (the commit and blob URLs of the check run summary). */
 export const GITHUB_WEB = 'https://github.com';
 
@@ -44,16 +46,35 @@ export function contentsBytes(body) {
 
 /** The web URL of the published bundle at its commit. */
 export const receiptUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}/${repo.owner}/${repo.repo}/blob/${commitOid}/${receiptPath(jtiHex)}`;
+/** t6b-sidecar: the web URL of the published sidecar at its commit. */
+export const sidecarUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}/${repo.owner}/${repo.repo}/blob/${commitOid}/${sidecarPath(jtiHex)}`;
+
+const BUNDLE = { path: receiptPath, url: receiptUrl, label: 'receipt', file: 'bundle.cbor', other: 'refuse' };
+const SIDECAR = { path: sidecarPath, url: sidecarUrl, label: 'sidecar', file: 'sidecar.cose', other: 'keep' };
 
 /**
  * Publishes the bundle of `jti` (with the executor's publishing App). @returns { commit (the commit that carries the bundle), blob,
  * path, url, attempts, existing (true: the same bytes were already published) }
  */
 export async function publishReceiptBundle(app, repo, { jti, bytes, web = GITHUB_WEB }) {
+  return publishFile(app, repo, { jti, bytes, web }, BUNDLE);
+}
+
+/**
+ * t6b-sidecar (MIP-GIT-31): publishes the evidence sidecar of `jti` at receipts/<jti>/sidecar.cose, with the bundle's pattern (append
+ * only, `force: false`, rebuilt after HTTP 422). One sidecar per jti: the same bytes again add no commit; other bytes for a jti whose
+ * sidecar is published add no commit either, and the published one stands (more than one sidecar can be signed for a receipt, a reader
+ * takes the published one): the result names it with `differs: true`. @returns as publishReceiptBundle, and `differs`
+ */
+export async function publishSidecar(app, repo, { jti, bytes, web = GITHUB_WEB }) {
+  return publishFile(app, repo, { jti, bytes, web }, SIDECAR);
+}
+
+async function publishFile(app, repo, { jti, bytes, web }, kind) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const r = await publishOnce(app, repo, { jti, bytes });
-      return { ...r, url: receiptUrl(repo, r.commit, jti, web), attempts: attempt };
+      const r = await publishOnce(app, repo, { jti, bytes }, kind);
+      return { ...r, url: kind.url(repo, r.commit, jti, web), attempts: attempt };
     } catch (e) {
       if (e instanceof ChainError && e.status === 422 && attempt >= PUBLISH_RETRIES) {
         throw Object.assign(new ChainError(`receipt ref update: HTTP 422 on all ${PUBLISH_RETRIES} attempts (the fast-forward was refused each time): ${RECEIPT_REF} did not move; each attempt created its blob, its tree and its commit in the repository, without a ref`), { status: 422 });
@@ -82,9 +103,9 @@ async function carrier(app, base, head, path, blob) {
   return oid;
 }
 
-async function publishOnce(app, repo, { jti, bytes }) {
+async function publishOnce(app, repo, { jti, bytes }, kind) {
   const base = `/repos/${repo.owner}/${repo.repo}`;
-  const path = receiptPath(jti);
+  const path = kind.path(jti);
   const blob = gitBlobOid(bytes);
   const want = sha256(bytes);
   const cur = await app.call('GET', `${base}/git/ref/${refName}`);
@@ -99,6 +120,8 @@ async function publishOnce(app, repo, { jti, bytes }) {
       const got = contentsBytes(at.body);
       const have = got === null ? null : sha256(got);
       if (have === want) return { commit: await carrier(app, base, head, path, blob), blob, path, existing: true };
+      // t6b-sidecar: a published sidecar stands; another one for its jti adds no commit
+      if (kind.other === 'keep') return { commit: await carrier(app, base, head, path, at.body?.sha), blob: at.body?.sha, path, existing: true, differs: true };
       const what = have === null ? `the contents answer carries no base64 content of its stated size (blob ${at.body?.sha})` : `sha256 ${have}, blob ${at.body?.sha}`;
       throw Object.assign(new ChainError(`${RECEIPT_REF} already carries another receipt bundle for jti ${jti} (${path}: ${what}, not sha256 ${want}); a jti has one receipt bundle`), { final: true });
     }
@@ -112,7 +135,7 @@ async function publishOnce(app, repo, { jti, bytes }) {
   const entry = [{ path, mode: '100644', type: 'blob', sha: b.body.sha }];
   const t = await app.call('POST', `${base}/git/trees`, { body: baseTree ? { base_tree: baseTree, tree: entry } : { tree: entry } });
   if (t.status !== 201) throw failed(`tree: ${httpOf(t)}`, t);
-  const c = await app.call('POST', `${base}/git/commits`, { body: { message: `receipt ${jti}\n\nbundle.cbor sha256 ${want}`, tree: t.body.sha, parents: head ? [head] : [] } });
+  const c = await app.call('POST', `${base}/git/commits`, { body: { message: `${kind.label} ${jti}\n\n${kind.file} sha256 ${want}`, tree: t.body.sha, parents: head ? [head] : [] } });
   if (c.status !== 201) throw failed(`commit: ${httpOf(c)}`, c);
   const r = head
     ? await app.call('PATCH', `${base}/git/refs/${refName}`, { body: { sha: c.body.sha, force: false } })

@@ -99,6 +99,8 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     observe: { ...OBSERVE_DEFAULTS, ...(config.observe ?? {}), file: runtime.observeFile ?? null, log: (m) => runtime.note?.(m), step: write,
       // receipt-ref-2 (MIP-GIT-30): the runtime's publication of the receipt bundle on the receipt ref (none: not published)
       publishReceipt: runtime.publishReceipt ?? null,
+      // t6b-sidecar (MIP-GIT-31): the evidence sidecar beside the bundle on the receipt ref (none: not published)
+      publishSidecar: runtime.publishSidecar ?? null,
       // hosted-sweep-1 (1): the receipt directory's jtis, for the resume of a COMMITTED record without an observer entry
       receiptJtis: runtime.receiptJtis ?? null },
   });

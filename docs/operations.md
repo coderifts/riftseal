@@ -176,6 +176,28 @@ chain's `receipt_count` and `chain_head`, and the start goes on; a fresh deploym
 `riftseal-github pin-head --env runtime/riftseal.env` prints the last checkpoint as the pin's `receipt_chain_head` element
 (MIP-VER-32), and `riftseal-provision pin-extend <pin> <new pin> --receipt-chain-head` writes it into the pin you publish.
 
+## The evidence sidecar
+
+Beside each receipt it writes with its evidence, the GitHub path runtime writes `sidecar.cose` into the receipt directory, in the
+same temporary directory and rename as the receipt (MIP-PROTO-51), and publishes it after the receipt's bundle on the receipt ref, at
+`receipts/<jti>/sidecar.cose` (MIP-GIT-31).
+
+- Signer: the executor key, the key that signs the receipt, with the receipt's algorithm. The file is a COSE_Sign1 with the typ
+  `application/vnd.riftseal.sidecar.v1+cbor`; it is not a 2.1 object and not an element of the bundle, so the 2.1 tables, their
+  version and the files of `bundle.cbor` are unchanged.
+- Binding: the payload names the receipt by its jti, its receipt-core digest (the digest the countersignature covers) and its
+  `receipt_seq`, and carries every field of `evidence.json` with the same name and value. The receipt does not name the sidecar:
+  the receipt and its bundle are the same bytes with and without it. More than one sidecar can be signed for one receipt; the one
+  on the receipt ref is the one to read, and a jti has one there (other bytes for it add no commit).
+- Reading path: the merge commit's second parent is the PR head, whose `CodeRifts-Permit` trailer gives the jti; the jti names
+  `receipts/<jti>/bundle.cbor` and `receipts/<jti>/sidecar.cose` on `refs/heads/coderifts/receipts` of the Permit repository. The
+  merge group check run summary names the sidecar's URL after the bundle's, or says it is not published.
+- Boundary: the sidecar's content is an observation of the runtime, signed by the same deployment that writes the receipt. No
+  verifier reads it before backlog item T6d, and it never raises `proves`. `evidence.json` stays beside it as the unsigned copy
+  until T6d.
+- A sidecar that is not signed or not published is one `sidecar_unpublished` line in `runtime/store/alerts.jsonl` for its jti; the
+  receipt and its bundle's publication go on, and the publication of the sidecar is retried with the same bytes.
+
 ## The issuer's alerts and audit records
 
 Since 0.1.1 the GitHub path runtime writes the issuer's alerts and audit records next to the store, as well as keeping them in memory:
@@ -357,8 +379,10 @@ countersignature `pending`; a verifier of 0.3.0 reads the token.
 
 Optional permission: the check App may also carry Commit statuses: Read-only (`statuses: read`), which the evidence file beside each
 receipt (`evidence.json`) needs to record the commit statuses of the other checks; without it the preflight prints one `WARN
-permissions` line and the permissions line stays PASS, and it becomes required when the evidence file is signed and published
-(backlog item T6c).
+permissions` line and the permissions line stays PASS, and it becomes required in backlog item T6c.
 
 A TSA that asks for a user name and a password takes them from the optional `RIFTSEAL_RUNTIME_TSA_AUTH=user:password` line of
 `runtime/riftseal.env`, sent only to an `https://` TSA URL (see [Anchoring on the GitHub path](#anchoring-on-the-github-path)).
+
+After the upgrade each new receipt also gets its signed evidence sidecar, `sidecar.cose`, in the receipt directory and beside its
+bundle on the receipt ref, with no new permission and no step of yours (see [The evidence sidecar](#the-evidence-sidecar)).

@@ -74,7 +74,8 @@ import { approverConfig, approverConfigured, ApproverConfigError } from '../../a
 import { executorRoutes } from './executor-api.js';
 import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin } from './owner-chain.js';
 import { bundleFileBytes, bundleFiles, loadBundleFile, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
-import { publishReceiptBundle } from '../../executor/github-hook/receipt-ref.js';
+import { publishReceiptBundle, publishSidecar as publishSidecarFile } from '../../executor/github-hook/receipt-ref.js';
+import { signSidecar, SIDECAR_FILE } from '../../executor/github-hook/sidecar.js';
 import { httpOf } from './rest.js';
 import { liveClock, readSourceTable } from '../../time/nts-client.js';
 import { eventJournal } from '../event-journal.js';
@@ -276,7 +277,10 @@ export function earlierReceipt(receiptDir, permit, { index = null, onDecoded = (
   // t6a-collect: the evidence written with that receipt, when it was (no part of the receipt: a missing or unreadable one is none)
   let evidence = null;
   try { evidence = JSON.parse(readFileSync(join(dir, EVIDENCE_FILE), 'utf8')); } catch { evidence = null; }
-  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true, ...(evidence ? { evidence } : {}) } };
+  // t6b-sidecar: the sidecar written with that receipt, when it was (no part of the receipt; the takeover publishes these bytes, it
+  // signs no second one)
+  const sidecar = existsSync(join(dir, SIDECAR_FILE)) ? new Uint8Array(readFileSync(join(dir, SIDECAR_FILE))) : null;
+  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true, ...(evidence ? { evidence } : {}), ...(sidecar ? { sidecar } : {}) } };
 }
 
 /** sweep-1 (3): two receipt directories for one jti, or one with other Permit bytes. */
@@ -898,9 +902,19 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     const sha = createHash('sha256').update(bytes).digest('hex');
     // t6a-collect: the evidence beside the receipt, completed with this receipt's own trusted reading: observed_at_ms before the cut
     // to whole seconds (the receipt's iat), and its time_error_bound; nothing of it is in the receipt or the bundle
-    const sidecar = evidence ? { ...evidence, observed_at_ms: Number.isSafeInteger(t.nowMs) ? t.nowMs : t.now * 1000, time_error_bound: t.timeErrorBound } : null;
+    const ev = evidence ? { ...evidence, observed_at_ms: Number.isSafeInteger(t.nowMs) ? t.nowMs : t.now * 1000, time_error_bound: t.timeErrorBound } : null;
     // tests only: the receipt and bundle bytes before the disk write (t6a-collect: the same bytes with and without evidence)
     faults?.at?.('receipt:before-write', { bytes, bundleBytes });
+    // t6b-sidecar (MIP-PROTO-51): the evidence signed by the executor key, naming this receipt (its jti, receipt-core digest and
+    // receipt_seq); built after the receipt and its bundle, so their bytes do not depend on it. A sidecar that cannot be built is no
+    // stop: the receipt is written without it, one sidecar_unpublished alert names the cause
+    let sidecarBytes = null;
+    if (ev) {
+      try { sidecarBytes = signSidecar({ jti: permit.payload.get(7), receiptPayloadBytes: decode(bytes)[2], receiptSeq: chain.seq, evidence: ev }, executorKey); } catch (e) {
+        log(`receipt for jti ${hex(permit.payload.get(7))}: no evidence sidecar (${e.message}); the receipt is written without it`);
+        iss.alert('sidecar_unpublished', { jti: hex(permit.payload.get(7)), cause: 'not signed', message: e.message });
+      }
+    }
     const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
     // sweep-1 (3): the directory is written under a temporary name and renamed: the receipt directory is complete or absent;
     // hosted-sweep-1 (8): a failure on the way removes this run's temporary directory (no *.tmp-<pid> is left behind)
@@ -916,8 +930,9 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       writeSynced(join(tmp, BUNDLE_FILE_NAME), bundleBytes);
       // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
       if (observation) writeSynced(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`);
-      // t6a-collect: unsigned in this step (T6c signs and publishes it)
-      if (sidecar) writeSynced(join(tmp, EVIDENCE_FILE), `${JSON.stringify(sidecar)}\n`);
+      // t6a-collect: the unsigned copy (t6b-sidecar: kept beside sidecar.cose until T6d)
+      if (ev) writeSynced(join(tmp, EVIDENCE_FILE), `${JSON.stringify(ev)}\n`);
+      if (sidecarBytes) writeSynced(join(tmp, SIDECAR_FILE), sidecarBytes);
       syncDir(tmp);
       renameSync(tmp, out);
     } catch (e) {
@@ -934,7 +949,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
     faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
-    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(sidecar ? { evidence: sidecar } : {}) };
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(ev ? { evidence: ev } : {}), ...(sidecarBytes ? { sidecar: sidecarBytes } : {}) };
   };
   // receipt-ref-2 (MIP-GIT-30): the receipt bundle on the receipt ref of the Permit repository, with the executor's publishing App (its
   // contents: write on that repository, the same permission as the Permit chain); the observer retries it with the same bytes
@@ -943,11 +958,15 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     step(r.existing ? 'receipt.ref_present' : 'receipt.ref_published');
     return r;
   };
+  // t6b-sidecar (MIP-PROTO-51, MIP-GIT-31): the evidence sidecar beside the bundle on the receipt ref, with the same App; no step id
+  // of its own (the log names it), so that the steps of the bundle's path stay as they were
+  const publishSidecar = async ({ jti, bytes }) => publishSidecarFile(clients.executor, config.scope.chain, { jti, bytes });
+  const sidecarUnpublished = ({ jti, cause, message }) => iss.alert('sidecar_unpublished', { jti, cause, message });
 
   return {
-    iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, publishSidecar, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
     // t6a-collect: the hosted check collects the evidence beside each receipt; its degraded causes are alerted here
-    evidence: { report: evidenceReport },
+    evidence: { report: evidenceReport, sidecarUnpublished },
     trustedClock: trusted, ntsSampler: timeSource.sampler,
     startWriter, writerStarted: () => lease !== null, writerEpochNote,
     // U-190: the pending transition observations next to the store (the runtime's own file, not a consume record)
@@ -963,7 +982,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
 
 /** The observation file of a receipt directory: the jti, the source and the two instants, ISO UTC. */
 export const OBSERVATION_FILE = 'observation.json';
-/** t6a-collect: the evidence file of a receipt directory (src/executor/github-hook/evidence.js), unsigned until T6c. */
+/** t6a-collect: the evidence file of a receipt directory (src/executor/github-hook/evidence.js), the unsigned copy of sidecar.cose. */
 export const EVIDENCE_FILE = 'evidence.json';
 const isoAt = (t) => (Number.isFinite(t) ? new Date(t * 1000).toISOString() : null);
 /** An issuer state file's error (E_EPOCH_FILE) as the runtime's named stop. */

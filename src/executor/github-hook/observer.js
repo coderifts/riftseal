@@ -24,6 +24,12 @@
 // the observations file), retried on every poll and after a restart with the same bytes, never a second receipt. The check run summary
 // gets the receipt bundle's URL, or a fixed sentence while it is not published; the summary is patched again until it is final (the
 // conclusion stays the decision, never patched).
+// t6b-sidecar (MIP 1.2ax MIP-PROTO-51, MIP-GIT-31): with a sidecar publisher (the runtime's `publishSidecar`), a receipt written with
+// an evidence sidecar (sidecar.cose) keeps its bytes in the entry beside the bundle; after the bundle is on the receipt ref the sidecar
+// is published beside it (receipts/<jti>/sidecar.cose), and the summary names its URL, or a fixed sentence while it is not published.
+// A sidecar that does not publish is one sidecar_unpublished alert for its jti; the receipt and the bundle's path do not stop for it:
+// the bundle's URL is kept in the entry (ref_url), the sidecar is retried on the next polls with its own bounded attempts
+// (sidecar_attempts), and when it stops the entry is closed with the bundle published.
 import { createHash } from 'node:crypto';
 import { decode } from '../../cbor.js';
 import { OBSERVE_DEFAULTS } from '../../issuer/github/config.js';
@@ -38,6 +44,10 @@ import { collectEvidence } from './evidence.js';
 export const RECEIPT_REF_MISSING = `Receipt bundle: not published on ${RECEIPT_REF} yet; the runtime retries the publication and its log names every attempt.`;
 /** The summary line of a published receipt bundle. */
 export const receiptRefLine = (url) => `Receipt bundle on ${RECEIPT_REF}: ${url}`;
+/** t6b-sidecar: the summary line while the evidence sidecar is not on the receipt ref (fixed). */
+export const SIDECAR_REF_MISSING = `Evidence sidecar: not published on ${RECEIPT_REF}; the runtime's log names every attempt, and the sidecar stays in the receipt directory.`;
+/** t6b-sidecar: the summary line of a published evidence sidecar. */
+export const sidecarRefLine = (url) => `Evidence sidecar on ${RECEIPT_REF}: ${url}`;
 
 /**
  * schema-3 (1.2as U-198): the receipt `observed_via` of an observation source: the hosted check's readback is the first poll (U-190);
@@ -90,11 +100,12 @@ export class TransitionObserver {
    *   receiptJtis (hosted-sweep-1: () → { jtis: the Set of the jtis (hex) the receipt directory holds a receipt of, unreadable: the
    *   receipt directories whose jti cannot be read }; null: no receipt directory is known to this observer),
    *   evidence (t6a-collect: { report ({ degraded, answered }) } to collect the evidence beside each receipt, evidence.js; null:
-   *   none is collected and writeReceipt gets none),
+   *   none is collected and writeReceipt gets none; t6b-sidecar: sidecarUnpublished ({ jti, cause, message }), the alert),
+   *   publishSidecar (t6b-sidecar: async { jti, bytes } → { url, commit, differs }, the sidecar beside the bundle; null: none),
    *   faults { at (point) }: only for fault injection in tests (a crash between the steps of a transition) }
    */
-  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, receiptJtis = null, evidence = null, faults = null }) {
-    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, receiptJtis, evidence, faults });
+  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, publishSidecar = null, receiptJtis = null, evidence = null, faults = null }) {
+    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, publishSidecar, receiptJtis, evidence, faults });
     this.pending = new Map(); // jti hex → entry
     this.results = new Map(); // jti hex → the result (COMMITTED is replaced once its receipt is written)
     this.headResults = new Map(); // group head → the result
@@ -165,7 +176,7 @@ export class TransitionObserver {
     if (resumed) this.log(`transition observation: ${resumed} pending activation(s) resumed with the rest of the ${this.windowS} s window`);
     if (missing) this.log(`transition observation: ${missing} ATTEMPTED record(s) without an entry in ${this.file ?? 'the observations file'} (${f.state}): observed through the ref; a COMMITTED stays receipt_pending, the receipt ingredients are missing`);
     for (const e of this.pending.values()) if (e.phase === RECEIPT_PENDING) this.log(`transition: the receipt of ${e.jti} (${e.head}) is still missing after ${e.receipt_attempts ?? 0} attempt(s); ${e.permit ? 'retried' : 'its ingredients are missing'}`);
-    for (const e of this.pending.values()) if (e.phase === REF_PENDING) this.log(`transition: the receipt bundle of ${e.jti} is not on ${RECEIPT_REF} yet after ${e.ref_attempts ?? 0} attempt(s); retried with the same bytes`);
+    for (const e of this.pending.values()) if (e.phase === REF_PENDING) this.log(e.ref_url ? `transition: the evidence sidecar of ${e.jti} is not on ${RECEIPT_REF} yet after ${e.sidecar_attempts ?? 0} attempt(s), its bundle is (${e.ref_url}); retried with the same bytes` : `transition: the receipt bundle of ${e.jti} is not on ${RECEIPT_REF} yet after ${e.ref_attempts ?? 0} attempt(s); retried with the same bytes`);
     for (const e of this.pending.values()) if (e.phase === RECEIPT_INVALID) this.log(`transition: the receipt of ${e.jti} stays receipt_invalid (verifier exit ${e.verifier_exit}): not published; it is in the receipt directory for inspection`);
     // hygiene-2 (1): a stopped entry is tried once more after a restart (the operator may have repaired what stopped it)
     for (const e of [...this.pending.values()]) {
@@ -291,6 +302,8 @@ export class TransitionObserver {
         : r.receiptStopped ? `Receipt: not written (receipt_stopped): ${r.receiptError}; the runtime does not retry it, a restart of the runtime tries it once more.`
           : 'Receipt: not written yet (receipt_pending); the runtime retries it and its log names every attempt.');
       if (this.publishReceipt) lines.push(r.receiptRef?.url ? receiptRefLine(r.receiptRef.url) : RECEIPT_REF_MISSING);
+      // t6b-sidecar: only for a receipt written with a sidecar, and a sidecar publisher
+      if (this.publishReceipt && r.sidecarRef !== undefined) lines.push(r.sidecarRef?.url ? sidecarRefLine(r.sidecarRef.url) : SIDECAR_REF_MISSING);
     } else lines.push('No receipt.');
     lines.push('The receipt is the evidence; this summary is a display only, since any App with checks: write can change it.');
     const summary = lines.join('\n');
@@ -350,11 +363,12 @@ export class TransitionObserver {
       }
       this.step('transition.receipt_written');
       this.log(`transition: the receipt of ${e.jti} (${e.head}) written (attempt ${attempt}), sha256 ${receiptDigest}`);
-      const result = this.#committedResult(e, { receipt, enforce, receiptDigest, receiptPending: false });
+      const side = this.publishSidecar && receipt.sidecar instanceof Uint8Array ? receipt.sidecar : null;
+      const result = this.#committedResult(e, { receipt, enforce, receiptDigest, receiptPending: false, ...(side && this.publishReceipt ? { sidecarRef: null } : {}) });
       if (!this.publishReceipt || !receipt.bundleBytes) return this.#record(e, result, { done: true });
       // receipt-ref-2: the bundle is kept with the entry, so that a retry publishes these bytes and writes no second receipt
       // hygiene-2 (1): the one attempt after a restart was the receipt's; the publication starts with its own bounded attempts
-      const p = this.#put({ ...e, phase: REF_PENDING, receipt_attempts: attempt, receipt_digest: receiptDigest, bundle: hex(receipt.bundleBytes), ref_attempts: 0, retry_at: undefined, resumed_once: undefined });
+      const p = this.#put({ ...e, phase: REF_PENDING, receipt_attempts: attempt, receipt_digest: receiptDigest, bundle: hex(receipt.bundleBytes), ...(side ? { sidecar: hex(side), sidecar_attempts: 0 } : {}), ref_attempts: 0, retry_at: undefined, resumed_once: undefined });
       this.#record(p, result, { done: false });
       return this.#publishRef(p);
     } catch (err) {
@@ -379,12 +393,17 @@ export class TransitionObserver {
   /** receipt-ref-2: one publication attempt of a written receipt's bundle on the receipt ref (the same bytes on every attempt). */
   async #publishRef(e) {
     const attempt = (e.ref_attempts ?? 0) + 1;
-    const before = this.results.get(e.jti) ?? this.#committedResult(e, { receiptDigest: e.receipt_digest, receiptPending: false });
+    const withSidecar = Boolean(e.sidecar && this.publishSidecar);
+    const before = this.results.get(e.jti) ?? this.#committedResult(e, { receiptDigest: e.receipt_digest, receiptPending: false, ...(withSidecar ? { sidecarRef: null } : {}) });
+    // t6b-sidecar: a bundle already published (its sidecar still pending) is not published again
+    if (e.ref_url) return this.#publishSidecarOf(e, { ...before, receiptRef: { url: e.ref_url, commit: e.ref_commit } });
     try {
       const ref = await this.publishReceipt({ jti: e.jti, bytes: raw(e.bundle) });
       this.step('transition.receipt_published');
       this.log(`transition: the receipt bundle of ${e.jti} on ${RECEIPT_REF} (attempt ${attempt}): ${ref.url}`);
-      return this.#record(e, { ...before, receiptRef: { url: ref.url, commit: ref.commit } }, { done: true });
+      const published = { ...before, receiptRef: { url: ref.url, commit: ref.commit } };
+      if (withSidecar) return this.#publishSidecarOf(this.#put({ ...e, ref_attempts: attempt, ref_url: ref.url, ref_commit: ref.commit, retry_at: undefined }), published);
+      return this.#record(e, published, { done: true });
     } catch (err) {
       // hygiene-2 (1): as for the receipt: a final refusal stops at once, a transient failure waits longer each time, bounded
       const named = determinateFailure(err);
@@ -400,6 +419,36 @@ export class TransitionObserver {
       this.step('transition.receipt_ref_pending');
       this.log(`transition: the receipt bundle of ${e.jti} not published on ${RECEIPT_REF} (attempt ${attempt}): ${err.message}; the receipt stands, retried with the same bytes ${wait ? `in ${wait} s (attempt ${attempt + 1} of ${RECEIPT_MAX_ATTEMPTS})` : 'on the next poll'}`);
       return this.#record(e, { ...before, receiptRef: null, receiptRefError: err.message }, { done: false });
+    }
+  }
+
+  /**
+   * t6b-sidecar (MIP-PROTO-51): one publication attempt of the evidence sidecar, after its bundle is on the receipt ref. Published (or
+   * one already there for the jti: the published one stands) → the entry is closed. A failure is one sidecar_unpublished alert for the
+   * jti (the first one), the bundle stays published; a transient failure is retried with the same bytes on a later poll, a refusal that
+   * does not change on its own, the maximum of attempts or the one attempt after a restart closes the entry without it.
+   */
+  async #publishSidecarOf(e, published) {
+    const attempt = (e.sidecar_attempts ?? 0) + 1;
+    try {
+      const s = await this.publishSidecar({ jti: e.jti, bytes: raw(e.sidecar) });
+      this.log(s.differs
+        ? `transition: the evidence sidecar of ${e.jti}: ${RECEIPT_REF} already carries another sidecar for this jti, which stands (no commit): ${s.url}`
+        : `transition: the evidence sidecar of ${e.jti} on ${RECEIPT_REF} (attempt ${attempt}): ${s.url}`);
+      return this.#record(e, { ...published, sidecarRef: { url: s.url, commit: s.commit } }, { done: true });
+    } catch (err) {
+      if (!e.sidecar_alerted) {
+        try { this.evidence?.sidecarUnpublished?.({ jti: e.jti, cause: Number.isInteger(err.httpStatus ?? err.status) ? `HTTP ${err.httpStatus ?? err.status}` : 'no answer', message: err.message }); } catch (x) { this.log(`evidence: the sidecar alert of ${e.jti} failed (${x.message})`); }
+      }
+      const stop = determinateFailure(err) || attempt >= RECEIPT_MAX_ATTEMPTS || e.resumed_once;
+      if (stop) {
+        this.log(`transition: the evidence sidecar of ${e.jti} not published on ${RECEIPT_REF} (attempt ${attempt}): ${err.message}; not retried, the bundle stands published and the sidecar stays in the receipt directory`);
+        return this.#record(e, { ...published, sidecarRef: null, sidecarRefError: err.message }, { done: true });
+      }
+      const wait = receiptRetryWait(attempt);
+      this.#put({ ...e, sidecar_attempts: attempt, sidecar_error: err.message, sidecar_alerted: true, retry_at: wait ? this.now() + wait : undefined });
+      this.log(`transition: the evidence sidecar of ${e.jti} not published on ${RECEIPT_REF} (attempt ${attempt}): ${err.message}; the bundle stands published, retried with the same bytes ${wait ? `in ${wait} s` : 'on the next poll'}`);
+      return this.#record(e, { ...published, sidecarRef: null, sidecarRefError: err.message }, { done: false });
     }
   }
 

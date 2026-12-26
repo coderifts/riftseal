@@ -11,6 +11,10 @@
 # the T19 row. No rule row, 2.1 field row or keyword changes: spec_version stays 1.2av. No U identifier is introduced.
 # semakor-b-3b: a fourth signer profile, ecdsa-with-SHA384 with a P-384 key and SHA-384 (the note names four profiles, "RSA is not
 # read"), the new tests MIP-CONF-924…MIP-CONF-926 (924, 925 in the trace of MIP-OBJ-28, 926 in that of MIP-PROTO-50, all in T19).
+# t6b-sidecar-f1 (1.2ax): the published 1.2aw annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.3.1
+# tag, frozen/error-codes-1.2aw.json, 487 codes), so a new or moved code in src/ changes only the 1.2ax annex (changes12ax.py) and
+# MIP_LAYER=12aw keeps reproducing 1.2aw byte for byte.
+import os
 import changes12aq as AQ
 import changes12as as AS
 import changes12av as AV
@@ -19,6 +23,14 @@ VERSION = "1.2aw"
 OUT_NAME = "riftseal-mip-v1.2aw.md"
 
 HEADER_OLD = AV.HEADER
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2aw.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2aw snapshot (the v0.3.1 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2aw — wire identifier riftseal-mip/1.0 — supersedes 1.2av"
 
 # semakor-b-2: the RFC 3161 token of a TSA that names its signer by issuerAndSerialNumber, and the ES512 P-384 signer profile
@@ -117,7 +129,7 @@ def apply(av_text):
     lines[at:at] = ["", "### 17.7 1.2av → 1.2aw", "", "The items of this release.", ""] + AS.items_table(ITEMS_17_7)
     text = AV._after_line("\n".join(lines), "| MIP-CONF-914 | ", CONF_LINES)
     text = AV._append_to_line(text, "| T19 | time manipulation (anchor) |", NEW_CONF)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

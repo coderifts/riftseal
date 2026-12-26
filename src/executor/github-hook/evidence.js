@@ -16,7 +16,8 @@
 //   writer_keys: the writers outside the executor at consumption (writersAtConsumption's keys).
 //   observed_at_ms, time_error_bound: added by the runtime from the receipt's own trusted reading (observed_at_ms before the cut to
 //     whole seconds; the receipt's iat stays the whole second).
-// The evidence.json of this step is unsigned. T6c signs it and publishes it.
+// The evidence.json of this step is unsigned. t6b-sidecar (MIP-PROTO-51): sidecar.js signs the same fields with the executor key into
+// sidecar.cose beside it, published on the receipt ref; evidence.json stays as the unsigned copy until T6d.
 import { isOid } from '../../git-oid.js';
 
 /** The page size and the page ceiling of the check-runs list (a list longer than the ceiling is kept with its reason). */

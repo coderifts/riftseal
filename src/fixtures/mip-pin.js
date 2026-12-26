@@ -42,3 +42,9 @@ export const MIP_AV_SHA256 = '39cf1be3e1b72bfac03b580149b3edea99f891fb70b8d9a6ed
 // tables keep their table version 1.2av (TABLE_SOURCES), and the 1.2av pin above is the reproduction target of MIP_LAYER=12av.
 export const MIP_AW_FILE = 'spec/mip/riftseal-mip-v1.2aw.md';
 export const MIP_AW_SHA256 = 'bf2b11cf5346910d820b16a1167e5ac2b108c26c711874636477cb8110d0790a';
+// MIP 1.2ax (t6b-sidecar-f1): the evidence sidecar layer (changes12ax.py over 1.2aw, the 1.2aw annex frozen), the default layer of
+// the generator: MIP-PROTO-51, MIP-GIT-31 and MIP-CONF-927…931. The P11 meta test, the CONF coverage, the known CONF id module, the
+// README numbers and the 5.1 table reader read it; the 1.2aw pin above is the reproduction target of MIP_LAYER=12aw, and the edition
+// the README and the package name stays 1.2aw until the release.
+export const MIP_AX_FILE = 'spec/mip/riftseal-mip-v1.2ax.md';
+export const MIP_AX_SHA256 = '98234aca486ff605cd5e266f244f6d554aec0edac502d991617fdf5c9a9e1228';
