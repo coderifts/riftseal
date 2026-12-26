@@ -21,6 +21,7 @@ import { verifyAnchor, AnchorError } from './anchor.js';
 import { verifyTsaToken } from '../anchor-tsa.js';
 import { logCompleteness } from './log.js';
 import { failureReportField } from './failure-report.js';
+import { sidecarField } from './sidecar.js';
 import { chainHeadRelation } from './chain-head.js';
 import { readsDecision, decisionIssues } from './decision.js';
 import { E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupportedMessage } from '../spec-version.js';
@@ -339,6 +340,8 @@ function evaluate(st, b, pin) {
   const o = openAll(st, b, pin);
   // P3b: the optional failure report, independent of the verdict (a non-verdict output field)
   if (b.failureReport) st.failureReport = failureReportField(st, b.failureReport, o.regKeys, o.receipt.structural ? null : o.receipt.payload);
+  // t6d-sidecar-verify (MIP-VER-34): the optional evidence sidecar given beside the bundle, independent of the verdict as well
+  if (b.sidecar) st.sidecar = sidecarField(st, b.sidecar, o.receipt);
   // schema-1 (U-196, MIP-VER-21): an input with a spec version this verifier does not know: not assessable as a version, not MALFORMED
   if (st.unsupportedSpec) return unjudgeable(V.UNKNOWN_PROFILE_VERSION, o.receipt.structural ? null : o.receipt.payload);
   if (o.receipt.structural) return unjudgeable(V.MALFORMED, null);
@@ -434,6 +437,7 @@ function output(st, r) {
     proves: malformed ? 'none' : r.proves,
     proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
     ...(st.failureReport ? { failure_report: st.failureReport } : {}),
+    ...(st.sidecar ? { sidecar: st.sidecar } : {}),
     ...(!malformed && r.receiptPayload?.get('solo') ? { solo: soloField(r.receiptPayload.get('solo')) } : {}),
     // MIP 1.2av (MIP-VER-32, 5.1): only when the pin carries receipt_chain_head and the receipt is placed against it
     ...(!malformed && r.receiptChainHead ? { receipt_chain_head: r.receiptChainHead } : {}),

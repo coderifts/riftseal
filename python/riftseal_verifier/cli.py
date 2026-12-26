@@ -39,6 +39,7 @@ def _parser():
         p.add_argument(f"--{name}", action="append", default=None, help="repeatable")
     p.add_argument("--as-of", help=f"<unix>:<{'|'.join(AS_OF_SOURCES)}>")
     p.add_argument("--out", help="write the JCS output here (otherwise to standard output)")
+    p.add_argument("--sidecar", help="the receipt's evidence sidecar beside the bundle (MIP 1.2ax MIP-VER-34), a non-verdict output field")
     return p
 
 
@@ -107,6 +108,10 @@ def _main(argv=None):
                 "pin": args.pin, "key_status_snapshots": args.key_status_snapshot or [],
                 "server_statements": args.server_statement or [], "mandate_history": args.mandate_history or [],
             })
+        # t6d-sidecar-verify (MIP-VER-34): the evidence sidecar beside the bundle, not a bundle element
+        if args.sidecar is not None:
+            with open(args.sidecar, "rb") as f:
+                bundle["sidecar"] = f.read()
     except (OSError, ValueError) as e:
         sys.stderr.write(f"riftseal-verify: cannot read the input: {e}\n")
         return EXIT_UNJUDGEABLE

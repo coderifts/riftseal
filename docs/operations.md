@@ -192,9 +192,12 @@ same temporary directory and rename as the receipt (MIP-PROTO-51), and publishes
 - Reading path: the merge commit's second parent is the PR head, whose `CodeRifts-Permit` trailer gives the jti; the jti names
   `receipts/<jti>/bundle.cbor` and `receipts/<jti>/sidecar.cose` on `refs/heads/coderifts/receipts` of the Permit repository. The
   merge group check run summary names the sidecar's URL after the bundle's, or says it is not published.
-- Boundary: the sidecar's content is an observation of the runtime, signed by the same deployment that writes the receipt. No
-  verifier reads it before backlog item T6d, and it never raises `proves`. `evidence.json` stays beside it as the unsigned copy
-  until T6d.
+- Boundary: the sidecar's content is an observation of the runtime, signed by the same deployment that writes the receipt. The
+  verifier reads it only when it is given beside the bundle, `riftseal-verify --bundle-file bundle.cbor --pin <pin.json> --sidecar
+  sidecar.cose` (MIP-VER-34): it checks the sidecar against the receipt's signer key, jti, receipt-core digest and `receipt_seq`,
+  and names the result in the non-verdict `sidecar` output field (the 13 evidence fields when it holds, `status` `invalid` and its
+  code otherwise). The verdict, `proves` and the exit code stay the bundle's, so the sidecar never raises `proves`.
+  `evidence.json` stays beside it in the receipt directory as the unsigned copy.
 - A sidecar that is not signed or not published is one `sidecar_unpublished` line in `runtime/store/alerts.jsonl` for its jti; the
   receipt and its bundle's publication go on, and the publication of the sidecar is retried with the same bytes.
 

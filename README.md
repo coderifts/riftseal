@@ -44,6 +44,7 @@ From a clone of the repository: the `python/` directory is in the clone, not in 
 git clone https://github.com/coderifts/riftseal && cd riftseal
 node bin/riftseal-verify.js --bundle conformance/bundles/valid.v1 --trust-bundle-pin                # JS, Node 22+
 python -m pip install -e python/ && riftseal-verify --bundle conformance/bundles/valid.v1 --trust-bundle-pin   # Python 3.10+
+node bin/riftseal-verify.js --bundle conformance/bundles/valid-request.v1 --trust-bundle-pin --sidecar conformance/sidecar/valid.sidecar.cose   # with an evidence sidecar
 ```
 
 The conformance bundles are published test material, so these commands judge them with their own `pin.json`; for a real
@@ -53,6 +54,8 @@ Both print the section 5.1 output as JCS (RFC 8785) to standard output (or to `-
 1 (INVALID), 2 (MALFORMED or UNKNOWN_PROFILE_VERSION, also a usage error) or 3 (`as_of` missing). The JS verifier has no
 runtime dependency; the Python verifier depends only on `cryptography`. Neither makes a network call or fetches a key: the
 inputs and the pin material (`pin.json`) are the whole world it judges. `--help` lists the options for loose input files.
+`--sidecar <sidecar.cose>` adds a receipt's evidence sidecar beside the bundle (MIP-VER-34): the output then carries the
+non-verdict `sidecar` field, and the verdict and the exit code stay the bundle's.
 Every failure that is not a verdict is exit 2, never 1: a usage error, an input or an `--out` file that cannot be read or written
 (the output file is written whole or not at all), and an internal error, each named in one stderr line with nothing on standard
 output; exit 1 is the INVALID verdict alone.
@@ -93,9 +96,9 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 325 (`spec/mip/riftseal-mip-v1.2ax.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 825 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 821 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 326 (`spec/mip/riftseal-mip-v1.2ax.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 835 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 831 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
 | JS tests | 1875 (`npm test`, the run of 2026-12-25, release-031-prep, Node 24 and Node 22; a run count, not generated) |

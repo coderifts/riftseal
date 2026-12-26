@@ -47,4 +47,4 @@ export const MIP_AW_SHA256 = 'bf2b11cf5346910d820b16a1167e5ac2b108c26c7118746364
 // README numbers and the 5.1 table reader read it; the 1.2aw pin above is the reproduction target of MIP_LAYER=12aw, and the edition
 // the README and the package name stays 1.2aw until the release.
 export const MIP_AX_FILE = 'spec/mip/riftseal-mip-v1.2ax.md';
-export const MIP_AX_SHA256 = '98234aca486ff605cd5e266f244f6d554aec0edac502d991617fdf5c9a9e1228';
+export const MIP_AX_SHA256 = '96219c0e8396832d37d9221c70ac0c283c9274dcf2d979094b7b75ee87743836';

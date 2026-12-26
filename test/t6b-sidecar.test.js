@@ -25,6 +25,8 @@ import { receiptRefLine, sidecarRefLine, SIDECAR_REF_MISSING } from '../src/exec
 import { EVIDENCE_FIELDS, SIDECAR_FILE, SIDECAR_FORMAT, SIDECAR_TYP, signSidecar } from '../src/executor/github-hook/sidecar.js';
 import { permitTrailers } from '../src/executor/github-hook/trailers.js';
 import { RUNTIME_MODULE, deployment, cli, reattest, PINNED_POLICY } from './p3/hosted-runtime-world.js';
+import { loadBundleFile } from '../src/verifier/bundle-file.js';
+import { verifyBundle } from '../src/verifier/index.js';
 
 const GIT = descriptorOf(BUILTINS.find((t) => t.kind === 'git'));
 const STATUSES = { check: { statuses: 'read' } };
@@ -243,4 +245,24 @@ test('MIP-CONF-931 the takeover: a failure after the receipt directory is writte
     written = fileOf(d, dirs[0], SIDECAR_FILE);
     await svc.hook.observer.poll();
   }, faults);
+});
+
+test('MIP-CONF-941 the sidecar the hosted runtime wrote and published is read by the verifier beside the published bundle: status valid, its evidence is evidence.json; the exit code, the verdict and proves are those of the bundle without it', async () => {
+  await served({ number: 75, then: async ({ gw, d }) => {
+    const [name] = receiptDirs(d);
+    const jti = hex(decode(decode(fileOf(d, name, 'receipt.cose'))[2]).get('permit_ref').get('jti'));
+    const bundleBytes = await readOnRef(gw, receiptPath(jti));
+    const sidecar = await readOnRef(gw, sidecarPath(jti));
+    const without = verifyBundle(loadBundleFile(bundleBytes));
+    const withIt = verifyBundle({ ...loadBundleFile(bundleBytes), sidecar });
+    assert.equal(without.exitCode, 0, without.json);
+    assert.equal(withIt.exitCode, without.exitCode);
+    const s = withIt.output.sidecar;
+    assert.deepEqual([s.status, s.code], ['valid', null], JSON.stringify(s));
+    assert.deepEqual(s.evidence, JSON.parse(readFileSync(join(d.receiptDir, name, EVIDENCE_FILE), 'utf8')));
+    const { sidecar: _s, inputs, ...rest } = withIt.output; const { inputs: before, ...restBefore } = without.output;
+    assert.deepEqual(rest, restBefore, 'every other field is the bundle\'s');
+    assert.deepEqual(inputs.slice(0, -1), before);
+    assert.equal('sidecar' in without.output, false);
+  } });
 });

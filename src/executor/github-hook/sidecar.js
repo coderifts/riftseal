@@ -6,19 +6,17 @@
 // bytes, as the verifier computes it for the countersignature, src/verifier/countersign.js), its receipt_seq, and every field of the
 // evidence under its own name with its value (EVIDENCE_FIELDS). The binding is one way: the sidecar names the receipt, the receipt does
 // not change. More than one sidecar can be signed for one receipt (an ECDSA signature differs on every signing); the one published on
-// the receipt ref (receipts/<jti>/sidecar.cose) is the one a reader takes. Its content is an observation: no verifier reads it before
-// T6d, and it never raises `proves`.
+// the receipt ref (receipts/<jti>/sidecar.cose) is the one a reader takes. Its content is an observation: the verifier reads it when it
+// is given beside the bundle (MIP-VER-34, src/verifier/sidecar.js), and it never raises `proves`.
 import { sign as coseSign, ALG } from '../../cose.js';
 import { encode } from '../../cbor.js';
 import { digest } from '../../digest.js';
+// t6d-sidecar-verify: the typ, the format and the evidence fields are the verifier's (one definition for the writer and the reader)
+import { SIDECAR_TYP, SIDECAR_FORMAT, EVIDENCE_FIELDS } from '../../verifier/sidecar.js';
 
-export const SIDECAR_TYP = 'application/vnd.riftseal.sidecar.v1+cbor';
-export const SIDECAR_FORMAT = 'riftseal-sidecar/1';
+export { SIDECAR_TYP, SIDECAR_FORMAT, EVIDENCE_FIELDS };
 /** The sidecar's file in the receipt directory and its name on the receipt ref. */
 export const SIDECAR_FILE = 'sidecar.cose';
-/** The evidence fields the payload carries, each under its own name (evidence.js, and the runtime's two of the trusted reading). */
-export const EVIDENCE_FIELDS = Object.freeze(['pr_number', 'pr_url', 'pr_source', 'pr_reason', 'check_run_id', 'head_oid', 'pr_head_oid',
-  'parent_oid', 'tree_oid', 'other_checks', 'writer_keys', 'observed_at_ms', 'time_error_bound']);
 
 /** The receipt-core digest of a receipt's payload bytes (2.2 `receipt-core`, the countersignature's receipt_core_digest). */
 export const receiptCoreDigest = (receiptPayloadBytes) => digest('receipt-core', receiptPayloadBytes);

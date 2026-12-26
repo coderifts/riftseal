@@ -3,6 +3,7 @@
 // closed list of `proves_ceiling`; the name sets are the verifier's constants, which schema-mirror measures against the MIP.
 import { readTable21, readTable51 } from './mip21.js';
 import { V, PROVES, PROVES_CEILINGS, AS_OF_SOURCES } from '../verifier/constants.js';
+import { EVIDENCE_FIELDS } from '../verifier/sidecar.js';
 
 const alt = (xs) => xs.map((x) => `"${x}"`).join(' / ');
 
@@ -111,6 +112,19 @@ const chainHeadJson = {
   additionalProperties: false,
 };
 
+// MIP 1.2ax (t6d-sidecar-verify, MIP-VER-34): the optional `sidecar` field, only when a sidecar is given beside the bundle; the evidence
+// of a valid sidecar carries the 13 fields with their JSON values
+const SIDECAR_STATUS = ['valid', 'invalid'];
+const sidecarJson = {
+  type: 'object',
+  properties: {
+    digest: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' }, status: { enum: SIDECAR_STATUS }, code: { type: ['string', 'null'] },
+    evidence: { anyOf: [{ type: 'object', properties: Object.fromEntries(EVIDENCE_FIELDS.map((n) => [n, {}])), required: [...EVIDENCE_FIELDS], additionalProperties: false }, { type: 'null' }] },
+  },
+  required: ['digest', 'status', 'code', 'evidence'],
+  additionalProperties: false,
+};
+
 export function verifierOutputCddl() {
   const { fields } = readTable51();
   const f = outputFields();
@@ -126,7 +140,13 @@ export function verifierOutputCddl() {
     '  ? "solo": solo-summary,',
     '  ; optional row of MIP 1.2av 5.1: only when the pin carries receipt_chain_head (MIP-VER-32)',
     '  ? "receipt_chain_head": receipt-chain-head-summary,',
+    '  ; optional row of MIP 1.2ax 5.1: only when a sidecar is given beside the bundle (MIP-VER-34)',
+    '  ? "sidecar": sidecar-summary,',
     '}',
+    '',
+    'sidecar-summary = { "digest": bstr .size 32, "status": ' + alt(SIDECAR_STATUS) + ', "code": tstr / null, "evidence": sidecar-evidence / null }',
+    '',
+    'sidecar-evidence = { ' + EVIDENCE_FIELDS.map((n) => `"${n}": any`).join(', ') + ' }',
     '',
     'receipt-chain-head-summary = { "relation": ' + alt(CHAIN_HEAD_RELATIONS) + ', "membership": "proven" / "unproven" }',
     '',
@@ -150,7 +170,7 @@ export function verifierOutputJsonSchema() {
     title: 'verifier-output (MIP-VER-29)',
     description: 'The MIP 1.2ar 5.1 verifier output; the document is JSON serialized per JCS (RFC 8785).',
     type: 'object',
-    properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson, receipt_chain_head: chainHeadJson },
+    properties: { ...Object.fromEntries(fields.map((n) => [n, f[n][1]])), failure_report: failureReportJson, solo: soloJson, receipt_chain_head: chainHeadJson, sidecar: sidecarJson },
     required: fields,
     additionalProperties: false,
   };

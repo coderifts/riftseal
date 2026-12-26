@@ -20,7 +20,13 @@ verifier-output = {
   ? "solo": solo-summary,
   ; optional row of MIP 1.2av 5.1: only when the pin carries receipt_chain_head (MIP-VER-32)
   ? "receipt_chain_head": receipt-chain-head-summary,
+  ; optional row of MIP 1.2ax 5.1: only when a sidecar is given beside the bundle (MIP-VER-34)
+  ? "sidecar": sidecar-summary,
 }
+
+sidecar-summary = { "digest": bstr .size 32, "status": "valid" / "invalid", "code": tstr / null, "evidence": sidecar-evidence / null }
+
+sidecar-evidence = { "pr_number": any, "pr_url": any, "pr_source": any, "pr_reason": any, "check_run_id": any, "head_oid": any, "pr_head_oid": any, "parent_oid": any, "tree_oid": any, "other_checks": any, "writer_keys": any, "observed_at_ms": any, "time_error_bound": any }
 
 receipt-chain-head-summary = { "relation": "at_head" / "below_head" / "beyond_head", "membership": "proven" / "unproven" }
 

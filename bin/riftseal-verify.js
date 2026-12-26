@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // RiftSeal offline verifier CLI (MIP 1.2at section 5, 5.1 output). It does not use the network (MIP-VER-19).
 import { parseArgs } from 'node:util';
-import { writeFileSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { loadBundlePaths } from '../src/verifier/bundle.js';
 import { loadWithPin, pinLine, judgeWithPin, PIN_USAGE_NONE, PIN_USAGE_BOTH, PIN_USAGE_NOT_BUNDLE } from '../src/verifier/pin-source.js';
 import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
@@ -9,8 +9,8 @@ import { EXIT, AS_OF_SOURCES } from '../src/verifier/constants.js';
 const HELP = `riftseal-verify: offline RiftSeal receipt verifier (MIP 1.2at, MIP-VER-29)
 
 Usage:
-  riftseal-verify --bundle <dir> (--pin <pin.json> | --trust-bundle-pin) [--as-of <unix>:<source>] [--out <file>]
-  riftseal-verify --bundle-file <bundle.cbor> (--pin <pin.json> | --trust-bundle-pin) [--as-of <unix>:<source>] [--out <file>]
+  riftseal-verify --bundle <dir> (--pin <pin.json> | --trust-bundle-pin) [--sidecar <sidecar.cose>] [--as-of <unix>:<source>] [--out <file>]
+  riftseal-verify --bundle-file <bundle.cbor> (--pin <pin.json> | --trust-bundle-pin) [--sidecar <sidecar.cose>] [--as-of <unix>:<source>] [--out <file>]
   riftseal-verify --receipt <f> --permit <f> --mandate <f> --policy <f> --key-register <f>
                   --key-status-snapshot <f> [...] --revocation-snapshot <f> --pin <pin.json>
                   [--countersignature <f>] [--anchor <f>] [--log-consistency <f>] [--server-statement <f> ...]
@@ -23,6 +23,9 @@ Options:
                                  mandate-history.<n>.cbor, pin.json, as-of.json)
   --bundle-file <bundle.cbor>    the bundle as one file (MIP 1.2at U-201): the deterministic CBOR map of the bundle file
                                  names to their bytes; the same verification as --bundle with those files
+  --sidecar <sidecar.cose>       the receipt's evidence sidecar (MIP 1.2ax MIP-VER-34), beside the bundle: checked against the
+                                 receipt and named in the non-verdict "sidecar" output field; the verdict, proves and the exit
+                                 code are those of the bundle without it
   --receipt, --permit, --mandate, --policy, --key-register, --revocation-snapshot,
   --countersignature, --anchor, --log-consistency <file>   one input object each (COSE_Sign1, RFC 9942 anchor,
                                  or the VER-20 consistency proof; the RFC 3161 token is in header 270 of the receipt)
@@ -52,7 +55,7 @@ const OPTIONS = {
   'key-register': { type: 'string' }, 'revocation-snapshot': { type: 'string' }, countersignature: { type: 'string' },
   anchor: { type: 'string' }, 'log-consistency': { type: 'string' }, pin: { type: 'string' }, 'trust-bundle-pin': { type: 'boolean' },
   'key-status-snapshot': { type: 'string', multiple: true }, 'server-statement': { type: 'string', multiple: true },
-  'mandate-history': { type: 'string', multiple: true },
+  'mandate-history': { type: 'string', multiple: true }, sidecar: { type: 'string' },
 };
 
 function parseAsOf(s) {
@@ -101,6 +104,8 @@ function main() {
         keyStatusSnapshots: args['key-status-snapshot'] ?? [], serverStatements: args['server-statement'] ?? [], mandateHistory: args['mandate-history'] ?? [],
       });
     }
+    // t6d-sidecar-verify (MIP-VER-34): the evidence sidecar beside the bundle, not a bundle element
+    if (args.sidecar !== undefined) bundle.sidecar = new Uint8Array(readFileSync(args.sidecar));
   } catch (e) { fail(`cannot read the input: ${e.message}`); }
   if (args['as-of'] !== undefined) {
     const a = parseAsOf(args['as-of']);

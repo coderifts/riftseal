@@ -271,6 +271,75 @@
         "membership"
       ],
       "additionalProperties": false
+    },
+    "sidecar": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "status": {
+          "enum": [
+            "valid",
+            "invalid"
+          ]
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pr_number": {},
+                "pr_url": {},
+                "pr_source": {},
+                "pr_reason": {},
+                "check_run_id": {},
+                "head_oid": {},
+                "pr_head_oid": {},
+                "parent_oid": {},
+                "tree_oid": {},
+                "other_checks": {},
+                "writer_keys": {},
+                "observed_at_ms": {},
+                "time_error_bound": {}
+              },
+              "required": [
+                "pr_number",
+                "pr_url",
+                "pr_source",
+                "pr_reason",
+                "check_run_id",
+                "head_oid",
+                "pr_head_oid",
+                "parent_oid",
+                "tree_oid",
+                "other_checks",
+                "writer_keys",
+                "observed_at_ms",
+                "time_error_bound"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "digest",
+        "status",
+        "code",
+        "evidence"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

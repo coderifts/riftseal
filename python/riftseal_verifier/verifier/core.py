@@ -16,6 +16,7 @@ from ..spec_version import E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_
 from .objects import State, open_signed
 from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
+from .sidecar import sidecar_field
 from .consume_leaf import consume_leaf_issues, consume_leaf_attempted_at
 from .writer_baseline import writer_baseline_issues
 from .key_change import key_chain, bind_history
@@ -352,6 +353,9 @@ def _evaluate(st, b, pin):
     # P3b: the optional failure report, independent of the verdict (a non-verdict output field)
     if b.get("failure_report") is not None:
         st.failure_report = failure_report_field(st, b["failure_report"], o["reg_keys"], None if o["receipt"].structural else o["receipt"].payload)
+    # t6d-sidecar-verify (MIP-VER-34): the optional evidence sidecar given beside the bundle, independent of the verdict as well
+    if b.get("sidecar") is not None:
+        st.sidecar = sidecar_field(st, b["sidecar"], o["receipt"])
     # schema-1 (U-196, MIP-VER-21): an input with a spec version this verifier does not know: not assessable, not MALFORMED
     if st.unsupported_spec:
         return {"verdict": UNKNOWN_PROFILE_VERSION, "receipt": None if o["receipt"].structural else o["receipt"].payload}
@@ -463,6 +467,8 @@ def _output(st, r):
     }
     if getattr(st, "failure_report", None) is not None:
         out["failure_report"] = st.failure_report
+    if getattr(st, "sidecar", None) is not None:
+        out["sidecar"] = st.sidecar
     # MIP 1.2aq U-164 (MIP-SOLO-8, 5.1): the JSON projection of the receipt `solo` field (bstr as base64url, unpadded)
     if not unjudgeable and r["receipt"] is not None and r["receipt"].get("solo") is not None:
         s = r["receipt"]["solo"]
