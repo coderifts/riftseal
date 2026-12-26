@@ -387,5 +387,33 @@ permissions` line and the permissions line stays PASS, and it becomes required i
 A TSA that asks for a user name and a password takes them from the optional `RIFTSEAL_RUNTIME_TSA_AUTH=user:password` line of
 `runtime/riftseal.env`, sent only to an `https://` TSA URL (see [Anchoring on the GitHub path](#anchoring-on-the-github-path)).
 
-After the upgrade each new receipt also gets its signed evidence sidecar, `sidecar.cose`, in the receipt directory and beside its
-bundle on the receipt ref, with no new permission and no step of yours (see [The evidence sidecar](#the-evidence-sidecar)).
+## Upgrading a deployment to 0.4.0
+
+0.4.0 implements MIP 1.2ax. Its 2.1 field tables keep the table version 1.2av, and a receipt, its bundle and the pin are the same
+objects as in 0.3.x, so from 0.3.x there is no required step and no new permission: the code is replaced and the services are
+started again. From the deployment's base directory, with `<checkout>` the directory of the 0.4.0 code and Node 22 or newer:
+
+1. Stop `serve` and the approver service (Ctrl-C or SIGTERM), the ones you started, after the open merges have ended:
+   `runtime/store/observations.json` reads `[]` when none is pending.
+2. Check out the 0.4.0 code. In a clone:
+
+   ```
+   git -C <checkout> fetch --tags
+   git -C <checkout> checkout v0.4.0
+   ```
+
+3. Start `serve` and, in a second terminal, the approver service, and run the preflight:
+
+   ```
+   node <checkout>/bin/riftseal-github.js serve --runtime <checkout>/src/issuer/github/runtime.js --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-approver.js serve --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-github.js preflight --env runtime/riftseal.env
+   ```
+
+After the upgrade each new receipt written with its evidence gets its signed evidence sidecar, `sidecar.cose`, in the receipt
+directory and beside its bundle on the receipt ref (see [The evidence sidecar](#the-evidence-sidecar)). A receipt written before
+the upgrade stays without a sidecar: the runtime signs one only when it writes the receipt. The verifier of 0.4.0 checks a sidecar
+given beside the bundle:
+`node <checkout>/bin/riftseal-verify.js --bundle-file <receipt directory>/bundle.cbor --pin <pin.json> --sidecar <receipt directory>/sidecar.cose`;
+without `--sidecar` it verifies the bundle as 0.3.1 does. A verifier of 0.3.1 stops on the `--sidecar` option with exit 2 and
+verifies the bundle without it as before.
