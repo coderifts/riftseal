@@ -207,14 +207,126 @@ same temporary directory and rename as the receipt (MIP-PROTO-51), and publishes
 
 ## The deployment gate
 
-The GitHub path runtime can also answer a GitHub environment's custom deployment protection rule (MIP-GIT-32): a workflow job that
-references the environment waits, with the environment's secrets, until the check App answers, and the answer `approved` is the
-consumption of a Permit for that deployment, with a receipt beside the merge receipts. The check App needs Actions: Read-only and
-Deployments: Read and write and the `deployment_protection_rule` event (MIP-GIT-36). The approvers see the deployment through the
-deploy translator, a new built-in translator: a policy and a mandate signed before it do not list its digest, so a deploy Permit is
-refused until the owner signs both again (`riftseal-provision sign`). A pending deployment lives at most
-`RIFTSEAL_RUNTIME_DEPLOY_WAIT_S` seconds (default 3600, at most 86400), then it is answered `rejected`. The full section, with the
-environment's settings and the self-test, follows in the next round.
+The GitHub path has two gates: the merge queue, where the hosted check on the merge group consumes the Permit of a merge, and the
+deployment protection rule, where the runtime answers a GitHub environment's custom deployment protection rule (MIP-GIT-32) and the
+answer `approved` is the consumption of a Permit for that deployment. A workflow job that references the environment waits before it
+runs, and GitHub gives it the environment's secrets only after the approval (GitHub's documentation, docs.github.com, read
+2026-12-27; not yet measured on a live run). The job stops at that wait: the check App receives the `deployment_protection_rule`
+event, and the job goes on only after the callback `approved`, or fails after `rejected`.
+
+### Setting it up
+
+On an existing deployment, in this order:
+
+1. The check App's settings: Permissions, Actions: Read-only and Deployments: Read and write; Subscribe to events, Deployment
+   protection rule; save (MIP-GIT-36).
+2. Accept the new permissions on the installation. Until the installation carries them the preflight fails, naming
+   `check missing actions: read` and the `Deployment protection rule` event.
+3. Sign the policy and the mandate again, so that they pin the deploy translator, a new built-in translator: a policy and a mandate
+   signed before 0.5.0 do not list its digest, and a deploy Permit request is refused until they do. Connect the medium with the
+   owner signing key, then `node <checkout>/bin/riftseal-provision.js sign` (it prints that the signed mandate pins other translator
+   digests and signs both again with the next `mandate_version`), `node <checkout>/bin/riftseal-provision.js owner-key removed`, and
+   extend and publish the pin as for every new mandate history element:
+   `node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <the new pin.json>`.
+4. In the work repository, Settings, Environments: the environment the deployments go to (for example `production`).
+5. On that environment, Deployment protection rules: enable the check App.
+6. On that environment, disable "Allow administrators to bypass configured protection rules" (MIP-GIT-36, a deployment obligation:
+   the receipt does not show it).
+7. A workflow with a job that names the environment (`environment: production`). For the self-test's step (f) it is the file
+   `.github/workflows/riftseal-deploy.yml` with a `workflow_dispatch` trigger (another name with `--deploy-workflow <file>`).
+
+Optional: `RIFTSEAL_RUNTIME_DEPLOY_WAIT_S` in `runtime/riftseal.env`, the gate's own window (below).
+
+### The path
+
+- The event makes a pending record without a Permit: the commit `sha`, the `tree_sha256` of its tree (read through the check App),
+  the `ref` the run came from, the run and the environment. It is kept next to the store in `runtime/store/deploy-pending.json`, so
+  that it survives a restart of `serve`, and the first status report is sent.
+- The enrolled workload asks for the Permit with `riftseal-agent deploy` (below). A deploy target takes no automatic Permit, also
+  under an interactive pattern the mandate allows (MIP-GIT-33): the approvers decide through the approver service, on the deploy
+  translator's rendering (the repository, the environment, the ref, the commit and the first line of its message, the tree_sha256,
+  the run, and the difference against the commit of the environment's last successful deployment, or a summary of the whole tree
+  when none is known).
+- The Permit is handed to the gate: the executor publishes it on the Permit chain, the gate consumes it (the activation's `run_id`
+  is `deploy-<run_id>-<environment>`), and the effect of the consumption is the callback with `state` `approved`.
+- One run and environment have one jti: a second event for the pair reads the record and sends no second status report, a second
+  Permit for it is refused by name, and a re-run with a new run_id is a new pending record that needs a new Permit. The binding's
+  `atomicity_domain` names the run (`github:<owner>/<repo>#deploy-<run_id>-<environment>`), so a Permit for one run is refused for
+  another run of the same commit.
+
+### The three executor routes and the agent command
+
+The gate adds three routes to the issuer endpoint's executor surface (mTLS, the enrolled workload of the mandate's
+`scope.workloads`):
+
+- `POST /v1/executor/deploys`: the pending deployments; with `run_id` and `environment`, that one deployment with the material the
+  issuer reads for it (what the approvers are shown; the issuer reads it again at the Permit request).
+- `POST /v1/executor/deploy-permit`: the Permit and its package for a run and an environment; the answer names the state
+  (`COMMITTED`, or `ATTEMPTED` while the callback is retried), the jti and the bundle's URL.
+- `POST /v1/executor/deploy-decline`: the approvers give no Permit; only a pending deployment is declined.
+
+`riftseal-agent deploy` is the agent's command for them, with the agent directory only (no GitHub credential):
+
+```
+node <checkout>/bin/riftseal-agent.js deploy --agent-dir <dir>
+node <checkout>/bin/riftseal-agent.js deploy --agent-dir <dir> --run <run_id> --environment <env>
+node <checkout>/bin/riftseal-agent.js deploy --agent-dir <dir> --run <run_id> --environment <env> --decline
+```
+
+The first lists the pending deployments (`deploy: run <run_id> on <env>: <sha> (<ref>) "<message>", the gate's window ends
+<time>`). The second checks the deployment's ref against the mandate's `scope.branch` before any approval (`E_MANDATE_SCOPE` for
+another branch or a tag), seals the package, waits for the approvals through the approver service, gets the Permit and hands it to
+the gate; it prints the `permit:` line and `deploy: run <run_id> on <env> approved under Permit <jti>; receipt bundle <url>`. The
+third answers the callback `rejected`. Exit 0 done, 1 a refusal or a failure (named on stderr), 2 usage or an unreadable agent
+directory, 130 / 143 on SIGINT / SIGTERM.
+
+### The window, the alerts and the status reports
+
+- The gate's own window: a pending record lives at most `RIFTSEAL_RUNTIME_DEPLOY_WAIT_S` seconds (default 3600, from 1 to 86400;
+  another value is refused as a configuration error: "RIFTSEAL_RUNTIME_DEPLOY_WAIT_S must be a whole number of seconds from 1 to
+  86400"), checked every 15 s; then the callback is `rejected` with "RiftSeal: no decision within <N> s". A
+  decline is `rejected` with "RiftSeal: no Permit (the approvers gave none)". Either way nothing is consumed and no receipt is
+  written (MIP-GIT-34). The Permit's TTL counts only from its issuance after the decision.
+- Two alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`, or
+  `commit_unread` when the event's commit could not be read) and `deploy_callback_failed` (a callback GitHub did not take, once per
+  run; the callback is sent again with the same body until GitHub takes it, and the Permit stays consumed, MIP-GIT-35).
+- Two status reports per run and environment (a callback without `state`, MIP-GIT-37): "RiftSeal: awaiting an operator decision"
+  when the pending record is made, and "RiftSeal: receipt bundle <url>" after the receipt; each at most 1024 characters.
+
+### The receipt and deploy.json
+
+The receipt of a deployment is `enforcement` `observe`, `outcome` `REQUEST_DISPATCHED`, `new_tip_oid` and the `observed_*` fields
+null, and its `proves` ceiling is `decision`. Its bundle and its evidence sidecar are published on the receipt ref as for a merge
+(`receipts/<jti>/bundle.cbor`, `receipts/<jti>/sidecar.cose`), and beside them the unsigned `receipts/<jti>/deploy.json`, also in
+the receipt directory: `format` (`riftseal-deploy/1`), `run_id`, `environment`, `sha`, `ref`, `event`, `deployment_id` (or null),
+`deployment_callback_path`, `callback_status` (204) and `pull_requests` (the numbers the event named).
+
+The evidence of a deployment receipt (`evidence.json` and the sidecar) has the 13 fields of a merge receipt with these values:
+`pr_source` is `deployment_protection_rule`; `pr_number` and `pr_url` name the first pull request the event named, or are null with
+`pr_reason` "the deployment_protection_rule payload names no pull request"; `check_run_id` and `pr_head_oid` are null; `head_oid`
+is the deployment's commit, `parent_oid` its first parent and `tree_oid` its tree; `other_checks` is null (the gate reads no other
+check runs or commit statuses); `writer_keys` is empty.
+
+### Boundaries
+
+- The mandate binds the repository (`scope.repo`) and the source branch (`scope.branch`: the run's ref must be
+  `refs/heads/<scope.branch>`), not the environment: every environment whose rule is the check App is gated under the same mandate,
+  and the environment is named in the Permit's `target_scope` and in the approvers' rendering.
+- The receipt says that the approval was decided and that GitHub took the callback; it does not say that the job ran or what it
+  did.
+- On a private or internal repository a custom deployment protection rule needs GitHub Enterprise; custom deployment protection
+  rules are in public preview (docs.github.com, 2026-12-27).
+
+### The self-test step
+
+`riftseal-selftest` has a step (f) for the gate. It runs only where the work repository has an environment with the check App as
+an enabled custom deployment protection rule (read through the check App); otherwise its line is a SKIP that says why, not a FAIL.
+The step dispatches the workflow of step 7 with the executor PR App, which needs Actions: Read and write for that (the gate itself
+does not, and without it the line is a SKIP naming the permission); granting it lets the PR App's tokens, also the ones the executor
+issues to the agent, start workflows of the work repository. Then it waits for the pending deployment, runs `riftseal-agent deploy`
+for it, approves as the browser, and checks that the run goes on and that the receipt bundle on the receipt ref verifies with the
+deployment's own pin (`proves` `decision`, `enforcement` `observe`) and `deploy.json` names the run. An environment that lets
+administrators bypass its rules is a FAIL.
 
 ## The issuer's alerts and audit records
 
@@ -440,3 +552,54 @@ and the upgrade is the one of 0.4.0 above with `v0.4.1` in step 2. One case touc
 `RIFTSEAL_RUNTIME_TSA_URL` with a user name or password (`https://user:password@host/`) now stops `serve` and the env step, so move
 the credentials into `RIFTSEAL_RUNTIME_TSA_AUTH` (in single quotes for a password outside the plain characters, see
 [Anchoring on the GitHub path](#anchoring-on-the-github-path)) and keep the URL without them.
+
+## Upgrading a deployment to 0.5.0
+
+0.5.0 implements MIP 1.2az and adds the deployment gate (see [The deployment gate](#the-deployment-gate)). Its 2.1 field tables keep
+the table version 1.2av, and a merge receipt, its bundle and the pin are the same objects as in 0.4.x. Two changes reach an existing
+deployment: the check App has two new required permissions and one new event, and the deploy translator is new, so the policy and
+the mandate are signed again. The steps in their order, from the deployment's base directory, with `<checkout>` the directory of the
+0.5.0 code and Node 22 or newer:
+
+1. Stop `serve` and the approver service (Ctrl-C or SIGTERM), the ones you started, after the open merges have ended:
+   `runtime/store/observations.json` reads `[]` when none is pending.
+2. Check out the 0.5.0 code. In a clone:
+
+   ```
+   git -C <checkout> fetch --tags
+   git -C <checkout> checkout v0.5.0
+   ```
+
+3. In the check App's settings set Repository permissions, Actions: Read-only and Deployments: Read and write, subscribe it to the
+   Deployment protection rule event, save, and accept the new permissions on the installation. Until the installation carries them
+   the preflight's permissions line FAILs (`check missing actions: read (has none), deployments: write (has none)` before both, with
+   the settings page and the installation page to fix them).
+4. Connect the medium with the owner signing key and sign the policy and the mandate again, then record the removal of the medium:
+
+   ```
+   node <checkout>/bin/riftseal-provision.js sign
+   node <checkout>/bin/riftseal-provision.js owner-key removed
+   ```
+
+   `sign` says that the signed mandate pins other translator digests than this code's translators and signs both again with the next
+   `mandate_version`. The preflight does not show this step: with the policy and mandate of 0.4.1 its lines are the same, and only a
+   deploy Permit request is refused.
+5. Extend the pin you publish with the new mandate history element, and publish it before the first new receipt:
+
+   ```
+   node <checkout>/bin/riftseal-provision.js pin-extend <the published pin.json> <the new pin.json>
+   ```
+
+6. Start `serve` and, in a second terminal, the approver service, and run the preflight:
+
+   ```
+   node <checkout>/bin/riftseal-github.js serve --runtime <checkout>/src/issuer/github/runtime.js --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-approver.js serve --env runtime/riftseal.env
+   node <checkout>/bin/riftseal-github.js preflight --env runtime/riftseal.env
+   ```
+
+   The permissions line is PASS ("every App token carries exactly the required permissions, and every App is subscribed to its
+   required events"), and the other lines as before the upgrade.
+
+Steps 3 to 5 are steps 1 to 3 of [Setting it up](#setting-it-up). To gate deployments, follow its steps 4 to 7 as well (the
+environment, the rule, the administrators' bypass disabled, the workflow).

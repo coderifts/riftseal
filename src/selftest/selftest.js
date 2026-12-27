@@ -10,7 +10,10 @@
 //       installation token, the merge;
 //   (d) the receipt from the runtime's receipt directory, verified here (the bundle from the runtime files and the issuer snapshots);
 //   (e) replay: a second PR with the same Permit must be refused by the hosted check (the code is printed);
-//   (f) the summary: one PASS / FAIL line per step, the URLs and the receipt digest; exit 0 only if every line is PASS.
+//   (f) deploy-gate-2: the deployment gate (src/selftest/deploy-step.js), the path of MIP-CONF-947: the workflow dispatched, the
+//       deployment_protection_rule event, the Permit by `riftseal-agent deploy`, the callback, the receipt; only where the work repo
+//       has an environment with the check App's custom rule enabled, else a SKIP said by name (not a FAIL);
+//   the summary: one PASS / FAIL / SKIP line per step, the URLs and the receipt digest; exit 0 only if no line is FAIL.
 // Every wait has one deadline (default 10 minutes in all) and fails closed on it.
 import { spawn } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, randomBytes, X509Certificate } from 'node:crypto';
@@ -47,6 +50,7 @@ import { probeWebhook } from '../executor/github-hook/probe.js';
 import { LEEWAY } from '../issuer/constants.js';
 import { SIGNAL_EXIT, INFLIGHT_WAIT_MS } from '../agent/request.js';
 import { EnvFileError, readEnvText } from '../provision/env-file.js';
+import { deployGateStep, DEPLOY_WORKFLOW } from './deploy-step.js';
 
 // live-6: the merge queue built the group 12 minutes after the enqueue once (coderifts/demo); 600 s was shorter than that
 export const DEFAULT_TIMEOUT_S = 1800;
@@ -568,6 +572,8 @@ export async function cleanUp(d, base, ctx) { // exported for the tests (test/se
   // also when only the agent's permit line names it)
   const jti = ctx.permit ? hex(ctx.permit.get(7)) : ctx.jti ?? null;
   if (jti && !ctx.mergeSha) done.push(`Permit jti ${jti} abandoned (issued, not consumed; it expires with its activation window)`);
+  // deploy-gate-2: a deployment the step left pending (no Permit handed to the gate): the gate rejects it at the end of its window
+  if (ctx.deploy && !ctx.deploy.jti) done.push(`deployment run ${ctx.deploy.runId} on ${ctx.deploy.environment}: riftseal-agent deploy printed no approved line (if the deployment is still pending, the gate answers it rejected at the end of its window, RIFTSEAL_RUNTIME_DEPLOY_WAIT_S)`);
   return done.length ? done.join(', ') : 'nothing to clean up';
 }
 
@@ -591,12 +597,15 @@ async function pullRequest(d, { parent, treeOid, trailers, branch, title }) {
 
 /**
  * @param o { envFile, baseDir, agentDir, authenticatorPath, yes, ask, out, now () => s, transport (tests only: the mock's GitHub
- *   API, also handed to the agent's child process), timeoutS, pollS, sleep (ms) => Promise }
+ *   API, also handed to the agent's child process), timeoutS, pollS, sleep (ms) => Promise, deployWorkflow (the (f) step's workflow
+ *   file, default DEPLOY_WORKFLOW) }
  * @returns { rows, exitCode }
  */
 export async function runSelftest(o) {
   const rows = [];
-  const row = (step, pass, detail, summary = null) => { rows.push({ step, pass, detail, summary }); o.out(`${pass ? 'PASS' : 'FAIL'} ${step}: ${detail}\n`); };
+  // deploy-gate-2: `pass` 'skip' is a step that did not apply (said by name; not a FAIL)
+  const word = (pass) => (pass === 'skip' ? 'SKIP' : pass ? 'PASS' : 'FAIL');
+  const row = (step, pass, detail, summary = null) => { rows.push({ step, pass, detail, summary }); o.out(`${word(pass)} ${step}: ${detail}\n`); };
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const until = clock({ timeoutS: o.timeoutS ?? DEFAULT_TIMEOUT_S, pollS: o.pollS ?? DEFAULT_POLL_S, sleep, now: o.now, stopped: () => ctx.stopping ?? null });
   const pause = () => sleep((o.pollS ?? DEFAULT_POLL_S) * 1000);
@@ -756,11 +765,12 @@ export async function runSelftest(o) {
       if (!said.includes(`the Permit is already consumed (jti ${jti},`)) throw new SelftestError(`the replay was refused (${run.conclusion}), but not as the consumed Permit ${jti}: the check run says "${said}" (check run ${run.html_url})`);
       return `refused (${run.conclusion}): ${said}; check run ${run.html_url}`;
     }],
+    ['(f) the deployment gate (riftseal-agent deploy)', async () => deployGateStep(d, o, until, ctx, { SelftestError, approverOf, approveAsBrowser, agentBin: AGENT_BIN, workflow: o.deployWorkflow ?? DEPLOY_WORKFLOW })],
   ];
   for (const [name, fn] of steps) {
     if (ctx.stopping) break;
     // fail closed: any error of a step is its FAIL line (a SelftestError carries the measured reason, anything else its message)
-    try { row(name, true, await fn()); } catch (e) {
+    try { const r = await fn(); if (r?.skip) row(name, 'skip', r.skip); else row(name, true, r); } catch (e) {
       // receipt-ref-1c: under a signal the step's failure is the signal's own doing; its line is the signal's, not a FAIL row
       if (ctx.stopping) break;
       row(name, false, e instanceof SelftestError ? e.message : `${e?.name ?? 'Error'}: ${e?.message ?? e}`, e instanceof SelftestError ? e.summary : null);
@@ -774,7 +784,7 @@ export async function runSelftest(o) {
   for (const [sig, fn] of Object.entries(handlers)) o.signals?.removeListener(sig, fn);
   if (ctx.interrupted) { await ctx.interrupted; return { rows, exitCode: SIGNAL_EXIT[ctx.stopping] }; }
   const all = rows.length === steps.length && rows.every((r) => r.pass);
-  o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? (r.pass ? 'PASS' : 'FAIL') : 'SKIP'} ${name}${r?.summary ? ` (${r.summary})` : ''}`; }),
+  o.out(['', 'SUMMARY', ...steps.map(([name]) => { const r = rows.find((x) => x.step === name); return `${r ? word(r.pass) : 'SKIP'} ${name}${r?.summary ? ` (${r.summary})` : ''}`; }),
     `PR: ${ctx.pr?.html_url ?? '—'}`, `check runs: ${[ctx.prCheckUrl, ctx.mergeCheckUrl].filter(Boolean).join(', ') || '—'}`, `receipt: ${ctx.receiptDigest ?? '—'}`,
     `approver credentials: ${SOFTWARE_MARKER}`, all ? 'selftest: PASS' : 'selftest: FAIL', ''].join('\n'));
   return { rows, exitCode: all ? 0 : 1 };

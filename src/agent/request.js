@@ -127,7 +127,7 @@ export function directoryTree(root) {
 }
 
 /** The issuer endpoint's answer: the body, or the refusal named (E_EXECUTOR_REFUSED or a 2.3 rejection). */
-function answer(what, r) {
+export function answer(what, r) {
   if (r.status === 200) return r.body;
   const g = (k) => (r.body instanceof Map ? r.body.get(k) : undefined);
   throw new AgentError(`${what} refused: HTTP ${r.status}${g('code') ? ` ${g('code')}` : ''}${g('field_path') !== undefined ? ` field_path ${g('field_path') || '(empty)'}` : ''}${g('hint') ? `: ${g('hint')}` : ''}`);
@@ -321,9 +321,14 @@ export function checkMandatePaths(mandateBytes, changes) {
   return visible;
 }
 
-async function requestWith(o, a, state) {
-  const say = (t) => o.out(`${t}\n`);
-  // installer-2: the endpoint certificate's SAN is checked against the address agent.json names (with the deployment CA it holds)
+/** The request body of the executor surface: a CBOR map with mip_version and the given entries. */
+export const ask = (extra = []) => M([['mip_version', 'riftseal-mip/1.0'], ...extra]);
+
+/**
+ * The issuer endpoint over mTLS with the agent directory's key and certificate. installer-2: the endpoint certificate's SAN is
+ * checked against the address agent.json names (with the deployment CA it holds). @returns { issuer, call (path, body, opts) }
+ */
+export function issuerCaller(o, a) {
   const issuer = issuerClient({ host: a.issuer.host, port: a.issuer.port, tls: { key: a.key, cert: a.cert, ca: a.ca }, servername: a.issuer.host, timeoutMs: o.issuerTimeoutMs ?? ISSUER_TIMEOUT_MS });
   const call = async (path, body, opts) => {
     try { return await issuer.call('POST', path, body, opts); } catch (e) {
@@ -333,17 +338,65 @@ async function requestWith(o, a, state) {
       throw new AgentError(`the issuer endpoint ${a.issuer.host}:${a.issuer.port} does not answer ${path} (${e.message}); is riftseal-github serve running?`);
     }
   };
-  const ask = (extra = []) => M([['mip_version', 'riftseal-mip/1.0'], ...extra]);
+  return { issuer, call };
+}
 
-  // 1. the deployment, and the executor's clock (the package and the waits are on it)
+/**
+ * Step 1 of a request: the deployment (POST /v1/executor/deployment), checked against agent.json, and the executor's clock (the
+ * package and the waits are on it). `approver: false` (deploy-gate-2: the list and the decline ask no approver) skips the check that
+ * the deployment has the approver service. @returns { dep, work, ref, repositoryId, now }
+ */
+export async function deploymentOf(a, call, { approver = true } = {}) {
   const dep = answer('the deployment', await call('/v1/executor/deployment', ask()));
   const work = dep.get('repository_full_name'); const ref = dep.get('ref'); const repositoryId = dep.get('repository_id');
   if (work !== a.config.repository || ref !== a.config.ref || repositoryId !== a.config.repository_id) {
     throw new AgentError(`the deployment serves ${work} ${ref} (repository ${repositoryId}), the agent directory names ${a.config.repository} ${a.config.ref} (repository ${a.config.repository_id})`);
   }
-  if (!dep.get('approver')) throw new AgentError('the deployment has no approver service (RIFTSEAL_RUNTIME_APPROVER_*): the agent asks for the approvals only through it');
+  if (approver && !dep.get('approver')) throw new AgentError('the deployment has no approver service (RIFTSEAL_RUNTIME_APPROVER_*): the agent asks for the approvals only through it');
   const skew = dep.get('now') - Math.floor(Date.now() / 1000);
-  const now = () => Math.floor(Date.now() / 1000) + skew;
+  return { dep, work, ref, repositoryId, now: () => Math.floor(Date.now() / 1000) + skew };
+}
+
+/**
+ * Step 3 of a request: the approvals through the approver service (it waits for the approvers' touches). live-8d: the wait is
+ * abortable (SIGINT / SIGTERM, `state.approval`): the open call and the pause end, the request stays at the approver.
+ * @param x { dep (the deployment), sealed, material, state, now, say, expired (id, expiresAt) => text (the expiry's sentence) }
+ * @returns the approval records
+ */
+export async function approvalsOf(o, a, { dep, sealed, material, state, now, say, expired = null }) {
+  const ap = dep.get('approver');
+  const approverApi = approverAgentClient({ port: ap.get('agent_port'), rpId: ap.get('rp_id'), ca: ap.get('ca'), key: a.key, cert: a.cert });
+  let put;
+  try { put = await approverApi.submit({ package_hex: Buffer.from(encode(sealed.pkg)).toString('hex'), binding_index: 0, material }); } catch (e) { throw new AgentError(`the approver service's agent API on port ${ap.get('agent_port')} does not answer (${e.message}); is riftseal-approver serve running?`); }
+  if (put.status !== 201) throw new AgentError(`the approval request: HTTP ${put.status}${put.json?.error ? `: ${put.json.error}` : ''}`);
+  say(`approval request ${put.json.id}: waiting for the approvers on ${ap.get('origin')} (until ${iso(put.json.expires_at)})`);
+  const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const approval = new AbortController();
+  state.approval = approval;
+  const stopped = () => new AgentError(`interrupted (${approval.signal.reason}) while waiting for the approvals: the approval request ${put.json.id} stays open at the approver service until its own expiry (${iso(put.json.expires_at)}, ${REQUEST_TTL_S} s after it was put down); no Permit was issued`);
+  let records = null;
+  try {
+    while (!records) {
+      let done;
+      try { done = await approverApi.take(put.json.id, { signal: approval.signal }); } catch (e) { if (approval.signal.aborted) throw stopped(); throw e; }
+      if (done.status === 200 && done.json?.state === 'ready') records = done.json.records_hex.map((h) => decode(raw(h)));
+      else if (done.status !== 200) throw new AgentError(`the approval records: HTTP ${done.status}${done.json?.error ? `: ${done.json.error}` : ''}`);
+      else if (now() > put.json.expires_at) throw new AgentError(`the approval request ${put.json.id} expired at ${iso(put.json.expires_at)} without the approvals${expired ? `; ${expired}` : ''}`);
+      else {
+        await Promise.race([sleep((o.pollS ?? 2) * 1000), new Promise((r) => approval.signal.addEventListener('abort', r, { once: true }))]);
+        if (approval.signal.aborted) throw stopped();
+      }
+    }
+  } finally { state.approval = null; }
+  return records;
+}
+
+async function requestWith(o, a, state) {
+  const say = (t) => o.out(`${t}\n`);
+  const { issuer, call } = issuerCaller(o, a);
+
+  // 1. the deployment, and the executor's clock (the package and the waits are on it)
+  const { dep, work, ref, repositoryId, now } = await deploymentOf(a, call);
   const [owner, repo] = work.split('/');
   const base = `/repos/${owner}/${repo}`;
   say(`deployment: ${work} ${ref} (repository ${repositoryId}), workload ${a.workloadId}, issuer ${a.issuer.host}:${a.issuer.port}`);
@@ -405,31 +458,7 @@ async function requestWith(o, a, state) {
     expiresAt: now() + 3600, commitments: [{ path: ['base_versions', ref], value: parent }], translators: [GIT],
   });
   const material = { kind: 'git', body: { repository_id: repositoryId, ref, parent_oid: parent, tree_sha256: hex(local), changes } };
-  const ap = dep.get('approver');
-  const approverApi = approverAgentClient({ port: ap.get('agent_port'), rpId: ap.get('rp_id'), ca: ap.get('ca'), key: a.key, cert: a.cert });
-  let put;
-  try { put = await approverApi.submit({ package_hex: Buffer.from(encode(sealed.pkg)).toString('hex'), binding_index: 0, material }); } catch (e) { throw new AgentError(`the approver service's agent API on port ${ap.get('agent_port')} does not answer (${e.message}); is riftseal-approver serve running?`); }
-  if (put.status !== 201) throw new AgentError(`the approval request: HTTP ${put.status}${put.json?.error ? `: ${put.json.error}` : ''}`);
-  say(`approval request ${put.json.id}: waiting for the approvers on ${ap.get('origin')} (until ${iso(put.json.expires_at)})`);
-  const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-  // live-8d: the approval wait is abortable (SIGINT / SIGTERM): the open call and the pause end, the request stays at the approver
-  const approval = new AbortController();
-  state.approval = approval;
-  const stopped = () => new AgentError(`interrupted (${approval.signal.reason}) while waiting for the approvals: the approval request ${put.json.id} stays open at the approver service until its own expiry (${iso(put.json.expires_at)}, ${REQUEST_TTL_S} s after it was put down); no Permit was issued`);
-  let records = null;
-  try {
-    while (!records) {
-      let done;
-      try { done = await approverApi.take(put.json.id, { signal: approval.signal }); } catch (e) { if (approval.signal.aborted) throw stopped(); throw e; }
-      if (done.status === 200 && done.json?.state === 'ready') records = done.json.records_hex.map((h) => decode(raw(h)));
-      else if (done.status !== 200) throw new AgentError(`the approval records: HTTP ${done.status}${done.json?.error ? `: ${done.json.error}` : ''}`);
-      else if (now() > put.json.expires_at) throw new AgentError(`the approval request ${put.json.id} expired at ${iso(put.json.expires_at)} without the approvals`);
-      else {
-        await Promise.race([sleep((o.pollS ?? 2) * 1000), new Promise((r) => approval.signal.addEventListener('abort', r, { once: true }))]);
-        if (approval.signal.aborted) throw stopped();
-      }
-    }
-  } finally { state.approval = null; }
+  const records = await approvalsOf(o, a, { dep, sealed, material, state, now, say });
   const shown = records[0].get('content')[2];
   const checkInstallationId = Number(dep.get('aud').split(':')[1]); // aud is "<check App ID>:<its installation ID>"
   const targetScope = M([['repository_id', repositoryId], ['installation_id', checkInstallationId], ['ref', ref], ['repository_full_name', work]]);

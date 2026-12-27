@@ -1,4 +1,4 @@
-// Covers: MIP-CONF-947…MIP-CONF-958 (deploy-gate-1, MIP 1.2az MIP-GIT-32…MIP-GIT-37, MIP-OBJ-40 deploy target, MIP-PROTO-46 deploy
+// Covers: MIP-CONF-947…MIP-CONF-956 (deploy-gate-1, MIP 1.2az MIP-GIT-32…MIP-GIT-37, MIP-OBJ-40 deploy target, MIP-PROTO-46 deploy
 // branch, U-223): the custom deployment protection rule as the second consumption point of the hosted runtime. In the hosted world
 // (the P3 mock GitHub with the deployment protection rule, its callback and the run; the runtime from files through the command code),
 // the test plays the enrolled workload: it reads the pending deployments, seals the deploy package, gets the two approvals and the

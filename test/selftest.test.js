@@ -831,3 +831,36 @@ test('hygiene-1 (3) selftest (d): the Python verifier not run is a FAIL named at
 
 // ci-flake-1: the file's bounded end (test/bounded-after.js): what it opened is closed with a bound, and a resource left fails by name
 boundedAfter();
+
+/** deploy-gate-2: the (f) step's world: an environment with the check App's rule, the PR App with Actions write (each optional). */
+const deployWorld = ({ environment = true, actionsWrite = true, bypass = false } = {}) => (gw) => {
+  if (environment) gw.mock.addEnvironment({ name: 'production', ruleAppId: gw.apps.check.appId, canAdminsBypass: bypass });
+  if (actionsWrite) { const inst = gw.mock.installations.get(990111); inst.permissions = { ...inst.permissions, actions: 'write' }; }
+};
+
+test('MIP-CONF-947 deploy-gate-2 selftest (f): the deployment gate against the mock in the live shape: the workflow dispatched with the PR App, the deployment_protection_rule event, the pending deployment and the Permit by riftseal-agent deploy (a child process, the approvals through the approver service), the callback approved, the receipt bundle verified (proves decision, enforcement observe) and deploy.json on the receipt ref', async () => {
+  const { result, gw } = await prAppThroughApprover({ after: deployWorld(), timeoutS: 60 });
+  assertPassed(result);
+  const f = /^PASS \(f\) the deployment gate \(riftseal-agent deploy\): (.*)$/m.exec(result.out)?.[1];
+  assert.ok(f, result.out);
+  assert.match(f, /^environment production \(the check App's rule \d+, administrators' bypass disabled\), riftseal-deploy\.yml dispatched on [0-9a-f]{40}, run (\d+); Permit jti [0-9a-f]{32} \(display_digest [0-9a-f]{64}\) by riftseal-agent deploy, the callback approved \(run status in_progress\); receipt bundle https:\/\/github\.com\/\S+\/receipts\/[0-9a-f]{32}\/bundle\.cbor: verifier exit 0, proves decision, enforcement observe; receipts\/[0-9a-f]{32}\/deploy\.json callback_status 204$/);
+  const runId = Number(/run (\d+);/.exec(f)[1]);
+  assert.deepEqual(gw.mock.dispatched, [runId]);
+  assert.deepEqual(gw.mock.repo.runs.get(runId).rules.get('production').posts.map((p) => p.state ?? null), [null, 'approved', null]);
+  assert.match(result.out, /^SUMMARY\n(?:.*\n)*(?:PASS|FAIL) \(e\) replay of the same Permit refused\nPASS \(f\) the deployment gate \(riftseal-agent deploy\)\n/m);
+});
+
+test('deploy-gate-2 selftest (f): no environment with the check App\'s rule is a SKIP said by name (the run PASSes without it); the PR App without Actions write is a SKIP naming the permission; the administrators\' bypass enabled is a FAIL (MIP-GIT-36)', async () => {
+  const none = await prAppThroughApprover({});
+  assertPassed(none.result);
+  assert.match(none.result.out, /^SKIP \(f\) the deployment gate \(riftseal-agent deploy\): the work repository o\/r has no environment: the deployment gate is not set up \(docs\/operations\.md, "The deployment gate"\), nothing to run$/m);
+  assert.match(none.result.out, /^SKIP \(f\) the deployment gate \(riftseal-agent deploy\)$/m);
+  const noWrite = await prAppThroughApprover({ after: deployWorld({ actionsWrite: false }) });
+  assertPassed(noWrite.result);
+  assert.match(noWrite.result.out, /^SKIP \(f\) the deployment gate \(riftseal-agent deploy\): the environment production has the check App's rule, but the executor PR App carries no Actions: write, so the self-test cannot dispatch riftseal-deploy\.yml \(the gate itself needs no such permission\)$/m);
+  assert.equal(noWrite.gw.mock.dispatched, undefined);
+  const bypass = await prAppThroughApprover({ after: deployWorld({ bypass: true }) });
+  assert.equal(bypass.result.code, 1);
+  assert.match(bypass.result.out, /^FAIL \(f\) the deployment gate \(riftseal-agent deploy\): the environment production lets administrators bypass its protection rules \(can_admins_bypass true\): the deployment gate requires the bypass disabled \(MIP-GIT-36\)$/m);
+  assert.match(bypass.result.out, /^selftest: FAIL$/m);
+});

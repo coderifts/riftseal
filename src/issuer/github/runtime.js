@@ -443,20 +443,17 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
    * and the difference against the commit of the environment's last successful deployment (GET deployments and their statuses), or the
    * whole tree's size when none is known.
    */
-  const deployMaterialOf = async ({ body, k, ts, fail: no }) => {
-    const binding = (body.get('package').get('bindings') ?? [])[body.get('binding_index')];
-    const want = binding instanceof Map ? binding.get('action_digest') : null;
-    // the run is named by the binding's atomicity domain (two runs of one commit to one environment share the action_digest)
-    const rec = (deploys()?.pending() ?? []).find((r) => r.environment === ts.get('environment') && want instanceof Uint8Array && Buffer.compare(Buffer.from(pendingActionDigest(r)), Buffer.from(want)) === 0
-      && binding.get('atomicity_domain') === deployDomain({ owner, repo }, r.run_id, r.environment));
-    if (!rec) { no(`no pending deployment of ${ts.get('environment')} is the binding (its action_digest over repository_id, environment, sha and tree_sha256, and its atomicity_domain naming the run)`); return; }
-    deployRefs.set(k, rec.ref);
+  /**
+   * deploy-gate-2: the deploy translator's material of a pending deployment as the issuer reads it (its tree through the check App,
+   * the difference against the commit of the environment's last successful deployment, or the whole tree's size when none is known):
+   * the Permit request's prefetch and the agent's /v1/executor/deploys for one run (what the approvers are shown) read it the same way.
+   * `matches(sha)` checks the tree_sha256 read against the caller's binding. @returns { material } or { error }
+   */
+  const deployMaterialFor = async (rec, { matches = (sha) => sha === rec.tree_sha256, mismatch = 'the record\'s' } = {}) => {
     let entries;
-    try { entries = await fetchTree(clients.check, { owner, repo }, rec.tree_oid); } catch (e) { no(`the issuer's read of the tree ${rec.tree_oid} through the check App failed: ${e.message}`); return; }
+    try { entries = await fetchTree(clients.check, { owner, repo }, rec.tree_oid); } catch (e) { return { error: `the issuer's read of the tree ${rec.tree_oid} through the check App failed: ${e.message}` }; }
     const sha = hex(treeSha256(entries));
-    if (sha !== rec.tree_sha256 || Buffer.compare(Buffer.from(deployActionDigest({ repositoryId, environment: rec.environment, sha: new Uint8Array(Buffer.from(rec.sha, 'hex')), treeSha256: new Uint8Array(Buffer.from(sha, 'hex')) })), Buffer.from(want)) !== 0) {
-      no(`the issuer's read of the tree of ${rec.sha} gives tree_sha256 ${sha}, not the binding's`); return;
-    }
+    if (!matches(sha)) return { error: `the issuer's read of the tree of ${rec.sha} gives tree_sha256 ${sha}, not ${mismatch}` };
     let base = null; let changes = null;
     try {
       const list = await clients.check.call('GET', `/repos/${owner}/${repo}/deployments`, { query: { environment: rec.environment, per_page: 30 } });
@@ -470,7 +467,20 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       log(`deploy: the last successful deployment of ${rec.environment} cannot be read (${e.message}); the whole tree is rendered`);
       base = null; changes = null;
     }
-    fetched.set(k, { kind: 'deploy', body: { ...deployMaterial(rec), base_sha: base, changes, files: entries.length } });
+    return { material: { kind: 'deploy', body: { ...deployMaterial(rec), base_sha: base, changes, files: entries.length } } };
+  };
+  const deployMaterialOf = async ({ body, k, ts, fail: no }) => {
+    const binding = (body.get('package').get('bindings') ?? [])[body.get('binding_index')];
+    const want = binding instanceof Map ? binding.get('action_digest') : null;
+    // the run is named by the binding's atomicity domain (two runs of one commit to one environment share the action_digest)
+    const rec = (deploys()?.pending() ?? []).find((r) => r.environment === ts.get('environment') && want instanceof Uint8Array && Buffer.compare(Buffer.from(pendingActionDigest(r)), Buffer.from(want)) === 0
+      && binding.get('atomicity_domain') === deployDomain({ owner, repo }, r.run_id, r.environment));
+    if (!rec) { no(`no pending deployment of ${ts.get('environment')} is the binding (its action_digest over repository_id, environment, sha and tree_sha256, and its atomicity_domain naming the run)`); return; }
+    deployRefs.set(k, rec.ref);
+    const matches = (sha) => sha === rec.tree_sha256 && Buffer.compare(Buffer.from(deployActionDigest({ repositoryId, environment: rec.environment, sha: new Uint8Array(Buffer.from(rec.sha, 'hex')), treeSha256: new Uint8Array(Buffer.from(sha, 'hex')) })), Buffer.from(want)) === 0;
+    const r = await deployMaterialFor(rec, { matches, mismatch: 'the binding\'s' });
+    if (r.error) { no(r.error); return; }
+    fetched.set(k, r.material);
   };
   return {
     registry, schemas: {},
@@ -490,6 +500,8 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       paths.delete(k);
       return r;
     },
+    /** deploy-gate-2: the material of a pending deployment as the issuer reads it, for the agent (not cached). @returns { material } | { error } */
+    deployMaterial: (rec) => deployMaterialFor(rec),
     /** deploy-gate-1: the ref of the pending deployment this request's binding names (not one-shot), or null. */
     deployRef: (packageDigest, bindingIndex) => deployRefs.get(`${hex(packageDigest)}:${bindingIndex}`) ?? null,
     /** One-shot: why the material of this request is missing, or null. */
@@ -832,7 +844,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     approver = { agent_port: cfg.agentPort, rp_id: cfg.rpId, origin: cfg.origin, ca: readPem(cfg.tlsCert).toString('utf8') };
   }
   const executor = executorRoutes({
-    iss, config, clients, executorKey, executorCoseKey: executorSigner.coseKey, targetScope, consumptionPointId: CONSUMPTION_POINT_ID, deploys: () => deployGate,
+    iss, config, clients, executorKey, executorCoseKey: executorSigner.coseKey, targetScope, consumptionPointId: CONSUMPTION_POINT_ID, deploys: () => deployGate, deployMaterial: (rec) => iss.config.xlt.deployMaterial(rec),
     policyBytes, mandateBytes, approver, now, log, step, cachedTree: iss.config.xlt.cachedTree,
   });
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {

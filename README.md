@@ -1,10 +1,10 @@
 # RiftSeal
 
-**Status:** 0.4.1. Implements MIP 1.2ay (`spec/mip/riftseal-mip-v1.2ay.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.5.0. Implements MIP 1.2az (`spec/mip/riftseal-mip-v1.2az.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
-operator, whichever agent made the change and whichever gate stands beside it.
+operator, whichever agent made the change.
 RiftSeal is the reference implementation of the MIP, a profile for authorizing one side effect of an automated agent and
 proving afterwards what was authorized. An executor seals the intended effect into an EffectPackage; the issuer signs a Permit
 for one binding of that package only after the approvals, mandate and policy the MIP requires (MIP-PROTO-5, MIP-OBJ-18); a
@@ -13,7 +13,7 @@ observed (MIP-OBJ-39); and two independent verifiers, JavaScript and Python, jud
 output (MIP-VER-25). How much a receipt proves is capped by what was measured (MIP-VER-16); see
 [What it does NOT prove](#what-it-does-not-prove).
 
-A merge on GitHub is one effect among several. The git hook run by you, the MCP and HTTP broker and the DB adapter are
+On GitHub the receipt writer stands behind two gates, named: the merge queue, where the hosted check on the merge group consumes the Permit of a merge, and an environment's deployment protection rule, where a waiting workflow job goes on only after the Permit of its deployment is consumed ([The deployment gate](docs/operations.md#the-deployment-gate)). A merge on GitHub is one effect among several. The git hook run by you, the MCP and HTTP broker and the DB adapter are
 consumption points of the same chain of mandate, Permit and consumption; in this release a live receipt writer stands only
 behind the GitHub path, and the receipts of the other paths are written by the test worlds; the table in
 [Run the issuer and an executor locally](docs/local.md#run-the-issuer-and-an-executor-locally) names each one and the test that runs it. The
@@ -101,8 +101,8 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | CONF tests measured by this repository | 846 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1905 (`npm test`, the run of 2026-12-27, release-041-prep, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 990 (`pytest python/tests`, the run of 2026-12-27, release-041-prep; a run count, not generated) |
+| JS tests | 1919 (`npm test`, the run of 2026-12-27, deploy-gate-2, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 990 (`pytest python/tests`, the run of 2026-12-27, deploy-gate-2; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -204,14 +204,15 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/install.md](docs/install.md): the three facts up front, the steps that install a GitHub path solo deployment, in order, and its self-test.
 - [docs/approver.md](docs/approver.md): the solo approver, its enrollment and approval pages, and the install list of the self-test and the GitHub path service.
 - [docs/local.md](docs/local.md): the conformance suite and the issuer and executors run locally in the test worlds.
-- [docs/operations.md](docs/operations.md): the deployment obligations, the Permit chain index, the receipt ref and the objects a refused publication leaves.
+- [docs/operations.md](docs/operations.md): the deployment obligations, the Permit chain index, the receipt ref, the objects a refused publication leaves and the deployment gate.
 - [docs/live-deployment.md](docs/live-deployment.md): the measurements of the live solo deployment of 2026-12-07.
 - [docs/comparisons.md](docs/comparisons.md): RiftSeal next to a platform approval, gittuf, ASU, and the EMILIA Protocol and Permission Protocol.
 - [docs/project.md](docs/project.md): the MIP edition history, the OpenSSF Baseline and Scorecard paragraph, and the CI paragraph.
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
-- [spec/mip/riftseal-mip-v1.2ay.md](spec/mip/riftseal-mip-v1.2ay.md): MIP 1.2ay, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2az.md](spec/mip/riftseal-mip-v1.2az.md): MIP 1.2az, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2ay.md](spec/mip/riftseal-mip-v1.2ay.md): MIP 1.2ay, the edition of 0.4.1.
 - [spec/mip/riftseal-mip-v1.2ax.md](spec/mip/riftseal-mip-v1.2ax.md): MIP 1.2ax, the edition of 0.4.0.
 - [spec/mip/riftseal-mip-v1.2aw.md](spec/mip/riftseal-mip-v1.2aw.md): MIP 1.2aw, the edition of 0.3.0 and 0.3.1.
 - [spec/mip/riftseal-mip-v1.2av.md](spec/mip/riftseal-mip-v1.2av.md): MIP 1.2av, the edition of 0.2.0 and 0.2.1.

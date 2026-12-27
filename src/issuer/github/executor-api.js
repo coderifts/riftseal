@@ -44,7 +44,8 @@ const bytes20 = (v) => v instanceof Uint8Array && v.length === 20;
 /**
  * @param o { iss, config, clients { pr?, executor }, executorKey (the executor's private KeyObject), executorCoseKey, targetScope,
  *   consumptionPointId, policyBytes, mandateBytes, approver (null or { agent_port, rp_id, origin, ca }), now, log, step,
- *   cachedTree? (packageDigest, bindingIndex, treeOidHex) => tree_sha256 | null (the issuance read, hygiene-1) }
+ *   cachedTree? (packageDigest, bindingIndex, treeOidHex) => tree_sha256 | null (the issuance read, hygiene-1), deploys () => the
+ *   deployment gate or null, deployMaterial (record) => { material } | { error } (deploy-gate-2) }
  * @returns { [path]: async ({ workloadId, body }) => response bytes }
  */
 export function executorRoutes(o) {
@@ -102,9 +103,21 @@ export function executorRoutes(o) {
       enrolled('/v1/executor/deploys', workloadId, body);
       const gate = o.deploys?.();
       if (!gate) refuse('/v1/executor/deploys', workloadId, 'this runtime has no deployment gate');
-      const list = gate.pending().map((r) => new Map([['run_id', r.run_id], ['environment', r.environment], ['sha', r.sha], ['ref', r.ref], ['tree_oid', r.tree_oid],
-        ['tree_sha256', r.tree_sha256], ['repository_id', r.repository_id], ['deadline', r.deadline], ['message', r.message ?? '']]));
-      return encode(new Map([['deploys', list], ['mip_version', MIP_VERSION]]));
+      const entry = (r) => new Map([['run_id', r.run_id], ['environment', r.environment], ['sha', r.sha], ['ref', r.ref], ['tree_oid', r.tree_oid],
+        ['tree_sha256', r.tree_sha256], ['repository_id', r.repository_id], ['deadline', r.deadline], ['message', r.message ?? '']]);
+      // deploy-gate-2: a request that names one run and environment gets that pending deployment with the material the issuer reads
+      // for it (what the approvers are shown; the issuer reads it again at the Permit request and renders its own)
+      const runId = body.get('run_id'); const environment = body.get('environment');
+      if (runId === undefined && environment === undefined) return encode(new Map([['deploys', gate.pending().map(entry)], ['mip_version', MIP_VERSION]]));
+      if (typeof runId !== 'string' || typeof environment !== 'string') refuse('/v1/executor/deploys', workloadId, 'a request for one deployment carries run_id and environment (tstr)');
+      const rec = gate.pending().find((r) => r.run_id === runId && r.environment === environment);
+      if (!rec) {
+        const known = gate.record(runId, environment);
+        refuse('/v1/executor/deploys', workloadId, known ? `the deployment of run ${runId} on ${environment} is ${known.state}${known.jti ? ` (jti ${known.jti})` : ''}, not pending` : `no pending deployment of run ${runId} on ${environment}`);
+      }
+      const m = await o.deployMaterial(rec);
+      if (m.error) refuse('/v1/executor/deploys', workloadId, `the material of run ${runId} on ${environment}: ${m.error}`);
+      return encode(new Map([['deploys', [new Map([...entry(rec), ['material', m.material]])]], ['mip_version', MIP_VERSION]]));
     },
     '/v1/executor/deploy-permit': async ({ workloadId, body }) => {
       const path = '/v1/executor/deploy-permit';
@@ -127,7 +140,8 @@ export function executorRoutes(o) {
       const r = await gate.offer({ runId: body.get('run_id'), environment: body.get('environment'), permitBytes, packagePayload: pkg });
       if (r.refused) refuse(path, workloadId, r.refused);
       o.log(`executor: deployment of run ${body.get('run_id')} (${body.get('environment')}) under Permit ${hex(permit.get(7))}: ${r.state}`);
-      return encode(new Map([['state', String(r.state)], ['jti', r.jti ?? null], ['mip_version', MIP_VERSION]]));
+      // deploy-gate-2: the bundle's URL on the receipt ref when it was published (the agent's last line)
+      return encode(new Map([['state', String(r.state)], ['jti', r.jti ?? null], ['bundle_url', r.refs?.bundle ?? null], ['mip_version', MIP_VERSION]]));
     },
     '/v1/executor/deploy-decline': async ({ workloadId, body }) => {
       const path = '/v1/executor/deploy-decline';
@@ -135,6 +149,9 @@ export function executorRoutes(o) {
       const gate = o.deploys?.();
       if (!gate) refuse(path, workloadId, 'this runtime has no deployment gate');
       if (typeof body.get('run_id') !== 'string' || typeof body.get('environment') !== 'string') refuse(path, workloadId, 'the request carries run_id and environment (tstr)');
+      // deploy-gate-2: only a pending deployment is declined; another state is refused by name (a second decline included)
+      const before = gate.record(body.get('run_id'), body.get('environment'));
+      if (before?.state !== 'pending') refuse(path, workloadId, before ? `the deployment of run ${body.get('run_id')} on ${body.get('environment')} is ${before.state}, not pending: nothing was declined` : `no pending deployment of run ${body.get('run_id')} on ${body.get('environment')}`);
       const r = await gate.decline(body.get('run_id'), body.get('environment'));
       return encode(new Map([['state', String(r.state)], ['mip_version', MIP_VERSION]]));
     },

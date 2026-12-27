@@ -9,6 +9,11 @@
 //                                              approved through the approver service, its Permit over mTLS, pushed with a one-hour
 //                                              PR App token the executor issues to this workload; prints the PR URL, the jti and the
 //                                              end of the activation window. No enqueue, no merge.
+//   deploy --agent-dir <dir> [--run <run_id> --environment <env> [--decline]]
+//                                              deploy-gate-2: the deployment gate (src/agent/deploy.js): without --run the pending
+//                                              deployments; with --run and --environment the Permit for one of them through the
+//                                              approver service, handed to the gate (it consumes it and answers the callback); with
+//                                              --decline the approvers' refusal (the callback state rejected, nothing consumed)
 // Exit: 0 done, 1 a check or a request failed (named), 2 usage or an unreadable agent directory; request: 130 SIGINT, 143 SIGTERM
 // (the tokens revoked first, one line on stderr).
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -16,16 +21,32 @@ import { join, resolve } from 'node:path';
 import { enrollRequest } from './agent.js';
 import { ProvisionError, writeAtomic } from './journal.js';
 import { AgentError, agentRequest } from '../agent/request.js';
+import { agentDeploy } from '../agent/deploy.js';
 
-export const AGENT_USAGE = 'usage: riftseal-agent.js enroll --dir <dir> --invite <file> | request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>]\n';
-const OPTIONS = { enroll: ['--dir', '--invite'], request: ['--agent-dir', '--tree', '--message', '--branch'] };
+export const AGENT_USAGE = 'usage: riftseal-agent.js enroll --dir <dir> --invite <file> | request --agent-dir <dir> --tree <dir> [--message <text>] [--branch <name>] | deploy --agent-dir <dir> [--run <run_id> --environment <env> [--decline]]\n';
+const OPTIONS = { enroll: ['--dir', '--invite'], request: ['--agent-dir', '--tree', '--message', '--branch'], deploy: ['--agent-dir', '--run', '--environment'] };
+/** deploy-gate-2: the options without a value. */
+const FLAGS = { deploy: ['--decline'] };
 
 export async function runAgentCli(args, { baseDir, out, err, signals = null, exit = null }) {
   const [cmd, ...rest] = args;
   const o = {};
   for (let i = 0; i < rest.length; i += 2) {
+    if ((FLAGS[cmd] ?? []).includes(rest[i]) && !(rest[i] in o)) { o[rest[i]] = true; i -= 1; continue; }
     if (!(OPTIONS[cmd] ?? []).includes(rest[i]) || rest[i + 1] === undefined || rest[i] in o) { err(AGENT_USAGE); return 2; }
     o[rest[i]] = rest[i + 1];
+  }
+  if (cmd === 'deploy') {
+    // the list takes no run; a run takes its environment; --decline names a run
+    if (!o['--agent-dir'] || ('--run' in o) !== ('--environment' in o) || (o['--decline'] && !o['--run'])) { err(AGENT_USAGE); return 2; }
+    try {
+      await agentDeploy({ agentDir: resolve(baseDir, o['--agent-dir']), runId: o['--run'], environment: o['--environment'], decline: o['--decline'] === true, out, err, signals, exit });
+      return 0;
+    } catch (e) {
+      if (e instanceof AgentError) { err(`deploy: ${e.message}\n`); return e.exit; }
+      err(`deploy: ${e?.name ?? 'Error'}: ${e?.message ?? e}\n`);
+      return 1;
+    }
   }
   if (cmd === 'request') {
     if (!o['--agent-dir'] || !o['--tree']) { err(AGENT_USAGE); return 2; }

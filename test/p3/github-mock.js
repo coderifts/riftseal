@@ -100,6 +100,12 @@ const ROUTES = [
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)$/, 'token', ['actions', 'read'], 'getRun'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/deployments$/, 'token', ['deployments', 'read'], 'listDeployments'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/deployments\/(\d+)\/statuses$/, 'token', ['deployments', 'read'], 'deploymentStatuses'],
+  // deploy-gate-2 (the self-test's deploy step): the environments of a repository, the custom deployment protection rules of one,
+  // and a workflow's dispatch (docs: GET …/environments, GET …/environments/{name}/deployment_protection_rules, Actions read;
+  // POST …/actions/workflows/{workflow_id}/dispatches, Actions write, 204)
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/environments$/, 'token', ['actions', 'read'], 'listEnvironments'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/environments\/([^/]+)\/deployment_protection_rules$/, 'token', ['actions', 'read'], 'environmentRules'],
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/([^/]+)\/dispatches$/, 'token', ['actions', 'write'], 'dispatchWorkflow'],
 ];
 
 /** The default enforce-capable ruleset (MIP-GIT-18): force push and deletion ban, merge queue 1/1/MERGE, required check. */
@@ -840,6 +846,45 @@ export class GithubMock {
     const id = 9000 + r.deployments.length + 1;
     r.deployments.push({ id, sha, environment, ref: 'main', created_at: new Date(this.now() * 1000 + r.deployments.length).toISOString(), statuses: states.map((s, i) => ({ id: id * 10 + i, state: s })) });
     return id;
+  }
+
+  /**
+   * deploy-gate-2: an environment of the repository: the custom deployment protection rule of the App `ruleAppId` (enabled or not),
+   * the administrators' bypass, and a workflow file whose job references the environment (its dispatch makes the deployment run).
+   */
+  addEnvironment({ name = 'production', ruleAppId = null, enabled = true, canAdminsBypass = false, workflow = 'riftseal-deploy.yml', r = this.repo }) {
+    const id = 7700 + (r.environments?.size ?? 0) + 1;
+    r.environments = new Map([...(r.environments ?? []), [name, { id, name, can_admins_bypass: canAdminsBypass, rules: ruleAppId ? [{ id: id * 10, node_id: `CDPR_${id}`, enabled, app: { id: ruleAppId, slug: 'riftseal-check', node_id: `A_${ruleAppId}`, integration_url: `https://api.github.com/apps/riftseal-check` } }] : [] }]]);
+    if (workflow) r.workflows = new Map([...(r.workflows ?? []), [workflow, { environment: name }]]);
+    return id;
+  }
+
+  listEnvironments({ m }) {
+    const list = [...(this.#repoOf(m).environments?.values() ?? [])];
+    return [200, { total_count: list.length, environments: list.map((e) => ({ id: e.id, name: e.name, can_admins_bypass: e.can_admins_bypass, protection_rules: [] })) }];
+  }
+
+  /** docs: the custom deployment protection rules that are enabled for the environment. */
+  environmentRules({ m }) {
+    const env = this.#repoOf(m).environments?.get(decodeURIComponent(m[2]));
+    if (!env) throw new HttpError(404, 'Not Found');
+    const rules = env.rules.filter((x) => x.enabled);
+    return [200, { total_count: rules.length, custom_deployment_protection_rules: rules }];
+  }
+
+  /** A workflow_dispatch: the workflow's run on the ref's head waits on its environment; the event goes to the rule's App. */
+  dispatchWorkflow({ m, body }) {
+    const r = this.#repoOf(m);
+    const wf = r.workflows?.get(decodeURIComponent(m[2]));
+    if (!wf) throw new HttpError(404, 'Not Found');
+    if (typeof body?.ref !== 'string') throw new HttpError(422, 'ref is required');
+    const ref = body.ref.startsWith('refs/') ? body.ref : `refs/heads/${body.ref}`;
+    const sha = this.ref(ref);
+    if (!sha) throw new HttpError(422, `No ref found for: ${body.ref}`);
+    const run = this.deploymentRun({ environment: wf.environment, sha, ref, event: 'workflow_dispatch', r });
+    this.dispatched = [...(this.dispatched ?? []), run.runId];
+    this.#later(() => this.deliver('deployment_protection_rule', run.payload));
+    return [204, null];
   }
 
   listDeployments({ m, query }) {

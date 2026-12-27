@@ -1,13 +1,16 @@
 // The command of bin/riftseal-selftest.js as a function (the tests run the same code against the P3 mock world).
 //   riftseal-selftest.js --env <runtime/riftseal.env> --agent-dir <dir> --authenticator <state file> [--yes] [--timeout <s>] [--poll <s>]
+//                        [--deploy-workflow <file>]
 //   riftseal-selftest.js --help
 // agent-auth-3: the agent's PR is opened by `riftseal-agent request` as a child process with the agent directory only, with the PR
 // App token the executor issues to the workload; there is no account token (RIFTSEAL_SELFTEST_GITHUB_TOKEN is gone). The run asks
 // for "yes" unless --yes is given.
-// Exit: 0 every step PASS, 1 a step failed or the run was not confirmed, 2 usage or an unreadable deployment.
+// deploy-gate-2: the (f) step (the deployment gate) runs only where the work repo has an environment with the check App's custom
+// deployment protection rule enabled; otherwise its line is a SKIP said by name. Exit: 0 no step FAIL (every step PASS or that SKIP), 1 a step failed or the run was not confirmed, 2 usage or an unreadable deployment.
 import { runSelftest, SelftestError, DEFAULT_TIMEOUT_S, DEFAULT_POLL_S } from './selftest.js';
+import { DEPLOY_WORKFLOW } from './deploy-step.js';
 
-export const SELFTEST_USAGE = 'usage: riftseal-selftest.js --env <file> --agent-dir <dir> --authenticator <file> [--yes] [--timeout <seconds>] [--poll <seconds>]\n';
+export const SELFTEST_USAGE = 'usage: riftseal-selftest.js --env <file> --agent-dir <dir> --authenticator <file> [--yes] [--timeout <seconds>] [--poll <seconds>] [--deploy-workflow <file>]\n';
 /** --help: the options with their defaults (live-6: the default time limit is 1800 s). */
 export const SELFTEST_HELP = `${SELFTEST_USAGE}
   --env <file>             the deployment's environment file (runtime/riftseal.env)
@@ -17,6 +20,8 @@ export const SELFTEST_HELP = `${SELFTEST_USAGE}
   --timeout <seconds>      the time limit of the whole run (default ${DEFAULT_TIMEOUT_S}; the merge queue may build the merge group
                            minutes after the enqueue, measured once 12 minutes)
   --poll <seconds>         the polling interval (default ${DEFAULT_POLL_S})
+  --deploy-workflow <file> the workflow file the (f) step dispatches (default ${DEPLOY_WORKFLOW}): a workflow_dispatch trigger and a
+                           job on the environment whose custom deployment protection rule is the check App's
 On a FAIL, a timeout included, the self-test closes its unmerged PRs and deletes its branches.
 The agent's PR is opened by riftseal-agent request, run as a child process with the agent directory only (no App key, no
 executor or issuer key, no GitHub token of its own): it pushes the canary tree and opens the PR with a one-hour installation token
@@ -25,8 +30,12 @@ of the executor PR App that the executor issues to the enrolled workload over mT
 read and write, Checks read-only, Commit statuses read-only, Metadata read-only); without it the (a) line FAILs, there is no
 account token. The approvals go through the approver service (riftseal-approver serve), the self-test playing the browser with
 the software authenticator.
+The (f) step plays the deployment gate (riftseal-agent deploy as a child process): it runs only where the work repo has an
+environment with the check App as an enabled custom deployment protection rule, and dispatches the workflow with the executor PR
+App, which needs Actions read and write for it (the gate itself does not); without the environment, or without that permission,
+the (f) line is a SKIP that says why.
 `;
-const VALUES = { '--env': 'envFile', '--agent-dir': 'agentDir', '--authenticator': 'authenticatorPath', '--timeout': 'timeoutS', '--poll': 'pollS' };
+const VALUES = { '--env': 'envFile', '--agent-dir': 'agentDir', '--authenticator': 'authenticatorPath', '--timeout': 'timeoutS', '--poll': 'pollS', '--deploy-workflow': 'deployWorkflow' };
 
 export async function runSelftestCli(args, { baseDir, now, out, err, ask, transport = null, sleep, signals = null, exit = null }) {
   const o = {};
