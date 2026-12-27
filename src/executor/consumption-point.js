@@ -66,10 +66,12 @@ export class ConsumptionPoint {
   }
 
   /** (0) local check: on a mismatch, no consumption and no issuer request (MIP-PROTO-11 (0)). */
-  localCheck(permit, evidencePayloadHash) {
+  localCheck(permit, evidencePayloadHash, ownTargetScope = this.targetScope) {
     if (!this.mandateDigest || !same(permit.get('mandate_digest'), this.mandateDigest)) return false;
     if (this.mandate && (this.now() >= this.mandate.get(4) || this.now() < this.mandate.get(5))) return false; // expired installed mandate (MIP-DEF-21)
-    const own = targetScopeHash(this.targetScope);
+    // deploy-gate-1 (MIP 1.2az): a consumer whose own target depends on the event (the deployment gate: the environment the job waits
+    // on) gives it per consumption; the match against the Permit and the evidence is the same
+    const own = targetScopeHash(ownTargetScope);
     return same(own, evidencePayloadHash) && same(own, targetScopeHash(permit.get('target_scope')));
   }
 
@@ -95,7 +97,8 @@ export class ConsumptionPoint {
   }
 
   /**
-   * @param o { permitBytes, permit (payload), evidence (COSE), targetScopeHash, effect: async () => outcome,
+   * @param o { permitBytes, permit (payload), evidence (COSE), targetScopeHash, ownTargetScope (deploy-gate-1: the consumer's own
+   *   target of this consumption; default the consumption point's), effect: async () => outcome,
    *   check: 'consume' | 'read', runId, git, crashAt (the ATTEMPTED), commitCrashAt (the COMMITTED mutation) }
    */
   async consume(o) {
@@ -111,7 +114,7 @@ export class ConsumptionPoint {
     if (key) return this.#auditDenied(permit, 'activation_denied', 'none', key);
     // P9 (MIP-OBJ-40): a target_scope schema error (unsorted tables) at the local check, without an issuer request
     if (targetScopeIssue(permit.get('target_scope'))) return this.#auditDenied(permit, 'activation_denied', 'none', 'E_TARGET_SCOPE_SCHEMA');
-    if (!this.localCheck(permit, o.targetScopeHash)) return this.#auditDenied(permit, 'activation_denied', 'none');
+    if (!this.localCheck(permit, o.targetScopeHash, o.ownTargetScope ?? this.targetScope)) return this.#auditDenied(permit, 'activation_denied', 'none');
     if (this.faults?.attemptBeforeActivation) { this.#step('attempted', permit.get(7)); this.store.attempt(this.#record(o), this.lease(), { crashAt: o.crashAt }); }
     const existing = this.store.recordOf(permit.get(7));
     if (existing) return { activated: false, idempotent: true, record: existing };

@@ -94,6 +94,12 @@ const ROUTES = [
   // agent-auth-1: the authenticated account (a user token); an installation token gets 403, as on GitHub
   ['GET', /^\/user$/, 'token', null, 'authenticatedUser'],
   ['PATCH', /^\/repos\/([^/]+)\/([^/]+)\/check-runs\/(\d+)$/, 'token', ['checks', 'write'], 'updateCheckRun'],
+  // deploy-gate-1 (hook-apis-get-1, docs.github.com, measured 2026-12-27): the custom deployment protection rule's callback, the run,
+  // the deployments of an environment and their statuses
+  ['POST', /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/deployment_protection_rule$/, 'token', ['deployments', 'write'], 'deploymentProtectionCallback'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)$/, 'token', ['actions', 'read'], 'getRun'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/deployments$/, 'token', ['deployments', 'read'], 'listDeployments'],
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/deployments\/(\d+)\/statuses$/, 'token', ['deployments', 'read'], 'deploymentStatuses'],
 ];
 
 /** The default enforce-capable ruleset (MIP-GIT-18): force push and deletion ban, merge queue 1/1/MERGE, required check. */
@@ -773,6 +779,79 @@ export class GithubMock {
     this.mergeGroups.set(headSha, { headSha, baseSha, prs, ref });
     // live-7: the group branch exists while the group does (the poll fallback lists them with matching-refs)
     this.repo.refs.set(ref, headSha);
+  }
+
+  // ---- deploy-gate-1: the deployment protection rule ----
+
+  /**
+   * A workflow run whose job references `environment`, held by the environment's custom deployment protection rule: the run, its
+   * pending rule, and the deployment_protection_rule event to the App (docs: payload environment, event, sha, ref,
+   * deployment_callback_url, deployment or null, pull_requests, installation). @returns { runId, payload }
+   */
+  deploymentRun({ environment = 'production', sha, ref = 'refs/heads/main', event = 'workflow_dispatch', deployment = null, pullRequests = [], runId = null, r = this.repo }) {
+    r.runs ??= new Map();
+    const id = runId ?? 7000 + r.runs.size + 1;
+    const run = r.runs.get(id) ?? { id, head_sha: sha, head_branch: ref.replace(/^refs\/heads\//, ''), event, status: 'waiting', conclusion: null, run_attempt: 0, rules: new Map() };
+    // a new run, or a new environment of a run: a pending rule; the same event again (a redelivery) keeps the rule as it is
+    if (!r.runs.has(id)) run.run_attempt += 1;
+    if (!run.rules.has(environment)) run.rules.set(environment, { state: null, comment: null, posts: [] });
+    r.runs.set(id, run);
+    const callback = `${this.baseUrl}repos/${r.full_name}/actions/runs/${id}/deployment_protection_rule`;
+    const payload = { action: 'requested', environment, event, sha, ref, deployment_callback_url: callback, deployment, pull_requests: pullRequests.map((n) => ({ number: n })),
+      repository: { id: r.id, full_name: r.full_name }, installation: { id: this.installationOf('check') } };
+    return { runId: id, payload };
+  }
+
+  installationOf(name) { return [...this.installations.values()].find((i) => i.name === name)?.id ?? null; }
+
+  /**
+   * POST …/actions/runs/{run_id}/deployment_protection_rule (docs: environment_name required; state approved | rejected, or no state:
+   * a status report, at most 10 per rule, a comment of at most 1024 characters; 204). A decided rule takes no second decision.
+   */
+  deploymentProtectionCallback({ m, body }) {
+    const r = this.#repoOf(m);
+    const run = r.runs?.get(Number(m[2]));
+    if (!run) throw new HttpError(404, 'Not Found');
+    const rule = typeof body?.environment_name === 'string' ? run.rules.get(body.environment_name) : null;
+    if (!rule) throw new HttpError(422, 'environment_name is not a pending protection rule of this run');
+    if (body.comment !== undefined && (typeof body.comment !== 'string' || body.comment.length > 1024)) throw new HttpError(422, 'comment is at most 1024 characters');
+    if (body.state === undefined) {
+      if (rule.posts.filter((x) => x.state === undefined).length >= 10) throw new HttpError(422, 'at most 10 status reports per protection rule');
+    } else {
+      if (!['approved', 'rejected'].includes(body.state)) throw new HttpError(422, 'state is approved or rejected');
+      if (rule.state) throw new HttpError(422, 'the protection rule is decided');
+      rule.state = body.state; rule.comment = body.comment ?? null;
+      run.status = body.state === 'approved' ? 'in_progress' : 'completed';
+      if (body.state === 'rejected') run.conclusion = 'failure';
+    }
+    rule.posts.push({ state: body.state, comment: body.comment ?? null, at: this.now() });
+    return [204, null];
+  }
+
+  getRun({ m }) {
+    const run = this.#repoOf(m).runs?.get(Number(m[2]));
+    if (!run) throw new HttpError(404, 'Not Found');
+    return [200, { id: run.id, head_sha: run.head_sha, head_branch: run.head_branch, event: run.event, status: run.status, conclusion: run.conclusion, run_attempt: run.run_attempt }];
+  }
+
+  /** A deployment of `environment` at `sha` with its statuses (the base of the deploy translator's difference). */
+  addDeployment({ environment, sha, states = ['success'], r = this.repo }) {
+    r.deployments ??= [];
+    const id = 9000 + r.deployments.length + 1;
+    r.deployments.push({ id, sha, environment, ref: 'main', created_at: new Date(this.now() * 1000 + r.deployments.length).toISOString(), statuses: states.map((s, i) => ({ id: id * 10 + i, state: s })) });
+    return id;
+  }
+
+  listDeployments({ m, query }) {
+    const r = this.#repoOf(m);
+    const list = (r.deployments ?? []).filter((d) => !query.environment || d.environment === query.environment).slice().reverse();
+    return [200, list.map(({ statuses, ...d }) => d)];
+  }
+
+  deploymentStatuses({ m }) {
+    const d = (this.#repoOf(m).deployments ?? []).find((x) => x.id === Number(m[2]));
+    if (!d) throw new HttpError(404, 'Not Found');
+    return [200, d.statuses.slice().reverse()];
   }
 
   createCheckRun({ m, body, who }) {

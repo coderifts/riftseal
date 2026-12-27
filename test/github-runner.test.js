@@ -122,7 +122,8 @@ test('P4a config: the required permissions and repo selections are the ones the 
   const want = requiredRepos(SCOPE);
   assert.deepEqual(want.check, [...REPOS.check].sort());
   assert.deepEqual(want.executor, REPOS.executor);
-  assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)', 'merge_queues: read (has none)'], extra: ['issues: write'] });
+  // deploy-gate-1: the check App's actions: read and deployments: write (the deployment gate) are required too
+  assert.deepEqual(permissionDiff({ metadata: 'read', contents: 'read', checks: 'read', issues: 'write' }, REQUIRED_PERMISSIONS.check), { missing: ['checks: write (has read)', 'pull_requests: read (has none)', 'merge_queues: read (has none)', 'actions: read (has none)', 'deployments: write (has none)'], extra: ['issues: write'] });
 });
 
 test('P4a preflight: on the mock world every one of the twelve checks passes', async () => {
@@ -180,10 +181,10 @@ test('live-5 preflight negative control (merge_queues): a check App without Merg
 });
 
 test('live-6 preflight negative control (events): a check App not subscribed to merge_group, and an inventory App not subscribed to repository_ruleset, fail with the slug and the Subscribe to events path; the mock does not deliver merge_group to it', async () => {
-  const r = await runPreflight({ events: { check: ['merge_queue_entry', 'pull_request', 'push'], inventory: ['branch_protection_rule'] } });
+  const r = await runPreflight({ events: { check: ['merge_queue_entry', 'pull_request', 'push', 'deployment_protection_rule'], inventory: ['branch_protection_rule'] } });
   assert.equal(formatLine(r.byCheck.permissions), 'FAIL permissions: check missing events merge_group; fix: in the settings of the App riftseal-check (https://github.com/organizations/o/settings/apps/riftseal-check/permissions) under Subscribe to events select Merge group, then save the changes; inventory missing events repository_ruleset; fix: in the settings of the App riftseal-inventory (https://github.com/organizations/o/settings/apps/riftseal-inventory/permissions) under Subscribe to events select Repository ruleset, then save the changes');
   assert.equal(r.ok, false);
-  const gw = await githubWorld({ events: { check: ['merge_queue_entry', 'pull_request', 'push'] } });
+  const gw = await githubWorld({ events: { check: ['merge_queue_entry', 'pull_request', 'push', 'deployment_protection_rule'] } });
   try {
     const pr = openPr(gw);
     assert.equal((await deliverPr(gw, pr)).status, 200, 'pull_request is delivered');
@@ -311,7 +312,7 @@ test('P4a serve: the webhook service routes the check App events to the hosted c
       assert.equal(s.kind, 'step');
     }
     assert.deepEqual(steps.map((s) => s.step), ['service.inventory_clean', 'service.enforcement_observe_only', 'service.listening', 'pull_request.ok', 'merge_group.attempted', 'transition.committed', 'transition.receipt_written', 'merge_group.destroyed', 'merge_group.destroyed', 'pull_request.ignored', 'issues.ignored', 'repository_ruleset.ok', 'service.stopped']);
-    assert.deepEqual([...CHECK_EVENTS], ['pull_request', 'merge_group', 'push']);
+    assert.deepEqual([...CHECK_EVENTS], ['pull_request', 'merge_group', 'push', 'deployment_protection_rule']); // deploy-gate-1: the deployment gate's event
   } finally {
     if (svc) await svc.close();
     d.cleanup();

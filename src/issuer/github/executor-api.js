@@ -24,7 +24,9 @@ import { fetchTree, treeSha256 } from '../../executor/github-hook/tree.js';
 import { gitActionDigest } from '../../executor/package.js';
 
 export const E_EXECUTOR_REFUSED = 'E_EXECUTOR_REFUSED';
-export const EXECUTOR_ROUTES = Object.freeze(['/v1/executor/deployment', '/v1/executor/pr-token', '/v1/executor/prepare']);
+// deploy-gate-1 (MIP 1.2az): the deployment gate's three routes for the enrolled workload: the pending deployments (what to seal), the
+// Permit for one of them (the gate consumes it and answers the callback), and the approvers' refusal (state rejected)
+export const EXECUTOR_ROUTES = Object.freeze(['/v1/executor/deployment', '/v1/executor/pr-token', '/v1/executor/prepare', '/v1/executor/deploys', '/v1/executor/deploy-permit', '/v1/executor/deploy-decline']);
 
 /** A refusal of the executor surface: HTTP 403 with a CBOR { code, hint, mip_version } body (not a 2.3 Permit rejection). */
 export class ExecutorRefusal extends Error {
@@ -96,6 +98,46 @@ export function executorRoutes(o) {
       return encode(new Map([['token', t.token], ['expires_at', t.expiresAt], ['installation_id', clients.pr.installationId], ['repository_full_name', work], ['mip_version', MIP_VERSION]]));
     },
 
+    '/v1/executor/deploys': async ({ workloadId, body }) => {
+      enrolled('/v1/executor/deploys', workloadId, body);
+      const gate = o.deploys?.();
+      if (!gate) refuse('/v1/executor/deploys', workloadId, 'this runtime has no deployment gate');
+      const list = gate.pending().map((r) => new Map([['run_id', r.run_id], ['environment', r.environment], ['sha', r.sha], ['ref', r.ref], ['tree_oid', r.tree_oid],
+        ['tree_sha256', r.tree_sha256], ['repository_id', r.repository_id], ['deadline', r.deadline], ['message', r.message ?? '']]));
+      return encode(new Map([['deploys', list], ['mip_version', MIP_VERSION]]));
+    },
+    '/v1/executor/deploy-permit': async ({ workloadId, body }) => {
+      const path = '/v1/executor/deploy-permit';
+      enrolled(path, workloadId, body);
+      const gate = o.deploys?.();
+      if (!gate) refuse(path, workloadId, 'this runtime has no deployment gate');
+      const permitBytes = body.get('permit'); const pkg = body.get('package');
+      if (!(permitBytes instanceof Uint8Array) || !(pkg instanceof Map) || typeof body.get('run_id') !== 'string' || typeof body.get('environment') !== 'string') refuse(path, workloadId, 'the request carries permit (bstr), package (map), run_id and environment (tstr)');
+      let permit;
+      try { permit = decode(coseVerify(permitBytes, iss.signer.publicKey).payload); } catch { refuse(path, workloadId, 'the permit is not a Permit signed by this issuer'); }
+      if (Buffer.compare(Buffer.from(permit.get('package_digest')), Buffer.from(digest('package-hash', encode(pkg)))) !== 0) refuse(path, workloadId, 'the package is not the Permit\'s package (package_digest)');
+      if (pkg.get('workload_id') !== workloadId) refuse(path, workloadId, `the Permit's package is sealed for ${pkg.get('workload_id')}, not for ${workloadId}`);
+      // the Permit on the chain with the executor's publishing App (MIP-GIT-7, MIP-GIT-8), as for a merge
+      const pd = hex(permitDigest(permitBytes));
+      let found;
+      try { found = await findPermit(clients.executor, config.scope.chain, pd, { strict: true, jti: hex(permit.get(7)) }); } catch (e) { refuse(path, workloadId, `the Permit chain could not be read (${e.message}); nothing is published`); }
+      if (!found) {
+        try { await publishPermit(clients.executor, config.scope.chain, { permitBytes, packagePayload: pkg }); } catch (e) { refuse(path, workloadId, `the Permit could not be published on the chain: ${e.message}`); }
+      }
+      const r = await gate.offer({ runId: body.get('run_id'), environment: body.get('environment'), permitBytes, packagePayload: pkg });
+      if (r.refused) refuse(path, workloadId, r.refused);
+      o.log(`executor: deployment of run ${body.get('run_id')} (${body.get('environment')}) under Permit ${hex(permit.get(7))}: ${r.state}`);
+      return encode(new Map([['state', String(r.state)], ['jti', r.jti ?? null], ['mip_version', MIP_VERSION]]));
+    },
+    '/v1/executor/deploy-decline': async ({ workloadId, body }) => {
+      const path = '/v1/executor/deploy-decline';
+      enrolled(path, workloadId, body);
+      const gate = o.deploys?.();
+      if (!gate) refuse(path, workloadId, 'this runtime has no deployment gate');
+      if (typeof body.get('run_id') !== 'string' || typeof body.get('environment') !== 'string') refuse(path, workloadId, 'the request carries run_id and environment (tstr)');
+      const r = await gate.decline(body.get('run_id'), body.get('environment'));
+      return encode(new Map([['state', String(r.state)], ['mip_version', MIP_VERSION]]));
+    },
     '/v1/executor/prepare': async ({ workloadId, body }) => {
       const path = '/v1/executor/prepare';
       enrolled(path, workloadId, body);

@@ -43,13 +43,13 @@ const raw = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 
 /** The permissions of the Apps (MIP-GIT-19, MIP-GIT-28); tests may override them. */
 export const PERMISSIONS = Object.freeze({
-  check: { metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read', merge_queues: 'read' },
+  check: { metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read', merge_queues: 'read', actions: 'read', deployments: 'write' },
   issuer: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' },
   inventory: { metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' },
   executor: { metadata: 'read', contents: 'write' },
 });
 /** The webhook events of the installations (the deployment's REQUIRED_EVENTS); tests may override them (`events`). */
-export const EVENTS = Object.freeze({ check: ['merge_group', 'pull_request', 'push'], issuer: [], inventory: ['branch_protection_rule', 'repository_ruleset'], executor: [] });
+export const EVENTS = Object.freeze({ check: ['merge_group', 'pull_request', 'push', 'deployment_protection_rule'], issuer: [], inventory: ['branch_protection_rule', 'repository_ruleset'], executor: [] });
 /** The repo selection of the installations (null: every repo). The executor may write only the chain repo (MIP-GIT-8). */
 export const REPOS = Object.freeze({ check: ['o/r', 'o/r-permits'], issuer: null, inventory: null, executor: ['o/r-permits'] });
 

@@ -1,11 +1,11 @@
 # Bírálati másolat a belső 1.0a fájlból: azonos tartalom, a megnevezett cserékkel és a bírálói blokkal.
 import os, re, json, sys
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-# a réteg (gen.py): `MIP_LAYER=12ap` az 1.2ap, a `12aq` az 1.2aq bírálati másolata; az alapértelmezett `12ay` rétegnek, mint a 12ar…12ax rétegeknek, nincs bírálati másolata
-LAYER = os.environ.get("MIP_LAYER", "12ay")  # fix-041: the default layer of gen.py (MIP 1.2ay)
-# MIP 1.2ar, 1.2as, 1.2at, 1.2au, 1.2av, 1.2aw, 1.2ax, 1.2ay: the English editions have no review copy; the review copies exist only for the Hungarian 1.2ap and
+# a réteg (gen.py): `MIP_LAYER=12ap` az 1.2ap, a `12aq` az 1.2aq bírálati másolata; az alapértelmezett `12az` rétegnek, mint a 12ar…12ay rétegeknek, nincs bírálati másolata
+LAYER = os.environ.get("MIP_LAYER", "12az")  # deploy-gate-1: the default layer of gen.py (MIP 1.2az)
+# MIP 1.2ar, 1.2as, 1.2at, 1.2au, 1.2av, 1.2aw, 1.2ax, 1.2ay, 1.2az: the English editions have no review copy; the review copies exist only for the Hungarian 1.2ap and
 # 1.2aq editions
-if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay"):
+if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az"):
     sys.stderr.write(f"copy.py: MIP 1.{LAYER[1:]} has no review copy; set MIP_LAYER=12aq or MIP_LAYER=12ap for the Hungarian editions\n")
     raise SystemExit(2)
 NAMES = {"12ap": ("riftseal-mip-v1.2ap.md", "hatasengedelyezo-mip-v1.2ap-biralati.md"), "12aq": ("riftseal-mip-v1.2aq.md", "hatasengedelyezo-mip-v1.2aq-biralati.md")}[LAYER]

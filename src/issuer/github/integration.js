@@ -46,7 +46,9 @@ export class GithubIntegration {
 
   /** Whether the target (the Permit target_scope) is the repo and branch of this integration (MIP-OBJ-40 hosted form). */
   covers(ts) {
-    return ts instanceof Map && ts.get('repository_id') === this.scope.repositoryId && ts.get('installation_id') === this.checkApp.installationId && ts.get('ref') === this.scope.ref;
+    if (!(ts instanceof Map) || ts.get('repository_id') !== this.scope.repositoryId || ts.get('installation_id') !== this.checkApp.installationId) return false;
+    // deploy-gate-1 (MIP 1.2az, MIP-OBJ-40 deploy target): a deployment of the work repository is covered as its branch is (T23)
+    return ts.get('ref') === this.scope.ref || (ts.has('environment') && !ts.has('ref'));
   }
 
   /** Why no new Permit can be issued for the target (null: it can): tainted inventory, suspended target, unverified interval. */

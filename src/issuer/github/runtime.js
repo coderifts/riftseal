@@ -74,7 +74,9 @@ import { approverConfig, approverConfigured, ApproverConfigError } from '../../a
 import { executorRoutes } from './executor-api.js';
 import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin } from './owner-chain.js';
 import { bundleFileBytes, bundleFiles, loadBundleFile, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
-import { publishReceiptBundle, publishSidecar as publishSidecarFile } from '../../executor/github-hook/receipt-ref.js';
+import { publishReceiptBundle, publishSidecar as publishSidecarFile, publishDeployFile } from '../../executor/github-hook/receipt-ref.js';
+import { DEPLOY_FILE, DEPLOY_PENDING_FILE, DEPLOY_POINT_ID, deployWaitOf, pendingActionDigest, deployMaterial, deployDomain } from '../../executor/github-hook/deploy-gate.js';
+import { deployActionDigest } from '../../executor/package.js';
 import { signSidecar, SIDECAR_FILE } from '../../executor/github-hook/sidecar.js';
 import { httpOf } from './rest.js';
 import { liveClock, readSourceTable } from '../../time/nts-client.js';
@@ -141,7 +143,10 @@ export function runtimeConfig(env, baseDir) {
   if (tsaUrl !== null && hasUserinfo(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${withoutUserinfo(tsaUrl)} carries a user name or password: the TSA credentials belong in ${TSA_AUTH_VAR}, sent only to an https:// URL`);
   if (tsaUrl !== null && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not an http:// or https:// URL`);
   const tsaAuth = tsaAuthOf(env, tsaUrl);
-  const rc = { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, tsaUrl, tsaAuthSet: tsaAuth !== null, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
+  // deploy-gate-1 (MIP 1.2az): the deployment gate's own window for a decision (RIFTSEAL_RUNTIME_DEPLOY_WAIT_S, 1 to 86400 s)
+  let deployWaitS;
+  try { deployWaitS = deployWaitOf(env.RIFTSEAL_RUNTIME_DEPLOY_WAIT_S); } catch (e) { throw new GithubConfigError(e.message); }
+  const rc = { deployWaitS, dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, tsaUrl, tsaAuthSet: tsaAuth !== null, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
   // tsa-basic-auth: the credentials are a non-enumerable property, so that no printout, JSON or inspection of the configuration shows them
   Object.defineProperty(rc, 'tsaAuth', { value: tsaAuth, enumerable: false });
   return rc;
@@ -285,7 +290,9 @@ export function earlierReceipt(receiptDir, permit, { index = null, onDecoded = (
   // t6b-sidecar: the sidecar written with that receipt, when it was (no part of the receipt; the takeover publishes these bytes, it
   // signs no second one)
   const sidecar = existsSync(join(dir, SIDECAR_FILE)) ? new Uint8Array(readFileSync(join(dir, SIDECAR_FILE))) : null;
-  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true, ...(evidence ? { evidence } : {}), ...(sidecar ? { sidecar } : {}) } };
+  // deploy-gate-1: the deployment data written with that receipt, when it was
+  const deploy = existsSync(join(dir, DEPLOY_FILE)) ? new Uint8Array(readFileSync(join(dir, DEPLOY_FILE))) : null;
+  return { name: mine[0], result: { bytes, payload, countersignature, issuerVerified: { new_tip_oid: marked }, paired: null, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: dir, bundleBytes, takenOver: true, ...(evidence ? { evidence } : {}), ...(sidecar ? { sidecar } : {}), ...(deploy ? { deploy } : {}) } };
 }
 
 /** sweep-1 (3): two receipt directories for one jti, or one with other Permit bytes. */
@@ -417,7 +424,7 @@ export function treeShaCache({ now, ttl }) {
   };
 }
 
-export function hostedMaterialSource({ iss, config, clients, log = () => {}, now = () => Math.floor(Date.now() / 1000) }) {
+export function hostedMaterialSource({ iss, config, clients, log = () => {}, now = () => Math.floor(Date.now() / 1000), deploys = () => null }) {
   const registry = pinnedRegistry({ policy: iss.policy.payload, mandate: iss.mandate.payload });
   const fetched = new Map();
   const trees = treeShaCache({ now, ttl: (iss.config.permitTtl ?? 300) + LEEWAY });
@@ -426,8 +433,45 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
   const failed = new Map();
   // path-scope-1 (MIP-PROTO-48): the changed paths of this request (the parent tree against the requested tree), one-shot, or why not
   const paths = new Map();
+  // deploy-gate-1 (MIP-PROTO-46 deploy branch): the ref of the deployment a request's binding names, for the issuer's scope check
+  const deployRefs = new Map();
   const { owner, repo, ref, repositoryId } = config.scope;
   const fail = (k, reason) => { if (k) failed.set(k, reason); log(`Permit request: no canonical material for the binding: ${reason} (MIP-XLT-10)`); };
+  /**
+   * deploy-gate-1: the deploy translator's material for a Permit request whose target_scope names an environment: the gate's pending
+   * deployment whose action_digest is the request's binding's, its tree read through the check App (the issuer's own read, MIP-XLT-10),
+   * and the difference against the commit of the environment's last successful deployment (GET deployments and their statuses), or the
+   * whole tree's size when none is known.
+   */
+  const deployMaterialOf = async ({ body, k, ts, fail: no }) => {
+    const binding = (body.get('package').get('bindings') ?? [])[body.get('binding_index')];
+    const want = binding instanceof Map ? binding.get('action_digest') : null;
+    // the run is named by the binding's atomicity domain (two runs of one commit to one environment share the action_digest)
+    const rec = (deploys()?.pending() ?? []).find((r) => r.environment === ts.get('environment') && want instanceof Uint8Array && Buffer.compare(Buffer.from(pendingActionDigest(r)), Buffer.from(want)) === 0
+      && binding.get('atomicity_domain') === deployDomain({ owner, repo }, r.run_id, r.environment));
+    if (!rec) { no(`no pending deployment of ${ts.get('environment')} is the binding (its action_digest over repository_id, environment, sha and tree_sha256, and its atomicity_domain naming the run)`); return; }
+    deployRefs.set(k, rec.ref);
+    let entries;
+    try { entries = await fetchTree(clients.check, { owner, repo }, rec.tree_oid); } catch (e) { no(`the issuer's read of the tree ${rec.tree_oid} through the check App failed: ${e.message}`); return; }
+    const sha = hex(treeSha256(entries));
+    if (sha !== rec.tree_sha256 || Buffer.compare(Buffer.from(deployActionDigest({ repositoryId, environment: rec.environment, sha: new Uint8Array(Buffer.from(rec.sha, 'hex')), treeSha256: new Uint8Array(Buffer.from(sha, 'hex')) })), Buffer.from(want)) !== 0) {
+      no(`the issuer's read of the tree of ${rec.sha} gives tree_sha256 ${sha}, not the binding's`); return;
+    }
+    let base = null; let changes = null;
+    try {
+      const list = await clients.check.call('GET', `/repos/${owner}/${repo}/deployments`, { query: { environment: rec.environment, per_page: 30 } });
+      for (const d of list.status === 200 && Array.isArray(list.body) ? list.body : []) {
+        if (d.sha === rec.sha) continue;
+        const st = await clients.check.call('GET', `/repos/${owner}/${repo}/deployments/${d.id}/statuses`);
+        if (st.status === 200 && Array.isArray(st.body) && st.body[0]?.state === 'success' && /^[0-9a-f]{40}$/.test(d.sha ?? '')) { base = d.sha; break; }
+      }
+      if (base) changes = changedPaths(await fetchTreeListing(clients.check, { owner, repo }, await commitTreeOid(clients.check, { owner, repo }, base)), entries.map((e) => ({ path: e.path, mode: e.mode, oid: e.object })));
+    } catch (e) {
+      log(`deploy: the last successful deployment of ${rec.environment} cannot be read (${e.message}); the whole tree is rendered`);
+      base = null; changes = null;
+    }
+    fetched.set(k, { kind: 'deploy', body: { ...deployMaterial(rec), base_sha: base, changes, files: entries.length } });
+  };
   return {
     registry, schemas: {},
     /** One-shot: the material prefetched for this request (package digest, binding index). */
@@ -446,6 +490,8 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       paths.delete(k);
       return r;
     },
+    /** deploy-gate-1: the ref of the pending deployment this request's binding names (not one-shot), or null. */
+    deployRef: (packageDigest, bindingIndex) => deployRefs.get(`${hex(packageDigest)}:${bindingIndex}`) ?? null,
     /** One-shot: why the material of this request is missing, or null. */
     missing: (packageDigest, bindingIndex) => {
       const k = `${hex(packageDigest)}:${bindingIndex}`;
@@ -461,6 +507,9 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       const tree = body.get('git_tree_oid');
       // path-scope-1b: the path scope's read failure is the material's (one text, named once)
       const both = (why) => { fail(k, why); paths.set(k, { error: why }); };
+      // deploy-gate-1 (MIP-OBJ-40 deploy target): the material of a pending deployment of the gate whose binding this is
+      const ts = body.get('target_scope');
+      if (ts instanceof Map && ts.has('environment')) { await deployMaterialOf({ body, k, ts, fail: (why) => fail(k, why) }); return; }
       if (!(tree instanceof Uint8Array) || tree.length !== 20) { both('the request carries no git_tree_oid of 20 bytes'); return; }
       const refPath = `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`;
       const head = await clients.check.call('GET', refPath);
@@ -674,7 +723,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       aud: `${config.apps.check.appId}:${config.apps.check.installationId}`, enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
       // issuer-sweep-1 (3): unknown until the integration binds the App inventory (src/issuer/github/integration.js), not clean
       inventory: () => 'unknown',
-      consumptionPoints: { [CONSUMPTION_POINT_ID]: { kind: 'hosted_check', storeId: STORE_ID } },
+      // deploy-gate-1 (MIP 1.2az): the deployment gate is a second consumption point on the same store (a fresh nonce, no git OIDs)
+      consumptionPoints: { [CONSUMPTION_POINT_ID]: { kind: 'hosted_check', storeId: STORE_ID }, [DEPLOY_POINT_ID]: { kind: 'deploy_gate', storeId: STORE_ID } },
       // approver-2: the last sign count per credential survives a restart (the runtime's own file next to the store)
       signCounts: new SignCountBook({ file: join(rc.storeDir, SIGN_COUNT_FILE) }),
       epochs: currentEpochs(epochHistory),
@@ -688,7 +738,9 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   // hotfix-011 (MIP-PROTO-41): the trusted clock of the consumption point and of the receipt, resolved before the store is opened:
   // without one the runtime does not start
   const timeSource = resolveClock({ givenClock, policy: iss.policy.payload, rc, log });
-  iss.config.xlt = hostedMaterialSource({ iss, config, clients, log, now });
+  // deploy-gate-1: the gate is created by the service after the runtime; the material source and the executor surface read it late
+  let deployGate = null;
+  iss.config.xlt = hostedMaterialSource({ iss, config, clients, log, now, deploys: () => deployGate });
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(rc.workloadId)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_WORKLOAD_ID ${rc.workloadId} is not in the mandate's scope.workloads (MIP-DEF-21)`);
 
   // audit-6 follow-up 2: the pid file before the store is opened and the book loaded (the owner's `book sign` stops on it)
@@ -780,7 +832,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     approver = { agent_port: cfg.agentPort, rp_id: cfg.rpId, origin: cfg.origin, ca: readPem(cfg.tlsCert).toString('utf8') };
   }
   const executor = executorRoutes({
-    iss, config, clients, executorKey, executorCoseKey: executorSigner.coseKey, targetScope, consumptionPointId: CONSUMPTION_POINT_ID,
+    iss, config, clients, executorKey, executorCoseKey: executorSigner.coseKey, targetScope, consumptionPointId: CONSUMPTION_POINT_ID, deploys: () => deployGate,
     policyBytes, mandateBytes, approver, now, log, step, cachedTree: iss.config.xlt.cachedTree,
   });
   const issuerServer = createIssuerServer(iss, { key: readPem(RUNTIME_KEYS.issuerTlsKey), cert: readPem(ISSUER_TLS_PUBLIC.cert), ca: readPem(ISSUER_TLS_PUBLIC.clientCa) }, {
@@ -846,7 +898,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   };
   // fix-041: the jtis whose sidecar could not be signed in this process (their `not signed` alert is written once)
   const sidecarNotSigned = new Set();
-  const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null, evidence = undefined }) => {
+  const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null, evidence = undefined, deploy = null }) => {
+    const deployText = deploy ? `${JSON.stringify(deploy)}\n` : null;
     // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
     // written again: one receipt directory per jti; the publication alone is the step that is repeated
     // hygiene-2 (2): the index names the directories' jtis; the ones it does not name are read, and added to it
@@ -957,6 +1010,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       // t6a-collect: the unsigned copy (t6b-sidecar: kept beside sidecar.cose until T6d)
       if (evidenceText) writeSynced(join(tmp, EVIDENCE_FILE), evidenceText);
       if (sidecarBytes) writeSynced(join(tmp, SIDECAR_FILE), sidecarBytes);
+      // deploy-gate-1 (MIP 1.2az): the deployment's data, unsigned, beside the receipt of a deployment (deploy.json)
+      if (deployText) writeSynced(join(tmp, DEPLOY_FILE), deployText);
       // tests only (fix-041): a failure inside the write, after the sidecar step (the temporary directory is removed, the next attempt
       // builds the receipt again)
       faults?.at?.('receipt:in-write');
@@ -976,7 +1031,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
     faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
-    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(evidenceText ? { evidence: ev } : {}), ...(sidecarBytes ? { sidecar: sidecarBytes } : {}) };
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(evidenceText ? { evidence: ev } : {}), ...(sidecarBytes ? { sidecar: sidecarBytes } : {}), ...(deployText ? { deploy: new TextEncoder().encode(deployText) } : {}) };
   };
   // receipt-ref-2 (MIP-GIT-30): the receipt bundle on the receipt ref of the Permit repository, with the executor's publishing App (its
   // contents: write on that repository, the same permission as the Permit chain); the observer retries it with the same bytes
@@ -989,9 +1044,14 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   // of its own (the log names it), so that the steps of the bundle's path stay as they were
   const publishSidecar = async ({ jti, bytes }) => publishSidecarFile(clients.executor, config.scope.chain, { jti, bytes });
   const sidecarUnpublished = ({ jti, cause, message }) => iss.alert('sidecar_unpublished', { jti, cause, message });
+  // deploy-gate-1 (MIP 1.2az): the deployment's data beside the bundle on the receipt ref, with the same App
+  const publishDeploy = async ({ jti, bytes }) => publishDeployFile(clients.executor, config.scope.chain, { jti, bytes });
 
   return {
-    iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, publishSidecar, store, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
+    iss, cp, executorKey, attesting: false, writeReceipt, publishReceipt, publishSidecar, publishDeploy, store,
+    // deploy-gate-1 (MIP 1.2az): the gate's file, window and alerts; the service binds the gate it creates
+    deployFile: join(rc.storeDir, DEPLOY_PENDING_FILE), deployWaitS: rc.deployWaitS, alert: (kind, detail) => iss.alert(kind, detail),
+    issuerPublicKey: issuerSigner.publicKey, bindDeploy: (g) => { deployGate = g; }, enforcement, storeFresh: fresh, writerBaseline, note: (msg) => log(msg),
     // t6a-collect: the hosted check collects the evidence beside each receipt; its degraded causes are alerted here
     evidence: { report: evidenceReport, sidecarUnpublished },
     trustedClock: trusted, ntsSampler: timeSource.sampler,

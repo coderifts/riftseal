@@ -26,8 +26,11 @@ export const appNamesOf = (config) => APP_NAMES.filter((n) => config?.apps?.[n])
  * test/p3/github-mock.js). The preflight requires the token's `permissions` to equal these: a missing and an extra one both fail.
  */
 export const REQUIRED_PERMISSIONS = Object.freeze({
-  // merge_queues: read (live-5, 2026-11-20): GitHub delivers the merge_group event only to an App with read access to Merge queues
-  check: Object.freeze({ metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read', merge_queues: 'read' }),
+  // merge_queues: read (live-5, 2026-11-20): GitHub delivers the merge_group event only to an App with read access to Merge queues.
+  // deploy-gate-1 (MIP 1.2az): actions: read and deployments: write for the custom deployment protection rule (the
+  // deployment_protection_rule event, the callback POST /repos/{o}/{r}/actions/runs/{run_id}/deployment_protection_rule, the
+  // deployments and their statuses for the translator's base; hook-apis-get-1, docs.github.com, measured 2026-12-27)
+  check: Object.freeze({ metadata: 'read', contents: 'read', checks: 'write', pull_requests: 'read', merge_queues: 'read', actions: 'read', deployments: 'write' }),
   issuer: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write', pull_requests: 'read' }),
   inventory: Object.freeze({ metadata: 'read', contents: 'read', administration: 'write', organization_administration: 'write' }),
   executor: Object.freeze({ metadata: 'read', contents: 'write' }),
@@ -56,7 +59,7 @@ export const OPTIONAL_PERMISSIONS = Object.freeze({
  * merge_group, so GitHub delivered no merge_group event); the preflight measures them from GET /app/installations/{id} `events`.
  */
 export const REQUIRED_EVENTS = Object.freeze({
-  check: Object.freeze(['merge_group', 'pull_request', 'push']),
+  check: Object.freeze(['merge_group', 'pull_request', 'push', 'deployment_protection_rule']),
   issuer: Object.freeze([]),
   inventory: Object.freeze(['branch_protection_rule', 'repository_ruleset']),
   executor: Object.freeze([]),

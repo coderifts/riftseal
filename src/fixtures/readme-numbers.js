@@ -6,7 +6,7 @@
 // come from a run, not from a file: their rows are kept as they stand. `node src/fixtures/readme-numbers.js` rewrites the generated
 // rows; test/readme-numbers.test.js measures that the README carries the sources' numbers.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { MIP_AY_FILE } from './mip-pin.js'; // fix-041: the Numbers rows count the current edition (MIP 1.2ay); t6b-sidecar-f1: the Numbers rows count the current edition (MIP 1.2ax); release-030-prep: the edition the release names (MIP 1.2aw; release-020-prep: 1.2av, hotfix-011-b2: 1.2au)
+import { MIP_AZ_FILE } from './mip-pin.js'; // deploy-gate-1: the Numbers rows count the current edition (MIP 1.2az); fix-041: the Numbers rows count the current edition (MIP 1.2ay); t6b-sidecar-f1: the Numbers rows count the current edition (MIP 1.2ax); release-030-prep: the edition the release names (MIP 1.2aw; release-020-prep: 1.2av, hotfix-011-b2: 1.2au)
 
 const ROOT = new URL('../../', import.meta.url);
 const KEYWORDS = new Set(['MUST', 'MUST NOT', 'SHOULD', 'SHOULD NOT', 'MAY']);
@@ -51,7 +51,7 @@ export function confCounts(report) {
 
 function ruleLabel(text) {
   const r = mipRules(text);
-  return `${r.count} (\`${MIP_AY_FILE}\`, the rule rows, identifier and keyword, of sections ${sectionNames(r.sections)}; not the tests and the trace of 12.1–12.9)`;
+  return `${r.count} (\`${MIP_AZ_FILE}\`, the rule rows, identifier and keyword, of sections ${sectionNames(r.sections)}; not the tests and the trace of 12.1–12.9)`;
 }
 
 /** The generated rows of the README table, label → value. */
@@ -61,7 +61,7 @@ export function readmeNumbers(root = ROOT) {
   const bundles = readdirSync(new URL('conformance/bundles/', root), { withFileTypes: true }).filter((d) => d.isDirectory()).length;
   const bundleFiles = readdirSync(new URL('conformance/bundle-files/', root)).filter((f) => f.endsWith('.bundle.cbor')).length;
   return [
-    ['MIP rules', ruleLabel(read(MIP_AY_FILE))],
+    ['MIP rules', ruleLabel(read(MIP_AZ_FILE))],
     ['MIP conformance tests (CONF)', `${conf.rows} (\`${CONF_REPORT}\`)`],
     ['CONF tests measured by this repository', `${conf.covered} (\`${CONF_REPORT}\`)`],
     ['Verifier bundles', `${bundles} (\`conformance/bundles/\`)`],

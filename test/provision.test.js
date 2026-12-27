@@ -45,7 +45,7 @@ test('live-5 provision apps: the installation permissions are measured as the pr
 });
 
 test('live-6 provision apps: a check App not subscribed to merge_group is refused with the slug and the Subscribe to events path', async () => {
-  const gw = await githubWorld({ events: { check: ['merge_queue_entry', 'pull_request', 'push'] } });
+  const gw = await githubWorld({ events: { check: ['merge_queue_entry', 'pull_request', 'push', 'deployment_protection_rule'] } });
   const m = await machine(gw);
   try {
     assert.equal((await provision(gw, m, ['keys', '--owner-key', m.ownerKey])).code, 0);

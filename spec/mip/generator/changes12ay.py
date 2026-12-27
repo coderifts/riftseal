@@ -10,6 +10,10 @@
 # point is not on its curve is E_ANCHOR_FORMAT. The new tests MIP-CONF-942…MIP-CONF-946 (12.1 after MIP-CONF-941, in the trace of
 # MIP-VER-34, MIP-PROTO-51, MIP-GIT-31 and MIP-OBJ-28, in the T24 and T19 rows). No rule is added, no 2.1 field row changes:
 # spec_version stays 1.2av. No U identifier is introduced.
+# deploy-gate-1 (1.2az): the published 1.2ay annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.4.1
+# tag, frozen/error-codes-1.2ay.json, 488 codes), so a new or moved code in src/ changes only the 1.2az annex (changes12az.py) and
+# MIP_LAYER=12ay keeps reproducing 1.2ay byte for byte.
+import os
 import changes12as as AS
 import changes12av as AV
 import changes12aq as AQ
@@ -19,6 +23,14 @@ VERSION = "1.2ay"
 OUT_NAME = "riftseal-mip-v1.2ay.md"
 
 HEADER_OLD = AX.HEADER
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2ay.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2ay snapshot (the v0.4.1 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2ay — wire identifier riftseal-mip/1.0 — supersedes 1.2ax"
 
 RELEASE = ("the items of section 17.9: the fixes of the sidecar check (MIP-VER-34: the sidecar adds one entry to `inputs` and changes "
@@ -115,7 +127,7 @@ def apply(ax_text):
         text = _add_to_trace(text, prefix, ids)
     text = AV._append_to_line(text, "| T24 | lying projection of a hosted issuer |", T24_CONF)
     text = AV._append_to_line(text, "| T19 | time manipulation (anchor) |", T19_CONF)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

@@ -23,6 +23,8 @@ export const RECEIPT_REF = RECEIPT_BRANCH;
 export const receiptPath = (jtiHex) => `receipts/${jtiHex}/bundle.cbor`;
 /** t6b-sidecar (MIP-GIT-31): the evidence sidecar of the receipt, beside its bundle. */
 export const sidecarPath = (jtiHex) => `receipts/${jtiHex}/sidecar.cose`;
+/** deploy-gate-1 (MIP 1.2az): the deployment data of a deployment receipt, beside its bundle (unsigned). */
+export const deployPath = (jtiHex) => `receipts/${jtiHex}/deploy.json`;
 /** The default web address of the repositories (the commit and blob URLs of the check run summary). */
 export const GITHUB_WEB = 'https://github.com';
 
@@ -66,6 +68,9 @@ export const sidecarUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}
 
 const BUNDLE = { path: receiptPath, url: receiptUrl, label: 'receipt', file: 'bundle.cbor', other: 'refuse' };
 const SIDECAR = { path: sidecarPath, url: sidecarUrl, label: 'sidecar', file: 'sidecar.cose', other: 'keep' };
+/** deploy-gate-1: the web URL of the published deployment data at its commit. */
+export const deployUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}/${repo.owner}/${repo.repo}/blob/${commitOid}/${deployPath(jtiHex)}`;
+const DEPLOY = { path: deployPath, url: deployUrl, label: 'deploy', file: 'deploy.json', other: 'keep' };
 
 /**
  * Publishes the bundle of `jti` (with the executor's publishing App). @returns { commit (the commit that carries the bundle), blob,
@@ -83,6 +88,14 @@ export async function publishReceiptBundle(app, repo, { jti, bytes, web = GITHUB
  */
 export async function publishSidecar(app, repo, { jti, bytes, web = GITHUB_WEB }) {
   return publishFile(app, repo, { jti, bytes, web }, SIDECAR);
+}
+
+/**
+ * deploy-gate-1 (MIP 1.2az): publishes the deployment data of `jti` at receipts/<jti>/deploy.json, with the sidecar's pattern (one per
+ * jti, a published one stands). @returns as publishSidecar
+ */
+export async function publishDeployFile(app, repo, { jti, bytes, web = GITHUB_WEB }) {
+  return publishFile(app, repo, { jti, bytes, web }, DEPLOY);
 }
 
 async function publishFile(app, repo, { jti, bytes, web }, kind) {

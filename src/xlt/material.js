@@ -5,7 +5,7 @@
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { requestActionDigest } from '../broker/canonical.js';
-import { gitActionDigest } from '../executor/package.js';
+import { deployActionDigest, gitActionDigest } from '../executor/package.js';
 import { oidBytes, OID_REASON } from '../git-oid.js';
 import { MATERIAL_MISMATCH, XltError } from './registry.js';
 
@@ -37,6 +37,13 @@ export function materialDigest(kind, m) {
     const parentOid = oidBytes(m.parent_oid);
     if (!parentOid) throw new XltError(MATERIAL_MISMATCH, `the git material's parent_oid: ${OID_REASON} (MIP-XLT-10)`);
     return gitActionDigest({ repositoryId: m.repository_id, ref: m.ref, parentOid, treeSha256: hexBytes(m.tree_sha256) });
+  }
+  if (kind === 'deploy') {
+    // deploy-gate-1 (MIP 1.2az): the deployment's commit OID is a 20-byte OID; the digest covers repository_id, environment, the sha and
+    // the tree_sha256 of its tree (src/executor/package.js deployActionDigest)
+    const sha = oidBytes(m.sha);
+    if (!sha || typeof m.environment !== 'string') throw new XltError(MATERIAL_MISMATCH, `the deploy material's sha: ${OID_REASON}, or no environment (MIP-XLT-10)`);
+    return deployActionDigest({ repositoryId: m.repository_id, environment: m.environment, sha, treeSha256: hexBytes(m.tree_sha256) });
   }
   return kindActionDigest(kind, m);
 }

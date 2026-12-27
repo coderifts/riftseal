@@ -85,11 +85,12 @@ function configCheck(env, { baseDir, uid }) {
 const PERMISSION_LABELS = Object.freeze({
   metadata: 'Metadata', contents: 'Contents', checks: 'Checks', pull_requests: 'Pull requests', merge_queues: 'Merge queues',
   administration: 'Administration', organization_administration: 'Administration', statuses: 'Commit statuses',
+  actions: 'Actions', deployments: 'Deployments',
 });
 const LEVEL_LABELS = Object.freeze({ read: 'Read-only', write: 'Read and write' });
 /** The names of the events in the App settings, Subscribe to events. */
 const EVENT_LABELS = Object.freeze({
-  merge_group: 'Merge group', pull_request: 'Pull request', push: 'Push', repository_ruleset: 'Repository ruleset', branch_protection_rule: 'Branch protection rule',
+  merge_group: 'Merge group', pull_request: 'Pull request', push: 'Push', deployment_protection_rule: 'Deployment protection rule', repository_ruleset: 'Repository ruleset', branch_protection_rule: 'Branch protection rule',
 });
 
 /** The owner's fix for missing event subscriptions: the App settings path by slug, Subscribe to events. */

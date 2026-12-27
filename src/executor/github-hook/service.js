@@ -16,8 +16,10 @@ import { FALLBACK_DEFAULTS, OBSERVE_DEFAULTS, GithubConfigError } from '../../is
 import { FallbackPoller } from './fallback.js';
 import { probeWebhook } from './probe.js';
 import { CLOSE_GRACE_MS, boundedTask, closeServer } from '../../server-close.js';
+import { DeployGate, DEPLOY_EVENT } from './deploy-gate.js';
 
-export const CHECK_EVENTS = Object.freeze(['pull_request', 'merge_group', 'push']);
+// deploy-gate-1 (MIP 1.2az): the deployment_protection_rule event belongs to the check App too; it goes to the deployment gate
+export const CHECK_EVENTS = Object.freeze(['pull_request', 'merge_group', 'push', DEPLOY_EVENT]);
 
 /** One log line in the harness log shape: { at, kind: 'step', step }; a field outside the harness schema is an error. */
 export function logLine(entry) {
@@ -104,6 +106,14 @@ export async function startHostedService({ config, clients, runtime, tls, secret
       // hosted-sweep-1 (1): the receipt directory's jtis, for the resume of a COMMITTED record without an observer entry
       receiptJtis: runtime.receiptJtis ?? null },
   });
+  // deploy-gate-1 (MIP 1.2az, MIP-GIT-32): the custom deployment protection rule, a second consumption point on the runtime's store
+  const deploy = new DeployGate({
+    app: clients.check, scope, cp: runtime.cp, executorKey: runtime.executorKey, issuerPublicKey: runtime.issuerPublicKey ?? null, installationId: apps.check.installationId,
+    file: runtime.deployFile ?? null, waitS: runtime.deployWaitS, now: () => runtime.cp.now(), log: (m) => runtime.note?.(m), step: write,
+    alert: runtime.alert ?? null, writeReceipt: runtime.writeReceipt, publishReceipt: runtime.publishReceipt ?? null, publishSidecar: runtime.publishSidecar ?? null,
+    publishDeploy: runtime.publishDeploy ?? null, inventory: () => integ.inventory.current(), writers: () => integ.writersAtConsumption(),
+  });
+  runtime.bindDeploy?.(deploy);
   // live-5: the shape of the first live merge_group delivery (key names only, no values), once per process and action kind
   const shapes = new Set();
   const noteShape = (event, payload) => {
@@ -124,7 +134,7 @@ export async function startHostedService({ config, clients, runtime, tls, secret
       }
       noteShape(event, payload);
       try {
-        const r = app === 'inventory' ? (await integ.onEvent(event, payload), { ok: true }) : await hook.handle(event, payload);
+        const r = app === 'inventory' ? (await integ.onEvent(event, payload), { ok: true }) : event === DEPLOY_EVENT ? await deploy.handle(payload) : await hook.handle(event, payload);
         write(stepOf(event, r));
         return { ok: r?.ok ?? null, state: r?.state ?? null };
       } catch (e) {
@@ -148,6 +158,7 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   if (loaded.resumed) write('service.observation_resumed');
   if (loaded.receipts) await hook.observer.retryReceipts(); // a COMMITTED whose receipt is still missing: retried at once
   hook.observer.start();
+  deploy.start();
   // live-7 (MIP 1.2as U-189): the webhook is the primary event source; the poll covers the PR heads and the group heads it missed
   const fallback = new FallbackPoller({
     app: clients.check, scope, hook, pollS: config.fallback?.pollS ?? FALLBACK_DEFAULTS.pollS, probeS: config.fallback?.probeS ?? FALLBACK_DEFAULTS.probeS,
@@ -160,13 +171,14 @@ export async function startHostedService({ config, clients, runtime, tls, secret
   if (typeof runtime.onPermitIssued === 'function') runtime.onPermitIssued(() => { fallback.probeOnce().catch((e) => runtime.note?.(`probe: ${e.message}`)); });
   else runtime.note?.('the runtime offers no permit-issued hook; the probe runs only on its schedule');
   return {
-    server, hook, integ, fallback, address: server.address(),
+    server, hook, integ, fallback, deploy, address: server.address(),
     // ci-flake-3: the stop is bounded at every step (src/server-close.js): a poll or an observer task still running, a webhook
     // connection still open and the runtime's own close (the issuer endpoint) each get CLOSE_GRACE_MS, then are named and left
     close: async () => {
       const bound = { graceMs: closeGraceMs, note: (m) => runtime.note?.(m) };
       await boundedTask(fallback.stop(), { ...bound, what: 'the fallback poll' });
       await boundedTask(hook.observer.stop(), { ...bound, what: 'the transition observer' });
+      deploy.stop();
       await closeServer(server, { ...bound, what: 'the webhook listener' });
       await boundedTask(runtime.close?.({ graceMs: closeGraceMs }), { ...bound, what: 'the runtime close (the issuer endpoint)' });
       write('service.stopped');

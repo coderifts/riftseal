@@ -13,7 +13,7 @@ import { renderBinding, renderMap, displayDigest, counted, blastRadiusLine } fro
 import { renderText, escapeVisible } from '../src/xlt/text.js';
 import { renderHttpApi } from '../src/xlt/http-api.js';
 import { checkSentences } from '../src/xlt/file-diff.js';
-import { BUILTINS, TranslatorRegistry, translatorDigest, upgradeTranslator } from '../src/xlt/registry.js';
+import { BUILTINS, REQUIRED_KINDS, TranslatorRegistry, translatorDigest, upgradeTranslator } from '../src/xlt/registry.js';
 import { M } from './p2a/world.js';
 import VENDOR_SQL_EXPORT, { VENDOR_SQL_PATH } from './fixtures/xlt-vendor-sql.js';
 
@@ -164,8 +164,9 @@ test('MIP-CONF-277: hidden Unicode, binary, huge file, symlink, file mode, submo
 
 test('MIP-CONF-368: any of the five required translators is missing; not conformant', () => {
   assert.deepEqual(testRegistry().conformance(), { conformant: true, missing: [] });
-  // render-hardening-1: a kind is missing when none of its versions is signed (file-diff, git and sql have two)
-  for (const kind of new Set(BUILTINS.map((t) => t.kind))) {
+  // render-hardening-1: a kind is missing when none of its versions is signed (file-diff, git and sql have two); deploy-gate-1: the
+  // five required kinds of MIP-XLT-12 (the deploy translator is a built-in, not a required kind)
+  for (const kind of REQUIRED_KINDS) {
     const reg = new TranslatorRegistry({ signed: [M([['translator_digests', BUILTINS.filter((x) => x.kind !== kind).map(translatorDigest)]])], schemaPins: SCHEMA_PINS });
     assert.deepEqual(reg.conformance(), { conformant: false, missing: [kind] }, kind);
   }

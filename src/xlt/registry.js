@@ -22,6 +22,7 @@ import { renderGit } from './git.js';
 import { renderFileDiff2 } from './file-diff-2.js';
 import { renderGit3 } from './git-3.js';
 import { renderSql2 } from './sql-2.js';
+import { renderDeploy } from './deploy.js';
 
 /** audit-7-f1: the code of a material that is no preimage of the binding action_digest (MIP-XLT-10): render.js and material.js. */
 export const MATERIAL_MISMATCH = 'E_MATERIAL_MISMATCH';
@@ -52,6 +53,9 @@ export const BUILTINS = Object.freeze([
   // semakor-1 (1.2at U-218, MIP-XLT-17): the http-api version 2 escapes and counts as the three above; F2, and F1 with a counted
   // bidi or invisible character (no automatic Permit); version 1 stays, byte for byte, for the render.v1 vectors made with it
   { kind: 'http-api', version: '2', type: 'F2', forms: ['request'], render: renderHttpApi2, source: './http-api-2.js' },
+  // deploy-gate-1 (MIP 1.2az, U-223): the deploy translator of the deployment gate; a mandate or policy signed before it does not list
+  // its digest, so a deploy binding is not rendered there until the owner signs again (the provisioning signs BUILTINS)
+  { kind: 'deploy', version: '1', type: 'F1', forms: ['request'], render: renderDeploy, source: './deploy.js' },
 ]);
 
 /** The newest built-in translator of a kind (the version the agent lists and the provisioning signs). */

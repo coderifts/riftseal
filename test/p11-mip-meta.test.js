@@ -1,7 +1,7 @@
 // Covers: MIP-CONF-385, MIP-CONF-386, MIP-CONF-387, MIP-CONF-855.
 // P11: the MIP generator's meta checks as conformance tests. The test runs spec/mip/generator (gen.py, copy.py) twice with
-// python3 into temporary directories and measures: deterministic output equal to the published 1.2ay file (MIP 1.2ay, the default
-// layer; fix-041), the byte-identical reproduction of 1.2ax (MIP_LAYER=12ax), of 1.2aw (MIP_LAYER=12aw), of 1.2av (MIP_LAYER=12av), of 1.2au (MIP_LAYER=12au), of 1.2at (MIP_LAYER=12at), of the English 1.2ar and of the Hungarian 1.2aq and its review copy, every CONF test row
+// python3 into temporary directories and measures: deterministic output equal to the published 1.2az file (MIP 1.2az, the default
+// layer; deploy-gate-1), the byte-identical reproduction of 1.2ay (MIP_LAYER=12ay), of 1.2ax (MIP_LAYER=12ax), of 1.2aw (MIP_LAYER=12aw), of 1.2av (MIP_LAYER=12av), of 1.2au (MIP_LAYER=12au), of 1.2at (MIP_LAYER=12at), of the English 1.2ar and of the Hungarian 1.2aq and its review copy, every CONF test row
 // referenced by a rule in 12.9, every T row (T1–T60 and the solo variants) with a negative, fault-injection or measurement test,
 // every MUST / MUST NOT rule with a test and not only positive ones (except the two "positive is enough" rules, MIP-VER-25 and
 // MIP-CONF-5; the rules without a test are exactly the marked deployment obligations), unique rule identifiers, and zero forbidden
@@ -10,12 +10,13 @@
 // table (the sealer reads no MIP file at run time). Without python3 the generator tests are skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { MIP_AQ_FILE, MIP_AQ_SHA256, MIP_AQ_REVIEW_SHA256, MIP_AR_FILE, MIP_AR_SHA256, MIP_AS_FILE, MIP_AS_SHA256, MIP_AT_FILE, MIP_AT_SHA256, MIP_AU_FILE, MIP_AU_SHA256, MIP_AV_FILE, MIP_AV_SHA256, MIP_AW_FILE, MIP_AW_SHA256, MIP_AX_FILE, MIP_AX_SHA256, MIP_AY_FILE, MIP_AY_SHA256 } from '../src/fixtures/mip-pin.js';
+import { MIP_AQ_FILE, MIP_AQ_SHA256, MIP_AQ_REVIEW_SHA256, MIP_AR_FILE, MIP_AR_SHA256, MIP_AS_FILE, MIP_AS_SHA256, MIP_AT_FILE, MIP_AT_SHA256, MIP_AU_FILE, MIP_AU_SHA256, MIP_AV_FILE, MIP_AV_SHA256, MIP_AW_FILE, MIP_AW_SHA256, MIP_AX_FILE, MIP_AX_SHA256, MIP_AY_FILE, MIP_AY_SHA256, MIP_AZ_FILE, MIP_AZ_SHA256 } from '../src/fixtures/mip-pin.js';
 import { knownConfIdsModule, KNOWN_CONF_IDS_FILE } from '../src/fixtures/known-conf-ids.js';
 import { componentsOf } from '../src/fixtures/issuer-conf.js';
 import { KNOWN_CONF_IDS } from '../src/sealer/known-conf-ids.js';
@@ -35,39 +36,30 @@ const PY = findPython();
 const T = { skip: PY ? false : 'no python3: the generator meta tests are skipped' };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
-/** One generation into a temporary directory: the default layer (MIP 1.2ay, fix-041) { mip, stats }, the 1.2ax, 1.2aw, 1.2av, 1.2au, 1.2at, 1.2as and 1.2ar reproductions { ax, aw, av, au, at, as, ar }, and the 1.2aq reproduction { aq, review, copy }. */
-function generate() {
+/** One generation into a temporary directory: the default layer (MIP 1.2az, deploy-gate-1) { mip, stats }, the 1.2ay, 1.2ax, 1.2aw, 1.2av, 1.2au, 1.2at, 1.2as and 1.2ar reproductions { ay, ax, aw, av, au, at, as, ar }, and the 1.2aq reproduction { aq, review, copy }. */
+// deploy-gate-1: the generator processes run at the same time (each layer is its own python3 process, none reads another's output),
+// so the reproductions of every layer, twice, stay within the suite's per-test timeout
+const pexec = promisify(execFile);
+const LAYERS = ['12ar', '12as', '12at', '12au', '12av', '12aw', '12ax', '12ay'];
+async function generate() {
   const out = mkdtempSync(join(tmpdir(), 'rs-mipgen-'));
   const outAq = mkdtempSync(join(tmpdir(), 'rs-mipgen-aq-'));
-  const outAr = mkdtempSync(join(tmpdir(), 'rs-mipgen-ar-'));
-  const outAs = mkdtempSync(join(tmpdir(), 'rs-mipgen-as-'));
-  const outAt = mkdtempSync(join(tmpdir(), 'rs-mipgen-at-'));
-  const outAu = mkdtempSync(join(tmpdir(), 'rs-mipgen-au-'));
-  const outAv = mkdtempSync(join(tmpdir(), 'rs-mipgen-av-'));
-  const outAw = mkdtempSync(join(tmpdir(), 'rs-mipgen-aw-'));
-  const outAx = mkdtempSync(join(tmpdir(), 'rs-mipgen-ax-'));
+  const dirs = Object.fromEntries(LAYERS.map((l) => [l, mkdtempSync(join(tmpdir(), `rs-mipgen-${l.slice(2)}-`))]));
+  const gen = (dir, layer = null) => pexec(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: dir, ...(layer ? { MIP_LAYER: layer } : {}), PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   try {
-    const env = { ...process.env, MIP_OUTDIR: out, PYTHONDONTWRITEBYTECODE: '1' };
-    const stats = JSON.parse(execFileSync(PY, ['gen.py'], { cwd: GEN, env, encoding: 'utf8' }));
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAr, MIP_LAYER: '12ar', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAs, MIP_LAYER: '12as', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAt, MIP_LAYER: '12at', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAu, MIP_LAYER: '12au', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAv, MIP_LAYER: '12av', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAw, MIP_LAYER: '12aw', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: { ...process.env, MIP_OUTDIR: outAx, MIP_LAYER: '12ax', PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
     const envAq = { ...process.env, MIP_OUTDIR: outAq, MIP_LAYER: '12aq', PYTHONDONTWRITEBYTECODE: '1' };
-    execFileSync(PY, ['gen.py'], { cwd: GEN, env: envAq, encoding: 'utf8' });
-    const copy = JSON.parse(execFileSync(PY, ['copy.py'], { cwd: GEN, env: envAq, encoding: 'utf8' }));
+    const aqThenCopy = async () => { await gen(outAq, '12aq'); return JSON.parse((await pexec(PY, ['copy.py'], { cwd: GEN, env: envAq, encoding: 'utf8' })).stdout); };
+    const [def, copy] = await Promise.all([gen(out), aqThenCopy(), ...LAYERS.map((l) => gen(dirs[l], l))]);
+    const read = (l) => readFileSync(join(dirs[l], `riftseal-mip-v1.2a${l.slice(3)}.md`));
     return {
-      mip: readFileSync(join(out, 'riftseal-mip-v1.2ay.md')), stats, ax: readFileSync(join(outAx, 'riftseal-mip-v1.2ax.md')), aw: readFileSync(join(outAw, 'riftseal-mip-v1.2aw.md')), av: readFileSync(join(outAv, 'riftseal-mip-v1.2av.md')), au: readFileSync(join(outAu, 'riftseal-mip-v1.2au.md')), at: readFileSync(join(outAt, 'riftseal-mip-v1.2at.md')), as: readFileSync(join(outAs, 'riftseal-mip-v1.2as.md')), ar: readFileSync(join(outAr, 'riftseal-mip-v1.2ar.md')),
+      mip: readFileSync(join(out, 'riftseal-mip-v1.2az.md')), stats: JSON.parse(def.stdout), ay: read('12ay'), ax: read('12ax'), aw: read('12aw'), av: read('12av'), au: read('12au'), at: read('12at'), as: read('12as'), ar: read('12ar'),
       aq: readFileSync(join(outAq, 'riftseal-mip-v1.2aq.md')), review: readFileSync(join(outAq, 'hatasengedelyezo-mip-v1.2aq-biralati.md')), copy,
     };
-  } finally { for (const d of [out, outAq, outAr, outAs, outAt, outAu, outAv, outAw, outAx]) rmSync(d, { recursive: true, force: true }); }
+  } finally { for (const d of [out, outAq, ...Object.values(dirs)]) rmSync(d, { recursive: true, force: true }); }
 }
 
 let RUN = null;
-const run = () => (RUN ??= [generate(), generate()]);
+const run = () => (RUN ??= Promise.all([generate(), generate()]));
 const cells = (l) => l.trim().replace(/^\||\|$/g, '').split(' | ').map((c) => c.trim());
 
 /** The MIP structure: rules (1–12.0), CONF tests with type, T rows, the 12.9 rows, deleted tests. */
@@ -88,12 +80,16 @@ function parse(text) {
   return { ruleRows, tests, tRows, trace, deleted };
 }
 
-test('MIP-CONF-385: Meta: every CONF test has a rule (the generator check as part of the conformance suite)', T, () => {
-  const [a, b] = run();
-  // deterministic and byte-identical to the published 1.2ay (the default layer, fix-041); the 1.2ax, 1.2aw, 1.2av, 1.2au, 1.2at, 1.2as,
-  // 1.2ar and 1.2aq reproductions and the review copy
+test('MIP-CONF-385: Meta: every CONF test has a rule (the generator check as part of the conformance suite)', T, async () => {
+  const [a, b] = await run();
+  // deterministic and byte-identical to the published 1.2az (the default layer, deploy-gate-1); the 1.2ay, 1.2ax, 1.2aw, 1.2av, 1.2au,
+  // 1.2at, 1.2as, 1.2ar and 1.2aq reproductions and the review copy
   assert.equal(sha(a.mip), sha(b.mip));
-  assert.equal(sha(a.mip), MIP_AY_SHA256, MIP_AY_FILE);
+  assert.equal(sha(a.mip), MIP_AZ_SHA256, MIP_AZ_FILE);
+  assert.equal(sha(readFileSync(join(ROOT, MIP_AZ_FILE))), MIP_AZ_SHA256);
+  // deploy-gate-1: the 1.2ay reproduction (MIP_LAYER=12ay, its annex frozen: frozen/error-codes-1.2ay.json, the v0.4.1 tag) stays the published 1.2ay
+  assert.equal(sha(a.ay), sha(b.ay));
+  assert.equal(sha(a.ay), MIP_AY_SHA256, MIP_AY_FILE);
   assert.equal(sha(readFileSync(join(ROOT, MIP_AY_FILE))), MIP_AY_SHA256);
   // fix-041: the 1.2ax reproduction (MIP_LAYER=12ax, its annex frozen: frozen/error-codes-1.2ax.json, the v0.4.0 tag) stays the published 1.2ax
   assert.equal(sha(a.ax), sha(b.ax));
@@ -138,19 +134,19 @@ test('MIP-CONF-385: Meta: every CONF test has a rule (the generator check as par
   assert.ok(m.tests.size > 700, `${m.tests.size} CONF tests`);
 });
 
-test('MIP-CONF-386: Meta: every T row (T1–T60 and the solo variants) has a negative, fault-injection or measurement test', T, () => {
-  const m = parse(run()[0].mip.toString('utf8'));
+test('MIP-CONF-386: Meta: every T row (T1–T60 and the solo variants) has a negative, fault-injection or measurement test', T, async () => {
+  const m = parse((await run())[0].mip.toString('utf8'));
   const ids = m.tRows.map((t) => t.id);
   for (let n = 1; n <= 60; n += 1) assert.ok(ids.includes(`T${n}`), `T${n}`);
   assert.ok(ids.some((x) => x.endsWith('-solo')), 'the solo variants too');
   const NEG = ['negative', 'fault injection', 'measurement'];
   const bare = m.tRows.filter((t) => !t.tests.some((id) => NEG.includes(m.tests.get(id))));
   assert.deepEqual(bare.map((t) => t.id), []);
-  assert.deepEqual(run()[0].stats.uncovered_T, []);
+  assert.deepEqual((await run())[0].stats.uncovered_T, []);
 });
 
-test('MIP-CONF-387: Meta: every MUST and MUST NOT rule has a test, and none has only positive ones, except the two marked "positive is enough": MIP-VER-25 and MIP-CONF-5', T, () => {
-  const m = parse(run()[0].mip.toString('utf8'));
+test('MIP-CONF-387: Meta: every MUST and MUST NOT rule has a test, and none has only positive ones, except the two marked "positive is enough": MIP-VER-25 and MIP-CONF-5', T, async () => {
+  const m = parse((await run())[0].mip.toString('utf8'));
   // every rule id is unique
   const seen = new Map();
   for (const r of m.ruleRows) seen.set(r.id, (seen.get(r.id) ?? 0) + 1);
@@ -198,8 +194,8 @@ function errorCodes() {
 }
 
 test('MIP-CONF-855: Meta: annex 18 (error codes by area) equals the current error codes of `src/` (sorted, with the first file and the count, without line number); on a difference the test fails', () => {
-  // fix-041: the live annex is the 1.2ay one; the 1.2ax, 1.2aw and 1.2av annexes are frozen (frozen/error-codes-1.2ax.json, -1.2aw.json, -1.2av.json)
-  const text = readFileSync(join(ROOT, MIP_AY_FILE), 'utf8');
+  // deploy-gate-1: the live annex is the 1.2az one; the 1.2ay, 1.2ax, 1.2aw and 1.2av annexes are frozen (frozen/error-codes-1.2ay.json, -1.2ax.json, -1.2aw.json, -1.2av.json)
+  const text = readFileSync(join(ROOT, MIP_AZ_FILE), 'utf8');
   const at = text.indexOf('\n## 18. Annex: error codes by area (not normative)\n');
   assert.ok(at > 0, 'annex 18');
   const annex = text.slice(at).split('\n').filter((l) => /^\| `E_/.test(l)).map((l) => cells(l)).map(([c, first, n]) => [c.replace(/`/g, ''), first.replace(/`/g, ''), Number(n)]);
@@ -221,8 +217,8 @@ test('MIP-CONF-855: Meta: annex 18 (error codes by area) equals the current erro
 test('P13 (MIP-SEAL-28): the generated src/sealer/known-conf-ids.js holds every non-deleted CONF id of MIP 1.2at 12.9, and is the current generator output', () => {
   assert.equal(readFileSync(join(ROOT, KNOWN_CONF_IDS_FILE), 'utf8'), knownConfIdsModule(), 'run: npm run fixtures');
   // independent read: the CONF coverage rows (componentsOf) give the same set
-  // release-030-prep: the known CONF ids come from the current edition (t6b-sidecar-f1: 1.2ax; fix-041: 1.2ay)
-  const text = readFileSync(join(ROOT, MIP_AY_FILE), 'utf8');
+  // release-030-prep: the known CONF ids come from the current edition (t6b-sidecar-f1: 1.2ax; fix-041: 1.2ay; deploy-gate-1: 1.2az)
+  const text = readFileSync(join(ROOT, MIP_AZ_FILE), 'utf8');
   assert.deepEqual([...KNOWN_CONF_IDS].sort(), [...componentsOf(text).keys()].sort());
   assert.equal(new Set(KNOWN_CONF_IDS).size, KNOWN_CONF_IDS.length);
   assert.ok(Object.isFrozen(KNOWN_CONF_IDS));

@@ -205,6 +205,17 @@ same temporary directory and rename as the receipt (MIP-PROTO-51), and publishes
 - A sidecar that is not signed or not published is one `sidecar_unpublished` line in `runtime/store/alerts.jsonl` for its jti; the
   receipt and its bundle's publication go on, and the publication of the sidecar is retried with the same bytes.
 
+## The deployment gate
+
+The GitHub path runtime can also answer a GitHub environment's custom deployment protection rule (MIP-GIT-32): a workflow job that
+references the environment waits, with the environment's secrets, until the check App answers, and the answer `approved` is the
+consumption of a Permit for that deployment, with a receipt beside the merge receipts. The check App needs Actions: Read-only and
+Deployments: Read and write and the `deployment_protection_rule` event (MIP-GIT-36). The approvers see the deployment through the
+deploy translator, a new built-in translator: a policy and a mandate signed before it do not list its digest, so a deploy Permit is
+refused until the owner signs both again (`riftseal-provision sign`). A pending deployment lives at most
+`RIFTSEAL_RUNTIME_DEPLOY_WAIT_S` seconds (default 3600, at most 86400), then it is answered `rejected`. The full section, with the
+environment's settings and the self-test, follows in the next round.
+
 ## The issuer's alerts and audit records
 
 Since 0.1.1 the GitHub path runtime writes the issuer's alerts and audit records next to the store, as well as keeping them in memory:

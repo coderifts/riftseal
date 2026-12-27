@@ -54,3 +54,9 @@ export const MIP_AX_SHA256 = '96219c0e8396832d37d9221c70ac0c283c9274dcf2d979094b
 // 0.4.1 on the README "Implements MIP" line and the package name 1.2ay.
 export const MIP_AY_FILE = 'spec/mip/riftseal-mip-v1.2ay.md';
 export const MIP_AY_SHA256 = '8b82c0ecb981c01951141d77867c75a4cfdb6ddaa5a57f6d994b9a4092243371';
+// MIP 1.2az (deploy-gate-1): the deployment gate layer (changes12az.py over 1.2ay, the 1.2ay annex frozen from the v0.4.1 tag), the
+// default layer of the generator: MIP-GIT-32…37, U-223 and MIP-CONF-947…956. The P11 meta test, the CONF coverage, the known CONF id
+// module, the README numbers and the 5.1 table reader read it; the 1.2ay pin above is the reproduction target of MIP_LAYER=12ay. The
+// README "Implements MIP" line and the package name stay 1.2ay until the release.
+export const MIP_AZ_FILE = 'spec/mip/riftseal-mip-v1.2az.md';
+export const MIP_AZ_SHA256 = '815d6475e1eb6c41c6364ecd01b08bc13663b5a1d47f26ca35c690cc590e7dd2';

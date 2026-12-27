@@ -38,6 +38,21 @@ export function gitBinding({ repositoryId, ref, parentOid, treeSha256, domain })
 export const gitActionDigest = ({ repositoryId, ref, parentOid, treeSha256 }) => digest('action-digest', encode(['git', repositoryId, ref, parentOid, treeSha256]));
 
 /**
+ * deploy-gate-1 (MIP 1.2az, MIP-OBJ-40 deploy target, U-223): the deployment binding of a workflow job that waits on a GitHub
+ * environment's custom deployment protection rule. The action_digest is the 2.2 `action-digest` of the array ['deploy',
+ * repository_id, environment, sha (the 20-byte commit OID the job deploys), tree_sha256 (MIP-GIT-9 over that commit's tree)]; the
+ * run is bound by the consumption (the activation's run_id), not by the digest, and the atomicity domain names it.
+ */
+export const deployActionDigest = ({ repositoryId, environment, sha, treeSha256 }) => digest('action-digest', encode(['deploy', repositoryId, environment, sha, treeSha256]));
+
+export function deployBinding({ repositoryId, environment, sha, treeSha256, domain }) {
+  return M([
+    ['form', 'request'], ['atomicity_domain', domain], ['effect_class', 'MUTATE'], ['reversibility', 'none'],
+    ['precondition', 'atomic_on_write'], ['predicates', M([])], ['action_digest', deployActionDigest({ repositoryId, environment, sha, treeSha256 })], ['wire_digest', null],
+  ]);
+}
+
+/**
  * MCP tools/call binding: the action_digest over the bytes of `JCS({method, name, arguments})` (MIP-WIRE-2; the JSON-RPC `jsonrpc` and `id` are not part of it).
  * The preimage carries only integers: a non-integer in the seal input is MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap fix); the JCS
  * library's own E_NUMBER code (src/jcs.js) does not escape the seal boundary. `adapters` is the sealer's adapter register (MIP-SEAL-28).

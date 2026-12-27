@@ -58,6 +58,17 @@ function checkTargetScope(iss, req) {
   const scope = iss.mandate.payload.get('scope');
   const deny = (hint) => { throw new Rejection('E_MANDATE_SCOPE', { fieldPath: 'target_scope', hint: `${hint} (MIP-PROTO-46)` }); };
   if (!(ts instanceof Map)) return;
+  // deploy-gate-1 (MIP 1.2az, U-223): a deploy target {repository_id, installation_id, environment}: the repo is the mandate's
+  // scope.repo, and the run the deployment waits in came from refs/heads/<scope.branch> (the ref of the gate's pending deployment the
+  // binding names, read by the issuer's material source); another branch or a tag gets no Permit. The environment itself is not a
+  // mandate field (the 2.1 table is closed): it is bound by the target_scope and the approved package
+  if (isDeployTarget(ts)) {
+    if (ts.get('repository_full_name') !== scope.get('repo')) deny('the repo is outside the mandate scope.repo');
+    let ref = null;
+    try { ref = iss.config.xlt?.deployRef?.(digest('package-hash', encode(req.get('package'))), req.get('binding_index')) ?? null; } catch { ref = null; }
+    if (ref !== `refs/heads/${scope.get('branch')}`) deny(`the deployment's ref ${ref ?? '(no pending deployment is the binding)'} is outside the mandate scope.branch`);
+    return;
+  }
   const git = ts.has('repository_id') || ts.has('repo_url_hash');
   if (git) {
     if (ts.get('ref') !== `refs/heads/${scope.get('branch')}`) deny('the ref is outside the mandate scope.branch');
@@ -83,7 +94,7 @@ function checkTargetScope(iss, req) {
  */
 function checkPathScope(iss, req) {
   const ts = req.get('target_scope');
-  if (!(ts instanceof Map) || !(ts.has('repository_id') || ts.has('repo_url_hash'))) return null;
+  if (!(ts instanceof Map) || isDeployTarget(ts) || !(ts.has('repository_id') || ts.has('repo_url_hash'))) return null;
   const list = iss.mandate.payload.get('scope').get('visible_paths');
   const idx = req.get('binding_index');
   const deny = (hint) => { throw new Rejection('E_MANDATE_SCOPE', { fieldPath: `package.bindings[${idx}]`, hint }); };
@@ -205,6 +216,9 @@ function recordInteractiveUse(iss, req) {
   iss.interactiveUsage = next;
 }
 
+/** deploy-gate-1 (MIP-OBJ-40 deploy target): a target_scope that names an environment. */
+export const isDeployTarget = (ts) => ts instanceof Map && ts.has('environment');
+
 /** MIP-UI-1 / MIP-UI-3: an automatic Permit only for an idempotent, exact, F2 pattern named in the mandate. */
 export function autoAllowed(iss, interactive) {
   if (!interactive) return false;
@@ -245,10 +259,13 @@ function decide(iss, req, d, st) {
   if (st.state === 'VETOED') throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'approvals', hint: 'veto: no Permit is created (MIP-PROTO-5)' });
   if (st.decisionAt === null) {
     // P5b (MIP-UI-1, MIP-XLT-2): an automatic Permit only with F2, for a pattern renderable without unrendered elements
-    const auto = autoAllowed(iss, req.get('interactive')) && (st.render?.autoEligible ?? true);
+    // deploy-gate-1 (MIP 1.2az, MIP-GIT-33): a deploy target takes no automatic Permit (the deployment protection rule's callback is
+    // neither idempotent nor reversible); its decision is human, also under an interactive pattern the mandate allows
+    const deployTarget = isDeployTarget(req.get('target_scope'));
+    const auto = !deployTarget && autoAllowed(iss, req.get('interactive')) && (st.render?.autoEligible ?? true);
     const r = auto ? { veto: false, satisfied: true, approvals: [] } : verifyApprovals(iss, req, d);
     if (r.veto) { st.state = 'VETOED'; throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'approvals', hint: 'veto: no Permit is created (MIP-PROTO-5)' }); }
-    if (!r.satisfied) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: auto ? '' : 'human approval required (MIP-UI-1)', retryable: true, nextAction: 'human' });
+    if (!r.satisfied) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: auto ? '' : deployTarget ? 'human approval required: a deploy target takes no automatic Permit (MIP-GIT-33)' : 'human approval required (MIP-UI-1)', retryable: true, nextAction: 'human' });
     Object.assign(st, { decisionAt: now, state: 'WAITING', approvals: r.approvals, auto });
     iss.leases.enqueue(st.domain, hex(d), { decisionAt: now, vetoUntil: now + iss.config.vetoWindow, waitUntil: now + iss.config.vetoWindow + iss.config.leaseQueueMax });
   }
