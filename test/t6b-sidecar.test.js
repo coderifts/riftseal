@@ -266,3 +266,47 @@ test('MIP-CONF-941 the sidecar the hosted runtime wrote and published is read by
     assert.equal('sidecar' in without.output, false);
   } });
 });
+
+test('MIP-CONF-944 an evidence value JSON cannot carry (a bigint, by the receipt:evidence fault point): the receipt is written without evidence.json and sidecar.cose, its bundle published; the `not signed` sidecar_unpublished alert is one for the jti, also when a failed write is retried', async () => {
+  let failed = false;
+  const faults = { at: (point, data) => {
+    if (point === 'receipt:evidence') return { ...data, pr_number: 2n ** 60n };
+    if (point === 'receipt:in-write' && !failed) { failed = true; throw new Error('injected: inside the write'); }
+    return undefined;
+  } };
+  await served({ number: 76, then: async ({ gw, d, run }) => {
+    assert.equal(failed, true, 'the first write failed and was retried');
+    const dirs = receiptDirs(d);
+    assert.equal(dirs.length, 1, 'one receipt');
+    assert.deepEqual([EVIDENCE_FILE, SIDECAR_FILE].map((f) => readdirSync(join(d.receiptDir, dirs[0])).includes(f)), [false, false]);
+    const jti = hex(decode(decode(fileOf(d, dirs[0], 'receipt.cose'))[2]).get('permit_ref').get('jti'));
+    const alerts = sidecarAlerts(d);
+    assert.deepEqual(alerts.map((a) => [a.detail.jti, a.detail.cause]), [[jti, 'not signed']], 'one alert');
+    assert.match(alerts[0].detail.message, /BigInt/);
+    assert.equal((run.err.match(/no evidence sidecar \(/g) ?? []).length, 2, 'both attempts went without a sidecar');
+    assert.equal(commitsOnRef(gw).length, 1, 'the bundle commit, no sidecar commit');
+    const v = verifyBundle(loadBundleFile(await readOnRef(gw, receiptPath(jti))));
+    assert.equal(v.exitCode, 0, v.json);
+  } }, async ({ svc }) => {
+    await svc.hook.observer.poll();
+  }, faults);
+});
+
+test('MIP-CONF-945 once per jti over 1 MB: when the contents answer carries no bytes (encoding none, as for a file over 1 MB), the sidecar at the path is read from its blob: the same bytes are the published one (existing, no differs, no commit), other bytes add no commit with differs; a blob that cannot be read is a failure, not a difference', async () => {
+  const gw = await githubWorld({});
+  try {
+    const J = 'c5'.repeat(16);
+    const X = new Uint8Array([0xa1, 0x01, 0x05]); const Y = new Uint8Array([0xa1, 0x01, 0x06]);
+    const a = await publishSidecar(gw.gh.executor, CHAIN, { jti: J, bytes: X });
+    const tip = refHead(gw);
+    gw.mock.faults = { ...(gw.mock.faults ?? {}), contentsNone: (path) => path === sidecarPath(J) };
+    const again = await publishSidecar(gw.gh.executor, CHAIN, { jti: J, bytes: X });
+    assert.deepEqual([again.existing, again.commit, again.differs], [true, a.commit, undefined]);
+    const other = await publishSidecar(gw.gh.executor, CHAIN, { jti: J, bytes: Y });
+    assert.deepEqual([other.existing, other.commit, other.differs], [true, a.commit, true]);
+    assert.equal(refHead(gw), tip, 'no commit');
+    gw.mock.faults = { ...gw.mock.faults, refuse: (entry) => (entry.method === 'GET' && /\/git\/blobs\//.test(entry.path) ? 502 : null) };
+    await assert.rejects(publishSidecar(gw.gh.executor, CHAIN, { jti: J, bytes: X }), (e) => e.final === false && /the blob [0-9a-f]{40} of receipts\/[0-9a-f]{32}\/sidecar\.cose on refs\/heads\/coderifts\/receipts cannot be read \(HTTP 502\)/.test(e.message));
+    assert.equal(refHead(gw), tip);
+  } finally { await gw.close(); }
+});

@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { confCoverage, confCoverageMarkdown, namedIds, COMPONENTS } from '../src/fixtures/conf-coverage.js';
 
-test('docs/reports/conf-coverage.md is the current generator output; the 835 rows (MIP 1.2ax; semakor-1 added MIP-CONF-896 to 898, semakor-a-2 MIP-CONF-899 to 903, semakor-a-3b MIP-CONF-904 to 909, semakor-a-4 MIP-CONF-910 to 914, semakor-b-2 and semakor-b-3b MIP-CONF-915 to 926, t6b-sidecar (1.2ax) MIP-CONF-927 to 931, t6d-sidecar-verify MIP-CONF-932 to 941) add up per component', () => {
+test('docs/reports/conf-coverage.md is the current generator output; the 840 rows (MIP 1.2ay; semakor-1 added MIP-CONF-896 to 898, semakor-a-2 MIP-CONF-899 to 903, semakor-a-3b MIP-CONF-904 to 909, semakor-a-4 MIP-CONF-910 to 914, semakor-b-2 and semakor-b-3b MIP-CONF-915 to 926, t6b-sidecar (1.2ax) MIP-CONF-927 to 931, t6d-sidecar-verify MIP-CONF-932 to 941, fix-041 (1.2ay) MIP-CONF-942 to 946) add up per component', () => {
   assert.equal(readFileSync(new URL('../docs/reports/conf-coverage.md', import.meta.url), 'utf8'), confCoverageMarkdown());
   const c = confCoverage();
-  assert.equal(c.total, 835);
-  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 835);
+  assert.equal(c.total, 840);
+  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 840);
   assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].covered, 0), c.covered);
 });
 

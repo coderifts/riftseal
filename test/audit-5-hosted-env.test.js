@@ -13,7 +13,8 @@ import { githubWorld, openPr, mergeGroup, deliverPr, deliverMergeGroup, SCOPE } 
 import { OBSERVE_FILE } from '../src/executor/github-hook/observer.js';
 import { FallbackPoller } from '../src/executor/github-hook/fallback.js';
 import { HostedCheck, CHECK_NAME } from '../src/executor/github-hook/hosted-check.js';
-import { readEnvText, envValueIssue, ENV_VALUE } from '../src/provision/env-file.js';
+import { readEnvText, envValueIssue, envLine, ENV_VALUE, QUOTED_KEYS } from '../src/provision/env-file.js';
+import { TSA_AUTH_VAR } from '../src/issuer/github/runtime.js';
 import { parseListen, publicUrlIssue } from '../src/issuer/github/config.js';
 
 async function withFile(o, fn) {
@@ -153,4 +154,27 @@ test('audit-5 M10 (MIP 1.2at U-214) an IPv6 listen address and a public URL with
   assert.ok(parseListen('[::1]:8443'));
   assert.equal(publicUrlIssue('https://hook.example/a?b=1&c=2'), null);
   for (const v of ['[::1]:8443', 'https://hook.example/a?b=1', 'https://hook.example/a?b=1&c=2', 'https://hook.example/a;b']) assert.notEqual(envValueIssue(v), null, v);
+});
+
+test('fix-041 the quoted form of a password value: RIFTSEAL_RUNTIME_TSA_AUTH=\'…\' holds any printable ASCII but the single quote and reads back as what lies between the quotes; another key, a missing closing quote, a quote inside, a control character or more than 64 KiB is E_ENV without the value; envLine writes a plain value as before and an other value of the key quoted; envValueIssue with the key refuses only a quote or a non-printable character', () => {
+  const K = 'RIFTSEAL_RUNTIME_TSA_AUTH';
+  const printable = [...Array(95).keys()].map((i) => String.fromCharCode(0x20 + i)).filter((c) => c !== "'").join('');
+  assert.equal(printable.length, 94);
+  assert.deepEqual(readEnvText(`${K}='${printable}'\n`, 'f.env'), { [K]: printable });
+  assert.deepEqual(readEnvText(`${K}=''\n`, 'f.env'), { [K]: '' });
+  assert.deepEqual(readEnvText(`${K}='=ls'\n`, 'f.env'), { [K]: '=ls' }, 'quoted, a leading = is literal in zsh as well');
+  assert.deepEqual(readEnvText(`${K}=user:plain\n`, 'f.env'), { [K]: 'user:plain' }, 'the plain form as before');
+  for (const [text, why] of [[`RIFTSEAL_X='a b'\n`, 'another key'], [`${K}='a b\n`, 'no closing quote'], [`${K}='a'b'\n`, 'a quote inside'], [`${K}='a\tb'\n`, 'a tab'],
+    [`${K}='${'c'.repeat(64 * 1024 + 1)}'\n`, 'longer than 64 KiB'], [`${K}=a b\n`, 'a space unquoted']]) {
+    assert.throws(() => readEnvText(`# c\n${text}`, 'f.env'), (e) => e.code === 'E_ENV' && /f\.env line 2 /.test(e.message) && !e.message.includes('a b') && !e.message.includes('cccc'), why);
+  }
+  assert.equal(envLine(K, 'user:plain'), `${K}=user:plain`);
+  assert.equal(envLine(K, 'user:p w$'), `${K}='user:p w$'`);
+  assert.equal(envLine('RIFTSEAL_X', 'plain'), 'RIFTSEAL_X=plain');
+  assert.equal(envValueIssue('user:p w$', K), null);
+  assert.notEqual(envValueIssue('user:p w$'), null, 'without the key the plain grammar');
+  assert.notEqual(envValueIssue("user:p'w", K), null);
+  assert.notEqual(envValueIssue('user:p\u00e9w', K), null);
+  for (const v of [printable, '=ls', 'user:p w$']) assert.deepEqual(readEnvText(`${envLine(K, v)}\n`, 'f.env'), { [K]: v }, 'written and read back');
+  assert.deepEqual(QUOTED_KEYS, [TSA_AUTH_VAR], 'the one password key is the runtime\'s TSA_AUTH_VAR');
 });

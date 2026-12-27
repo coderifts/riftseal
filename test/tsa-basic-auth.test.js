@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubWorld, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
@@ -22,7 +23,8 @@ import { loadBundleFile } from '../src/verifier/bundle-file.js';
 import { verifyBundle } from '../src/verifier/index.js';
 import { runtimeConfig, TSA_AUTH_VAR } from '../src/issuer/github/runtime.js';
 import { GithubConfigError } from '../src/issuer/github/config.js';
-import { basicAuthorization, requestToken, E_TSA_UNAVAILABLE } from '../src/issuer/github/tsa-client.js';
+import { basicAuthorization, hasUserinfo, requestToken, withoutUserinfo, E_TSA_UNAVAILABLE } from '../src/issuer/github/tsa-client.js';
+import { readEnvPath } from '../src/provision/env-file.js';
 import { JOURNAL_FILE } from '../src/provision/journal.js';
 import { ENV_FILE } from '../src/provision/steps.js';
 import { machine, provision } from './p5/provisioned.js';
@@ -215,4 +217,49 @@ test('tsa-basic-auth provision: the env step keeps a RIFTSEAL_RUNTIME_TSA_AUTH l
     assert.match(refused.err, /^E_ENV: RIFTSEAL_RUNTIME_TSA_AUTH is set, but RIFTSEAL_RUNTIME_TSA_URL http:\/\/tsa\.example\.test\/tsr is not https:\/\//m);
     assert.deepEqual(leaks(PASSWORD, { refused: refused.out + refused.err }, m.baseDir, { allowed: [envPath] }), []);
   } finally { m.cleanup(); await gw.close(); }
+});
+
+test('fix-041 provision: a password outside the plain value grammar is written in the quoted form (RIFTSEAL_RUNTIME_TSA_AUTH=\'…\'); the env step keeps it byte for byte, the runtime reads it back as it was, /bin/sh sourcing the file gives the same value; a TSA URL with userinfo is refused by the env step without printing it', async () => {
+  const gw = await githubWorld();
+  addPrApp(gw);
+  const m = await machine(gw);
+  const YES = { answers: { 'Type "yes"': 'yes' } };
+  // printable ASCII characters outside the plain grammar, in a password (a space, a double quote, $, a backtick, a backslash, …)
+  const odd = `Pw only ${String.fromCharCode(0x22, 0x24, 0x60, 0x5c, 0x3b, 0x7c, 0x26, 0x3c, 0x3e, 0x28, 0x29, 0x7b, 0x7d, 0x5b, 0x5d, 0x2a, 0x3f, 0x21, 0x7e, 0x5e, 0x23, 0x3d, 0x25)} end`;
+  try {
+    for (const args of [['keys', '--owner-key', m.ownerKey], ['apps'], ['writers']]) assert.equal((await provision(gw, m, args)).code, 0, args[0]);
+    assert.equal((await provision(gw, m, ['run', '--credentials', 'credentials.json'], YES)).code, 0);
+    writeFileSync(join(m.baseDir, 'tsa.pem'), loadKeys().anchorTsa.publicKey.export({ type: 'spki', format: 'pem' }));
+    gw.clock.t += 60;
+    assert.equal((await provision(gw, m, ['anchor-sources', 'set-tsa', 'https://tsa.example.test/tsr', 'tsa.pem'], YES)).code, 0);
+    const envPath = join(m.runtimeDir, ENV_FILE);
+    const line = `${TSA_AUTH_VAR}='${USER}:${odd}'`;
+    appendFileSync(envPath, `${line}\n`);
+    const env = await provision(gw, m, ['env']);
+    assert.equal(env.code, 0, env.err);
+    assert.ok(readFileSync(envPath, 'utf8').split('\n').includes(line), 'kept in its quoted form');
+    assert.equal(`${env.out}${env.err}`.includes(odd), false, 'the value is not printed');
+    const rc = runtimeConfig(readEnvPath(envPath), m.baseDir);
+    assert.equal(rc.tsaAuth, `${USER}:${odd}`, 'read back as written');
+    const sh = spawnSync('/bin/sh', ['-c', `. "${envPath}"; printf %s "$${TSA_AUTH_VAR}"`], { encoding: 'utf8' });
+    if (sh.error) assert.equal(sh.error.code, 'ENOENT'); else assert.equal(sh.stdout, `${USER}:${odd}`, 'a shell that sources the file gets the same value');
+    // a URL with userinfo written by hand: the env step refuses it before anything is written, naming it without the userinfo
+    const text = readFileSync(envPath, 'utf8');
+    writeFileSync(envPath, text.replace('https://tsa.example.test/tsr', `https://${USER}:${PASSWORD}@tsa.example.test/tsr`));
+    const refused = await provision(gw, m, ['env']);
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /RIFTSEAL_RUNTIME_TSA_URL of runtime\/riftseal\.env is not an http:\/\/ or https:\/\/ URL the environment file keeps: https:\/\/tsa\.example\.test\/tsr carries a user name or password/);
+    assert.equal(`${refused.out}${refused.err}`.includes(PASSWORD) || `${refused.out}${refused.err}`.includes(odd), false);
+    // the runtime refuses the same URL by name, without the userinfo
+    assert.throws(() => runtimeConfig({ ...readEnvPath(envPath) }, m.baseDir), (e) => e instanceof GithubConfigError
+      && e.message === 'RIFTSEAL_RUNTIME_TSA_URL https://tsa.example.test/tsr carries a user name or password: the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH, sent only to an https:// URL');
+  } finally { m.cleanup(); await gw.close(); }
+});
+
+test('fix-041 the TSA client refuses a URL with userinfo before any connection (port 9: nothing is asked), naming it without them', async () => {
+  for (const url of [`https://${USER}:${PASSWORD}@127.0.0.1:9/tsa`, `https://${USER}@127.0.0.1:9/tsa`]) {
+    await assert.rejects(requestToken({ url, signatureField: new Uint8Array(64), anchorSources: [] }),
+      (e) => e.code === E_TSA_UNAVAILABLE && e.message === 'E_TSA_UNAVAILABLE: the TSA URL https://127.0.0.1:9/tsa carries a user name or password: the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH; nothing was sent' && !e.message.includes(USER));
+  }
+  assert.deepEqual([hasUserinfo('https://h/p@x'), hasUserinfo('https://u@h/p'), withoutUserinfo('https://u:p@q@h:1/a?b@c')], [false, true, 'https://h:1/a?b@c']);
 });

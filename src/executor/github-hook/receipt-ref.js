@@ -44,6 +44,21 @@ export function contentsBytes(body) {
   return Number.isSafeInteger(body.size) && bytes.length === body.size ? bytes : null;
 }
 
+/**
+ * fix-041: the bytes at a path whose contents answer does not carry them (a file over 1 MB comes with encoding "none"), read from the
+ * Git blob API by the answer's blob OID (GET /repos/{owner}/{repo}/git/blobs/{sha}: base64 content of `size` bytes); the OID of the
+ * bytes is checked against it. An answer that still carries no bytes, or other bytes, is a ChainError: the bytes at the path are not
+ * known, which is neither the same file nor another one.
+ */
+async function blobBytes(app, base, path, sha) {
+  if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) throw failed(`${path} on ${RECEIPT_REF}: the contents answer carries neither its bytes nor a blob OID`);
+  const r = await app.call('GET', `${base}/git/blobs/${sha}`);
+  if (r.status !== 200) throw failed(`the blob ${sha} of ${path} on ${RECEIPT_REF} cannot be read (${httpOf(r)})`, r);
+  const bytes = contentsBytes(r.body);
+  if (bytes === null || gitBlobOid(bytes) !== sha) throw failed(`the blob ${sha} of ${path} on ${RECEIPT_REF}: the answer carries no base64 content of its stated size and OID`);
+  return bytes;
+}
+
 /** The web URL of the published bundle at its commit. */
 export const receiptUrl = (repo, commitOid, jtiHex, web = GITHUB_WEB) => `${web}/${repo.owner}/${repo.repo}/blob/${commitOid}/${receiptPath(jtiHex)}`;
 /** t6b-sidecar: the web URL of the published sidecar at its commit. */
@@ -117,7 +132,9 @@ async function publishOnce(app, repo, { jti, bytes }, kind) {
     if (at.status === 200) {
       // audit-8 (1): the same bytes by SHA-256; then the blob OID at the head is the OID of these bytes, and an ancestor with that OID
       // carries the same object (a repository holds one object per OID), so the carrier walk keeps comparing OIDs
-      const got = contentsBytes(at.body);
+      // fix-041: for the sidecar (keep) a contents answer without the bytes (a file over 1 MB) is read again from the blob, so the
+      // same bytes are `existing` and only other bytes are `differs`; the bundle keeps the audit-8 refusal of such an answer
+      const got = contentsBytes(at.body) ?? (kind.other === 'keep' ? await blobBytes(app, base, path, at.body?.sha) : null);
       const have = got === null ? null : sha256(got);
       if (have === want) return { commit: await carrier(app, base, head, path, blob), blob, path, existing: true };
       // t6b-sidecar: a published sidecar stands; another one for its jti adds no commit

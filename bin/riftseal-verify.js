@@ -14,7 +14,7 @@ Usage:
   riftseal-verify --receipt <f> --permit <f> --mandate <f> --policy <f> --key-register <f>
                   --key-status-snapshot <f> [...] --revocation-snapshot <f> --pin <pin.json>
                   [--countersignature <f>] [--anchor <f>] [--log-consistency <f>] [--server-statement <f> ...]
-                  [--mandate-history <f> ...] --as-of <unix>:<source> [--out <file>]
+                  [--mandate-history <f> ...] --as-of <unix>:<source> [--sidecar <sidecar.cose>] [--out <file>]
 
 Options:
   --bundle <dir>                 the bundle directory (receipt.cbor, permit.cbor, mandate.cbor, policy.cbor,

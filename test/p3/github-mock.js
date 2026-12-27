@@ -567,6 +567,8 @@ export class GithubMock {
     const e = (r.trees.get(commit.tree) ?? []).find((x) => x.path === path);
     if (!e) throw new HttpError(404, 'Not Found');
     const content = r.blobs.get(e.sha);
+    // fix-041: a test may answer as GitHub does for a file over 1 MB (`faults.contentsNone(path)` → true: encoding "none", empty content)
+    if (this.faults?.contentsNone?.(path)) return [200, { type: 'file', encoding: 'none', name: path.split('/').at(-1), path, sha: e.sha, size: content.length, content: '' }];
     return [200, { type: 'file', encoding: 'base64', name: path.split('/').at(-1), path, sha: e.sha, size: content.length, content: Buffer.from(content).toString('base64') }];
   }
 

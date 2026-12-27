@@ -41,13 +41,21 @@ function project(v) {
   throw new Unprojectable();
 }
 
+/**
+ * fix-041 (MIP 1.2ay MIP-VER-34): the sidecar's receipt_seq and the receipt's are integers of the same type (a safe-integer number, or a
+ * bigint beyond it, as cbor.js decodes them) and equal; a bool on either side is not an integer, so true never equals true here (the
+ * Python verifier refuses it as well).
+ */
+const isInt = (v) => (typeof v === 'number' && Number.isSafeInteger(v)) || typeof v === 'bigint';
+const sameSeq = (a, b) => isInt(a) && isInt(b) && typeof a === typeof b && a === b;
+
 /** The evidence of a payload bound to this receipt, or null when a content check fails. */
 function contentOf(p, receipt) {
   if (!(p instanceof Map) || p.size !== KEYS.length || !KEYS.every((k) => p.has(k))) return null;
   if (p.get('format') !== SIDECAR_FORMAT) return null;
   if (!sameBytes(p.get('jti'), receipt.payload.get('permit_ref')?.get('jti'))) return null;
   if (!sameBytes(p.get('receipt_core_digest'), digest('receipt-core', receipt.payloadBytes))) return null;
-  if (p.get('receipt_seq') !== receipt.payload.get('receipt_seq')) return null;
+  if (!sameSeq(p.get('receipt_seq'), receipt.payload.get('receipt_seq'))) return null;
   try { return Object.fromEntries(EVIDENCE_FIELDS.map((k) => [k, project(p.get(k))])); } catch (e) {
     if (e instanceof Unprojectable) return null;
     throw e;

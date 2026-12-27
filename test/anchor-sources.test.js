@@ -105,3 +105,36 @@ test('semakor-b-2 anchor-sources set-tsa: a P-384 TSA key, as a PEM and as a DER
     }
   });
 });
+
+test('fix-041 anchor-sources: set-tsa refuses a URL with a user name or password (the URL named without them, nothing written) and a key file over 16 KiB (TSA_KEY_FILE_MAX); show and status print a hand-written URL with userinfo without it, with the note', async () => {
+  const PASSWORD = 'pw-fix041-test';
+  await signedDeployment(async ({ gw, m }) => {
+    const policy = readFileSync(join(m.runtimeDir, 'policy.cose'));
+    for (const url of [`https://tsa-user:${PASSWORD}@tsa.example.test/tsr`, 'https://tsa-user@tsa.example.test/tsr']) {
+      const r = await provision(gw, m, ['anchor-sources', 'set-tsa', url, 'tsa.pem'], YES);
+      assert.equal(r.code, 1, url);
+      assert.match(r.err, /anchor-sources set-tsa: https:\/\/tsa\.example\.test\/tsr is not an http:\/\/ or https:\/\/ URL the environment file can carry: it carries a user name or password \(the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH\); nothing was written/);
+      assert.equal(`${r.out}${r.err}`.includes(PASSWORD) || `${r.out}${r.err}`.includes('tsa-user'), false, 'neither the password nor the user is printed');
+    }
+    // the ceiling: a PEM padded past 16 KiB is refused by its size; the same key at its own size is read
+    const pem = K.anchorTsa.publicKey.export({ type: 'spki', format: 'pem' });
+    writeFileSync(join(m.baseDir, 'big.pem'), `${pem}${'\n'.repeat(16 * 1024 + 1 - pem.length)}`);
+    const big = await provision(gw, m, ['anchor-sources', 'set-tsa', 'https://tsa.example.test/tsr', 'big.pem'], YES);
+    assert.equal(big.code, 1);
+    assert.match(big.err, /big\.pem is 16385 bytes, larger than a public key file \(at most 16384 bytes\); nothing was written/);
+    assert.deepEqual(readFileSync(join(m.runtimeDir, 'policy.cose')), policy, 'nothing was written');
+    gw.clock.t += 60;
+    assert.equal((await provision(gw, m, ['anchor-sources', 'set-tsa', 'https://tsa.example.test/tsr', 'tsa.pem'], YES)).code, 0);
+    // a URL with userinfo written into the environment file by hand
+    const envPath = join(m.runtimeDir, 'riftseal.env');
+    const env = readFileSync(envPath, 'utf8');
+    writeFileSync(envPath, env.replace(/^RIFTSEAL_RUNTIME_TSA_URL=.*$/m, `RIFTSEAL_RUNTIME_TSA_URL=https://tsa-user:${PASSWORD}@tsa.example.test/tsr`));
+    const note = 'https://tsa.example.test/tsr (the URL in riftseal.env carries a user name or password: serve refuses it; the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH)';
+    const show = await provision(gw, m, ['anchor-sources', 'show']);
+    assert.equal(show.code, 0, show.err);
+    assert.ok(show.out.split('\n').includes(`RIFTSEAL_RUNTIME_TSA_URL: ${note}`), show.out);
+    const status = await provision(gw, m, ['status']);
+    assert.ok(status.out.split('\n').includes(`RIFTSEAL_RUNTIME_TSA_URL: ${note}`), status.out);
+    for (const r of [show, status]) assert.equal(`${r.out}${r.err}`.includes(PASSWORD), false);
+  });
+});

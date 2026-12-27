@@ -4,8 +4,11 @@
 // memory arrays stay as they were (the tests read them); the file is a second copy the operator reads (docs/operations.md). Bytes
 // are written as hex, a Map as an object, a bigint as a decimal string. A write that fails is reported to `onError` (the runtime
 // logs it) and does not stop the caller: an alert is never lost from memory because the disk refused it.
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+// fix-041: after the line's fsync the directory is fsynced too (a file the call created is durable only with its directory entry); the
+// fs calls go through the module's `fs` object (node:fs), as in src/durable-file.js, so that a test sees each call.
+import fs from 'node:fs';
+import { dirname, join } from 'node:path';
+import { syncDir } from '../durable-file.js';
 
 export const ALERTS_FILE = 'alerts.jsonl';
 export const AUDIT_FILE = 'audit.jsonl';
@@ -22,19 +25,20 @@ function jsonValue(_key, v) {
 /** The line of one record, newline included. */
 export const jsonlLine = (record) => `${JSON.stringify(record, jsonValue)}\n`;
 
-/** Appends one line to `path` (created 0600 when missing) and fsyncs it. */
+/** Appends one line to `path` (created 0600 when missing), fsyncs it, then (fix-041) fsyncs its directory. */
 export function appendJsonl(path, record) {
-  const fd = openSync(path, 'a', 0o600);
+  const fd = fs.openSync(path, 'a', 0o600);
   try {
-    writeSync(fd, jsonlLine(record));
-    fsyncSync(fd);
-  } finally { closeSync(fd); }
+    fs.writeSync(fd, jsonlLine(record));
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  syncDir(dirname(path));
 }
 
 /** The records of a JSON Lines file (empty when the file is missing); a line that is not JSON is a SyntaxError with its number. */
 export function readJsonl(path) {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8').split('\n').filter((l) => l.length > 0).map((l, i) => {
+  if (!fs.existsSync(path)) return [];
+  return fs.readFileSync(path, 'utf8').split('\n').filter((l) => l.length > 0).map((l, i) => {
     try { return JSON.parse(l); } catch (e) { throw new SyntaxError(`${path}: line ${i + 1}: ${e.message}`); }
   });
 }

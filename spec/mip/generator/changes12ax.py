@@ -12,6 +12,10 @@
 # MIP-VER-33), the optional `sidecar` row of the 5.1 output, the new code E_SIDECAR (annex 18 from src/), the new tests
 # MIP-CONF-932…MIP-CONF-941 (12.1 after MIP-CONF-931, in the trace of MIP-VER-34 and in the T24 row); the two "before T6d" sentences of
 # MIP-PROTO-51 and the Issuer item of 17.8 now say what the verifier reads.
+# fix-041 (1.2ay): the published 1.2ax annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.4.0 tag,
+# frozen/error-codes-1.2ax.json, 488 codes), so a new or moved code in src/ changes only the 1.2ay annex (changes12ay.py) and
+# MIP_LAYER=12ax keeps reproducing 1.2ax byte for byte.
+import os
 import changes12aq as AQ
 import changes12as as AS
 import changes12av as AV
@@ -21,6 +25,14 @@ VERSION = "1.2ax"
 OUT_NAME = "riftseal-mip-v1.2ax.md"
 
 HEADER_OLD = AW.HEADER
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2ax.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2ax snapshot (the v0.4.0 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2ax — wire identifier riftseal-mip/1.0 — supersedes 1.2aw"
 
 RELEASE = ("the items of section 17.8: the evidence sidecar of the hosted receipt and its reading by the verifier (the new rules "
@@ -152,7 +164,7 @@ def apply(aw_text):
     text = AV._after_line(text, "| MIP-CONF-931 | ", VERIFY_LINES)
     text = AV._after_line(text, "| MIP-VER-33 | MUST | MIP-CONF-904", VER_34_TRACE)
     text = AV._append_to_line(text, "| T24 | lying projection of a hosted issuer |", VERIFY_CONF)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

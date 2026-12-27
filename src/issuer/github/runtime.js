@@ -80,7 +80,7 @@ import { httpOf } from './rest.js';
 import { liveClock, readSourceTable } from '../../time/nts-client.js';
 import { eventJournal } from '../event-journal.js';
 import { openReceiptCheckpoints } from './receipt-checkpoint.js';
-import { requestToken } from './tsa-client.js';
+import { hasUserinfo, requestToken, withoutUserinfo } from './tsa-client.js';
 import { withToken } from '../anchor-tsa.js';
 
 export const RUNTIME_FILES = Object.freeze({
@@ -136,6 +136,9 @@ export function runtimeConfig(env, baseDir) {
   const ntsSourcesFile = env.RIFTSEAL_RUNTIME_NTS_SOURCES_FILE ? resolve(baseDir, env.RIFTSEAL_RUNTIME_NTS_SOURCES_FILE) : null;
   // semakor-a-4 (T4b): the TSA's URL; the policy's tsa element pins its key, not its address (2.1)
   const tsaUrl = env.RIFTSEAL_RUNTIME_TSA_URL || null;
+  // fix-041: a TSA URL with a user name or password stops the start (the credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH); the message
+  // names the URL without them
+  if (tsaUrl !== null && hasUserinfo(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${withoutUserinfo(tsaUrl)} carries a user name or password: the TSA credentials belong in ${TSA_AUTH_VAR}, sent only to an https:// URL`);
   if (tsaUrl !== null && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not an http:// or https:// URL`);
   const tsaAuth = tsaAuthOf(env, tsaUrl);
   const rc = { dir, backend, profile, approvalOrigin, rpId, workloadId, issuerListen, ntsSourcesFile, tsaUrl, tsaAuthSet: tsaAuth !== null, storeDir: join(dir, 'store'), receiptDir: join(dir, 'receipts') };
@@ -155,7 +158,9 @@ export const TSA_AUTH_VAR = 'RIFTSEAL_RUNTIME_TSA_AUTH';
 function tsaAuthOf(env, tsaUrl) {
   const v = env[TSA_AUTH_VAR];
   if (v === undefined || v === '') return null;
-  if (typeof v !== 'string' || !/^[^:\s]+:\S+$/.test(v)) throw new GithubConfigError(`${TSA_AUTH_VAR} must be user:password (a user without a colon, a password, no whitespace); the value is not shown`);
+  // fix-041: the password may hold any character but a control character (a space or a quote too, written in the quoted form of the
+  // environment file, src/provision/env-file.js); the user stays without a colon and without whitespace (RFC 7617)
+  if (typeof v !== 'string' || !/^[^:\s]+:[^\x00-\x1f\x7f]+$/.test(v)) throw new GithubConfigError(`${TSA_AUTH_VAR} must be user:password (a user without a colon or whitespace, a password without a control character); the value is not shown`);
   if (tsaUrl !== null && !tsaUrl.startsWith('https://')) throw new GithubConfigError(`${TSA_AUTH_VAR} is set, but RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not https://: the TSA password is not sent in cleartext; name the TSA's https:// URL or remove ${TSA_AUTH_VAR}`);
   return v;
 }
@@ -693,6 +698,16 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   // A receipt directory that does not continue the chain record is E_RECEIPT_DIR_DAMAGED at the next receipt, as before; the record is
   // then checked on its own
   const checkpoints = openReceiptCheckpoints({ storeDir: rc.storeDir, signer: issuerSigner, chain: chainAtStart(rc.receiptDir, join(rc.storeDir, RECEIPT_CHAIN_FILE)), log });
+  // hotfix-011: the issuer's alerts and audit records also into alerts.jsonl and audit.jsonl next to the store (event-journal.js)
+  // fix-041: opened right after the checkpoints, before the store and the re-attestation check: a record continued at this start is
+  // alerted also when the start then stops (E_REATTESTATION_REQUIRED), since the next start finds the record continued and says nothing
+  iss.config = { ...iss.config, journal: eventJournal({ dir: rc.storeDir, onError: (e, stream) => log(`journal: a line of ${stream}.jsonl was not written (${e.message}); the record stays in memory`) }) };
+  // release-021-1: a checkpoint record continued at this start (missing over a chain with receipts, or one line behind) is one alert,
+  // as anchor_unavailable is; the start goes on as before
+  if (checkpoints.continued) {
+    const { kind, receipt_count: receiptCount, chain_head: chainHead } = checkpoints.continued;
+    iss.alert(kind, { receipt_count: receiptCount, chain_head: chainHead, message: kind === 'checkpoint_missing' ? `${checkpoints.file} was missing; the record begins again at the current head` : `${checkpoints.file} was one checkpoint behind the receipt chain; continued from the last receipt's iat` });
+  }
   const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
   const { store, fresh } = openFileStore({
@@ -704,14 +719,6 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   const ids = store.disk.registered;
   if (!r || hex(r.get('counter_id')) !== hex(ids.counterId) || hex(r.get('chain_id')) !== hex(ids.chainId)) {
     throw new RuntimeError('E_REATTESTATION_REQUIRED', `${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(rc.dir, RUNTIME_FILES.reattestation)} (MIP-PROTO-43)`);
-  }
-  // hotfix-011: the issuer's alerts and audit records also into alerts.jsonl and audit.jsonl next to the store (event-journal.js)
-  iss.config = { ...iss.config, journal: eventJournal({ dir: rc.storeDir, onError: (e, stream) => log(`journal: a line of ${stream}.jsonl was not written (${e.message}); the record stays in memory`) }) };
-  // release-021-1: a checkpoint record continued at this start (missing over a chain with receipts, or one line behind) is one alert,
-  // as anchor_unavailable is; the start goes on as before
-  if (checkpoints.continued) {
-    const { kind, receipt_count: receiptCount, chain_head: chainHead } = checkpoints.continued;
-    iss.alert(kind, { receipt_count: receiptCount, chain_head: chainHead, message: kind === 'checkpoint_missing' ? `${checkpoints.file} was missing; the record begins again at the current head` : `${checkpoints.file} was one checkpoint behind the receipt chain; continued from the last receipt's iat` });
   }
   const trusted = await trustedTime({ timeSource, iss, time, log });
   issuerTime.up(trusted);
@@ -837,6 +844,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       iss.alert('evidence_degraded', { cause: d.cause, message: d.message });
     }
   };
+  // fix-041: the jtis whose sidecar could not be signed in this process (their `not signed` alert is written once)
+  const sidecarNotSigned = new Set();
   const writeReceipt = async ({ permit, outcome, newTipOid, observedVia = null, enforcement: mode, prCount, inventory, writers = null, observation = null, evidence = undefined }) => {
     // sweep-1 (3): a receipt this runtime wrote for the jti before (the attempt that failed after the disk write) is taken over, not
     // written again: one receipt directory per jti; the publication alone is the step that is repeated
@@ -902,17 +911,32 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     const sha = createHash('sha256').update(bytes).digest('hex');
     // t6a-collect: the evidence beside the receipt, completed with this receipt's own trusted reading: observed_at_ms before the cut
     // to whole seconds (the receipt's iat), and its time_error_bound; nothing of it is in the receipt or the bundle
-    const ev = evidence ? { ...evidence, observed_at_ms: Number.isSafeInteger(t.nowMs) ? t.nowMs : t.now * 1000, time_error_bound: t.timeErrorBound } : null;
+    const collected = evidence ? { ...evidence, observed_at_ms: Number.isSafeInteger(t.nowMs) ? t.nowMs : t.now * 1000, time_error_bound: t.timeErrorBound } : null;
+    // tests only (fix-041): the evidence replaced before it is serialized and signed (a value JSON cannot carry)
+    const ev = (collected && faults?.at?.('receipt:evidence', collected)) || collected;
     // tests only: the receipt and bundle bytes before the disk write (t6a-collect: the same bytes with and without evidence)
     faults?.at?.('receipt:before-write', { bytes, bundleBytes });
     // t6b-sidecar (MIP-PROTO-51): the evidence signed by the executor key, naming this receipt (its jti, receipt-core digest and
     // receipt_seq); built after the receipt and its bundle, so their bytes do not depend on it. A sidecar that cannot be built is no
     // stop: the receipt is written without it, one sidecar_unpublished alert names the cause
+    // fix-041: the JSON of evidence.json is made in the same try (an evidence value JSON cannot carry, a bigint, stopped the receipt's
+    // write before); then neither evidence.json nor sidecar.cose is written, and the `not signed` alert is one per jti, also when a
+    // later attempt for that jti fails the same way
     let sidecarBytes = null;
+    let evidenceText = null;
     if (ev) {
-      try { sidecarBytes = signSidecar({ jti: permit.payload.get(7), receiptPayloadBytes: decode(bytes)[2], receiptSeq: chain.seq, evidence: ev }, executorKey); } catch (e) {
-        log(`receipt for jti ${hex(permit.payload.get(7))}: no evidence sidecar (${e.message}); the receipt is written without it`);
-        iss.alert('sidecar_unpublished', { jti: hex(permit.payload.get(7)), cause: 'not signed', message: e.message });
+      try {
+        evidenceText = `${JSON.stringify(ev)}\n`;
+        sidecarBytes = signSidecar({ jti: permit.payload.get(7), receiptPayloadBytes: decode(bytes)[2], receiptSeq: chain.seq, evidence: ev }, executorKey);
+      } catch (e) {
+        evidenceText = null;
+        sidecarBytes = null;
+        const jtiHex = hex(permit.payload.get(7));
+        log(`receipt for jti ${jtiHex}: no evidence sidecar (${e.message}); the receipt is written without it`);
+        if (!sidecarNotSigned.has(jtiHex)) {
+          sidecarNotSigned.add(jtiHex);
+          iss.alert('sidecar_unpublished', { jti: jtiHex, cause: 'not signed', message: e.message });
+        }
       }
     }
     const out = join(rc.receiptDir, `${String(chain.seq).padStart(8, '0')}-${sha}`);
@@ -931,8 +955,11 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       // live-5: when and how the transition was observed, and when COMMITTED was written (the self-test reports the three times)
       if (observation) writeSynced(join(tmp, OBSERVATION_FILE), `${JSON.stringify(observationRecord(observation))}\n`);
       // t6a-collect: the unsigned copy (t6b-sidecar: kept beside sidecar.cose until T6d)
-      if (ev) writeSynced(join(tmp, EVIDENCE_FILE), `${JSON.stringify(ev)}\n`);
+      if (evidenceText) writeSynced(join(tmp, EVIDENCE_FILE), evidenceText);
       if (sidecarBytes) writeSynced(join(tmp, SIDECAR_FILE), sidecarBytes);
+      // tests only (fix-041): a failure inside the write, after the sidecar step (the temporary directory is removed, the next attempt
+      // builds the receipt again)
+      faults?.at?.('receipt:in-write');
       syncDir(tmp);
       renameSync(tmp, out);
     } catch (e) {
@@ -949,7 +976,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // tests only: a failure after the disk write and before the publication (the retry takes the directory over)
     faults?.at?.('receipt:after-write');
     log(`receipt ${chain.seq} ${sha}: verifier exit ${v.exitCode}, enforcement ${mode}`);
-    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(ev ? { evidence: ev } : {}), ...(sidecarBytes ? { sidecar: sidecarBytes } : {}) };
+    return { bytes, payload, countersignature: cs.countersignature, issuerVerified: cs.issuerVerified, paired: cs.paired, verifier: { exitCode: v.exitCode, output: v.output, reason: v.detail.reasons[0] ?? null }, path: out, bundleBytes, ...(evidenceText ? { evidence: ev } : {}), ...(sidecarBytes ? { sidecar: sidecarBytes } : {}) };
   };
   // receipt-ref-2 (MIP-GIT-30): the receipt bundle on the receipt ref of the Permit repository, with the executor's publishing App (its
   // contents: write on that repository, the same permission as the Permit chain); the observer retries it with the same bytes

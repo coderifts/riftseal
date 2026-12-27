@@ -1,9 +1,9 @@
 // hotfix-011: the issuer's alerts and audit records in alerts.jsonl and audit.jsonl (src/issuer/event-journal.js): every record
 // is one appended line { at, kind, detail }, bytes as hex; the memory lists keep their records as before; the issuer's five audit
 // sources go through Issuer.addAudit; a journal that cannot write reports it and loses nothing from memory.
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ALERTS_FILE, AUDIT_FILE, appendJsonl, eventJournal, jsonlLine, readJsonl } from '../src/issuer/event-journal.js';
@@ -68,3 +68,17 @@ test('hotfix-011 issuer journal: an issuer without a journal (every path but the
   assert.equal(w.iss.alerts.at(-1).kind, 'x');
   assert.equal(w.iss.audit.at(-1).kind, 'y');
 });
+
+test('fix-041 each appended line is fsynced, then its directory: the fsync of the directory follows the file\'s, for a new file and for an existing one (the receipt-chain checkpoints share appendJsonl)', () => withDir((dir) => {
+  const file = join(dir, 'y.jsonl');
+  const fds = new Map(); const ops = [];
+  const open = fs.openSync; const fsync = fs.fsyncSync;
+  mock.method(fs, 'openSync', function wrapped(...a) { const fd = open.apply(fs, a); fds.set(fd, String(a[0])); return fd; });
+  mock.method(fs, 'fsyncSync', function wrapped(fd) { ops.push(fds.get(fd)); return fsync.call(fs, fd); });
+  try {
+    appendJsonl(file, { at: 1, kind: 'a', detail: null });
+    appendJsonl(file, { at: 2, kind: 'b', detail: null });
+  } finally { mock.restoreAll(); }
+  assert.deepEqual(ops, [file, dir, file, dir]);
+  assert.deepEqual(readJsonl(file).map((r) => r.kind), ['a', 'b']);
+}));

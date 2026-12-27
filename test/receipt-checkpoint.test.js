@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { openReceiptCheckpoints, readCheckpoints, checkpointMessage, checkpointDigest, pinHeadOf, RECEIPT_CHECKPOINTS_FILE, CHECKPOINT_FORMAT } from '../src/issuer/github/receipt-checkpoint.js';
 import { requestToken, imprintOf, E_TSA_UNAVAILABLE } from '../src/issuer/github/tsa-client.js';
 import { signerOf } from '../src/issuer/github/runtime.js';
@@ -98,5 +99,26 @@ test('MIP-CONF-914 no token from the RFC 3161 client: no URL, an unreachable TSA
     [{ nonce: (n) => n + 1n }, E_TSA_UNAVAILABLE, /nonce is not the request's/], [{ signer: 'def18' }, 'E_ANCHOR_SOURCE', /does not verify/]]) {
     const tsa = await fakeTsa(K, { now: () => 1794355300, ...o });
     try { await fails({ url: tsa.url }, code, re); } finally { await tsa.close(); }
+  }
+});
+
+test('fix-041 the RFC 3161 client has a whole deadline from the request\'s start beside the inactivity limit: a loopback TSA that sends one byte every 50 ms and never ends the reply is E_TSA_UNAVAILABLE after timeoutMs, not held open by its trickle', async () => {
+  const server = createHttpServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/timestamp-reply' });
+    const tick = setInterval(() => res.write(Buffer.from([0x30])), 50);
+    res.on('close', () => clearInterval(tick));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  try {
+    const t0 = Date.now();
+    await assert.rejects(requestToken({ url: `http://127.0.0.1:${port}/tsa`, signatureField: SIG, anchorSources: sources, timeoutMs: 400 }),
+      (e) => e.code === E_TSA_UNAVAILABLE && /no complete reply within 400 ms of the request's start/.test(e.message));
+    const took = Date.now() - t0;
+    assert.ok(took >= 380 && took < 2000, `${took} ms`);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
   }
 });

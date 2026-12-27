@@ -32,6 +32,23 @@ export function certificateParts(cert) {
   return { serial: tbs[at].value, issuer: issuer.bytes, spki };
 }
 
+/**
+ * fix-041: the short Weierstrass curves of the TSA key (y^2 = x^3 - 3x + b mod p; SEC 2 §2.4.2 and §2.5.1, FIPS 186-4 D.1.2.3 and
+ * D.1.2.4), so that the point of an EC subjectPublicKeyInfo is checked to lie on its curve: x and y below p, and the equation holds.
+ */
+const CURVES = Object.freeze({
+  32: { p: 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn, b: 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn },
+  48: { p: 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffffn, b: 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn },
+});
+const big = (bytes) => BigInt(`0x${Buffer.from(bytes).toString('hex')}`);
+/** fix-041: whether (x, y) of `len`-byte coordinates is a point of that curve. */
+export function onCurve(len, x, y) {
+  const c = CURVES[len];
+  const X = big(x); const Y = big(y);
+  if (!c || X >= c.p || Y >= c.p) return false;
+  return (Y * Y - (X * X * X - 3n * X + c.b)) % c.p === 0n;
+}
+
 /** The COSE_Key (Map) of a subjectPublicKeyInfo: EC2 P-256, EC2 P-384 (uncompressed point) or OKP Ed25519; null for any other key. */
 export function coseKeyFromSpki(spki) {
   const s = sequence(spki);
@@ -47,5 +64,8 @@ export function coseKeyFromSpki(spki) {
   const curve = oid(alg[1]);
   const len = curve === SPKI_OID.p256 ? 32 : curve === SPKI_OID.p384 ? 48 : 0;
   if (!len || key.bytes.length !== 1 + 2 * len || key.bytes[0] !== 0x04) return null;
-  return new Map([[1, KTY.EC2], [-1, len === 32 ? CRV.P256 : CRV.P384], [-2, new Uint8Array(key.bytes.subarray(1, 1 + len))], [-3, new Uint8Array(key.bytes.subarray(1 + len))]]);
+  const x = key.bytes.subarray(1, 1 + len); const y = key.bytes.subarray(1 + len);
+  // fix-041: a point off its curve is the subjectPublicKeyInfo's format error (E_ANCHOR_FORMAT in the token reader)
+  if (!onCurve(len, x, y)) throw new DerError('E_DER_UNEXPECTED', 'x509: the subjectPublicKey point is not on its curve');
+  return new Map([[1, KTY.EC2], [-1, len === 32 ? CRV.P256 : CRV.P384], [-2, new Uint8Array(x)], [-3, new Uint8Array(y)]]);
 }

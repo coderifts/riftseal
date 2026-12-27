@@ -137,9 +137,12 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   in the policy changes but its `iat`), and with it the next `mandate_version` and its history element, as `nts-sources set` does:
   every changed line is starred and the signature follows an explicit "yes". It then writes the URL line into
   `runtime/riftseal.env`; the env step keeps that line when it writes the file again, and a later sign step keeps the
-  `anchor_sources`. `anchor-sources show` and `riftseal-provision status` print the element and the URL.
+  `anchor_sources`. `anchor-sources show` and `riftseal-provision status` print the element and the URL. A URL with a user name or
+  password (`https://user:password@host/`) is refused by `set-tsa`, by the env step and by the runtime's start, and the TSA client
+  sends nothing to one; `show` and `status` print a hand-written one without them, with a note.
 - After a receipt is signed, the runtime sends a TimeStampReq (SHA-256 of the receipt's signature field, a fresh nonce,
-  `certReq` true) to the URL, waits at most 5 seconds, and takes the token only when the TSA granted it, its nonce is the
+  `certReq` true) to the URL, waits at most 5 seconds from the request's start (a TSA that keeps sending a byte now and then is cut
+  off there too, beside the 5 seconds without a byte), and takes the token only when the TSA granted it, its nonce is the
   request's, and the verifier's own reader accepts it against the pinned key. The token goes into the receipt's 270 header, and
   the issuer countersigns in `anchored` mode with the same token.
 - When there is no token (no URL, the TSA does not answer, a refused status, another nonce, a token the pinned key does not
@@ -154,8 +157,9 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   `runtime/riftseal.env` (the env step keeps it, `riftseal-provision status` and `anchor-sources show` print only `TSA auth: set` or
   `unset`); the runtime sends it only to an `https://` TSA URL and does not start with it beside an `http://` one, and a 401 or 403
   answer leaves the receipt unanchored with one `anchor_unavailable` alert. The value is read with the environment file's grammar
-  (`ENV_VALUE` of `src/provision/env-file.js`: `/^(?!=)[A-Za-z0-9._:/@%+,=-]*$/`), so the user name and the password use only
-  these characters, and the value does not begin with `=`.
+  (`ENV_VALUE` of `src/provision/env-file.js`: `/^(?!=)[A-Za-z0-9._:/@%+,=-]*$/`) or, for a password with other characters, in
+  single quotes, `RIFTSEAL_RUNTIME_TSA_AUTH='user:pass word'`, which takes every printable ASCII character but the single quote and
+  is read back as it was written (a shell that sources the file reads the same value); the user name has no colon and no space.
 - The token pins the TSA's key directly (MIP-DEF-23). The SignerInfo names its signer either by the key's RFC 9679 thumbprint as
   its subjectKeyIdentifier, or by issuer and serial number; in the second form the token's own certificate with that issuer and
   serial number names the key, and that key is compared with the pinned one. The certificate is not checked: its signature, its

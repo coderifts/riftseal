@@ -1,7 +1,7 @@
 """t6d-sidecar-verify (MIP 1.2ax MIP-VER-34): the optional evidence sidecar beside the bundle (riftseal-verify --sidecar), named in the
 non-verdict `sidecar` output field; the verdict, `proves`, the other 5.1 fields and the exit code are those of the bundle without it
 (counterpart of the JS src/verifier/sidecar.js, the same checks in the same order and the same codes)."""
-from ..cbor import decode, CborError
+from ..cbor import decode
 from ..cose import verify, CoseError
 from ..digest import digest
 
@@ -39,6 +39,10 @@ def _project(v):
     raise _Unprojectable()
 
 
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def _content_of(p, receipt):
     if not isinstance(p, dict) or len(p) != len(_KEYS) or not all(k in p for k in _KEYS):
         return None
@@ -50,8 +54,9 @@ def _content_of(p, receipt):
         return None
     if not isinstance(p["receipt_core_digest"], bytes) or p["receipt_core_digest"] != digest("receipt-core", receipt.payload_bytes):
         return None
+    # fix-041 (MIP 1.2ay MIP-VER-34): both receipt_seq values are integers (a bool is not one, on either side) and equal (the JS sameSeq)
     seq = receipt.payload.get("receipt_seq")
-    if isinstance(p["receipt_seq"], bool) or not isinstance(p["receipt_seq"], int) or p["receipt_seq"] != seq:
+    if not _is_int(p["receipt_seq"]) or not _is_int(seq) or p["receipt_seq"] != seq:
         return None
     try:
         return {k: _project(p[k]) for k in EVIDENCE_FIELDS}
@@ -74,9 +79,11 @@ def sidecar_field(st, data, receipt):
         v = verify(data, receipt.entry.key, expected_typ=SIDECAR_TYP)
     except CoseError as e:
         return invalid(e.code)
+    # fix-041 (MIP 1.2ay MIP-VER-34): every failure to decode the payload is E_SIDECAR, never an exception out of the verifier (the JS
+    # catches every decode error as well)
     try:
         p = decode(v["payload"])
-    except (CborError, ValueError):
+    except Exception:  # noqa: BLE001
         return invalid(E_SIDECAR)
     evidence = _content_of(p, receipt)
     return {"digest": d, "status": "valid", "code": None, "evidence": evidence} if evidence is not None else invalid(E_SIDECAR)

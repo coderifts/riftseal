@@ -13,8 +13,7 @@ import { join, resolve } from 'node:path';
 import { readHistoryArchive } from '../issuer/github/owner-chain.js';
 import { RUNTIME_FILES, RECEIPT_CHAIN_FILE, chainAtStart } from '../issuer/github/runtime.js';
 import { checkedHead, pinHeadOf } from '../issuer/github/receipt-checkpoint.js';
-import { decode } from '../cbor.js';
-import { keyEntry } from '../verifier/keys.js';
+import { pinnedKeys } from '../verifier/keys.js';
 import { ProvisionError } from './journal.js';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -34,10 +33,23 @@ function historyOf(runtimeDir) {
   }
 }
 
+/**
+ * fix-041: the public keys of the pin's issuer_keys, each entry read as the verifier reads the pin (pinnedKeys: an object, a HEX_BYTES
+ * cose_key, a supported COSE_Key, its kid the RFC 9679 thumbprint); an entry that is not one stops the step by name instead of
+ * dropping out of the list. @throws ProvisionError
+ */
+export function pinIssuerKeys(pin) {
+  let keys;
+  try { keys = Array.isArray(pin.issuer_keys) ? pinnedKeys(pin.issuer_keys, 'issuer_keys').map((e) => e.key) : []; } catch (e) {
+    throw refuse(`the current pin's ${e.message.replace(/^pin: /, '')}`);
+  }
+  if (!keys.length) throw refuse('the current pin carries no readable issuer_keys to check the receipt-chain checkpoints with');
+  return keys;
+}
+
 /** semakor-a-4: the pin's receipt_chain_head from the deployment's checkpoints, checked with the pin's issuer keys. */
 function chainHeadOf(ctx, pin) {
-  const keys = (Array.isArray(pin.issuer_keys) ? pin.issuer_keys : []).map((k) => { try { return keyEntry(decode(new Uint8Array(Buffer.from(k.cose_key, 'hex'))))?.key ?? null; } catch { return null; } }).filter(Boolean);
-  if (!keys.length) throw refuse('the current pin carries no readable issuer_keys to check the receipt-chain checkpoints with');
+  const keys = pinIssuerKeys(pin);
   const storeDir = join(ctx.runtimeDir, 'store');
   let last;
   try { last = checkedHead({ storeDir, publicKeys: keys, chain: chainAtStart(join(ctx.runtimeDir, 'receipts'), join(storeDir, RECEIPT_CHAIN_FILE)) }); } catch (e) {

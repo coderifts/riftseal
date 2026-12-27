@@ -1885,3 +1885,21 @@ test('MIP-CONF-926 hosted: a TSA answering with an ecdsa-with-SHA384 P-384 token
     assert.deepEqual(anchorAlerts(d), [], 'no anchor_unavailable alert');
   }, { policy });
 });
+
+test('fix-041 hosted: a checkpoint record continued at a start that then stops for the re-attestation (E_REATTESTATION_REQUIRED, exit 2) is still one checkpoint_missing alert; the next start, re-attested, finds the record continued and adds no second one', async () => {
+  await hostedRun(async ({ gw, d, serve }) => {
+    assert.equal((await serve(1)).code, 0);
+    rmSync(join(d.storeDir, RECEIPT_CHECKPOINTS_FILE));
+    const reattestation = join(d.dir, RUNTIME_FILES.reattestation);
+    renameSync(reattestation, `${reattestation}.away`);
+    const stopped = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(stopped.code, 2);
+    assert.match(stopped.err, /E_REATTESTATION_REQUIRED/);
+    const head = JSON.parse(readFileSync(join(d.storeDir, 'receipt-chain.json'), 'utf8'));
+    assert.deepEqual(checkpointAlerts(d).map((a) => [a.kind, a.detail.receipt_count, a.detail.chain_head]), [['checkpoint_missing', 1, head.previous_core_digest]]);
+    renameSync(`${reattestation}.away`, reattestation);
+    const again = await serve(1, 2);
+    assert.equal(again.code, 0, again.err);
+    assert.deepEqual(checkpointAlerts(d).map((a) => a.kind), ['checkpoint_missing'], 'no second alert');
+  });
+});

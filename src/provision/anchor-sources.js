@@ -6,7 +6,7 @@
 // signed after an explicit "yes"; then the URL line goes into riftseal.env. The key file is a PEM public key (SPKI) or its DER, Ed25519
 // or P-256, and since semakor-b-2 P-384 (the token signers the verifier reads, src/anchor-tsa.js). No TSA is asked here (no network).
 import { createPublicKey } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
@@ -14,6 +14,7 @@ import { writeDurable } from '../durable-file.js';
 import { TYP } from '../issuer/constants.js';
 import { historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
 import { RUNTIME_FILES, SERVE_PID_FILE, TSA_AUTH_VAR } from '../issuer/github/runtime.js';
+import { hasUserinfo, withoutUserinfo } from '../issuer/github/tsa-client.js';
 import { openMandate } from '../issuer/mandate.js';
 import { holdPidFile, releasePidFile } from '../store-lock.js';
 import { E_LEASE_HELD } from '../store/soft/controller.js';
@@ -66,6 +67,12 @@ export function tsaAuthSet(envPath) {
   const v = keptEnvVars(envPath, [TSA_AUTH_VAR])[0]?.[1];
   return typeof v === 'string' && v.length > 0;
 }
+/**
+ * fix-041: the TSA URL as `show` and `status` print it: without a user name or password (the form serve's refusal names), with a note
+ * when the environment file's URL carries one.
+ */
+export const tsaUrlShown = (url) => (hasUserinfo(url) ? `${withoutUserinfo(url)} (the URL in ${ENV_FILE} carries a user name or password: serve refuses it; the TSA credentials belong in ${TSA_AUTH_VAR})` : url);
+
 /** tsa-basic-auth: the status line of the TSA's credentials: set or unset, never the value. */
 export const tsaAuthLine = (set) => `TSA auth: ${set ? 'set' : 'unset'}`;
 
@@ -80,16 +87,27 @@ export function anchorSourcesShow(ctx) {
     if (e instanceof EnvFileError) throw new ProvisionError(e.code, e.message);
     throw e;
   }
-  ctx.out(`${[...anchorSourceLines(sources), `${TSA_URL_VAR}: ${url ?? 'not set'}`, tsaAuthLine(auth), ...(tsa && !url ? [`warning: the policy names a tsa source, but ${ENV_FILE} names no ${TSA_URL_VAR}: no receipt gets a token`] : [])].join('\n')}\n`);
+  ctx.out(`${[...anchorSourceLines(sources), `${TSA_URL_VAR}: ${url === null ? 'not set' : tsaUrlShown(url)}`, tsaAuthLine(auth), ...(tsa && !url ? [`warning: the policy names a tsa source, but ${ENV_FILE} names no ${TSA_URL_VAR}: no receipt gets a token`] : [])].join('\n')}\n`);
   return { sources, url };
 }
+
+/**
+ * fix-041: the largest TSA public key file set-tsa reads, 16 KiB. Measured: a SubjectPublicKeyInfo PEM is 113 bytes (Ed25519), 178
+ * (P-256) and 215 (P-384), its DER 44, 91 and 120; an RSA-4096 key, which set-tsa does not take, 800 bytes as PEM. A larger file is
+ * refused before it is read in full.
+ */
+export const TSA_KEY_FILE_MAX = 16 * 1024;
 
 /** The TSA key of a PEM or DER public key file: Ed25519, P-256 or (semakor-b-2) P-384. */
 function tsaKey(ctx, file) {
   const path = resolve(ctx.baseDir, file);
+  let size = null;
+  try { size = statSync(path).size; } catch { size = null; }
+  if (size !== null && size > TSA_KEY_FILE_MAX) throw new ProvisionError(null, `anchor-sources set-tsa: ${path} is ${size} bytes, larger than a public key file (at most ${TSA_KEY_FILE_MAX} bytes); nothing was written`);
   let key;
   try {
     const bytes = readFileSync(path);
+    if (bytes.length > TSA_KEY_FILE_MAX) throw new Error(`larger than ${TSA_KEY_FILE_MAX} bytes`);
     key = /-----BEGIN [A-Z ]*PUBLIC KEY-----/.test(bytes.toString('latin1')) ? createPublicKey(bytes) : createPublicKey({ key: bytes, format: 'der', type: 'spki' });
   } catch (e) { throw new ProvisionError(null, `anchor-sources set-tsa: ${path} is not a public key (PEM or DER SubjectPublicKeyInfo: ${e.code ?? e.message}); nothing was written`); }
   const ec = key.asymmetricKeyType === 'ec' && ['prime256v1', 'secp384r1'].includes(key.asymmetricKeyDetails?.namedCurve);
@@ -103,6 +121,8 @@ export async function anchorSourcesSetTsa(ctx, [url, keyFile]) {
   if (!journal.done('sign')) throw new ProvisionError(E_STEP_ORDER, 'anchor-sources set-tsa needs sign done first: there is no signed policy (riftseal-provision status)');
   if (journal.signInProgress()) throw new ProvisionError(E_STEP_ORDER, 'a sign is open in the provisioning journal: riftseal-provision sign rolls it back first; nothing was written');
   if (journal.ownerKeyRotationInProgress()) throw new ProvisionError(E_STEP_ORDER, 'an owner key rotate is open in the provisioning journal: riftseal-provision owner-key rotate completes it or rolls it back first; nothing was written');
+  // fix-041: a URL with a user name or password is refused with the same error, named without them
+  if (hasUserinfo(url)) throw new ProvisionError(null, `anchor-sources set-tsa: ${withoutUserinfo(url)} is not an http:// or https:// URL the environment file can carry: it carries a user name or password (the TSA credentials belong in ${TSA_AUTH_VAR}); nothing was written`);
   if (!TSA_URL.test(url ?? '') || envValueIssue(url)) throw new ProvisionError(null, `anchor-sources set-tsa: ${url} is not an http:// or https:// URL the environment file can carry; nothing was written`);
   const key = tsaKey(ctx, keyFile);
   const storeDir = join(ctx.runtimeDir, 'store');

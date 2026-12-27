@@ -83,11 +83,30 @@ export function nonceOf(token) {
   return null;
 }
 
+/**
+ * fix-041: a URL with userinfo (RFC 3986 §3.2.1: a user name, or a user name and a password, before the host). The TSA credentials
+ * belong in RIFTSEAL_RUNTIME_TSA_AUTH, sent only to an https:// URL and never printed; a URL that carries them is refused wherever it
+ * is read, and printed only without them (withoutUserinfo).
+ */
+const USERINFO = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/;
+export const hasUserinfo = (url) => typeof url === 'string' && USERINFO.test(url);
+/** fix-041: the URL without its userinfo (the form every message and status line prints). */
+export const withoutUserinfo = (url) => (typeof url === 'string' ? url.replace(USERINFO, '$1') : url);
+
 /** tsa-basic-auth: the Authorization header value of `user:password` (RFC 7617). */
 export const basicAuthorization = (auth) => `Basic ${Buffer.from(auth, 'utf8').toString('base64')}`;
 
+/**
+ * The POST of the request. fix-041: two limits, both `timeoutMs`: the socket's inactivity (no byte for that long) and a whole deadline
+ * from the start of the request (a TSA that keeps sending a byte now and then cannot hold the receipt longer than that).
+ */
 function post(url, body, timeoutMs, { auth = null, ca = null } = {}) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolveOuter, rejectOuter) => {
+    let deadline = null;
+    const done = (f) => (v) => { if (deadline) clearTimeout(deadline); deadline = null; f(v); };
+    const resolve = done(resolveOuter); const reject = done(rejectOuter);
+    // fix-041: a URL with a user name or password is refused before any connection; the message names it without them
+    if (hasUserinfo(url)) { reject(unavailable(`the TSA URL ${withoutUserinfo(url)} carries a user name or password: the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH; nothing was sent`)); return; }
     let u;
     try { u = new URL(url); } catch { reject(unavailable(`the TSA URL ${url} is not a URL`)); return; }
     const send = u.protocol === 'https:' ? httpsRequest : u.protocol === 'http:' ? httpRequest : null;
@@ -111,6 +130,11 @@ function post(url, body, timeoutMs, { auth = null, ca = null } = {}) {
       res.on('error', (e) => reject(e instanceof TsaError ? e : unavailable(`the reply failed (${e.message})`)));
     });
     req.on('timeout', () => req.destroy(unavailable(`no reply within ${timeoutMs} ms`)));
+    deadline = setTimeout(() => {
+      const e = unavailable(`no complete reply within ${timeoutMs} ms of the request's start`);
+      req.destroy(e);
+      reject(e);
+    }, timeoutMs);
     req.on('error', (e) => reject(e instanceof TsaError ? e : unavailable(`the TSA cannot be reached (${e.code ?? e.message})`)));
     req.end(body);
   });

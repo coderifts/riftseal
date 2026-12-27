@@ -35,10 +35,11 @@ import { BUILTINS, translatorDigest } from '../xlt/registry.js';
 import { parseVisiblePaths, SYNTAX, WHOLE_TREE } from '../issuer/path-scope.js';
 import { agentAddress, commitIssuerRecord, issuerCertificate, issuerInputs, issuerRecord, issuerSan, issuerStatusLine } from './issuer-endpoint.js';
 import { RECOVERY_PIN, historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
-import { EnvFileError, envValueIssue, keptEnvVars } from './env-file.js';
+import { EnvFileError, envLine, envValueIssue, keptEnvVars } from './env-file.js';
 import { recoverSign, writeSignStaged } from './sign-staged.js';
 import { NTS_EMPTY, NTS_TABLE_VAR, policyStatusLines, signedNtsSources } from './nts-policy.js';
-import { anchorSourceLines, TSA_URL, TSA_URL_VAR, tsaAuthLine } from './anchor-sources.js';
+import { anchorSourceLines, TSA_URL, TSA_URL_VAR, tsaAuthLine, tsaUrlShown } from './anchor-sources.js';
+import { hasUserinfo, withoutUserinfo } from '../issuer/github/tsa-client.js';
 import { readSourceTable } from '../time/nts-client.js';
 import { TimeError } from '../time/nts.js';
 
@@ -1069,6 +1070,8 @@ function keptEnvLines(ctx, envPath) {
     }
     // semakor-a-4: the TSA's URL (anchor-sources set-tsa) is kept as it is
     if (k === TSA_URL_VAR) {
+      // fix-041: a kept URL with a user name or password is refused before it is printed (the message names it without them)
+      if (hasUserinfo(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL the environment file keeps: ${withoutUserinfo(v)} carries a user name or password (the TSA credentials belong in ${TSA_AUTH_VAR}); nothing was written`);
       if (!TSA_URL.test(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL; nothing was written`);
       ctx.out(`env: ${k}=${v} is kept from ${name} (the deployment's RFC 3161 TSA)\n`);
       continue;
@@ -1095,7 +1098,7 @@ function anchorStatusLines(ctx) {
     if (e instanceof EnvFileError) return [...anchorSourceLines(sources), `${TSA_URL_VAR}: ${codeless(e)}`];
     throw e;
   }
-  return [...anchorSourceLines(sources), ...(sources.some((s) => s.get('kind') === 'tsa') ? [`${TSA_URL_VAR}: ${url ?? 'not set (no receipt gets a token)'}`, tsaAuthLine(auth)] : [])];
+  return [...anchorSourceLines(sources), ...(sources.some((s) => s.get('kind') === 'tsa') ? [`${TSA_URL_VAR}: ${url === null ? 'not set (no receipt gets a token)' : tsaUrlShown(url)}`, tsaAuthLine(auth)] : [])];
 }
 
 /** cleanup-1: the status line of the deployment's NTS source table, when the environment file names one. */
@@ -1144,7 +1147,7 @@ export async function envStep(ctx) {
     throw e;
   }
   // audit-3 (M10): the strict value grammar of src/provision/env-file.js, the one every reader applies (the file is never sourced)
-  for (const [k, v] of vars) { const issue = envValueIssue(v); if (issue) throw new ProvisionError('E_ENV', `${k}: ${issue}`); }
+  for (const [k, v] of vars) { const issue = envValueIssue(v, k); if (issue) throw new ProvisionError('E_ENV', `${k}: ${issue}`); }
   const marker = credentialsMarker(ctx);
   const baseline = writerBaselineMarker(ctx);
   // approver-3b: a done env step is adopted only when its inputs are the ones it wrote (the digest in the journal) and the file is there
@@ -1162,7 +1165,7 @@ export async function envStep(ctx) {
   }
   await checkPorts(ctx, approver.ports);
   journal.begin('env', ctx.now());
-  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision; the commands read it with --env <this file>, it is never sourced', `# approver credentials: ${marker}`, `# writer baseline: ${baseline}`, ...vars.map(([k, v]) => `${k}=${v}`), ''].join('\n');
+  const text = ['# RiftSeal hosted runtime environment, written by riftseal-provision; the commands read it with --env <this file>, it is never sourced', `# approver credentials: ${marker}`, `# writer baseline: ${baseline}`, ...vars.map(([k, v]) => envLine(k, v)), ''].join('\n');
   writeAtomic(envPath, text, 0o600, { beforeRename: () => crash(ctx, 'env:before-rename') });
   ctx.out(`environment: ${rel(ctx, envPath)} (${vars.length} variables); approver credentials: ${marker}; writer baseline: ${baseline}\n`);
   journal.finish('env', ctx.now(), { file: rel(ctx, envPath), variables: vars.length, inputs_sha256: digest, inputs });

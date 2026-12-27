@@ -30,6 +30,25 @@ def certificate_parts(cert):
     return {"serial": tbs[at].value, "issuer": issuer.raw, "spki": spki}
 
 
+# fix-041: the short Weierstrass curves of the TSA key (y^2 = x^3 - 3x + b mod p; SEC 2, FIPS 186-4 D.1.2.3 and D.1.2.4), the JS CURVES
+_CURVES = {
+    32: (0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff, 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b),
+    48: (0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff,
+         0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef),
+}
+
+
+def on_curve(n, x, y):
+    """fix-041: whether (x, y) of n-byte coordinates is a point of that curve (the JS onCurve)."""
+    if n not in _CURVES:
+        return False
+    p, b = _CURVES[n]
+    X, Y = int.from_bytes(x, "big"), int.from_bytes(y, "big")
+    if X >= p or Y >= p:
+        return False
+    return (Y * Y - (X * X * X - 3 * X + b)) % p == 0
+
+
 def cose_key_from_spki(spki):
     """The COSE_Key (dict) of a subjectPublicKeyInfo: EC2 P-256, EC2 P-384 (uncompressed point) or OKP Ed25519; None otherwise."""
     s = der.sequence(spki)
@@ -48,4 +67,8 @@ def cose_key_from_spki(spki):
     n = 32 if curve == OID_P256 else 48 if curve == OID_P384 else 0
     if not n or len(key) != 1 + 2 * n or key[0] != 0x04:
         return None
-    return {1: KTY_EC2, -1: CRV_P256 if n == 32 else CRV_P384, -2: bytes(key[1:1 + n]), -3: bytes(key[1 + n:])}
+    x, y = bytes(key[1:1 + n]), bytes(key[1 + n:])
+    # fix-041: a point off its curve is the subjectPublicKeyInfo's format error (E_ANCHOR_FORMAT in the token reader)
+    if not on_curve(n, x, y):
+        raise der.DerError("E_DER_UNEXPECTED", "x509: the subjectPublicKey point is not on its curve")
+    return {1: KTY_EC2, -1: CRV_P256 if n == 32 else CRV_P384, -2: x, -3: y}

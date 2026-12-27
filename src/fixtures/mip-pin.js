@@ -48,3 +48,9 @@ export const MIP_AW_SHA256 = 'bf2b11cf5346910d820b16a1167e5ac2b108c26c7118746364
 // the README and the package name 1.2ax, and the 12aw layer stays the frozen reproduction target.
 export const MIP_AX_FILE = 'spec/mip/riftseal-mip-v1.2ax.md';
 export const MIP_AX_SHA256 = '96219c0e8396832d37d9221c70ac0c283c9274dcf2d979094b7b75ee87743836';
+// MIP 1.2ay (fix-041): the fix layer (changes12ay.py over 1.2ax, the 1.2ax annex frozen from the v0.4.0 tag), the default layer of the
+// generator: the MIP-VER-34 and MIP-DEF-23 sentences and MIP-CONF-942…946. The P11 meta test, the CONF coverage, the known CONF id
+// module, the README numbers and the 5.1 table reader read it; the 1.2ax pin above is the reproduction target of MIP_LAYER=12ax. The
+// README "Implements MIP" line and the package name 1.2ax until the release.
+export const MIP_AY_FILE = 'spec/mip/riftseal-mip-v1.2ay.md';
+export const MIP_AY_SHA256 = '8b82c0ecb981c01951141d77867c75a4cfdb6ddaa5a57f6d994b9a4092243371';
