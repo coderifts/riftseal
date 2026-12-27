@@ -421,3 +421,11 @@ given beside the bundle:
 `node <checkout>/bin/riftseal-verify.js --bundle-file <receipt directory>/bundle.cbor --pin <pin.json> --sidecar <receipt directory>/sidecar.cose`;
 without `--sidecar` it verifies the bundle as 0.3.1 does. A verifier of 0.3.1 stops on the `--sidecar` option with exit 2 and
 verifies the bundle without it as before.
+
+## Upgrading a deployment to 0.4.1
+
+0.4.1 implements MIP 1.2ay, a fix release over 0.4.0 with the same 2.1 table version 1.2av: there is no new step and no new permission,
+and the upgrade is the one of 0.4.0 above with `v0.4.1` in step 2. One case touches an existing `runtime/riftseal.env`: a
+`RIFTSEAL_RUNTIME_TSA_URL` with a user name or password (`https://user:password@host/`) now stops `serve` and the env step, so move
+the credentials into `RIFTSEAL_RUNTIME_TSA_AUTH` (in single quotes for a password outside the plain characters, see
+[Anchoring on the GitHub path](#anchoring-on-the-github-path)) and keep the URL without them.

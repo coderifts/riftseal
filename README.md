@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** 0.4.0. Implements MIP 1.2ax (`spec/mip/riftseal-mip-v1.2ax.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.4.1. Implements MIP 1.2ay (`spec/mip/riftseal-mip-v1.2ay.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
@@ -101,8 +101,8 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | CONF tests measured by this repository | 836 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1891 (`npm test`, the run of 2026-12-26, release-040-prep, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 975 (`pytest python/tests`, the run of 2026-12-26, release-040-prep; a run count, not generated) |
+| JS tests | 1905 (`npm test`, the run of 2026-12-27, release-041-prep, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 990 (`pytest python/tests`, the run of 2026-12-27, release-041-prep; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -211,7 +211,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
-- [spec/mip/riftseal-mip-v1.2ax.md](spec/mip/riftseal-mip-v1.2ax.md): MIP 1.2ax, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2ay.md](spec/mip/riftseal-mip-v1.2ay.md): MIP 1.2ay, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2ax.md](spec/mip/riftseal-mip-v1.2ax.md): MIP 1.2ax, the edition of 0.4.0.
 - [spec/mip/riftseal-mip-v1.2aw.md](spec/mip/riftseal-mip-v1.2aw.md): MIP 1.2aw, the edition of 0.3.0 and 0.3.1.
 - [spec/mip/riftseal-mip-v1.2av.md](spec/mip/riftseal-mip-v1.2av.md): MIP 1.2av, the edition of 0.2.0 and 0.2.1.
 - [spec/mip/riftseal-mip-v1.2au.md](spec/mip/riftseal-mip-v1.2au.md): MIP 1.2au, the edition of 0.1.2.
