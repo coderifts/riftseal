@@ -618,3 +618,21 @@ the mandate are signed again. The steps in their order, from the deployment's ba
 
 Steps 3 to 5 are steps 1 to 3 of [Setting it up](#setting-it-up). To gate deployments, follow its steps 4 to 7 as well (the
 environment, the rule, the administrators' bypass disabled, the workflow).
+
+## Upgrading a deployment to 0.5.1
+
+0.5.1 implements MIP 1.2ba, a fix release over 0.5.0 with the same 2.1 table version 1.2av. There is no new App permission and no
+new event. The policy and the mandate are not signed again: the deploy translator's source is the one of 0.5.0, so its digest, which
+a mandate signed for 0.5.0 pins, is the same (U-224). The hosted runtime changed, so `serve` is started again on the 0.5.1 code: the
+upgrade is the one of 0.4.0 above with `v0.5.1` in step 2.
+
+- A pending deployment that a 0.5.0 `serve` left in the consuming state goes on at the first tick of the deployment gate (every
+  15 s), by the store's record of its jti: without the ATTEMPTED record it is pending again, with it the approved callback is sent
+  (see [The path](#the-path)).
+- The self-test's step (f) says the administrators' bypass in one of three ways: `true` in GitHub's answer is a FAIL, `false` a
+  PASS, and an answer that does not carry the field a PASS whose line says the bypass is not measured and that disabling it is the
+  deployment's obligation (MIP-GIT-36).
+- From 0.5.1 on the gate takes a deployment into pending only when its commit is the head of the
+  protected branch at the event; the deployment of an older commit, a rollback to an earlier one
+  included, is rejected by name with one `deploy_rejected` alert, and no Permit is offered for it
+  (MIP-GIT-32).

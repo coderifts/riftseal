@@ -63,6 +63,6 @@ export const MIP_AZ_SHA256 = '815d6475e1eb6c41c6364ecd01b08bc13663b5a1d47f26ca35
 // MIP 1.2ba (fix-050): the fix layer (changes12ba.py over 1.2az, the 1.2az annex frozen from the v0.5.0 tag), the default layer of the
 // generator: the deployment gate's sentences of MIP-GIT-32, 34, 35 and 37, MIP-PROTO-46 and MIP-DEF-23, U-224 and MIP-CONF-957…967. The
 // P11 meta test, the CONF coverage, the known CONF id module, the README numbers and the 5.1 table reader read it; the 1.2az pin above
-// is the reproduction target of MIP_LAYER=12az. The README "Implements MIP" line and the package name stay 1.2az until the release.
+// is the reproduction target of MIP_LAYER=12az. From 0.5.1 on the README "Implements MIP" line and the package name 1.2ba.
 export const MIP_BA_FILE = 'spec/mip/riftseal-mip-v1.2ba.md';
 export const MIP_BA_SHA256 = '2da5f7c4a41d4463f1d1a9698bde2872c81e6fafc794e87714a839a9fe4a82f4';

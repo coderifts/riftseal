@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** 0.5.0. Implements MIP 1.2az (`spec/mip/riftseal-mip-v1.2az.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.5.1. Implements MIP 1.2ba (`spec/mip/riftseal-mip-v1.2ba.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
@@ -211,7 +211,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
-- [spec/mip/riftseal-mip-v1.2az.md](spec/mip/riftseal-mip-v1.2az.md): MIP 1.2az, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2ba.md](spec/mip/riftseal-mip-v1.2ba.md): MIP 1.2ba, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2az.md](spec/mip/riftseal-mip-v1.2az.md): MIP 1.2az, the edition of 0.5.0.
 - [spec/mip/riftseal-mip-v1.2ay.md](spec/mip/riftseal-mip-v1.2ay.md): MIP 1.2ay, the edition of 0.4.1.
 - [spec/mip/riftseal-mip-v1.2ax.md](spec/mip/riftseal-mip-v1.2ax.md): MIP 1.2ax, the edition of 0.4.0.
 - [spec/mip/riftseal-mip-v1.2aw.md](spec/mip/riftseal-mip-v1.2aw.md): MIP 1.2aw, the edition of 0.3.0 and 0.3.1.
