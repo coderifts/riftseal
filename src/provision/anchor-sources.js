@@ -14,7 +14,7 @@ import { writeDurable } from '../durable-file.js';
 import { TYP } from '../issuer/constants.js';
 import { historyArchiveFile, readHistoryArchive } from '../issuer/github/owner-chain.js';
 import { RUNTIME_FILES, SERVE_PID_FILE, TSA_AUTH_VAR } from '../issuer/github/runtime.js';
-import { hasUserinfo, withoutUserinfo } from '../issuer/github/tsa-client.js';
+import { hasUserinfo, userinfoText, withoutUserinfo } from '../issuer/github/tsa-client.js';
 import { openMandate } from '../issuer/mandate.js';
 import { holdPidFile, releasePidFile } from '../store-lock.js';
 import { E_LEASE_HELD } from '../store/soft/controller.js';
@@ -71,7 +71,7 @@ export function tsaAuthSet(envPath) {
  * fix-041: the TSA URL as `show` and `status` print it: without a user name or password (the form serve's refusal names), with a note
  * when the environment file's URL carries one.
  */
-export const tsaUrlShown = (url) => (hasUserinfo(url) ? `${withoutUserinfo(url)} (the URL in ${ENV_FILE} carries a user name or password: serve refuses it; the TSA credentials belong in ${TSA_AUTH_VAR})` : url);
+export const tsaUrlShown = (url) => (hasUserinfo(url) ? `${withoutUserinfo(url)} (the URL in ${ENV_FILE} carries ${userinfoText(url)}: serve refuses it; the TSA credentials belong in ${TSA_AUTH_VAR})` : url);
 
 /** tsa-basic-auth: the status line of the TSA's credentials: set or unset, never the value. */
 export const tsaAuthLine = (set) => `TSA auth: ${set ? 'set' : 'unset'}`;
@@ -122,7 +122,7 @@ export async function anchorSourcesSetTsa(ctx, [url, keyFile]) {
   if (journal.signInProgress()) throw new ProvisionError(E_STEP_ORDER, 'a sign is open in the provisioning journal: riftseal-provision sign rolls it back first; nothing was written');
   if (journal.ownerKeyRotationInProgress()) throw new ProvisionError(E_STEP_ORDER, 'an owner key rotate is open in the provisioning journal: riftseal-provision owner-key rotate completes it or rolls it back first; nothing was written');
   // fix-041: a URL with a user name or password is refused with the same error, named without them
-  if (hasUserinfo(url)) throw new ProvisionError(null, `anchor-sources set-tsa: ${withoutUserinfo(url)} is not an http:// or https:// URL the environment file can carry: it carries a user name or password (the TSA credentials belong in ${TSA_AUTH_VAR}); nothing was written`);
+  if (hasUserinfo(url)) throw new ProvisionError(null, `anchor-sources set-tsa: ${withoutUserinfo(url)} is not an http:// or https:// URL the environment file can carry: it carries ${userinfoText(url)} (the TSA credentials belong in ${TSA_AUTH_VAR}); nothing was written`);
   if (!TSA_URL.test(url ?? '') || envValueIssue(url)) throw new ProvisionError(null, `anchor-sources set-tsa: ${url} is not an http:// or https:// URL the environment file can carry; nothing was written`);
   const key = tsaKey(ctx, keyFile);
   const storeDir = join(ctx.runtimeDir, 'store');

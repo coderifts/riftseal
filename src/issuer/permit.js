@@ -216,8 +216,11 @@ function recordInteractiveUse(iss, req) {
   iss.interactiveUsage = next;
 }
 
-/** deploy-gate-1 (MIP-OBJ-40 deploy target): a target_scope that names an environment. */
-export const isDeployTarget = (ts) => ts instanceof Map && ts.has('environment');
+/**
+ * deploy-gate-1 (MIP-OBJ-40 deploy target): a target_scope that names an environment. fix-050: the three keys of the deploy target
+ * (repository_id, installation_id, environment) and no git `ref`; a target_scope with an environment and a ref is no deploy target.
+ */
+export const isDeployTarget = (ts) => ts instanceof Map && ['repository_id', 'installation_id', 'environment'].every((k) => ts.has(k)) && !ts.has('ref');
 
 /** MIP-UI-1 / MIP-UI-3: an automatic Permit only for an idempotent, exact, F2 pattern named in the mandate. */
 export function autoAllowed(iss, interactive) {

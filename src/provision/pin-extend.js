@@ -40,6 +40,11 @@ function historyOf(runtimeDir) {
  */
 export function pinIssuerKeys(pin) {
   let keys;
+  // fix-050 (review-041): an issuer_keys that is there but not an array stops the step by its own name (not as an empty list)
+  if (pin.issuer_keys !== undefined && !Array.isArray(pin.issuer_keys)) {
+    const v = pin.issuer_keys;
+    throw refuse(`the current pin's issuer_keys is not an array (${v === null ? 'null' : typeof v === 'object' ? 'an object' : `a ${typeof v}`})`);
+  }
   try { keys = Array.isArray(pin.issuer_keys) ? pinnedKeys(pin.issuer_keys, 'issuer_keys').map((e) => e.key) : []; } catch (e) {
     throw refuse(`the current pin's ${e.message.replace(/^pin: /, '')}`);
   }

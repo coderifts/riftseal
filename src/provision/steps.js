@@ -39,7 +39,7 @@ import { EnvFileError, envLine, envValueIssue, keptEnvVars } from './env-file.js
 import { recoverSign, writeSignStaged } from './sign-staged.js';
 import { NTS_EMPTY, NTS_TABLE_VAR, policyStatusLines, signedNtsSources } from './nts-policy.js';
 import { anchorSourceLines, TSA_URL, TSA_URL_VAR, tsaAuthLine, tsaUrlShown } from './anchor-sources.js';
-import { hasUserinfo, withoutUserinfo } from '../issuer/github/tsa-client.js';
+import { hasUserinfo, userinfoText, withoutUserinfo } from '../issuer/github/tsa-client.js';
 import { readSourceTable } from '../time/nts-client.js';
 import { TimeError } from '../time/nts.js';
 
@@ -1071,7 +1071,7 @@ function keptEnvLines(ctx, envPath) {
     // semakor-a-4: the TSA's URL (anchor-sources set-tsa) is kept as it is
     if (k === TSA_URL_VAR) {
       // fix-041: a kept URL with a user name or password is refused before it is printed (the message names it without them)
-      if (hasUserinfo(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL the environment file keeps: ${withoutUserinfo(v)} carries a user name or password (the TSA credentials belong in ${TSA_AUTH_VAR}); nothing was written`);
+      if (hasUserinfo(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL the environment file keeps: ${withoutUserinfo(v)} carries ${userinfoText(v)} (the TSA credentials belong in ${TSA_AUTH_VAR}); nothing was written`);
       if (!TSA_URL.test(v)) throw new ProvisionError(null, `${k} of ${name} is not an http:// or https:// URL; nothing was written`);
       ctx.out(`env: ${k}=${v} is kept from ${name} (the deployment's RFC 3161 TSA)\n`);
       continue;

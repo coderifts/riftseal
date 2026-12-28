@@ -63,7 +63,10 @@ export function coseKeyFromSpki(spki) {
   if (algOid !== SPKI_OID.ecPublicKey || alg.length !== 2 || !(alg[1].cls === 'universal' && alg[1].tag === TAG.OID)) return null;
   const curve = oid(alg[1]);
   const len = curve === SPKI_OID.p256 ? 32 : curve === SPKI_OID.p384 ? 48 : 0;
-  if (!len || key.bytes.length !== 1 + 2 * len || key.bytes[0] !== 0x04) return null;
+  if (!len) return null;
+  // fix-050 (review-041): another form of the point (0x00 the point at infinity, 0x02 or 0x03 compressed, another length) is the
+  // subjectPublicKeyInfo's format error as well, as a point off its curve is (E_ANCHOR_FORMAT in the token reader)
+  if (key.bytes.length !== 1 + 2 * len || key.bytes[0] !== 0x04) throw new DerError('E_DER_UNEXPECTED', `x509: the subjectPublicKey point is not the uncompressed form (0x04 and two coordinates of ${len} bytes)`);
   const x = key.bytes.subarray(1, 1 + len); const y = key.bytes.subarray(1 + len);
   // fix-041: a point off its curve is the subjectPublicKeyInfo's format error (E_ANCHOR_FORMAT in the token reader)
   if (!onCurve(len, x, y)) throw new DerError('E_DER_UNEXPECTED', 'x509: the subjectPublicKey point is not on its curve');

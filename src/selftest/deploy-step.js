@@ -10,7 +10,12 @@
 //      approver service (the self-test plays the browser), the Permit, the Permit handed to the gate, the callback approved
 //   4. the run no longer waiting (GET …/actions/runs/{run_id}, the check App), the receipt bundle receipts/<jti>/bundle.cbor on the
 //      receipt ref verified with the deployment's own pin (proves decision, enforcement observe) and deploy.json beside it
-// The administrators' bypass of the environment's protection rules enabled is a FAIL (a deployment obligation, MIP-GIT-36).
+// The administrators' bypass of the environment's protection rules enabled is a FAIL (a deployment obligation, MIP-GIT-36). fix-050:
+// when the list's answer carries no can_admins_bypass it is read with Get an environment (GET …/environments/{name}). fix-050-f1: the
+// docs' schemas of both answers carry no such field (docs.github.com, 2026-12-27), so a bypass that neither answer names is a PASS
+// whose line says it is not measured and that disabling it is the deployment's obligation; true is a FAIL, false a PASS. The dispatch
+// is taken with 200 (the docs' status table, "Response including the workflow run ID and URLs") or 204. A PR App installation the
+// self-test cannot read (or no PR App client) is the same SKIP as one without Actions: write.
 import { spawn } from 'node:child_process';
 import { decode } from '../cbor.js';
 import { RECEIPT_REF, receiptPath, deployPath } from '../executor/github-hook/receipt-ref.js';
@@ -32,7 +37,7 @@ const LINES = {
 
 /**
  * The environment of the gate: the first (by name) whose enabled custom deployment protection rule is the check App's.
- * @returns { name, bypass (true | false | null: not in GitHub's answer), rule } or { none: the reason }
+ * @returns { name, bypass (true | false | null: in neither answer), bypassFrom (the GET that named it, or both GETs), rule } or { none: the reason }
  */
 export async function gateEnvironment(d, SelftestError) {
   const { owner, repo } = d.config.scope;
@@ -47,7 +52,15 @@ export async function gateEnvironment(d, SelftestError) {
     const r = await d.clients.check.call('GET', path);
     if (r.status !== 200) throw new SelftestError(`GET ${path} through the check App: HTTP ${r.status}${r.body?.message ? ` (${r.body.message})` : ''}`);
     const rule = (r.body?.custom_deployment_protection_rules ?? []).find((x) => x?.enabled === true && x?.app?.id === checkAppId);
-    if (rule) return { name: e.name, bypass: typeof e.can_admins_bypass === 'boolean' ? e.can_admins_bypass : null, rule };
+    if (!rule) continue;
+    if (typeof e.can_admins_bypass === 'boolean') return { name: e.name, bypass: e.can_admins_bypass, rule, bypassFrom: `GET ${base}/environments` };
+    // fix-050: Get an environment, when the list does not name the bypass
+    const one = `${base}/environments/${encodeURIComponent(e.name)}`;
+    const g = await d.clients.check.call('GET', one);
+    if (g.status !== 200) throw new SelftestError(`GET ${one} through the check App: HTTP ${g.status}${g.body?.message ? ` (${g.body.message})` : ''}`);
+    // fix-050-f1: in neither answer: not measured (null), the line says so
+    if (typeof g.body?.can_admins_bypass !== 'boolean') return { name: e.name, bypass: null, rule, bypassFrom: `GET ${base}/environments, GET ${one}` };
+    return { name: e.name, bypass: g.body.can_admins_bypass, rule, bypassFrom: `GET ${one}` };
   }
   return { none: `no environment of ${owner}/${repo} (${envs.map((e) => e.name).join(', ')}) has the check App (ID ${checkAppId}) as an enabled custom deployment protection rule` };
 }
@@ -88,9 +101,14 @@ export async function deployGateStep(d, o, until, ctx, tools) {
   const base = `/repos/${owner}/${repo}`;
   const gate = await gateEnvironment(d, SelftestError);
   if (gate.none) return { skip: `${gate.none}: the deployment gate is not set up (docs/operations.md, "The deployment gate"), nothing to run` };
-  if (gate.bypass === true) throw new SelftestError(`the environment ${gate.name} lets administrators bypass its protection rules (can_admins_bypass true): the deployment gate requires the bypass disabled (MIP-GIT-36)`);
-  const inst = await d.clients.pr?.appCall('GET', `/app/installations/${d.clients.pr.installationId}`).catch(() => null);
-  if (inst?.status === 200 && inst.body?.permissions?.actions !== 'write') {
+  if (gate.bypass === true) throw new SelftestError(`the environment ${gate.name} lets administrators bypass its protection rules (can_admins_bypass true, ${gate.bypassFrom}): the deployment gate requires the bypass disabled (MIP-GIT-36)`);
+  // fix-050: no PR App client, or an installation the self-test cannot read, is the same SKIP (the dispatch is not tried)
+  const instPath = d.clients.pr ? `/app/installations/${d.clients.pr.installationId}` : null;
+  const inst = instPath ? await d.clients.pr.appCall('GET', instPath).catch((e) => ({ status: null, error: e.message })) : null;
+  const tail = `so it cannot tell that the App carries Actions: write to dispatch ${tools.workflow} (the gate itself needs no such permission)`;
+  if (!inst) return { skip: `the environment ${gate.name} has the check App's rule, but no executor PR App is configured, ${tail}` };
+  if (inst.status !== 200) return { skip: `the environment ${gate.name} has the check App's rule, but the self-test cannot read the executor PR App's installation (GET ${instPath}: ${inst.status ? `HTTP ${inst.status}` : `no answer: ${inst.error}`}), ${tail}` };
+  if (inst.body?.permissions?.actions !== 'write') {
     return { skip: `the environment ${gate.name} has the check App's rule, but the executor PR App carries no Actions: write, so the self-test cannot dispatch ${tools.workflow} (the gate itself needs no such permission)` };
   }
   // 1. the dispatch on the protected ref's head
@@ -99,7 +117,7 @@ export async function deployGateStep(d, o, until, ctx, tools) {
   const sha = head.body.object.sha;
   const wf = `${base}/actions/workflows/${encodeURIComponent(tools.workflow)}/dispatches`;
   const dispatched = await d.agentGh.call('POST', wf, { body: { ref: ref.replace(/^refs\/heads\//, '') } });
-  if (dispatched.status !== 204) throw new SelftestError(`POST ${wf}: HTTP ${dispatched.status}${dispatched.body?.message ? ` (${dispatched.body.message})` : ''} (the workflow file ${tools.workflow} with a workflow_dispatch trigger and a job on the environment ${gate.name})`);
+  if (dispatched.status !== 200 && dispatched.status !== 204) throw new SelftestError(`POST ${wf}: HTTP ${dispatched.status}${dispatched.body?.message ? ` (${dispatched.body.message})` : ''} (the workflow file ${tools.workflow} with a workflow_dispatch trigger and a job on the environment ${gate.name})`);
   // 2. the gate's pending deployment of that commit (the deployment_protection_rule event reached the runtime)
   const found = await until(`the gate's pending deployment of ${sha} on ${gate.name} (the deployment_protection_rule event)`, async () => {
     const out = await agentDeploy(d, tools, [], { deadline: until.deadline });
@@ -138,5 +156,5 @@ export async function deployGateStep(d, o, until, ctx, tools) {
   let deploy;
   try { deploy = JSON.parse(Buffer.from(await onRef(deployPath(jti))).toString('utf8')); } catch (e) { if (e instanceof SelftestError) throw e; throw new SelftestError(`${deployPath(jti)} on ${RECEIPT_REF} is not JSON`); }
   if (deploy.run_id !== found.runId || deploy.environment !== gate.name || deploy.sha !== sha) throw new SelftestError(`${deployPath(jti)} names run ${deploy.run_id} on ${deploy.environment} at ${deploy.sha}, not run ${found.runId} on ${gate.name} at ${sha}`);
-  return `environment ${gate.name} (the check App's rule ${gate.rule.id}, administrators' bypass ${gate.bypass === false ? 'disabled' : 'not in GitHub\'s answer'}), ${tools.workflow} dispatched on ${sha}, run ${found.runId}; Permit jti ${jti} (display_digest ${permit[2]}) by riftseal-agent deploy, the callback approved (run status ${run.status}); receipt bundle ${done[3]}: verifier exit 0, proves decision, enforcement observe; ${deployPath(jti)} callback_status ${deploy.callback_status}`;
+  return `environment ${gate.name} (the check App's rule ${gate.rule.id}, ${gate.bypass === false ? `administrators' bypass disabled (${gate.bypassFrom})` : `administrators' bypass not in GitHub's answers (${gate.bypassFrom}): not measured; disabling it is the deployment's obligation (MIP-GIT-36)`}), ${tools.workflow} dispatched (HTTP ${dispatched.status}) on ${sha}, run ${found.runId}; Permit jti ${jti} (display_digest ${permit[2]}) by riftseal-agent deploy, the callback approved (run status ${run.status}); receipt bundle ${done[3]}: verifier exit 0, proves decision, enforcement observe; ${deployPath(jti)} callback_status ${deploy.callback_status}`;
 }

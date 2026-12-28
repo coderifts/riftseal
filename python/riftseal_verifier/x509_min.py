@@ -65,8 +65,12 @@ def cose_key_from_spki(spki):
         return None
     curve = der.oid(alg[1])
     n = 32 if curve == OID_P256 else 48 if curve == OID_P384 else 0
-    if not n or len(key) != 1 + 2 * n or key[0] != 0x04:
+    if not n:
         return None
+    # fix-050 (review-041): another form of the point (0x00 the point at infinity, 0x02 or 0x03 compressed, another length) is the
+    # subjectPublicKeyInfo's format error as well, as a point off its curve is (E_ANCHOR_FORMAT in the token reader)
+    if len(key) != 1 + 2 * n or key[0] != 0x04:
+        raise der.DerError("E_DER_UNEXPECTED", f"x509: the subjectPublicKey point is not the uncompressed form (0x04 and two coordinates of {n} bytes)")
     x, y = bytes(key[1:1 + n]), bytes(key[1 + n:])
     # fix-041: a point off its curve is the subjectPublicKeyInfo's format error (E_ANCHOR_FORMAT in the token reader)
     if not on_curve(n, x, y):

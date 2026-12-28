@@ -21,9 +21,11 @@ import statetable
 # layer onto it (changes12ax.py); `12aw` reproduces 1.2aw byte for byte.
 # MIP 1.2ay (fix-041): `MIP_LAYER=12ay` builds the 1.2ax text in memory (with its frozen annex) and applies the 1.2ay
 # layer onto it (changes12ay.py); `12ax` reproduces 1.2ax byte for byte.
-# MIP 1.2az (deploy-gate-1): `MIP_LAYER=12az` (default) builds the 1.2ay text in memory (with its frozen annex) and applies the 1.2az
+# MIP 1.2az (deploy-gate-1): `MIP_LAYER=12az` builds the 1.2ay text in memory (with its frozen annex) and applies the 1.2az
 # layer onto it (changes12az.py); `12ay` reproduces 1.2ay byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12az")
+# MIP 1.2ba (fix-050): `MIP_LAYER=12ba` (default) builds the 1.2az text in memory (with its frozen annex) and applies the 1.2ba
+# layer onto it (changes12ba.py); `12az` reproduces 1.2az byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12ba")
 AQ = None
 AR = None
 AS = None
@@ -34,25 +36,28 @@ AW = None
 AX = None
 AY = None
 AZ = None
-if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az"):
+BA = None
+if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12ar as AR
-if LAYER in ("12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az"):
+if LAYER in ("12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12as as AS
-if LAYER in ("12at", "12au", "12av", "12aw", "12ax", "12ay", "12az"):
+if LAYER in ("12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12at as AT
-if LAYER in ("12au", "12av", "12aw", "12ax", "12ay", "12az"):
+if LAYER in ("12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12au as AU
-if LAYER in ("12av", "12aw", "12ax", "12ay", "12az"):
+if LAYER in ("12av", "12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12av as AV
-if LAYER in ("12aw", "12ax", "12ay", "12az"):
+if LAYER in ("12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12aw as AW
-if LAYER in ("12ax", "12ay", "12az"):
+if LAYER in ("12ax", "12ay", "12az", "12ba"):
     import changes12ax as AX
-if LAYER in ("12ay", "12az"):
+if LAYER in ("12ay", "12az", "12ba"):
     import changes12ay as AY
-if LAYER == "12az":
+if LAYER in ("12az", "12ba"):
     import changes12az as AZ
-if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az"):
+if LAYER == "12ba":
+    import changes12ba as BA
+if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -66,7 +71,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, AZ.OUT_NAME if AZ else AY.OUT_NAME if AY else AX.OUT_NAME if AX else AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, BA.OUT_NAME if BA else AZ.OUT_NAME if AZ else AY.OUT_NAME if AY else AX.OUT_NAME if AX else AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -276,6 +281,8 @@ if AY:
     text = AY.apply(text)
 if AZ:
     text = AZ.apply(text)
+if BA:
+    text = BA.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -306,5 +313,7 @@ if AY:
     stats = AY.adjust_stats(stats)
 if AZ:
     stats = AZ.adjust_stats(stats)
+if BA:
+    stats = BA.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

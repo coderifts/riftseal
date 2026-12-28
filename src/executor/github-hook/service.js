@@ -112,6 +112,8 @@ export async function startHostedService({ config, clients, runtime, tls, secret
     file: runtime.deployFile ?? null, waitS: runtime.deployWaitS, now: () => runtime.cp.now(), log: (m) => runtime.note?.(m), step: write,
     alert: runtime.alert ?? null, writeReceipt: runtime.writeReceipt, publishReceipt: runtime.publishReceipt ?? null, publishSidecar: runtime.publishSidecar ?? null,
     publishDeploy: runtime.publishDeploy ?? null, inventory: () => integ.inventory.current(), writers: () => integ.writersAtConsumption(),
+    // fix-050: a callback URL names the origin of the GitHub API the check App calls (its REST client's base), or the event is ignored
+    apiBase: clients.check.rest?.baseUrl ?? null,
   });
   runtime.bindDeploy?.(deploy);
   // live-5: the shape of the first live merge_group delivery (key names only, no values), once per process and action kind

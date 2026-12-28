@@ -6,7 +6,7 @@
 // come from a run, not from a file: their rows are kept as they stand. `node src/fixtures/readme-numbers.js` rewrites the generated
 // rows; test/readme-numbers.test.js measures that the README carries the sources' numbers.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { MIP_AZ_FILE } from './mip-pin.js'; // deploy-gate-1: the Numbers rows count the current edition (MIP 1.2az); fix-041: the Numbers rows count the current edition (MIP 1.2ay); t6b-sidecar-f1: the Numbers rows count the current edition (MIP 1.2ax); release-030-prep: the edition the release names (MIP 1.2aw; release-020-prep: 1.2av, hotfix-011-b2: 1.2au)
+import { MIP_BA_FILE as MIP_AZ_FILE } from './mip-pin.js'; // fix-050: the Numbers rows count the current edition (MIP 1.2ba); deploy-gate-1: the Numbers rows count the current edition (MIP 1.2az); fix-041: the Numbers rows count the current edition (MIP 1.2ay); t6b-sidecar-f1: the Numbers rows count the current edition (MIP 1.2ax); release-030-prep: the edition the release names (MIP 1.2aw; release-020-prep: 1.2av, hotfix-011-b2: 1.2au)
 
 const ROOT = new URL('../../', import.meta.url);
 const KEYWORDS = new Set(['MUST', 'MUST NOT', 'SHOULD', 'SHOULD NOT', 'MAY']);

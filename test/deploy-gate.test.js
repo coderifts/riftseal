@@ -255,7 +255,7 @@ test('MIP-CONF-952 a callback that fails: one deploy_callback_failed alert, the 
   });
 });
 
-test('MIP-CONF-953 the App\'s permissions and event: the check App needs actions read and deployments write and the deployment_protection_rule event; the preflight names a missing one', async () => {
+test('MIP-CONF-953 the App\'s permissions and event: the check App needs actions read and deployments write and the deployment_protection_rule event; the preflight names a missing one (Actions read, Deployments write, the event)', async () => {
   assert.deepEqual([REQUIRED_PERMISSIONS.check.actions, REQUIRED_PERMISSIONS.check.deployments], ['read', 'write']);
   assert.ok(REQUIRED_EVENTS.check.includes('deployment_protection_rule'));
   const gw = await githubWorld({ policy: DEPLOY_POLICY, permissions: { check: { actions: 'none' } }, events: { check: ['merge_group', 'pull_request', 'push'] } });
@@ -267,6 +267,15 @@ test('MIP-CONF-953 the App\'s permissions and event: the check App needs actions
     assert.match(pf.out + pf.err, /check missing actions: read/);
     assert.match(pf.out + pf.err, /Deployment protection rule/);
   } finally { d?.cleanup(); await gw.close(); }
+  // fix-050 (the 1.2ba text of MIP-CONF-953): Deployments read only, not read and write, is named too
+  const gw2 = await githubWorld({ policy: DEPLOY_POLICY, permissions: { check: { deployments: 'read' } } });
+  let d2 = null;
+  try {
+    d2 = await deployment(gw2);
+    const pf = await cli(gw2, d2, ['preflight']);
+    assert.notEqual(pf.code, 0);
+    assert.match(pf.out + pf.err, /check missing deployments: write \(has read\)/);
+  } finally { d2?.cleanup(); await gw2.close(); }
 });
 
 test('MIP-CONF-954 without the owner\'s new signature the deploy translator is not pinned: the Permit request for a deploy binding is refused by name (the policy and mandate signed before deploy-gate-1 list no deploy translator)', async () => {

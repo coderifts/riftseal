@@ -1903,3 +1903,23 @@ test('fix-041 hosted: a checkpoint record continued at a start that then stops f
     assert.deepEqual(checkpointAlerts(d).map((a) => a.kind), ['checkpoint_missing'], 'no second alert');
   });
 });
+
+test('fix-050 (review-041) hosted: the alert of a checkpoint record continued at a start is written before the continued line: when alerts.jsonl cannot take it the start stops (exit 2) and the record is not continued; the next start continues it with its one checkpoint_missing alert', async () => {
+  await hostedRun(async ({ gw, d, serve }) => {
+    assert.equal((await serve(1)).code, 0);
+    rmSync(join(d.storeDir, RECEIPT_CHECKPOINTS_FILE));
+    const alerts = join(d.storeDir, ALERTS_FILE);
+    const kept = existsSync(alerts);
+    if (kept) renameSync(alerts, `${alerts}.away`);
+    mkdirSync(alerts); // a directory where the file is appended: the alert line cannot be written
+    const stopped = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(stopped.code, 2, stopped.err);
+    assert.match(stopped.err, /the checkpoint_missing alert cannot be written .*: the record is not continued/);
+    assert.equal(existsSync(join(d.storeDir, RECEIPT_CHECKPOINTS_FILE)), false, 'not continued');
+    rmSync(alerts, { recursive: true });
+    if (kept) renameSync(`${alerts}.away`, alerts);
+    const again = await serve(1, 2);
+    assert.equal(again.code, 0, again.err);
+    assert.deepEqual(checkpointAlerts(d).map((a) => a.kind), ['checkpoint_missing']);
+  });
+});

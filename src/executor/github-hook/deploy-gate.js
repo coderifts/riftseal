@@ -24,6 +24,7 @@ import { deployActionDigest } from '../package.js';
 import { activationEvidence } from '../receipt.js';
 import { fetchTree, treeSha256 } from './tree.js';
 import { httpOf } from '../../issuer/github/rest.js';
+import { isDeployTarget } from '../../issuer/permit.js';
 
 export const DEPLOY_EVENT = 'deployment_protection_rule';
 export const DEPLOY_PENDING_FILE = 'deploy-pending.json';
@@ -71,12 +72,16 @@ export class DeployGate {
   /**
    * @param o { app (the check App), scope { owner, repo, repositoryId, ref }, cp (the consumption point), executorKey, issuerPublicKey,
    *   file (the pending records next to the store), waitS, now, log, step, alert (kind, detail), writeReceipt, publishReceipt,
-   *   publishSidecar, publishDeploy, inventory () → state, writers () → { count }, evidence () → the evidence seed or null }
+   *   publishSidecar, publishDeploy, inventory () → state, writers () → { count }, evidence () → the evidence seed or null,
+   *   apiBase (fix-050: the configured GitHub API, the only origin a callback URL may name; default https://api.github.com) }
    */
   constructor(o) {
     Object.assign(this, o);
     this.waitS ??= DEPLOY_WAIT_DEFAULT_S;
     this.records = this.#load();
+    // fix-050: the records a call is working on (an offer, a decline, a tick's step): another call leaves them alone until it ends
+    this.held = new Set();
+    this.ticking = null;
   }
 
   #load() {
@@ -91,6 +96,16 @@ export class DeployGate {
 
   #put(rec) { this.records = { ...this.records, [keyOf(rec.run_id, rec.environment)]: rec }; this.#save(); return rec; }
 
+  /** fix-050: the record as it is now with `fields` over it (never an older snapshot of it). */
+  #patch(runId, environment, fields) { return this.#put({ ...this.record(runId, environment), ...fields }); }
+
+  /** fix-050: `fn` with the record held; a record another call holds is not touched (null). */
+  async #hold(key, fn) {
+    if (this.held.has(key)) return null;
+    this.held.add(key);
+    try { return await fn(); } finally { this.held.delete(key); }
+  }
+
   /** The pending records (the enrolled workload's view of what to seal). */
   pending() { return Object.values(this.records).filter((r) => r.state === 'pending'); }
 
@@ -102,21 +117,63 @@ export class DeployGate {
     return r.status === 204 ? null : httpOf(r);
   }
 
-  async #status(rec, comment) {
-    if ((rec.status_reports ?? 0) >= DEPLOY_STATUS_REPORTS) return;
-    let why;
-    try { why = await this.#post(rec, { environment_name: rec.environment, comment: clip(comment) }); } catch (e) { why = e.message; }
-    rec = this.#put({ ...rec, status_reports: (rec.status_reports ?? 0) + 1 });
-    if (why) this.log?.(`deploy: the status report of run ${rec.run_id} (${rec.environment}) was not taken: ${why}`);
+  /**
+   * MIP-GIT-37: a status report (a callback without state). fix-050: it is queued on the record and counted only once GitHub took it
+   * (204); one not taken stays queued and the next tick sends it again; the reports taken and queued are at most DEPLOY_STATUS_REPORTS.
+   */
+  async #status(runId, environment, comment) {
+    const rec = this.record(runId, environment);
+    const queue = rec.status_queue ?? [];
+    if ((rec.status_reports ?? 0) + queue.length >= DEPLOY_STATUS_REPORTS) return;
+    this.#patch(runId, environment, { status_queue: [...queue, comment] });
+    await this.#flushStatus(runId, environment);
+  }
+
+  async #flushStatus(runId, environment) {
+    for (;;) {
+      const rec = this.record(runId, environment);
+      const [next] = rec.status_queue ?? [];
+      if (next === undefined) return;
+      let why;
+      try { why = await this.#post(rec, { environment_name: environment, comment: clip(next) }); } catch (e) { why = e.message; }
+      if (why) { this.log?.(`deploy: the status report of run ${runId} (${environment}) was not taken: ${why}; sent again at the next tick`); return; }
+      const now = this.record(runId, environment);
+      this.#patch(runId, environment, { status_reports: (now.status_reports ?? 0) + 1, status_queue: (now.status_queue ?? []).slice(1) });
+    }
+  }
+
+  /**
+   * fix-050: the callback URL of an event: the configured GitHub API's origin (https, its host and port, no userinfo) and the path
+   * /repos/{owner}/{repo}/actions/runs/{run_id}/deployment_protection_rule. @returns { m } or { why }
+   */
+  #callbackOf(value) {
+    let url;
+    try { url = new URL(value); } catch { return { why: 'no callback URL' }; }
+    const base = new URL(this.apiBase ?? 'https://api.github.com/');
+    if (url.protocol !== 'https:' || url.username || url.password || url.host !== base.host) {
+      return { why: `the callback URL names ${url.protocol}//${url.username || url.password ? '<userinfo>@' : ''}${url.host}, not the configured GitHub API ${base.origin}`, foreign: true };
+    }
+    const m = CALLBACK_PATH.exec(url.pathname);
+    return m ? { m } : { why: 'a callback URL not of the form /repos/{o}/{r}/actions/runs/{id}/deployment_protection_rule' };
+  }
+
+  /** A record rejected at the event (its commit unread, or not the protected branch's head): state rejected, one alert. */
+  async #rejectAt(base, cause, comment, message) {
+    this.#put({ ...base, state: 'rejecting', reason: cause, post: { body: { environment_name: base.environment, state: 'rejected', comment: clip(comment) }, attempts: 0 } });
+    this.alert?.('deploy_rejected', { run_id: base.run_id, environment: base.environment, cause, message });
+    return this.#send(base.run_id, base.environment);
   }
 
   /** The deployment_protection_rule event. @returns { ok, state, idempotent? } */
   async handle(payload) {
     const environment = payload?.environment;
     const sha = payload?.sha;
-    let url;
-    try { url = new URL(payload?.deployment_callback_url); } catch { url = null; }
-    const m = url ? CALLBACK_PATH.exec(url.pathname) : null;
+    const cb = this.#callbackOf(payload?.deployment_callback_url);
+    if (cb.foreign) {
+      this.log?.(`deploy: the deployment_protection_rule event: ${cb.why}; ignored`);
+      return { ok: false, state: 'IGNORED' };
+    }
+    const m = cb.m ?? null;
     if (typeof environment !== 'string' || environment === '' || !isOid(sha) || typeof payload?.ref !== 'string' || !m) {
       this.log?.('deploy: the deployment_protection_rule event lacks an environment, a 40-hex sha, a ref or a callback URL of the form /repos/{o}/{r}/actions/runs/{id}/deployment_protection_rule; ignored');
       return { ok: false, state: 'IGNORED' };
@@ -131,65 +188,121 @@ export class DeployGate {
     const base = { run_id: runId, environment, sha, ref: payload.ref, event: payload.event ?? null, callback_path: m[0], deployment_id: payload.deployment?.id ?? null,
       pull_requests: (payload.pull_requests ?? []).map((p) => p?.number).filter(Number.isSafeInteger), repository_id: this.scope.repositoryId, created_at: this.now(),
       deadline: this.now() + this.waitS, status_reports: 0 };
+    const repoPath = `/repos/${this.scope.owner}/${this.scope.repo}`;
+    // fix-050 (MIP-GIT-32): the commit is the protected branch's head, read with GET at the event (not the payload's ref string)
+    let head;
+    try {
+      const h = await this.app.call('GET', `${repoPath}/git/ref/${this.scope.ref.replace(/^refs\//, '')}`);
+      if (h.status !== 200 || !isOid(h.body?.object?.sha)) throw new Error(`GET ${this.scope.ref}: ${httpOf(h)}`);
+      head = h.body.object.sha;
+    } catch (e) {
+      return this.#rejectAt(base, 'ref_unread', `RiftSeal: the head of ${this.scope.ref} cannot be read (${e.message})`, e.message);
+    }
+    if (head !== sha) return this.#rejectAt(base, 'not_branch_head', `RiftSeal: the commit ${sha} is not the head of ${this.scope.ref} (${head})`, `the head of ${this.scope.ref} is ${head}`);
     // the commit and its tree, read through the check App (MIP-GIT-9 over the tree)
     let commit; let sha256;
     try {
-      const c = await this.app.call('GET', `/repos/${this.scope.owner}/${this.scope.repo}/git/commits/${sha}`);
+      const c = await this.app.call('GET', `${repoPath}/git/commits/${sha}`);
       if (c.status !== 200 || !isOid(c.body?.tree?.sha)) throw new Error(`GET the commit: ${httpOf(c)}`);
       commit = c.body;
       sha256 = treeSha256(await fetchTree(this.app, { owner: this.scope.owner, repo: this.scope.repo }, commit.tree.sha));
     } catch (e) {
-      const rec = this.#put({ ...base, state: 'rejecting', reason: 'unread', post: { body: { environment_name: environment, state: 'rejected', comment: clip(`RiftSeal: the commit ${sha} cannot be read (${e.message})`) }, attempts: 0 } });
-      this.alert?.('deploy_rejected', { run_id: runId, environment, cause: 'commit_unread', message: e.message });
-      return this.#send(rec);
+      return this.#rejectAt(base, 'commit_unread', `RiftSeal: the commit ${sha} cannot be read (${e.message})`, e.message);
     }
     const rec = this.#put({ ...base, state: 'pending', tree_oid: commit.tree.sha, tree_sha256: hex(sha256), parent_oid: commit.parents?.[0]?.sha ?? null, message: String(commit.message ?? '').split('\n')[0] });
     this.step?.('deploy.pending');
     this.log?.(`deploy: run ${runId} waits on ${environment} for ${sha} (${payload.ref}); pending until ${new Date(rec.deadline * 1000).toISOString()}`);
-    await this.#status(rec, AWAITING_COMMENT);
+    await this.#hold(keyOf(runId, environment), () => this.#status(runId, environment, AWAITING_COMMENT));
     return { ok: null, state: 'PENDING' };
   }
 
   /** The approvers gave no Permit: state rejected with the fixed comment; nothing is consumed. */
   async decline(runId, environment, cause = 'declined') {
+    const r = await this.#hold(keyOf(runId, environment), () => this.#decline(runId, environment, cause));
+    return r ?? { ok: false, state: (this.record(runId, environment)?.state ?? 'unknown').toUpperCase(), busy: true };
+  }
+
+  async #decline(runId, environment, cause) {
     const rec = this.record(runId, environment);
     if (!rec || rec.state !== 'pending') return { ok: false, state: rec ? rec.state.toUpperCase() : 'UNKNOWN' };
     const comment = cause === 'window' ? windowComment(this.waitS) : DECLINED_COMMENT;
-    const next = this.#put({ ...rec, state: 'rejecting', reason: cause, post: { body: { environment_name: environment, state: 'rejected', comment }, attempts: 0 } });
+    this.#put({ ...rec, state: 'rejecting', reason: cause, post: { body: { environment_name: environment, state: 'rejected', comment }, attempts: 0 } });
     this.log?.(`deploy: run ${runId} (${environment}) rejected: ${comment}`);
     this.alert?.('deploy_rejected', { run_id: runId, environment, cause, message: comment });
-    return this.#send(next);
+    return this.#send(runId, environment);
   }
 
-  /** One send of the record's decided callback, with the bytes it holds; a failure is one alert, then retried by tick(). */
-  async #send(rec) {
+  /**
+   * fix-050 (MIP-GIT-35): a run GitHub no longer waits on (GET actions/runs/{run_id}: completed, or 404) takes no callback: the cause,
+   * or null when it still waits or cannot be read.
+   */
+  async #runGone(rec) {
+    try {
+      const r = await this.app.call('GET', `/repos/${this.scope.owner}/${this.scope.repo}/actions/runs/${rec.run_id}`);
+      if (r.status === 404) return 'run_missing';
+      if (r.status === 200 && r.body?.status === 'completed') return 'run_completed';
+    } catch { /* not known: sent again */ }
+    return null;
+  }
+
+  /**
+   * One send of the record's decided callback, with the bytes it holds; a failure is one alert, then retried by tick(). fix-050: the
+   * record is read again after the POST, and a record another send has decided meanwhile is not written over; a run that is gone makes
+   * the record rejected and terminal (one alert; a consumed Permit stays consumed and no receipt is written).
+   */
+  async #send(runId, environment) {
+    const rec = this.record(runId, environment);
+    if (!rec?.post || rec.post.sent_at || rec.post.terminal) return { ok: rec?.state === 'consumed' || rec?.state === 'dispatched', state: (rec?.state ?? 'unknown').toUpperCase(), jti: rec?.jti ?? null };
     let why;
     try { why = await this.#post(rec, rec.post.body); } catch (e) { why = e.message; }
-    const attempts = rec.post.attempts + 1;
+    const now = this.record(runId, environment);
+    if (now.post?.sent_at || now.post?.terminal) return { ok: now.state === 'consumed' || now.state === 'dispatched', state: now.state.toUpperCase(), jti: now.jti ?? null };
+    const attempts = (now.post.attempts ?? 0) + 1;
+    const approved = now.post.body.state === 'approved';
     if (!why) {
-      const state = rec.post.body.state === 'approved' ? 'consumed' : 'rejected';
-      const done = this.#put({ ...rec, state: rec.post.body.state === 'approved' ? 'dispatched' : state, post: { ...rec.post, attempts, sent_at: this.now(), status: 204 } });
-      return { ok: rec.post.body.state === 'approved', state: done.state.toUpperCase(), jti: done.jti ?? null };
+      const done = this.#patch(runId, environment, { state: approved ? 'dispatched' : 'rejected', post: { ...now.post, attempts, sent_at: this.now(), status: 204 } });
+      return { ok: approved, state: done.state.toUpperCase(), jti: done.jti ?? null };
     }
-    if (!rec.post.alerted) this.alert?.('deploy_callback_failed', { run_id: rec.run_id, environment: rec.environment, jti: rec.jti ?? null, cause: why });
-    this.#put({ ...rec, post: { ...rec.post, attempts, alerted: true, error: why } });
-    this.log?.(`deploy: the callback of run ${rec.run_id} (${rec.environment}) was not taken (attempt ${attempts}): ${why}; retried with the same bytes`);
-    return { ok: null, state: rec.state.toUpperCase(), retry: true };
+    const gone = await this.#runGone(now);
+    if (gone) {
+      const latest = this.record(runId, environment);
+      this.#patch(runId, environment, { state: 'rejected', reason: gone, post: { ...latest.post, attempts, error: why, terminal: true } });
+      this.alert?.('deploy_rejected', { run_id: runId, environment, cause: gone, jti: latest.jti ?? null, message: `the callback was not taken (${why}) and the run ${gone === 'run_missing' ? 'is not there' : 'is completed'}${latest.jti ? `; the Permit ${latest.jti} stays consumed, no receipt` : ''}` });
+      this.log?.(`deploy: run ${runId} (${environment}): the callback was not taken (${why}) and the run ${gone === 'run_missing' ? 'is not there' : 'is completed'}: rejected, nothing sent again`);
+      return { ok: false, state: 'REJECTED', jti: latest.jti ?? null, terminal: true };
+    }
+    if (!now.post.alerted) this.alert?.('deploy_callback_failed', { run_id: runId, environment, jti: now.jti ?? null, cause: why });
+    this.#patch(runId, environment, { post: { ...this.record(runId, environment).post, attempts, alerted: true, error: why } });
+    this.log?.(`deploy: the callback of run ${runId} (${environment}) was not taken (attempt ${attempts}): ${why}; retried with the same bytes`);
+    return { ok: null, state: this.record(runId, environment).state.toUpperCase(), retry: true };
   }
+
+  /** The approved callback body of a Permit (the same bytes for every send). */
+  static approvedBody(environment, jti) { return { environment_name: environment, state: 'approved', comment: clip(`RiftSeal: approved under Permit ${jti}`) }; }
 
   /**
    * The Permit for a pending deployment (from the executor surface, after the Permit request and the human decision): checked
    * against the record, the activation evidence signed with the executor key (a fresh nonce), the consumption, the callback approved,
    * the receipt. @param o { runId, environment, permitBytes, packagePayload }
    */
-  async offer({ runId, environment, permitBytes, packagePayload }) {
+  async offer(o) {
+    const r = await this.#hold(keyOf(o.runId, o.environment), () => this.#offer(o));
+    return r ?? { ok: false, refused: `the deployment of run ${o.runId} on ${o.environment} is being handled by another request` };
+  }
+
+  async #offer({ runId, environment, permitBytes, packagePayload }) {
     const rec = this.record(runId, environment);
     if (!rec) return { ok: false, refused: `no pending deployment of run ${runId} on ${environment}` };
     if (rec.state !== 'pending') return { ok: false, refused: `the deployment of run ${runId} on ${environment} is ${rec.state}${rec.jti ? ` (jti ${rec.jti})` : ''}: one run and environment have one Permit` };
+    // fix-050 (MIP-GIT-34): past the gate's window nothing is consumed, also before the tick that rejects it
+    if (this.now() >= rec.deadline) {
+      await this.#decline(runId, environment, 'window');
+      return { ok: false, refused: `the gate's window for run ${runId} on ${environment} ended at ${new Date(rec.deadline * 1000).toISOString()}: rejected, nothing consumed (MIP-GIT-34)` };
+    }
     let permit;
     try { permit = decode(coseVerify(permitBytes, this.issuerPublicKey).payload); } catch { return { ok: false, refused: 'the permit is not a Permit signed by this issuer' }; }
     const ts = permit.get('target_scope');
-    if (!(ts instanceof Map) || ts.get('environment') !== environment || ts.get('repository_id') !== rec.repository_id) return { ok: false, refused: `the Permit's target_scope is not the deployment's (repository_id ${rec.repository_id}, environment ${environment})` };
+    if (!isDeployTarget(ts) || ts.get('environment') !== environment || ts.get('repository_id') !== rec.repository_id) return { ok: false, refused: `the Permit's target_scope is not the deployment's (repository_id ${rec.repository_id}, environment ${environment})` };
     const binding = (packagePayload?.get?.('bindings') ?? [])[permit.get('binding_index')];
     if (!(binding instanceof Map) || Buffer.compare(Buffer.from(binding.get('action_digest') ?? []), Buffer.from(pendingActionDigest(rec))) !== 0) return { ok: false, refused: 'the Permit\'s binding is not this deployment (its action_digest over repository_id, environment, sha and tree_sha256)' };
     if (binding.get('atomicity_domain') !== deployDomain(this.scope, runId, environment)) return { ok: false, refused: `the Permit's binding names another run (atomicity_domain ${binding.get('atomicity_domain')}, not ${deployDomain(this.scope, runId, environment)})` };
@@ -200,24 +313,25 @@ export class DeployGate {
     // the consumer's own target of this deployment: the work repository, the check App's installation and the event's environment
     const own = new Map([['repository_id', rec.repository_id], ['installation_id', this.installationId], ['environment', environment]]);
     const evidence = activationEvidence({ jti: permit.get(7), aud: permit.get(3), iat: this.now(), packageDigest, consumptionPointId: DEPLOY_POINT_ID, targetScopeHash: tsh, nonce: new Uint8Array(randomBytes(32)) }, this.executorKey);
-    let current = this.#put({ ...rec, state: 'consuming', jti, permit: hex(permitBytes) });
-    const body = { environment_name: environment, state: 'approved', comment: clip(`RiftSeal: approved under Permit ${jti}`) };
+    // fix-050: the consuming record and its callback in one durable write (a restart finds both: the tick goes on by the store's record)
+    this.#put({ ...rec, state: 'consuming', jti, permit: hex(permitBytes), post: { body: DeployGate.approvedBody(environment, jti), attempts: 0 } });
     const r = await this.cp.consume({
       permitBytes, permit, evidence, targetScopeHash: tsh, ownTargetScope: own, check: 'consume', runId: `deploy-${runId}-${environment}`, git: null, targetKind: 'deploy',
       effect: async () => {
-        current = this.#put({ ...current, post: { body, attempts: 0 } });
-        const sent = await this.#send(current);
-        current = this.record(runId, environment);
+        const sent = await this.#send(runId, environment);
+        if (sent.terminal) return { deferred: true };
         return sent.retry ? { deferred: true } : { outcome: 'REQUEST_DISPATCHED' };
       },
     });
     if (!r.activated) {
-      this.#put({ ...this.record(runId, environment), state: 'pending', jti: null, permit: null });
+      this.#patch(runId, environment, { state: 'pending', jti: null, permit: null, post: null });
       return { ok: false, refused: `the activation was refused (${r.reason ?? r.state ?? 'activation_denied'})` };
     }
+    const after = this.record(runId, environment);
+    if (after.post?.terminal) return { ok: false, state: 'REJECTED', jti, refused: `the run ${runId} is gone (${after.reason}): the callback is not taken; the Permit ${jti} stays consumed, no receipt` };
     if (r.state === 'ATTEMPTED') return { ok: null, state: 'ATTEMPTED', jti, retry: true };
     if (r.state !== 'COMMITTED') return { ok: false, state: r.state, jti };
-    return this.#receipt(this.record(runId, environment));
+    return this.#receipt(after);
   }
 
   /** The receipt of a dispatched deployment, its publications and the status report with the bundle's URL. */
@@ -231,13 +345,13 @@ export class DeployGate {
       receipt = await this.writeReceipt({ permit, outcome: 'REQUEST_DISPATCHED', newTipOid: null, enforcement: 'observe', prCount: null,
         inventory: this.inventory?.() ?? 'unknown', writers: this.writers?.()?.count ?? null, evidence: this.evidenceOf(rec), deploy });
     } catch (e) {
-      this.#put({ ...rec, state: 'receipt_pending', receipt_error: e.message });
+      this.#patch(rec.run_id, rec.environment, { state: 'receipt_pending', receipt_error: e.message });
       this.log?.(`deploy: the receipt of run ${rec.run_id} (${rec.environment}, jti ${rec.jti}) was not written: ${e.message}; retried`);
       return { ok: true, state: 'COMMITTED', jti: rec.jti, receipt: null };
     }
-    const done = this.#put({ ...rec, state: 'consumed', receipt_path: receipt.path });
+    const done = this.#patch(rec.run_id, rec.environment, { state: 'consumed', receipt_path: receipt.path });
     const refs = await this.#publish(done, receipt);
-    if (refs.bundle) await this.#status(this.record(rec.run_id, rec.environment), `RiftSeal: receipt bundle ${refs.bundle}`);
+    if (refs.bundle) await this.#status(rec.run_id, rec.environment, `RiftSeal: receipt bundle ${refs.bundle}`);
     return { ok: true, state: 'COMMITTED', jti: rec.jti, receipt, refs };
   }
 
@@ -264,20 +378,56 @@ export class DeployGate {
     };
   }
 
-  /** The gate's own window and the retries: an expired pending record is rejected, a failed callback sent again, a receipt retried. */
+  /**
+   * The gate's own window and the retries: an expired pending record is rejected, a failed callback sent again, a receipt retried.
+   * fix-050: one tick at a time (a tick while one runs waits for it), each record held while the tick works on it (a record an offer or
+   * a decline holds is left to it); a consuming record goes on by the store's record of its jti: none (the restart came before the
+   * ATTEMPTED record) is pending again, ATTEMPTED sends the approved callback, then commits once and writes the receipt.
+   */
   async tick() {
-    const out = [];
-    for (const rec of Object.values(this.records)) {
-      if (rec.state === 'pending' && this.now() >= rec.deadline) out.push(await this.decline(rec.run_id, rec.environment, 'window'));
-      else if ((rec.state === 'rejecting' || rec.state === 'consuming') && rec.post && !rec.post.sent_at) {
-        const sent = await this.#send(rec);
-        if (sent.ok && rec.state === 'consuming') {
-          this.cp.store.commit(new Uint8Array(Buffer.from(rec.jti, 'hex')), { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
-          out.push(await this.#receipt(this.record(rec.run_id, rec.environment)));
-        } else out.push(sent);
-      } else if (rec.state === 'dispatched' || rec.state === 'receipt_pending') out.push(await this.#receipt(rec));
-    }
+    if (this.ticking) return this.ticking;
+    this.ticking = (async () => {
+      const out = [];
+      for (const key of Object.keys(this.records)) {
+        const r = await this.#hold(key, () => this.#tickOne(key));
+        if (r) out.push(r);
+      }
+      return out;
+    })();
+    try { return await this.ticking; } finally { this.ticking = null; }
+  }
+
+  async #tickOne(key) {
+    const rec = this.records[key];
+    if (!rec) return null;
+    const { run_id: runId, environment } = rec;
+    let out = null;
+    if (rec.state === 'pending' && this.now() >= rec.deadline) out = await this.#decline(runId, environment, 'window');
+    else if (rec.state === 'rejecting' && rec.post && !rec.post.sent_at && !rec.post.terminal) out = await this.#send(runId, environment);
+    else if (rec.state === 'consuming') out = await this.#resume(rec);
+    else if (rec.state === 'dispatched' || rec.state === 'receipt_pending') out = await this.#receipt(rec);
+    if ((this.record(runId, environment)?.status_queue ?? []).length) await this.#flushStatus(runId, environment);
     return out;
+  }
+
+  /** fix-050: a consuming record after a restart or a failed callback, by the store's record of its jti. */
+  async #resume(rec) {
+    const { run_id: runId, environment } = rec;
+    const stored = rec.jti ? this.cp.store.recordOf(new Uint8Array(Buffer.from(rec.jti, 'hex'))) : null;
+    const state = stored?.get?.('state') ?? null;
+    if (!state) {
+      this.#patch(runId, environment, { state: 'pending', jti: null, permit: null, post: null });
+      this.log?.(`deploy: run ${runId} (${environment}): the consumption of jti ${rec.jti} has no ATTEMPTED record (it stopped before it): pending again, a new Permit is needed`);
+      return { ok: null, state: 'PENDING' };
+    }
+    if (state === 'COMMITTED') return this.#receipt(this.#patch(runId, environment, { state: 'dispatched' }));
+    if (state !== 'ATTEMPTED') { this.log?.(`deploy: run ${runId} (${environment}): the store's record of jti ${rec.jti} is ${state}; left for the operator`); return null; }
+    // a record of 0.5.0 has no post yet: the approved body of its Permit
+    if (!rec.post) this.#patch(runId, environment, { post: { body: DeployGate.approvedBody(environment, rec.jti), attempts: 0 } });
+    const sent = await this.#send(runId, environment);
+    if (!sent.ok || this.record(runId, environment).state !== 'dispatched') return sent;
+    this.cp.store.commit(new Uint8Array(Buffer.from(rec.jti, 'hex')), { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
+    return this.#receipt(this.record(runId, environment));
   }
 
   start(intervalS = 15) { this.timer = setInterval(() => { this.tick().catch((e) => this.log?.(`deploy: ${e.message}`)); }, intervalS * 1000); this.timer.unref?.(); }

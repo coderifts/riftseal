@@ -92,6 +92,8 @@ const USERINFO = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/;
 export const hasUserinfo = (url) => typeof url === 'string' && USERINFO.test(url);
 /** fix-041: the URL without its userinfo (the form every message and status line prints). */
 export const withoutUserinfo = (url) => (typeof url === 'string' ? url.replace(USERINFO, '$1') : url);
+/** fix-050 (review-041): what the userinfo of a URL carries, for the refusal: an empty one (`https://@host`) is said as such. */
+export const userinfoText = (url) => (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/@/.test(String(url)) ? 'an empty userinfo (an @ before the host with no user name or password)' : 'a user name or password');
 
 /** tsa-basic-auth: the Authorization header value of `user:password` (RFC 7617). */
 export const basicAuthorization = (auth) => `Basic ${Buffer.from(auth, 'utf8').toString('base64')}`;
@@ -103,10 +105,12 @@ export const basicAuthorization = (auth) => `Basic ${Buffer.from(auth, 'utf8').t
 function post(url, body, timeoutMs, { auth = null, ca = null } = {}) {
   return new Promise((resolveOuter, rejectOuter) => {
     let deadline = null;
-    const done = (f) => (v) => { if (deadline) clearTimeout(deadline); deadline = null; f(v); };
+    // fix-050 (review-041): the first settlement wins; the deadline, the request's and the reply's errors after it change nothing
+    let settled = false;
+    const done = (f) => (v) => { if (settled) return; settled = true; if (deadline) clearTimeout(deadline); deadline = null; f(v); };
     const resolve = done(resolveOuter); const reject = done(rejectOuter);
     // fix-041: a URL with a user name or password is refused before any connection; the message names it without them
-    if (hasUserinfo(url)) { reject(unavailable(`the TSA URL ${withoutUserinfo(url)} carries a user name or password: the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH; nothing was sent`)); return; }
+    if (hasUserinfo(url)) { reject(unavailable(`the TSA URL ${withoutUserinfo(url)} carries ${userinfoText(url)}: the TSA credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH; nothing was sent`)); return; }
     let u;
     try { u = new URL(url); } catch { reject(unavailable(`the TSA URL ${url} is not a URL`)); return; }
     const send = u.protocol === 'https:' ? httpsRequest : u.protocol === 'http:' ? httpRequest : null;

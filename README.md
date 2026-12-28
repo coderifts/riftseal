@@ -96,13 +96,13 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 332 (`spec/mip/riftseal-mip-v1.2az.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 850 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 846 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 332 (`spec/mip/riftseal-mip-v1.2ba.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 861 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 857 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1919 (`npm test`, the run of 2026-12-27, deploy-gate-2, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 990 (`pytest python/tests`, the run of 2026-12-27, deploy-gate-2; a run count, not generated) |
+| JS tests | 1936 (`npm test`, the run of 2026-12-28, fix-050-f1, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2026-12-28, fix-050-f1; a run count, not generated) |
 
 ## What it does NOT prove
 

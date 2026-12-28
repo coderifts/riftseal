@@ -159,7 +159,8 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   answer leaves the receipt unanchored with one `anchor_unavailable` alert. The value is read with the environment file's grammar
   (`ENV_VALUE` of `src/provision/env-file.js`: `/^(?!=)[A-Za-z0-9._:/@%+,=-]*$/`) or, for a password with other characters, in
   single quotes, `RIFTSEAL_RUNTIME_TSA_AUTH='user:pass word'`, which takes every printable ASCII character but the single quote and
-  is read back as it was written (a shell that sources the file reads the same value); the user name has no colon and no space.
+  is read back as it was written (the commands read the file with this grammar, and it is never sourced); the user name has no
+  colon and no space.
 - The token pins the TSA's key directly (MIP-DEF-23). The SignerInfo names its signer either by the key's RFC 9679 thumbprint as
   its subjectKeyIdentifier, or by issuer and serial number; in the second form the token's own certificate with that issuer and
   serial number names the key, and that key is compared with the pinned one. The certificate is not checked: its signature, its
@@ -241,7 +242,10 @@ Optional: `RIFTSEAL_RUNTIME_DEPLOY_WAIT_S` in `runtime/riftseal.env`, the gate's
 
 - The event makes a pending record without a Permit: the commit `sha`, the `tree_sha256` of its tree (read through the check App),
   the `ref` the run came from, the run and the environment. It is kept next to the store in `runtime/store/deploy-pending.json`, so
-  that it survives a restart of `serve`, and the first status report is sent.
+  that it survives a restart of `serve`, and the first status report is sent. The commit must be the head of the protected branch
+  (`refs/heads/<scope.branch>`), read with a GET at the event, not taken from the event's `ref`: another commit makes no pending
+  record, the callback is `rejected` with "RiftSeal: the commit <sha> is not the head of <ref> (<head>)", and one `deploy_rejected`
+  alert names the cause `not_branch_head`.
 - The enrolled workload asks for the Permit with `riftseal-agent deploy` (below). A deploy target takes no automatic Permit, also
   under an interactive pattern the mandate allows (MIP-GIT-33): the approvers decide through the approver service, on the deploy
   translator's rendering (the repository, the environment, the ref, the commit and the first line of its message, the tree_sha256,
@@ -253,6 +257,9 @@ Optional: `RIFTSEAL_RUNTIME_DEPLOY_WAIT_S` in `runtime/riftseal.env`, the gate's
   Permit for it is refused by name, and a re-run with a new run_id is a new pending record that needs a new Permit. The binding's
   `atomicity_domain` names the run (`github:<owner>/<repo>#deploy-<run_id>-<environment>`), so a Permit for one run is refused for
   another run of the same commit.
+- One tick of the gate runs at a time, and a record that an offer, a decline or a tick works on is left alone by the others until
+  it ends; a send reads the record again after GitHub's answer and does not write over a record decided meanwhile. So the approved
+  callback is posted once, and the store's COMMITTED record and the receipt are written once.
 
 ### The three executor routes and the agent command
 
@@ -287,9 +294,13 @@ directory, 130 / 143 on SIGINT / SIGTERM.
   86400"), checked every 15 s; then the callback is `rejected` with "RiftSeal: no decision within <N> s". A
   decline is `rejected` with "RiftSeal: no Permit (the approvers gave none)". Either way nothing is consumed and no receipt is
   written (MIP-GIT-34). The Permit's TTL counts only from its issuance after the decision.
-- Two alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`, or
-  `commit_unread` when the event's commit could not be read) and `deploy_callback_failed` (a callback GitHub did not take, once per
-  run; the callback is sent again with the same body until GitHub takes it, and the Permit stays consumed, MIP-GIT-35).
+- Two alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`,
+  `commit_unread` when the event's commit could not be read, `ref_unread` or `not_branch_head` for the head of the protected branch,
+  `run_completed` or `run_missing` below) and `deploy_callback_failed` (a callback GitHub did not take, once per run; the callback is
+  sent again with the same body until GitHub takes it, and the Permit stays consumed, MIP-GIT-35).
+- A callback GitHub does not take for a run that is gone (the GET of the run says `completed`, or answers 404) makes the record
+  `rejected` and terminal: one `deploy_rejected` alert (`run_completed` or `run_missing`), and nothing is sent again. A Permit
+  consumed for it stays consumed, and no `REQUEST_DISPATCHED` receipt is written.
 - Two status reports per run and environment (a callback without `state`, MIP-GIT-37): "RiftSeal: awaiting an operator decision"
   when the pending record is made, and "RiftSeal: receipt bundle <url>" after the receipt; each at most 1024 characters.
 
@@ -327,6 +338,10 @@ issues to the agent, start workflows of the work repository. Then it waits for t
 for it, approves as the browser, and checks that the run goes on and that the receipt bundle on the receipt ref verifies with the
 deployment's own pin (`proves` `decision`, `enforcement` `observe`) and `deploy.json` names the run. An environment that lets
 administrators bypass its rules is a FAIL.
+The step reads `can_admins_bypass` from the list of environments, or from Get an environment when the
+list does not carry it; `true` is a FAIL. GitHub's documented answers carry no such field, so when
+neither names it the step passes with a line that says the bypass is not measured and that disabling it
+is the deployment's obligation (MIP-GIT-36).
 
 ## The issuer's alerts and audit records
 

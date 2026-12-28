@@ -38,13 +38,22 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
  * over 1 MB comes with "none" and an empty content), a character outside the base64 alphabet (Buffer.from would skip it), a length that
  * is not a multiple of 4, or a decoded length other than `size`.
  */
-export function contentsBytes(body) {
+export function contentsBytes(body, { max = null } = {}) {
   if (body?.encoding !== 'base64' || typeof body.content !== 'string') return null;
+  // fix-050 (review-041): with a ceiling, a stated size above it, or a content longer than the base64 of the ceiling (its line breaks
+  // allowed), is no bytes before anything is decoded
+  if (max !== null && (!(Number.isSafeInteger(body.size) && body.size <= max) || body.content.length > 4 * Math.ceil(max / 3) * (61 / 60) + 2)) return null;
   const b64 = body.content.replace(/\n/g, '');
   if (b64.length % 4 !== 0 || !BASE64.test(b64)) return null;
   const bytes = new Uint8Array(Buffer.from(b64, 'base64'));
   return Number.isSafeInteger(body.size) && bytes.length === body.size ? bytes : null;
 }
+
+/**
+ * fix-050 (review-041): the most bytes the blob path reads (a file the contents API answers without its bytes, over 1 MB). The largest
+ * bundle file of conformance/bundle-files is 10748 bytes; a receipt-ref file above this is not read into memory.
+ */
+export const BLOB_MAX = 8 * 1024 * 1024;
 
 /**
  * fix-041: the bytes at a path whose contents answer does not carry them (a file over 1 MB comes with encoding "none"), read from the
@@ -56,7 +65,8 @@ async function blobBytes(app, base, path, sha) {
   if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) throw failed(`${path} on ${RECEIPT_REF}: the contents answer carries neither its bytes nor a blob OID`);
   const r = await app.call('GET', `${base}/git/blobs/${sha}`);
   if (r.status !== 200) throw failed(`the blob ${sha} of ${path} on ${RECEIPT_REF} cannot be read (${httpOf(r)})`, r);
-  const bytes = contentsBytes(r.body);
+  if (Number.isSafeInteger(r.body?.size) && r.body.size > BLOB_MAX) throw failed(`the blob ${sha} of ${path} on ${RECEIPT_REF} is ${r.body.size} bytes, above the ${BLOB_MAX} bytes this runtime reads`);
+  const bytes = contentsBytes(r.body, { max: BLOB_MAX });
   if (bytes === null || gitBlobOid(bytes) !== sha) throw failed(`the blob ${sha} of ${path} on ${RECEIPT_REF}: the answer carries no base64 content of its stated size and OID`);
   return bytes;
 }

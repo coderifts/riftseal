@@ -10,13 +10,23 @@
 # decision U-223 (the environment travels in the target_scope and beside the receipt, not in the mandate scope and not in the receipt:
 # the 2.1 table is closed); the new tests MIP-CONF-947…MIP-CONF-956 (12.1 after MIP-CONF-946, in the trace of the new rules and of
 # MIP-PROTO-46, in the T22, T23 and T24 rows); the T22 row's text. No 2.1 field row changes: spec_version stays 1.2av.
-import changes12aq as AQ
+# fix-050 (1.2ba): the published 1.2az annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.5.0 tag,
+# frozen/error-codes-1.2az.json, 488 codes), so a new or moved code in src/ changes only the 1.2ba annex (changes12ba.py) and
+# MIP_LAYER=12az keeps reproducing 1.2az byte for byte.
+import os
 import changes12as as AS
 import changes12av as AV
 import changes12ay as AY
 
 VERSION = "1.2az"
 OUT_NAME = "riftseal-mip-v1.2az.md"
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2az.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2az snapshot (the v0.5.0 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
 
 HEADER_OLD = AY.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2az — wire identifier riftseal-mip/1.0 — supersedes 1.2ay"
@@ -164,7 +174,7 @@ def apply(ay_text):
     for t, ids in T_ROWS.items():
         prefix = T22_NEW[:-2] if t == "T22" else {"T23": "| T23 | violation of writer-exclusivity (external writer) |", "T24": "| T24 | lying projection of a hosted issuer |"}[t]
         text = AV._append_to_line(text, prefix, ids)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

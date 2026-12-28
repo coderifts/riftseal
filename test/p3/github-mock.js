@@ -104,6 +104,8 @@ const ROUTES = [
   // and a workflow's dispatch (docs: GET …/environments, GET …/environments/{name}/deployment_protection_rules, Actions read;
   // POST …/actions/workflows/{workflow_id}/dispatches, Actions write, 204)
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/environments$/, 'token', ['actions', 'read'], 'listEnvironments'],
+  // fix-050: Get an environment (docs: GET …/environments/{environment_name}, Actions read)
+  ['GET', /^\/repos\/([^/]+)\/([^/]+)\/environments\/([^/]+)$/, 'token', ['actions', 'read'], 'getEnvironment'],
   ['GET', /^\/repos\/([^/]+)\/([^/]+)\/environments\/([^/]+)\/deployment_protection_rules$/, 'token', ['actions', 'read'], 'environmentRules'],
   ['POST', /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/([^/]+)\/dispatches$/, 'token', ['actions', 'write'], 'dispatchWorkflow'],
 ];
@@ -223,13 +225,14 @@ export class GithubMock {
         const [, re, authKind, perm, fn, publicRead] = route;
         const who = this.#auth(req.headers.authorization, authKind, entry);
         // live-pr-app-1: a request refused by status for a test (`faults.refuse(entry)` → an HTTP status, or null), after the auth
-        const refused = this.faults?.refuse?.(entry) ?? null;
+        // fix-050: the request's JSON body is the second argument (a test may refuse one callback state and not another)
+        const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+        const refused = this.faults?.refuse?.(entry, input) ?? null;
         if (refused) throw new HttpError(refused, 'mock: refused (faults.refuse)');
         const m0 = url.pathname.match(re).slice(1);
         const isPublic = publicRead === 'public-read' && this.repos.get(`${m0[0]}/${m0[1]}`)?.public === true;
         if (perm && !isPublic) this.#require(who, perm);
         this.current = who;
-        const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
         [status, body, extraHeaders] = this[fn]({ m: url.pathname.match(re).slice(1), query: entry.query, body: input, who, headers: req.headers, path: url.pathname });
       } catch (e) {
         status = e instanceof HttpError ? e.status : 500;
@@ -844,7 +847,8 @@ export class GithubMock {
   addDeployment({ environment, sha, states = ['success'], r = this.repo }) {
     r.deployments ??= [];
     const id = 9000 + r.deployments.length + 1;
-    r.deployments.push({ id, sha, environment, ref: 'main', created_at: new Date(this.now() * 1000 + r.deployments.length).toISOString(), statuses: states.map((s, i) => ({ id: id * 10 + i, state: s })) });
+    const at = this.now() * 1000 + r.deployments.length * 10;
+    r.deployments.push({ id, sha, environment, ref: 'main', created_at: new Date(at).toISOString(), statuses: states.map((s, i) => ({ id: id * 10 + i, state: s, created_at: new Date(at + i + 1).toISOString() })) });
     return id;
   }
 
@@ -852,16 +856,26 @@ export class GithubMock {
    * deploy-gate-2: an environment of the repository: the custom deployment protection rule of the App `ruleAppId` (enabled or not),
    * the administrators' bypass, and a workflow file whose job references the environment (its dispatch makes the deployment run).
    */
-  addEnvironment({ name = 'production', ruleAppId = null, enabled = true, canAdminsBypass = false, workflow = 'riftseal-deploy.yml', r = this.repo }) {
+  addEnvironment({ name = 'production', ruleAppId = null, enabled = true, canAdminsBypass = false, bypassIn = 'none', workflow = 'riftseal-deploy.yml', r = this.repo }) {
     const id = 7700 + (r.environments?.size ?? 0) + 1;
-    r.environments = new Map([...(r.environments ?? []), [name, { id, name, can_admins_bypass: canAdminsBypass, rules: ruleAppId ? [{ id: id * 10, node_id: `CDPR_${id}`, enabled, app: { id: ruleAppId, slug: 'riftseal-check', node_id: `A_${ruleAppId}`, integration_url: `https://api.github.com/apps/riftseal-check` } }] : [] }]]);
+    r.environments = new Map([...(r.environments ?? []), [name, { id, name, can_admins_bypass: canAdminsBypass, bypassIn, rules: ruleAppId ? [{ id: id * 10, node_id: `CDPR_${id}`, enabled, app: { id: ruleAppId, slug: 'riftseal-check', node_id: `A_${ruleAppId}`, integration_url: `https://api.github.com/apps/riftseal-check` } }] : [] }]]);
     if (workflow) r.workflows = new Map([...(r.workflows ?? []), [workflow, { environment: name }]]);
     return id;
   }
 
+  /**
+   * fix-050: the docs' example of the list carries no can_admins_bypass (`bypassIn` 'list' puts it there, 'get' and 'none' do not).
+   * fix-050-f1: neither the list's nor Get an environment's schema carries it (docs.github.com, 2026-12-27): 'none' is the default.
+   */
   listEnvironments({ m }) {
     const list = [...(this.#repoOf(m).environments?.values() ?? [])];
-    return [200, { total_count: list.length, environments: list.map((e) => ({ id: e.id, name: e.name, can_admins_bypass: e.can_admins_bypass, protection_rules: [] })) }];
+    return [200, { total_count: list.length, environments: list.map((e) => ({ id: e.id, name: e.name, ...(e.bypassIn === 'list' ? { can_admins_bypass: e.can_admins_bypass } : {}), protection_rules: [] })) }];
+  }
+
+  getEnvironment({ m }) {
+    const e = this.#repoOf(m).environments?.get(decodeURIComponent(m[2]));
+    if (!e) throw new HttpError(404, 'Not Found');
+    return [200, { id: e.id, name: e.name, ...(e.bypassIn === 'none' ? {} : { can_admins_bypass: e.can_admins_bypass }), protection_rules: [] }];
   }
 
   /** docs: the custom deployment protection rules that are enabled for the environment. */
@@ -884,19 +898,24 @@ export class GithubMock {
     const run = this.deploymentRun({ environment: wf.environment, sha, ref, event: 'workflow_dispatch', r });
     this.dispatched = [...(this.dispatched ?? []), run.runId];
     this.#later(() => this.deliver('deployment_protection_rule', run.payload));
-    return [204, null];
+    // fix-050: the docs' status table of the dispatch is 200, "Response including the workflow run ID and URLs" (`dispatchStatus` 204
+    // for the answer the self-test of 0.5.0 expected); the body's field names are not part of the mock
+    return this.dispatchStatus === 204 ? [204, null] : [200, {}];
   }
 
+  /** docs: per_page (default 30, at most 100) and page; fix-050: the pages of the list, newest first. */
   listDeployments({ m, query }) {
     const r = this.#repoOf(m);
     const list = (r.deployments ?? []).filter((d) => !query.environment || d.environment === query.environment).slice().reverse();
-    return [200, list.map(({ statuses, ...d }) => d)];
+    const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+    return [200, list.slice((page - 1) * per, page * per).map(({ statuses, ...d }) => d)];
   }
 
+  /** fix-050: newest first, or `statusOrder` 'oldest-first' (the docs name no order; the gate sorts by created_at). */
   deploymentStatuses({ m }) {
     const d = (this.#repoOf(m).deployments ?? []).find((x) => x.id === Number(m[2]));
     if (!d) throw new HttpError(404, 'Not Found');
-    return [200, d.statuses.slice().reverse()];
+    return [200, this.statusOrder === 'oldest-first' ? d.statuses.slice() : d.statuses.slice().reverse()];
   }
 
   createCheckRun({ m, body, who }) {

@@ -76,13 +76,15 @@ import { OWNER_ROOT_PUBLIC, readHistoryArchive, readKeyChanges, readRecoveryPin 
 import { bundleFileBytes, bundleFiles, loadBundleFile, BUNDLE_FILE_NAME } from '../../verifier/bundle-file.js';
 import { publishReceiptBundle, publishSidecar as publishSidecarFile, publishDeployFile } from '../../executor/github-hook/receipt-ref.js';
 import { DEPLOY_FILE, DEPLOY_PENDING_FILE, DEPLOY_POINT_ID, deployWaitOf, pendingActionDigest, deployMaterial, deployDomain } from '../../executor/github-hook/deploy-gate.js';
+import { isDeployTarget } from '../permit.js';
+import { isOid } from '../../git-oid.js';
 import { deployActionDigest } from '../../executor/package.js';
 import { signSidecar, SIDECAR_FILE } from '../../executor/github-hook/sidecar.js';
 import { httpOf } from './rest.js';
 import { liveClock, readSourceTable } from '../../time/nts-client.js';
-import { eventJournal } from '../event-journal.js';
-import { openReceiptCheckpoints } from './receipt-checkpoint.js';
-import { hasUserinfo, requestToken, withoutUserinfo } from './tsa-client.js';
+import { appendJsonl, eventJournal } from '../event-journal.js';
+import { CheckpointError, openReceiptCheckpoints, RECEIPT_CHECKPOINTS_FILE } from './receipt-checkpoint.js';
+import { hasUserinfo, requestToken, userinfoText, withoutUserinfo } from './tsa-client.js';
 import { withToken } from '../anchor-tsa.js';
 
 export const RUNTIME_FILES = Object.freeze({
@@ -95,6 +97,8 @@ export const ISSUER_TLS_PUBLIC = Object.freeze({ cert: `${LIVE_KEY_DIR}/issuer-t
 export const OPEN_ROUTES = Object.freeze(['/v1/permit', '/v1/approval', 'snapshots']);
 export const STORE_ID = 'hosted-store-1';
 export const CONSUMPTION_POINT_ID = 'cp-hosted-1';
+/** fix-050: the pages of 100 deployments the deploy translator's base is looked for in (newest first by created_at). */
+export const DEPLOY_BASE_PAGES = 3;
 // hotfix-011: the lease's renewal margin in seconds (it was named TIME_ERROR_BOUND and also written, as 120 ms, into every receipt's
 // time_error_bound; the receipt's bound now comes from the trusted clock)
 const LEASE_MARGIN_S = 120;
@@ -140,7 +144,7 @@ export function runtimeConfig(env, baseDir) {
   const tsaUrl = env.RIFTSEAL_RUNTIME_TSA_URL || null;
   // fix-041: a TSA URL with a user name or password stops the start (the credentials belong in RIFTSEAL_RUNTIME_TSA_AUTH); the message
   // names the URL without them
-  if (tsaUrl !== null && hasUserinfo(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${withoutUserinfo(tsaUrl)} carries a user name or password: the TSA credentials belong in ${TSA_AUTH_VAR}, sent only to an https:// URL`);
+  if (tsaUrl !== null && hasUserinfo(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${withoutUserinfo(tsaUrl)} carries ${userinfoText(tsaUrl)}: the TSA credentials belong in ${TSA_AUTH_VAR}, sent only to an https:// URL`);
   if (tsaUrl !== null && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(tsaUrl)) throw new GithubConfigError(`RIFTSEAL_RUNTIME_TSA_URL ${tsaUrl} is not an http:// or https:// URL`);
   const tsaAuth = tsaAuthOf(env, tsaUrl);
   // deploy-gate-1 (MIP 1.2az): the deployment gate's own window for a decision (RIFTSEAL_RUNTIME_DEPLOY_WAIT_S, 1 to 86400 s)
@@ -454,22 +458,39 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
     try { entries = await fetchTree(clients.check, { owner, repo }, rec.tree_oid); } catch (e) { return { error: `the issuer's read of the tree ${rec.tree_oid} through the check App failed: ${e.message}` }; }
     const sha = hex(treeSha256(entries));
     if (!matches(sha)) return { error: `the issuer's read of the tree of ${rec.sha} gives tree_sha256 ${sha}, not ${mismatch}` };
-    let base = null; let changes = null;
-    try {
-      const list = await clients.check.call('GET', `/repos/${owner}/${repo}/deployments`, { query: { environment: rec.environment, per_page: 30 } });
-      for (const d of list.status === 200 && Array.isArray(list.body) ? list.body : []) {
-        if (d.sha === rec.sha) continue;
-        const st = await clients.check.call('GET', `/repos/${owner}/${repo}/deployments/${d.id}/statuses`);
-        if (st.status === 200 && Array.isArray(st.body) && st.body[0]?.state === 'success' && /^[0-9a-f]{40}$/.test(d.sha ?? '')) { base = d.sha; break; }
+    // fix-050: the base is the newest deployment of the environment (by created_at, at most DEPLOY_BASE_PAGES pages of 100) at another
+    // commit whose latest status (by created_at) is success; a list or a statuses answer that cannot be read is a refusal that names
+    // it (the render would otherwise show the whole tree as if no deployment were known)
+    const at = (x) => { const t = Date.parse(x?.created_at ?? ''); return Number.isFinite(t) ? t : -Infinity; };
+    const list = [];
+    for (let page = 1; page <= DEPLOY_BASE_PAGES; page += 1) {
+      const path = `/repos/${owner}/${repo}/deployments`;
+      let r;
+      try { r = await clients.check.call('GET', path, { query: { environment: rec.environment, per_page: 100, page } }); } catch (e) { r = { status: null, error: e.message }; }
+      if (r.status !== 200 || !Array.isArray(r.body)) return { error: `the deployments of ${rec.environment} cannot be read (GET ${path} page ${page}: ${httpOf(r)}): the base of the difference is not known` };
+      list.push(...r.body);
+      if (r.body.length < 100) break;
+    }
+    let base = null;
+    for (const d of list.filter((x) => isOid(x?.sha) && x.sha !== rec.sha).sort((x, y) => at(y) - at(x))) {
+      const path = `/repos/${owner}/${repo}/deployments/${d.id}/statuses`;
+      let st;
+      try { st = await clients.check.call('GET', path, { query: { per_page: 100 } }); } catch (e) { st = { status: null, error: e.message }; }
+      if (st.status !== 200 || !Array.isArray(st.body)) return { error: `the statuses of the deployment ${d.id} of ${rec.environment} cannot be read (GET ${path}: ${httpOf(st)}): the base of the difference is not known` };
+      const latest = [...st.body].sort((x, y) => at(y) - at(x))[0];
+      if (latest?.state === 'success') { base = d.sha; break; }
+    }
+    let changes = null;
+    if (base) {
+      try { changes = changedPaths(await fetchTreeListing(clients.check, { owner, repo }, await commitTreeOid(clients.check, { owner, repo }, base)), entries.map((e) => ({ path: e.path, mode: e.mode, oid: e.object }))); } catch (e) {
+        return { error: `the tree of the last successful deployment ${base} of ${rec.environment} cannot be read (${e.message}): the difference is not known` };
       }
-      if (base) changes = changedPaths(await fetchTreeListing(clients.check, { owner, repo }, await commitTreeOid(clients.check, { owner, repo }, base)), entries.map((e) => ({ path: e.path, mode: e.mode, oid: e.object })));
-    } catch (e) {
-      log(`deploy: the last successful deployment of ${rec.environment} cannot be read (${e.message}); the whole tree is rendered`);
-      base = null; changes = null;
     }
     return { material: { kind: 'deploy', body: { ...deployMaterial(rec), base_sha: base, changes, files: entries.length } } };
   };
   const deployMaterialOf = async ({ body, k, ts, fail: no }) => {
+    // fix-050: this request's ref is set anew (a ref of an earlier request with the same package is not read again)
+    deployRefs.delete(k);
     const binding = (body.get('package').get('bindings') ?? [])[body.get('binding_index')];
     const want = binding instanceof Map ? binding.get('action_digest') : null;
     // the run is named by the binding's atomicity domain (two runs of one commit to one environment share the action_digest)
@@ -489,6 +510,8 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       const k = `${hex(packageDigest)}:${bindingIndex}`;
       const m = fetched.get(k) ?? null;
       fetched.delete(k);
+      // fix-050: the deployment's ref goes with its material (the scope check reads it before the render takes the material)
+      deployRefs.delete(k);
       return m;
     },
     /** hygiene-1: the tree_sha256 computed at the issuance for this package, binding and tree OID, or null. */
@@ -521,7 +544,7 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
       const both = (why) => { fail(k, why); paths.set(k, { error: why }); };
       // deploy-gate-1 (MIP-OBJ-40 deploy target): the material of a pending deployment of the gate whose binding this is
       const ts = body.get('target_scope');
-      if (ts instanceof Map && ts.has('environment')) { await deployMaterialOf({ body, k, ts, fail: (why) => fail(k, why) }); return; }
+      if (isDeployTarget(ts)) { await deployMaterialOf({ body, k, ts, fail: (why) => fail(k, why) }); return; }
       if (!(tree instanceof Uint8Array) || tree.length !== 20) { both('the request carries no git_tree_oid of 20 bytes'); return; }
       const refPath = `/repos/${owner}/${repo}/git/ref/${ref.replace(/^refs\//, '')}`;
       const head = await clients.check.call('GET', refPath);
@@ -761,17 +784,22 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   // is opened and the issuer endpoint listens; a record that does not verify or does not match stops the start (E_RECEIPT_CHECKPOINT).
   // A receipt directory that does not continue the chain record is E_RECEIPT_DIR_DAMAGED at the next receipt, as before; the record is
   // then checked on its own
-  const checkpoints = openReceiptCheckpoints({ storeDir: rc.storeDir, signer: issuerSigner, chain: chainAtStart(rc.receiptDir, join(rc.storeDir, RECEIPT_CHAIN_FILE)), log });
   // hotfix-011: the issuer's alerts and audit records also into alerts.jsonl and audit.jsonl next to the store (event-journal.js)
-  // fix-041: opened right after the checkpoints, before the store and the re-attestation check: a record continued at this start is
-  // alerted also when the start then stops (E_REATTESTATION_REQUIRED), since the next start finds the record continued and says nothing
-  iss.config = { ...iss.config, journal: eventJournal({ dir: rc.storeDir, onError: (e, stream) => log(`journal: a line of ${stream}.jsonl was not written (${e.message}); the record stays in memory`) }) };
+  // fix-041: opened before the store and the re-attestation check: a record continued at this start is alerted also when the start
+  // then stops (E_REATTESTATION_REQUIRED). fix-050 (review-041): opened before the checkpoints, and the alert of a continued record is
+  // its own durable line written before the continued line (beforeContinue): when it cannot be written the start stops and nothing is
+  // continued, so the next start finds the record as it was and alerts then
+  const journal = eventJournal({ dir: rc.storeDir, onError: (e, stream) => log(`journal: a line of ${stream}.jsonl was not written (${e.message}); the record stays in memory`) });
+  iss.config = { ...iss.config, journal };
+  const checkpointFile = join(rc.storeDir, RECEIPT_CHECKPOINTS_FILE);
   // release-021-1: a checkpoint record continued at this start (missing over a chain with receipts, or one line behind) is one alert,
   // as anchor_unavailable is; the start goes on as before
-  if (checkpoints.continued) {
-    const { kind, receipt_count: receiptCount, chain_head: chainHead } = checkpoints.continued;
-    iss.alert(kind, { receipt_count: receiptCount, chain_head: chainHead, message: kind === 'checkpoint_missing' ? `${checkpoints.file} was missing; the record begins again at the current head` : `${checkpoints.file} was one checkpoint behind the receipt chain; continued from the last receipt's iat` });
-  }
+  const beforeContinue = ({ kind, receipt_count: receiptCount, chain_head: chainHead }) => {
+    const entry = { kind, detail: { receipt_count: receiptCount, chain_head: chainHead, message: kind === 'checkpoint_missing' ? `${checkpointFile} was missing; the record begins again at the current head` : `${checkpointFile} was one checkpoint behind the receipt chain; continued from the last receipt's iat` }, at: iss.now() };
+    try { appendJsonl(journal.paths.alerts, entry); } catch (e) { throw new CheckpointError(`the ${kind} alert cannot be written (${journal.paths.alerts}: ${e.message}): the record is not continued`); }
+    iss.alerts.push(entry);
+  };
+  const checkpoints = openReceiptCheckpoints({ storeDir: rc.storeDir, signer: issuerSigner, chain: chainAtStart(rc.receiptDir, join(rc.storeDir, RECEIPT_CHAIN_FILE)), log, beforeContinue });
   const pidFile = started.pidFile;
   // the persisted store, the controller from its epoch, the registration with the owner's re-attestation
   const { store, fresh } = openFileStore({
@@ -818,6 +846,9 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
       return lease;
     },
     now, clock: trusted, anchorGrace: iss.policy.payload.get('anchor_grace'), mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload, targetScope,
+    // fix-050 (MIP-PROTO-24): the consumer's own aud, matched to the Permit's at the consumption (the deployment gate's too; the merge
+    // path's hosted check matches it as well)
+    aud: `${config.apps.check.appId}:${config.apps.check.installationId}`,
     activate: async (m) => {
       // live-6: the issuer's reason goes to the issuer side's own log only, never to the consumption point or the check run (the
       // reason can name a canary hit, MIP-PROTO-17); no jti and no task_id in the line, as in the permit rejected line
