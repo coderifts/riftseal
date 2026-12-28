@@ -1,4 +1,5 @@
-// Covers: MIP-CONF-964, MIP-CONF-965, MIP-CONF-966 (fix-050, MIP 1.2ba, MIP-GIT-32, MIP-PROTO-24, MIP-PROTO-46): the deployment gate in
+// Covers: MIP-CONF-964, MIP-CONF-965, MIP-CONF-966 (fix-050, MIP 1.2ba, MIP-GIT-32, MIP-PROTO-24, MIP-PROTO-46), MIP-CONF-981 and
+// MIP-CONF-994 (hook-gate-1 and hook-gate-2, MIP 1.2bb: the statuses' pages; a policy signed by 0.5.1): the deployment gate in
 // the hosted world (the P3 mock GitHub, the runtime from files through the command code): the deploy translator's base (the
 // environment's deployments by created_at over at most three pages, the latest status of each by created_at; an unreadable list is a
 // named refusal, not the whole tree), the consumption point's aud, and the deploy target and its ref at the issuer.
@@ -166,4 +167,15 @@ test('MIP-CONF-981 the deploy translator\'s base reads a deployment\'s statuses 
       shas = { base };
     },
   });
+});
+
+test('MIP-CONF-994 the hosted deployment gate under a policy signed by 0.5.1 (the ten translator digests, no hook/1): the deploy Permit is issued as before (the issuer renders deploy/1), nothing asks for a new signature', async () => {
+  const LIST_051 = BUILTINS.filter((t) => t.kind !== 'hook').map(translatorDigest);
+  assert.equal(LIST_051.length, 10);
+  await served(async ({ gw, d, svc }) => {
+    const runId = await deliver(gw);
+    const m = await permitOn(gw, d, svc, runId);
+    assert.equal(m.status, 200, `${m.body?.get?.('code')} ${m.body?.get?.('hint')}`);
+    assert.equal(m.material.kind, 'deploy');
+  }, { policy: (p) => { PINNED_POLICY(p); p.set('translator_digests', LIST_051); return p; } });
 });

@@ -26,9 +26,9 @@ HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bb — wire 
 
 RELEASE = ("the items of section 17.12: the Claude Code hook gate, a PreToolUse command hook as a consumption point on the developer's "
            "machine (the new area HOOK, section 6.1, the rules MIP-HOOK-1…MIP-HOOK-9; the hook target of MIP-OBJ-40 and MIP-PROTO-46; "
-           "MIP-DEF-19; the decisions U-225 and U-226), the review items of the deployment gate (MIP-GIT-32: the event's ref and the "
+           "MIP-DEF-19; the decisions U-225, U-226 and U-227; the gate's own approver instance, init and check), the review items of the deployment gate (MIP-GIT-32: the event's ref and the "
            "statuses' pages; MIP-GIT-35: a dispatched record by the store's record), the issuer's refusal of a target_scope that is no "
-           "MIP-OBJ-40 shape (MIP-PROTO-46), and the new tests MIP-CONF-968…MIP-CONF-988; outside the 2.1 table")
+           "MIP-OBJ-40 shape (MIP-PROTO-46), and the new tests MIP-CONF-968…MIP-CONF-994; outside the 2.1 table")
 
 SRC_HOOKS = "code.claude.com/docs/en/hooks (measured 2026-12-27 and 2026-12-28)"
 SRC_CODE_MODE = "code.claude.com/docs/en/code-mode (measured 2026-12-27 and 2026-12-28)"
@@ -82,8 +82,10 @@ HOOK_RULES = [
     ("| MIP-HOOK-5 | MUST | The gate's window: a pending record lives at most `RIFTSEAL_HOOK_WAIT_S` seconds (default 300, 1 to 3600), "
      "then the hook exits 2 as MIP-HOOK-4 says, and a Permit that comes after the window is not consumed. The window is shorter than the "
      "approver service's request lifetime (900 s), which stays as it is. The PreToolUse settings entry is `type` `command`, `onFailure` "
-     "`\"block\"`, `timeout` at least the window + 30 s and not `async`; the documentation says that without `onFailure` a hook that "
-     f"times out does not block the call outside Code Mode. | 1.2bb; {SRC_HOOKS}; {SRC_CODE_MODE} |"),
+     "`\"block\"`, `timeout` at least the window + 30 s and not `async`, with PostToolUse and PostToolUseFailure entries of the same hook; "
+     "its matchers are `Bash|Edit|Write|REPL` and, as a second group, `mcp__.*` (a matcher with a regular-expression character is "
+     "not anchored, so one group would also match other tools); the documentation says that without `onFailure` a hook that times "
+     f"out does not block the call outside Code Mode. | 1.2bb; {SRC_HOOKS}; {SRC_CODE_MODE} |"),
     ("| MIP-HOOK-6 | MUST NOT | The hook gate's receipt does not claim more than the decision: the hook runs with the developer's rights "
      "and from the developer's settings file, the developer can turn it off (`disableAllHooks`, the entry removed), and the gate does "
      "not measure that. Its receipt is `enforcement: observe` with `proves` at most `decision`, "
@@ -108,13 +110,13 @@ N_MUST_NOT = sum(1 for r in HOOK_RULES if " | MUST NOT | " in r[:28])
 HOOK_TRACE = [
     "| MIP-HOOK-1 | MUST | MIP-CONF-968, MIP-CONF-983 | hook-gate | — | T1, T22 | issuer |",
     "| MIP-HOOK-2 | MUST | MIP-CONF-968, MIP-CONF-973, MIP-CONF-974 | hook-gate | — | T3 | consumption point |",
-    "| MIP-HOOK-3 | MUST | MIP-CONF-975, MIP-CONF-976, MIP-CONF-983 | hook-gate | — | T12 | issuer |",
-    "| MIP-HOOK-4 | MUST | MIP-CONF-968, MIP-CONF-969, MIP-CONF-971, MIP-CONF-972, MIP-CONF-979, MIP-CONF-984, MIP-CONF-988 | hook-gate | — | T1, T22 | consumption point |",
-    "| MIP-HOOK-5 | MUST | MIP-CONF-970, MIP-CONF-985 | hook-gate | — | T1, T22 | consumption point |",
+    "| MIP-HOOK-3 | MUST | MIP-CONF-975, MIP-CONF-976, MIP-CONF-983, MIP-CONF-994 | hook-gate | — | T12 | issuer |",
+    "| MIP-HOOK-4 | MUST | MIP-CONF-968, MIP-CONF-969, MIP-CONF-971, MIP-CONF-972, MIP-CONF-979, MIP-CONF-984, MIP-CONF-988, MIP-CONF-989, MIP-CONF-992 | hook-gate | — | T1, T22 | consumption point |",
+    "| MIP-HOOK-5 | MUST | MIP-CONF-970, MIP-CONF-985, MIP-CONF-990, MIP-CONF-991 | hook-gate | — | T1, T22 | consumption point |",
     "| MIP-HOOK-6 | MUST NOT | MIP-CONF-986, MIP-CONF-988 | hook-gate | — | T23 | consumption point |",
     "| MIP-HOOK-7 | MUST | MIP-CONF-977 | hook-gate | — | T13 | consumption point |",
     "| MIP-HOOK-8 | MUST | MIP-CONF-974 | hook-gate | — | T1 | consumption point |",
-    "| MIP-HOOK-9 | MUST | MIP-CONF-987 | hook-gate | — | T12 | issuer |",
+    "| MIP-HOOK-9 | MUST | MIP-CONF-987, MIP-CONF-993 | hook-gate | — | T12 | issuer |",
 ]
 
 CONF_ROWS = [
@@ -139,6 +141,12 @@ CONF_ROWS = [
     (986, "measurement", "T23", "The receipt's ceiling with a clean inventory at issuance and at consumption: writers_outside_executor_at_consumption null, no INVENTORY_CLEAN, OBSERVE_ONLY, assurance and enforcement observe, proves decision (MIP-HOOK-6)."),
     (987, "negative", "T12", "A hook package no pending tool call names gets no Permit (E_NO_TRANSLATOR naming the material source), and the package of a consumed call is no material again (MIP-HOOK-9)."),
     (988, "positive", "T22", "The runner from a hook directory: an invalid configuration or window stops it by name, a fresh store until the owner signs the re-attestation; then a PreToolUse through the bin is consumed (exit 0), the Permit's inventory_state unknown (MIP-HOOK-4, MIP-HOOK-6)."),
+    (989, "positive", "T22", "The real approver path, every part its own process: the runner and the gate's approver service, the PreToolUse in a child process waits while the approvers decide on the approver page with software keys (the nonce from the runner's /v1/approval on loopback, the records over the agent API's mTLS), exits 0; the PostToolUse writes the receipt, the verifier reads its bundle with exit 0, hook.json says same_machine true and key_class B (MIP-HOOK-4, U-227)."),
+    (990, "negative", "T22", "riftseal-hook init: a new hook directory (0700, keys 0600), hook-config.json, approver.env, no settings file written; the printed hooks: three events, two matcher groups each, type command with the bin's absolute path, onFailure \"block\", timeout RIFTSEAL_HOOK_WAIT_S + 30; an existing directory or one inside the project is exit 2 and nothing is written (MIP-HOOK-5)."),
+    (991, "negative", "T22", "riftseal-hook check (b): the printed settings pass; a PreToolUse handler without onFailure \"block\", with a short timeout or async, a missing PostToolUse or PostToolUseFailure entry, or another bin, fail naming it (MIP-HOOK-5)."),
+    (992, "negative", "T22", "riftseal-hook check on the real path: (a) to (e) PASS, (f) --live gates a real call decided on the approver page and the receipt is read with exit 0, the two optional steps SKIP without their option; with the services down (c) and (d) FAIL and (f) is not run (MIP-HOOK-4)."),
+    (993, "negative", "T12", "riftseal-hook check (e) and (a): a mandate without the hook workload or a signed list without hook/1 FAILs naming riftseal-provision sign; a CLAUDE_PROJECT_DIR that is not the workspace FAILs (MIP-HOOK-9)."),
+    (994, "negative", "T12", "A policy and mandate signed by 0.5.1 (ten translator digests, no hook/1) on this code: the git/3 and deploy/1 bindings render and the hosted deploy Permit is issued as before; a hook binding has no translator and a PreToolUse is refused, exit 2 (MIP-HOOK-3, MIP-XLT-9)."),
 ]
 CONF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | 1.2bb |" for n, kind, t, text in CONF_ROWS)
 NEW_CONF = [f"MIP-CONF-{n}" for n, _, _, _ in CONF_ROWS]
@@ -195,6 +203,13 @@ U_226 = ("| U-226 | decision (wording) | MIP-HOOK-9, MIP-XLT-10 (hook-gate-1): t
          "record with the developer's rights; MIP-XLT-10's configured material source is that record. The render the approvers see is "
          "of the call as the hook received it; that Claude Code then runs this input is not measured by the gate, and the receipt "
          "says `REQUEST_DISPATCHED` with `enforcement: observe`. |")
+U_227 = ("| U-227 | decision (wording) | MIP-HOOK-4, MIP-HOOK-9, MIP-SOLO-9 (hook-gate-2): the hook gate's approver. The approver service of "
+         "the hook gate is its own instance: its approval nonces come from the gate's issuer (POST /v1/approval on 127.0.0.1, mTLS under "
+         "the gate's local CA), and that issuer measures the approvals against the instance's RP ID and page origin. An approver instance "
+         "serves one issuer, so a deployment with the GitHub path and the hook gate runs two. `riftseal-hook init` writes the gate's key "
+         "and certificate material and the approver's environment file; the owner's objects come from the owner (MIP-DIV-21). A policy "
+         "and a mandate signed before 1.2bb keep serving the git and deploy targets; only the hook target needs them signed again with "
+         "hook/1's digest and the hook workload. |")
 
 ITEMS_17_12 = [
     ("HOOK", "normative", "MIP-HOOK-1…MIP-HOOK-9 (section 6.1): the hook target, the hook binding, the hook/1 translator and no automatic "
@@ -206,9 +221,11 @@ ITEMS_17_12 = [
     ("Definitions", "wording", "MIP-DEF-19: the hook gate is a consumption point"),
     ("GIT", "normative", "MIP-GIT-32: the event's ref, the statuses' pages; MIP-GIT-35: a dispatched record by the store's record"),
     ("Threats", "wording", "T22: the hook gate's point is decision-side, the tool's effect after it is not modeled"),
-    ("Decisions", "normative", "U-225: the hook target and hook.json outside the 2.1 table; U-226: the material from the consumer"),
-    ("Tests", "normative", "MIP-CONF-968…MIP-CONF-988: the hook gate's paths, refusals, window, renders, same-machine mode, scope, "
-     "stdin, bin, settings, ceiling, material source and runner; the three deployment gate review items; the target_scope shapes"),
+    ("Decisions", "normative", "U-225: the hook target and hook.json outside the 2.1 table; U-226: the material from the consumer; "
+     "U-227: the gate's own approver instance and the signing for the hook target only"),
+    ("Tests", "normative", "MIP-CONF-968…MIP-CONF-994: the hook gate's paths, refusals, window, renders, same-machine mode, scope, "
+     "stdin, bin, settings, ceiling, material source and runner; the three deployment gate review items; the target_scope shapes; "
+     "the real approver path, init, check, a mandate signed by 0.5.1"),
 ]
 
 EDITS = [
@@ -254,7 +271,7 @@ def apply(ba_text):
     text = AV._after_line(text, "| MIP-GIT-37 | MUST | The status reports", "\n".join(HOOK_INTRO + HOOK_RULES))
     text = AV._after_line(text, "| MIP-GIT-37 | MUST | MIP-CONF-947", "\n".join(HOOK_TRACE))
     text = AV._after_line(text, "| MIP-CONF-967 | ", CONF_LINES)
-    text = AV._after_line(text, "| U-224 | ", U_225 + "\n" + U_226)
+    text = AV._after_line(text, "| U-224 | ", U_225 + "\n" + U_226 + "\n" + U_227)
     for prefix, ids in TRACES:
         text = _add_to_trace(text, prefix, ids)
     for t, prefix in T_PREFIX.items():
@@ -267,7 +284,7 @@ def apply(ba_text):
 
 
 def adjust_stats(stats):
-    """hook-gate-1: 1.2bb adds MIP-HOOK-1…MIP-HOOK-9 (eight MUST, one MUST NOT) and 21 tests (MIP-CONF-968…MIP-CONF-988)."""
+    """hook-gate-1: 1.2bb adds MIP-HOOK-1…MIP-HOOK-9 (eight MUST, one MUST NOT); with hook-gate-2, 27 tests (MIP-CONF-968…MIP-CONF-994)."""
     kw = dict(stats["keywords"])
     kw["MUST"] = kw.get("MUST", 0) + N_MUST
     kw["MUST NOT"] = kw.get("MUST NOT", 0) + N_MUST_NOT

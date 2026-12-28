@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { hookWaitOf, hookSettingsIssue, HOOK_WAIT_DEFAULT_S, HOOK_WAIT_MAX_S } from '../src/hook/service.js';
 import { hookBinding, sealPackage, pathDigest } from '../src/executor/package.js';
 import { descriptorOf } from '../src/xlt/registry.js';
-import { startHookRunner, HOOK_CONFIG_FORMAT, HookRunnerError } from '../src/hook/runner.js';
+import { startHookRunner, HOOK_CONFIG_FORMAT, HOOK_FILES, HookRunnerError } from '../src/hook/runner.js';
 import { hookWorld, preInput, postInput, send, fakeApprover, HOOK_XLT } from './p9/hook-world.js';
 import { makeWorld, seal, issue, M, SPIFFE, DB_SCOPE, TARGET_SCOPE, reattestation } from './p2a/world.js';
 
@@ -136,7 +136,7 @@ test('MIP-CONF-988 the runner from a hook directory (riftseal-hook serve): an in
   const hw = hookWorld();
   const dir = join(hw.home, 'runner');
   try {
-    mkdirSync(join(dir, 'keys'), { recursive: true });
+    mkdirSync(join(dir, '.coderifts', 'keys'), { recursive: true });
     const K = hw.K;
     const config = { format: HOOK_CONFIG_FORMAT, workload_id: SPIFFE, aud: hw.iss.config.aud, workspace: hw.workspace, same_machine: true, approver: { port: 1, rp_id: 'approver.riftseal.test' } };
     writeFileSync(join(dir, 'hook-config.json'), JSON.stringify({ ...config, same_machine: 'yes' }));
@@ -146,15 +146,16 @@ test('MIP-CONF-988 the runner from a hook directory (riftseal-hook serve): an in
     const start = (env = {}) => startHookRunner({ hookDir: dir, env, now: hw.now, approver, log: (t) => lines.push(t) });
     await assert.rejects(start(), (e) => e instanceof HookRunnerError && /hook-config\.json is not a riftseal-hook-config\/1 object/.test(e.message));
     writeFileSync(join(dir, 'hook-config.json'), JSON.stringify(config));
-    writeFileSync(join(dir, 'owner-public.pem'), K.owner.publicKey.export({ type: 'spki', format: 'pem' }));
-    writeFileSync(join(dir, 'keys', 'issuer-signing.pem'), K.issuer.privateKey.export({ type: 'pkcs8', format: 'pem' }));
-    writeFileSync(join(dir, 'keys', 'executor-signing.pem'), K.executor.privateKey.export({ type: 'pkcs8', format: 'pem' }));
-    writeFileSync(join(dir, 'policy.cose'), hw.policyBytes);
-    writeFileSync(join(dir, 'mandate.cose'), hw.mandateBytes);
+    // hook-gate-2: the key files in the runtime's layout (HOOK_FILES)
+    writeFileSync(join(dir, HOOK_FILES.ownerKey), K.owner.publicKey.export({ type: 'spki', format: 'pem' }));
+    writeFileSync(join(dir, HOOK_FILES.issuerKey), K.issuer.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    writeFileSync(join(dir, HOOK_FILES.executorKey), K.executor.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    writeFileSync(join(dir, HOOK_FILES.policy), hw.policyBytes);
+    writeFileSync(join(dir, HOOK_FILES.mandate), hw.mandateBytes);
     await assert.rejects(start({ RIFTSEAL_HOOK_WAIT_S: '4000' }), /RIFTSEAL_HOOK_WAIT_S must be a whole number of seconds from 1 to 3600/);
     let ids = null;
     await assert.rejects(start(), (e) => { ids = /counter_id ([0-9a-f]+) and chain_id ([0-9a-f]+)/.exec(e.message); return /^E_REATTESTATION_REQUIRED: the store was provisioned now/.test(e.message); });
-    writeFileSync(join(dir, 'store-reattestation.cose'), reattestation(K.owner, { counterId: Buffer.from(ids[1], 'hex'), chainId: Buffer.from(ids[2], 'hex') }));
+    writeFileSync(join(dir, HOOK_FILES.reattestation), reattestation(K.owner, { counterId: Buffer.from(ids[1], 'hex'), chainId: Buffer.from(ids[2], 'hex') }));
     const r = await start();
     try {
       lazy.api = fakeApprover({ iss: r.service.iss, K, now: hw.now });

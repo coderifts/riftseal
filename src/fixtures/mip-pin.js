@@ -68,8 +68,8 @@ export const MIP_BA_FILE = 'spec/mip/riftseal-mip-v1.2ba.md';
 export const MIP_BA_SHA256 = '2da5f7c4a41d4463f1d1a9698bde2872c81e6fafc794e87714a839a9fe4a82f4';
 // MIP 1.2bb (hook-gate-1): the hook gate layer (changes12bb.py over 1.2ba, the 1.2ba annex frozen from the v0.5.1 tag), the default layer
 // of the generator: the area HOOK (section 6.1, MIP-HOOK-1…9), the hook target of MIP-OBJ-40 and MIP-PROTO-46, MIP-DEF-19, the review
-// sentences of MIP-GIT-32 and 35, U-225, U-226 and MIP-CONF-968…988. The P11 meta test, the CONF coverage, the known CONF id module, the
+// sentences of MIP-GIT-32 and 35, U-225, U-226, U-227 and MIP-CONF-968…994 (hook-gate-2: 989…994 and U-227 in the same layer). The P11 meta test, the CONF coverage, the known CONF id module, the
 // README numbers and the 5.1 table reader read it; the 1.2ba pin above is the reproduction target of MIP_LAYER=12ba. The README
 // "Implements MIP" line and the package name stay 1.2ba until the release.
 export const MIP_BB_FILE = 'spec/mip/riftseal-mip-v1.2bb.md';
-export const MIP_BB_SHA256 = 'd094efb925be054011b3214b1e942b93c877de7ffb6e53e0bb92a08f073be422';
+export const MIP_BB_SHA256 = 'e8e5de4e21bcc95c345c6dee9260eab0facd7788e8b8fb3e0b85a24193baa579';

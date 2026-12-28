@@ -5,21 +5,26 @@
 // service takes its approval nonces from this issuer's /v1/approval route, opened on loopback when the hook directory names it).
 // Rebuilt from those building blocks, not lifted out of src/issuer/github/runtime.js: that start is bound to the GitHub
 // configuration (the Apps, the check App's aud, the material source over the GitHub API, the receipt ref); only its signerOf and
-// readKey helpers are reused.
-// The hook directory:
-//   hook-config.json  { format: riftseal-hook-config/1, workload_id, aud, workspace, same_machine, approver: { port, rp_id },
-//                       issuer_listen?: "127.0.0.1:<port>" }
+// helper is reused.
+// The hook directory (hook-gate-2: the key files in the runtime's layout, .coderifts/keys/, so that the approver service of the hook
+// gate runs with the hook directory as its base and runtime directory, src/approver/service-cli.js, and reads the issuer endpoint's CA
+// where it reads the hosted runtime's; `riftseal-hook init` writes all of it except the owner's objects):
+//   hook-config.json  { format: riftseal-hook-config/1, workload_id, aud, workspace, same_machine, approver: { port (the agent API),
+//                       rp_id, origin? (the approver page's origin) }, issuer_listen?: "127.0.0.1:<port>", profile?: team | solo }
 //   owner-public.pem, policy.cose, mandate.cose, mandate-history.cose, store-reattestation.cose (after the first start)
-//   keys/issuer-signing.pem, keys/executor-signing.pem, keys/agent.key.pem, keys/agent.cert.pem, approver-ca.pem
-//   keys/issuer-tls.key.pem, keys/issuer-tls.cert.pem, keys/issuer-client-ca.pem (only with issuer_listen)
-//   store/ (the consumption store, hook-pending.json), receipts/, hook.sock
+//   .coderifts/keys/issuer-signing.pem, executor-signing.pem, hook-agent.key.pem, hook-agent.cert.pem (the service's client
+//   certificate for the approver's agent API), approver-tls.cert.pem (the approver's certificate, which the service checks)
+//   .coderifts/keys/issuer-tls.key.pem, issuer-tls.cert.pem, issuer-client-ca.pem (the /v1/approval endpoint, with issuer_listen)
+//   approver.env (the approver service's environment file), store/ (the consumption store, hook-pending.json), receipts/, hook.sock
 import { createPublicKey, createPrivateKey } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Issuer } from '../issuer/issuer.js';
 import { activateInProcess } from '../issuer/activation.js';
 import { createIssuerServer } from '../issuer/server.js';
-import { signerOf } from '../issuer/github/runtime.js';
+import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, signerOf } from '../issuer/github/runtime.js';
+import { LIVE_KEY_DIR } from '../issuer/github/config.js';
+import { APPROVER_FILES, originIssue } from '../approver/config.js';
 import { openFileStore } from '../store/soft/file-store.js';
 import { Controller } from '../store/soft/controller.js';
 import { ConsumptionPoint } from '../executor/consumption-point.js';
@@ -35,10 +40,12 @@ export const HOOK_CONFIG_FORMAT = 'riftseal-hook-config/1';
 export const HOOK_SOCKET = 'hook.sock';
 export const HOOK_STORE_ID = 'hook-store-1';
 export const HOOK_FILES = Object.freeze({
-  policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
-  issuerKey: 'keys/issuer-signing.pem', executorKey: 'keys/executor-signing.pem', agentKey: 'keys/agent.key.pem', agentCert: 'keys/agent.cert.pem', approverCa: 'approver-ca.pem',
-  issuerTlsKey: 'keys/issuer-tls.key.pem', issuerTlsCert: 'keys/issuer-tls.cert.pem', issuerClientCa: 'keys/issuer-client-ca.pem',
+  policy: RUNTIME_FILES.policy, mandate: RUNTIME_FILES.mandate, mandateHistory: RUNTIME_FILES.mandateHistory, reattestation: RUNTIME_FILES.reattestation, ownerKey: RUNTIME_FILES.ownerKey,
+  issuerKey: RUNTIME_KEYS.issuer, executorKey: RUNTIME_KEYS.executor, agentKey: `${LIVE_KEY_DIR}/hook-agent.key.pem`, agentCert: `${LIVE_KEY_DIR}/hook-agent.cert.pem`,
+  approverTlsCert: APPROVER_FILES.tlsCert, approverTlsKey: APPROVER_FILES.tlsKey, approverClientCert: APPROVER_FILES.clientCert, approverClientKey: APPROVER_FILES.clientKey,
+  issuerTlsKey: RUNTIME_KEYS.issuerTlsKey, issuerTlsCert: ISSUER_TLS_PUBLIC.cert, issuerClientCa: ISSUER_TLS_PUBLIC.clientCa, approverEnv: 'approver.env',
 });
+export const HOOK_PROFILES = Object.freeze(['team', 'solo']);
 const LEASE_SECONDS = 3600;
 
 export class HookRunnerError extends Error {
@@ -53,8 +60,16 @@ export function readHookConfig(dir) {
   try { c = JSON.parse(readFileSync(join(dir, HOOK_CONFIG_FILE), 'utf8')); } catch { throw new HookRunnerError(`${join(dir, HOOK_CONFIG_FILE)} cannot be read as JSON`); }
   const ok = c?.format === HOOK_CONFIG_FORMAT && typeof c.workload_id === 'string' && typeof c.aud === 'string' && typeof c.workspace === 'string'
     && typeof c.same_machine === 'boolean' && Number.isSafeInteger(c.approver?.port) && typeof c.approver?.rp_id === 'string'
-    && (c.issuer_listen === undefined || /^127\.0\.0\.1:\d{1,5}$/.test(c.issuer_listen));
-  if (!ok) throw new HookRunnerError(`${HOOK_CONFIG_FILE} is not a ${HOOK_CONFIG_FORMAT} object with workload_id, aud, workspace, same_machine, approver { port, rp_id } and an optional issuer_listen 127.0.0.1:<port>`);
+    && (c.issuer_listen === undefined || /^127\.0\.0\.1:\d{1,5}$/.test(c.issuer_listen))
+    && (c.approver.origin === undefined || typeof c.approver.origin === 'string') && (c.profile === undefined || HOOK_PROFILES.includes(c.profile));
+  if (!ok) throw new HookRunnerError(`${HOOK_CONFIG_FILE} is not a ${HOOK_CONFIG_FORMAT} object with workload_id, aud, workspace, same_machine, approver { port, rp_id, origin? }, an optional issuer_listen 127.0.0.1:<port> and an optional profile team or solo`);
+  // hook-gate-2: the approver page's origin is https://<rp_id>:<page port> (the approver service's own rule, D2)
+  if (c.approver.origin !== undefined) {
+    let port = null;
+    try { port = Number(new URL(c.approver.origin).port || 443); } catch { port = null; }
+    const why = originIssue(c.approver.origin, c.approver.rp_id, port);
+    if (why) throw new HookRunnerError(`${HOOK_CONFIG_FILE}: approver.origin: ${why}`);
+  }
   return c;
 }
 
@@ -81,7 +96,11 @@ export async function startHookRunner(o) {
   const iss = new Issuer({
     signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
     // MIP-HOOK-6: the soft store is observe only, and the inventory of the developer's machine is not read (never clean)
-    config: { aud: config.aud, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [HOOK_POINT_ID]: { kind: 'hook_gate', storeId: HOOK_STORE_ID } } },
+    // hook-gate-2: the approvals are measured against the approver's RP ID and page origin (MIP-SOLO-9), the profile the operator names
+    config: {
+      aud: config.aud, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [HOOK_POINT_ID]: { kind: 'hook_gate', storeId: HOOK_STORE_ID } },
+      rpId: config.approver.rp_id, profile: config.profile ?? 'team', ...(config.approver.origin ? { approvalOrigin: config.approver.origin } : {}),
+    },
   });
   const policyBytes = read(HOOK_FILES.policy);
   const mandateBytes = read(HOOK_FILES.mandate);
@@ -108,7 +127,7 @@ export async function startHookRunner(o) {
     lease: () => { if (now() >= lease.expiresAt - 120) lease = controller.acquire(HOOK_STORE_ID, lease.holder, { store }); return lease; },
     activate: async (m) => { const { status, body, hint } = activateInProcess(iss, m); if (hint) log(`activation rejected (issuer): ${hint}`); return { status, body }; },
   });
-  const approver = o.approver ?? approverAgentClient({ port: config.approver.port, rpId: config.approver.rp_id, ca: read(HOOK_FILES.approverCa), key: read(HOOK_FILES.agentKey), cert: read(HOOK_FILES.agentCert) });
+  const approver = o.approver ?? approverAgentClient({ port: config.approver.port, rpId: config.approver.rp_id, ca: read(HOOK_FILES.approverTlsCert), key: read(HOOK_FILES.agentKey), cert: read(HOOK_FILES.agentCert) });
   const service = new HookService({
     iss, cp, executorKey, executorKid: executorSigner.kid, workloadId: config.workload_id, workspace, file: join(storeDir, HOOK_PENDING_FILE), receiptDir: join(dir, 'receipts'),
     waitS, now, sleep: o.sleep, approver, sameMachine: config.same_machine, owner: ownerPin(ownerKey), issuerKey: issuerSigner,

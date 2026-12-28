@@ -28,13 +28,15 @@ What each part contains:
 
 ## Run the issuer and an executor locally
 
-There is no packaged daemon yet. The reference components are libraries that the tests start in-process, and the end-to-end
-tests are the runnable examples:
+The hook gate's runner, `riftseal-hook serve` ([The Claude Code hook gate](hook-gate.md)), is the first
+issuer that runs without GitHub. The other paths are unchanged: their reference components are libraries
+that the tests start in-process, and the end-to-end tests are the runnable examples:
 
 | What | Where | Run |
 |---|---|---|
 | Issuer over HTTPS with mutual TLS (MIP-WIRE-18, MIP-PROTO-7), executor stub: seal, Permit, activation, consumption, receipt, countersignature, offline verification | `src/issuer/server.js`, `src/executor/stub.js`, test world `test/p2a/` | `node --test test/executor.test.js` |
 | Git pre-receive / post-receive hook, run by you, and its hook service (MIP-GIT) | `bin/riftseal-git-hook.js`, `src/git-hook/` | `node --test test/git-hook.test.js` |
+| Claude Code hook gate: `init`, `serve` (issuer, store, `cp-hook-1`, the unix socket), `pre`, `post` and `check`, with its own approver instance (MIP-HOOK) | `bin/riftseal-hook.js`, `src/hook/`, `src/xlt/hook.js` | `node --test test/hook-gate.test.js test/hook-gate-2.test.js test/hook-gate-3.test.js` |
 | MCP/HTTP broker: outbound bytes checked against the sealed binding (MIP-WIRE-8), egress classification (MIP-MCP). A library: no `serve` or `bin/` command constructs it. Measured (audit-4): a path with CR, LF, a space, `?` or `#` is `E_PATH` before the seal and before the send (nothing sent, the Permit not consumed); an interactive pattern without a Permit is held; the secrets are in no return value, log or error (the sent log keeps header names and the first 8 hex digits of the SHA-256 of each secret value as the vault returns it); the response's set-cookie and secret headers are handles of the broker's vault, the response body is not redacted, only the headers; a forward checks the bytes it sends. Response secrets (Set-Cookie and declared secret response headers) become handles for the agent; in this release a handle is not redeemed back into an outgoing request, so a request that carries one is sent with the handle token, not the secret | `src/broker/`, `src/adapter/mcp/` | `node --test test/broker-e2e.test.js test/mcp-adapter.test.js test/audit-4-broker.test.js` |
 | DB adapter on real PostgreSQL: the (b′) path, the pinned TLS transport (MIP-DB-15), the ceiling `proves: request` (MIP-DB-12) | `src/db/` | `node --test test/db-adapter.test.js` (Docker) |
 

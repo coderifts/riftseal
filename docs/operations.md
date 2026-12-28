@@ -636,3 +636,24 @@ upgrade is the one of 0.4.0 above with `v0.5.1` in step 2.
   protected branch at the event; the deployment of an older commit, a rollback to an earlier one
   included, is rejected by name with one `deploy_rejected` alert, and no Permit is offered for it
   (MIP-GIT-32).
+
+## Upgrading a deployment to 0.6.0
+
+The code of this release implements MIP 1.2bb; the 2.1 table version stays 1.2av. A policy and a mandate
+signed for 0.5.1 are not signed again for the GitHub path: the ten translator modules (file-diff 1 and 2,
+git 2 and 3, dependency 1, http-api 1 and 2, sql 1 and 2, deploy 1) are byte for byte those of 0.5.1, so
+the digests the mandate pins are the same, and the git and the deploy bindings render as before
+(MIP-CONF-994). The hook/1 translator is new: under a mandate without its digest a hook binding has no
+translator, and the hook gate refuses every call (exit 2) until the owner signs the policy and the
+mandate again with `riftseal-provision sign`, which names the change ("the signed mandate pins other
+translator digests than this code's translators") ([The Claude Code hook
+gate](hook-gate.md#2-the-owners-objects)). The hosted runtime changed, so `serve` is started again on the
+new code, as for 0.5.1 above.
+
+- The deployment gate rejects a deployment at its event when the event's ref is not
+  `refs/heads/<scope.branch>`, also when its commit is the branch's head, with one `deploy_rejected`
+  alert `not_branch_ref` (MIP-GIT-32).
+- A deployment record whose callback was taken goes on by the store's record of its jti: ATTEMPTED is
+  committed before the receipt is written (MIP-GIT-35).
+- The deploy translator's base reads a deployment's statuses over at most three pages of 100, as its
+  deployments (MIP-GIT-32).
