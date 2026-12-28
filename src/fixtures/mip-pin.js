@@ -70,6 +70,6 @@ export const MIP_BA_SHA256 = '2da5f7c4a41d4463f1d1a9698bde2872c81e6fafc794e87714
 // of the generator: the area HOOK (section 6.1, MIP-HOOK-1…9), the hook target of MIP-OBJ-40 and MIP-PROTO-46, MIP-DEF-19, the review
 // sentences of MIP-GIT-32 and 35, U-225, U-226, U-227 and MIP-CONF-968…994 (hook-gate-2: 989…994 and U-227 in the same layer). The P11 meta test, the CONF coverage, the known CONF id module, the
 // README numbers and the 5.1 table reader read it; the 1.2ba pin above is the reproduction target of MIP_LAYER=12ba. The README
-// "Implements MIP" line and the package name stay 1.2ba until the release.
+// "Implements MIP" line and the package name 1.2bb from 0.6.0 on.
 export const MIP_BB_FILE = 'spec/mip/riftseal-mip-v1.2bb.md';
 export const MIP_BB_SHA256 = 'e8e5de4e21bcc95c345c6dee9260eab0facd7788e8b8fb3e0b85a24193baa579';
