@@ -51,7 +51,9 @@ function checkScope(iss, req, ctx) {
  * `ref` = `refs/heads/<scope.branch>`, the repo on the hosted path `repository_full_name` = `scope.repo`, on the self-hosted path
  * `repo_url_hash` is that of the canonical form of `scope.repo` (MIP-OBJ-40); for an MCP/HTTP target `host` ∈ `scope.hosts`
  * (lowercase, exact match). Other targets (DB, CI) are outside this rule. On mismatch E_MANDATE_SCOPE (`field_path: target_scope`),
- * without a Permit or lease.
+ * without a Permit or lease. hook-gate-1 (MIP 1.2bb): a hook target {workspace_hash, tool_name} (MIP-HOOK-1) is bound by the mandate's
+ * scope.workloads alone (checkScope: the hook service's workload); no other mandate field binds it. A map that is none of the shapes of
+ * MIP-OBJ-40 (git, deploy, hook, MCP/HTTP with a host, DB with dsn_hash, CI with ci_oidc_digest) is refused by name, not let through.
  */
 function checkTargetScope(iss, req) {
   const ts = req.get('target_scope');
@@ -69,6 +71,8 @@ function checkTargetScope(iss, req) {
     if (ref !== `refs/heads/${scope.get('branch')}`) deny(`the deployment's ref ${ref ?? '(no pending deployment is the binding)'} is outside the mandate scope.branch`);
     return;
   }
+  // hook-gate-1 (MIP-PROTO-46 hook branch, MIP-HOOK-1): the workload check of checkScope is the hook target's whole mandate binding
+  if (isHookTarget(ts)) return;
   const git = ts.has('repository_id') || ts.has('repo_url_hash');
   if (git) {
     if (ts.get('ref') !== `refs/heads/${scope.get('branch')}`) deny('the ref is outside the mandate scope.branch');
@@ -83,7 +87,12 @@ function checkTargetScope(iss, req) {
   if (ts.has('host')) {
     const host = String(ts.get('host'));
     if (!(scope.get('hosts') ?? []).map((h) => String(h).toLowerCase()).includes(host.toLowerCase())) deny('the host is outside the mandate scope.hosts');
+    return;
   }
+  // hook-gate-1 (hook-measure): the DB and the CI target by name stay outside this rule; any other map is no target of MIP-OBJ-40
+  if (ts.has('dsn_hash') || ts.has('ci_oidc_digest')) return;
+  const keys = [...ts.keys()].map((k) => String(k)).sort().join(', ') || 'none';
+  deny(`the target_scope (keys: ${keys}) is none of the MIP-OBJ-40 shapes: git, deploy, hook, MCP/HTTP (host), DB (dsn_hash), CI (ci_oidc_digest)`);
 }
 
 /**
@@ -94,7 +103,8 @@ function checkTargetScope(iss, req) {
  */
 function checkPathScope(iss, req) {
   const ts = req.get('target_scope');
-  if (!(ts instanceof Map) || isDeployTarget(ts) || !(ts.has('repository_id') || ts.has('repo_url_hash'))) return null;
+  // hook-gate-1: a hook target has no tree the issuer reads (MIP-HOOK-1); the path scope is not its check
+  if (!(ts instanceof Map) || isDeployTarget(ts) || isHookTarget(ts) || !(ts.has('repository_id') || ts.has('repo_url_hash'))) return null;
   const list = iss.mandate.payload.get('scope').get('visible_paths');
   const idx = req.get('binding_index');
   const deny = (hint) => { throw new Rejection('E_MANDATE_SCOPE', { fieldPath: `package.bindings[${idx}]`, hint }); };
@@ -220,6 +230,11 @@ function recordInteractiveUse(iss, req) {
  * deploy-gate-1 (MIP-OBJ-40 deploy target): a target_scope that names an environment. fix-050: the three keys of the deploy target
  * (repository_id, installation_id, environment) and no git `ref`; a target_scope with an environment and a ref is no deploy target.
  */
+/** hook-gate-1 (MIP 1.2bb, MIP-HOOK-1): a hook target has exactly the keys workspace_hash (bstr 32) and tool_name (tstr), nothing else. */
+export const HOOK_TARGET_KEYS = Object.freeze(['tool_name', 'workspace_hash']);
+export const isHookTarget = (ts) => ts instanceof Map && ts.size === HOOK_TARGET_KEYS.length && HOOK_TARGET_KEYS.every((k) => ts.has(k))
+  && typeof ts.get('tool_name') === 'string' && ts.get('workspace_hash') instanceof Uint8Array && ts.get('workspace_hash').length === 32;
+
 export const isDeployTarget = (ts) => ts instanceof Map && ['repository_id', 'installation_id', 'environment'].every((k) => ts.has(k)) && !ts.has('ref');
 
 /** MIP-UI-1 / MIP-UI-3: an automatic Permit only for an idempotent, exact, F2 pattern named in the mandate. */
@@ -265,10 +280,13 @@ function decide(iss, req, d, st) {
     // deploy-gate-1 (MIP 1.2az, MIP-GIT-33): a deploy target takes no automatic Permit (the deployment protection rule's callback is
     // neither idempotent nor reversible); its decision is human, also under an interactive pattern the mandate allows
     const deployTarget = isDeployTarget(req.get('target_scope'));
-    const auto = !deployTarget && autoAllowed(iss, req.get('interactive')) && (st.render?.autoEligible ?? true);
+    // hook-gate-1 (MIP 1.2bb, MIP-HOOK-3): a hook target takes no automatic Permit either (the tool call is neither idempotent nor
+    // reversible, MIP-UI-1, the pattern of MIP-GIT-33)
+    const hookTarget = isHookTarget(req.get('target_scope'));
+    const auto = !deployTarget && !hookTarget && autoAllowed(iss, req.get('interactive')) && (st.render?.autoEligible ?? true);
     const r = auto ? { veto: false, satisfied: true, approvals: [] } : verifyApprovals(iss, req, d);
     if (r.veto) { st.state = 'VETOED'; throw new Rejection('E_PRECONDITION_FAILED', { fieldPath: 'approvals', hint: 'veto: no Permit is created (MIP-PROTO-5)' }); }
-    if (!r.satisfied) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: auto ? '' : deployTarget ? 'human approval required: a deploy target takes no automatic Permit (MIP-GIT-33)' : 'human approval required (MIP-UI-1)', retryable: true, nextAction: 'human' });
+    if (!r.satisfied) throw new Rejection('E_HUMAN_PENDING', { fieldPath: 'approvals', hint: auto ? '' : deployTarget ? 'human approval required: a deploy target takes no automatic Permit (MIP-GIT-33)' : hookTarget ? 'human approval required: a hook target takes no automatic Permit (MIP-HOOK-3)' : 'human approval required (MIP-UI-1)', retryable: true, nextAction: 'human' });
     Object.assign(st, { decisionAt: now, state: 'WAITING', approvals: r.approvals, auto });
     iss.leases.enqueue(st.domain, hex(d), { decisionAt: now, vetoUntil: now + iss.config.vetoWindow, waitUntil: now + iss.config.vetoWindow + iss.config.leaseQueueMax });
   }

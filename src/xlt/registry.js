@@ -23,6 +23,7 @@ import { renderFileDiff2 } from './file-diff-2.js';
 import { renderGit3 } from './git-3.js';
 import { renderSql2 } from './sql-2.js';
 import { renderDeploy } from './deploy.js';
+import { renderHook } from './hook.js';
 
 /** audit-7-f1: the code of a material that is no preimage of the binding action_digest (MIP-XLT-10): render.js and material.js. */
 export const MATERIAL_MISMATCH = 'E_MATERIAL_MISMATCH';
@@ -56,6 +57,9 @@ export const BUILTINS = Object.freeze([
   // deploy-gate-1 (MIP 1.2az, U-223): the deploy translator of the deployment gate; a mandate or policy signed before it does not list
   // its digest, so a deploy binding is not rendered there until the owner signs again (the provisioning signs BUILTINS)
   { kind: 'deploy', version: '1', type: 'F1', forms: ['request'], render: renderDeploy, source: './deploy.js' },
+  // hook-gate-1 (MIP 1.2bb, MIP-HOOK-3, U-225): the hook translator of the Claude Code hook gate; as with the deploy translator, a mandate
+  // or policy signed before it does not list its digest, so a hook binding is not rendered there until the owner signs again
+  { kind: 'hook', version: '1', type: 'F1', forms: ['request'], render: renderHook, source: './hook.js' },
 ]);
 
 /** The newest built-in translator of a kind (the version the agent lists and the provisioning signs). */

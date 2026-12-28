@@ -911,11 +911,16 @@ export class GithubMock {
     return [200, list.slice((page - 1) * per, page * per).map(({ statuses, ...d }) => d)];
   }
 
-  /** fix-050: newest first, or `statusOrder` 'oldest-first' (the docs name no order; the gate sorts by created_at). */
-  deploymentStatuses({ m }) {
+  /**
+   * fix-050: newest first, or `statusOrder` 'oldest-first' (the docs name no order; the gate sorts by created_at). hook-gate-1
+   * (review-051): the pages of the list (per_page, default 30, at most 100, and page), as listDeployments.
+   */
+  deploymentStatuses({ m, query }) {
     const d = (this.#repoOf(m).deployments ?? []).find((x) => x.id === Number(m[2]));
     if (!d) throw new HttpError(404, 'Not Found');
-    return [200, this.statusOrder === 'oldest-first' ? d.statuses.slice() : d.statuses.slice().reverse()];
+    const list = this.statusOrder === 'oldest-first' ? d.statuses.slice() : d.statuses.slice().reverse();
+    const per = Math.min(Number(query.per_page ?? 30), 100); const page = Number(query.page ?? 1);
+    return [200, list.slice((page - 1) * per, page * per)];
   }
 
   createCheckRun({ m, body, who }) {

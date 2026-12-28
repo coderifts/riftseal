@@ -1,7 +1,7 @@
 // Machine reading of the MIP 2.1 field table and the 5.1 output table (the English MIP 1.2as) (per object: field path, key, CBOR type) for the schema generator
 // and for measuring the fixtures against the table. 2.1 is normative (MIP-SEAL-24): the schema mirrors it.
 import { readFileSync } from 'node:fs';
-import { MIP_AT_FILE, MIP_BA_FILE as MIP_AZ_FILE } from './mip-pin.js'; // fix-050: the current edition 1.2ba
+import { MIP_AT_FILE, MIP_BB_FILE as MIP_AZ_FILE } from './mip-pin.js'; // hook-gate-1: the current edition 1.2bb; fix-050: 1.2ba
 
 const mipUrl = (file) => new URL(`../../${file ?? MIP_AT_FILE}`, import.meta.url);
 const NON_COSE = {

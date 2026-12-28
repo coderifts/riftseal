@@ -474,10 +474,17 @@ export function hostedMaterialSource({ iss, config, clients, log = () => {}, now
     let base = null;
     for (const d of list.filter((x) => isOid(x?.sha) && x.sha !== rec.sha).sort((x, y) => at(y) - at(x))) {
       const path = `/repos/${owner}/${repo}/deployments/${d.id}/statuses`;
-      let st;
-      try { st = await clients.check.call('GET', path, { query: { per_page: 100 } }); } catch (e) { st = { status: null, error: e.message }; }
-      if (st.status !== 200 || !Array.isArray(st.body)) return { error: `the statuses of the deployment ${d.id} of ${rec.environment} cannot be read (GET ${path}: ${httpOf(st)}): the base of the difference is not known` };
-      const latest = [...st.body].sort((x, y) => at(y) - at(x))[0];
+      // hook-gate-1 (review-051): the statuses over at most DEPLOY_BASE_PAGES pages of 100, as the deployments (the latest by created_at
+      // can be on any page: the docs name no order)
+      const statuses = [];
+      for (let page = 1; page <= DEPLOY_BASE_PAGES; page += 1) {
+        let st;
+        try { st = await clients.check.call('GET', path, { query: { per_page: 100, page } }); } catch (e) { st = { status: null, error: e.message }; }
+        if (st.status !== 200 || !Array.isArray(st.body)) return { error: `the statuses of the deployment ${d.id} of ${rec.environment} cannot be read (GET ${path} page ${page}: ${httpOf(st)}): the base of the difference is not known` };
+        statuses.push(...st.body);
+        if (st.body.length < 100) break;
+      }
+      const latest = [...statuses].sort((x, y) => at(y) - at(x))[0];
       if (latest?.state === 'success') { base = d.sha; break; }
     }
     let changes = null;

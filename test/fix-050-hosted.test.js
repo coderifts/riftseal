@@ -145,3 +145,25 @@ test('MIP-CONF-966 the deploy target at the issuer: a target_scope is one only w
     assert.equal(svc.integ.iss.config.xlt.deployRef(pd, 0), null, 'the ref is taken with the material');
   });
 });
+
+test('MIP-CONF-981 the deploy translator\'s base reads a deployment\'s statuses over at most three pages of 100: the latest status by created_at, a success on the second page behind 100 failures, makes it the base', async () => {
+  let shas = null;
+  await served(async ({ gw, d, svc }) => {
+    const runId = await deliver(gw);
+    const m = await permitOn(gw, d, svc, runId);
+    assert.equal(m.status, 200, `${m.body?.get?.('code')} ${m.body?.get?.('hint')}`);
+    assert.equal(m.material.body.base_sha, shas.base, 'the latest status (page 2) is a success');
+    assert.ok(Array.isArray(m.material.body.changes));
+    const pages = gw.mock.log.filter((e) => e.method === 'GET' && /\/deployments\/\d+\/statuses$/.test(e.path)).map((e) => e.query?.page ?? null);
+    assert.ok(pages.includes(2) || pages.includes('2'), JSON.stringify(pages));
+  }, {
+    before: (gw) => {
+      const head = gw.mock.ref('refs/heads/main');
+      const base = gw.mock.addCommit({ parents: [head], files: [{ path: 'README.md', content: 'base\n' }], message: 'base' });
+      // oldest first: 149 failures, then the success, the newest status (on the second page of 100)
+      gw.mock.addDeployment({ environment: ENV, sha: base, states: [...Array.from({ length: 149 }, () => 'failure'), 'success'] });
+      gw.mock.statusOrder = 'oldest-first';
+      shas = { base };
+    },
+  });
+});

@@ -223,7 +223,11 @@ test('MIP-CONF-950 one run and environment, one jti: a second event for the same
 test('MIP-CONF-951 a deployment from another branch or from a tag gets no Permit: E_MANDATE_SCOPE (MIP-PROTO-46 deploy branch), target_scope, naming the ref', async () => {
   await served(async ({ gw, d, svc }) => {
     for (const ref of ['refs/heads/feature', 'refs/tags/v1']) {
-      const { runId } = await deliverDeploy(gw, { ref });
+      // hook-gate-1 (review-051, MIP-CONF-982): a deployment from another ref is rejected at its event now; the issuer's deploy branch
+      // is measured on a pending record of that ref kept from before (written as 0.5.1 wrote it)
+      const { runId } = await deliverDeploy(gw);
+      const key = `${runId}:${ENV}`;
+      svc.deploy.records = { ...svc.deploy.records, [key]: { ...svc.deploy.records[key], ref } };
       const p = await requestDeployPermit(gw, d, svc, runId);
       assert.equal(p.status, 422, ref);
       assert.deepEqual([p.body.get('code'), p.body.get('field_path')], ['E_MANDATE_SCOPE', 'target_scope']);

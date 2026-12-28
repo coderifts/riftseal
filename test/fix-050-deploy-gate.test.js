@@ -1,4 +1,5 @@
-// Covers: MIP-CONF-957…MIP-CONF-963 (fix-050, MIP 1.2ba, MIP-GIT-32, MIP-GIT-34, MIP-GIT-35, MIP-GIT-37): the deployment gate's state
+// Covers: MIP-CONF-957…MIP-CONF-963 (fix-050, MIP 1.2ba, MIP-GIT-32, MIP-GIT-34, MIP-GIT-35, MIP-GIT-37), MIP-CONF-980 and MIP-CONF-982
+// (hook-gate-1, MIP 1.2bb, review-051: a dispatched record by the store's record; the event's ref): the deployment gate's state
 // machine (src/executor/github-hook/deploy-gate.js) against the P3 mock GitHub, with a recording consumption point: a restart with a
 // consuming record before and after the consumption, overlapping ticks and a tick beside an offer (a slow callback), a Permit after
 // the gate's window, the commit that is not the protected branch's head, a callback URL of another host, a run that is gone, and the
@@ -244,5 +245,50 @@ test('MIP-CONF-963 the status reports are counted only when GitHub took them (20
     await g.tick();
     assert.equal(posts(w.gw, runId).length, 1, 'sent once');
     assert.ok(g.record(runId, ENV).status_reports <= DEPLOY_STATUS_REPORTS);
+  } finally { await w.close(); }
+});
+
+test('MIP-CONF-980 a dispatched record (the callback taken) whose store record is still ATTEMPTED, a restart between the 204 and the commit: the next tick commits first and then writes the receipt; a dispatched record without a store record writes no receipt', async () => {
+  const w = await world();
+  try {
+    const records = new Map();
+    const cp = recordingCp({ records });
+    const g = w.gate({ cp });
+    const a = await event(w, g);
+    const p = permitFor(w, g, a.runId);
+    const dispatched = (runId, q) => ({ ...g.record(runId, ENV), state: 'dispatched', jti: q.jti, permit: hex(q.permitBytes), post: { body: DeployGate.approvedBody(ENV, q.jti), attempts: 1, sent_at: w.gw.now(), status: 204 } });
+    // the gate stopped after the callback's 204 and before the consumption point's commit
+    g.records = { ...g.records, [`${a.runId}:${ENV}`]: dispatched(a.runId, p) };
+    records.set(p.jti, M([['state', 'ATTEMPTED']]));
+    let seen = null;
+    const write = g.writeReceipt;
+    g.writeReceipt = async (x) => { seen = records.get(p.jti).get('state'); return write(x); };
+    await g.tick();
+    assert.equal(cp.commits, 1, 'committed once');
+    assert.equal(seen, 'COMMITTED', 'the receipt after the commit');
+    assert.equal(w.receipts.length, 1);
+    assert.equal(g.record(a.runId, ENV).state, 'consumed');
+    // no store record of the jti: no receipt, the record left for the operator
+    const b = await event(w, g);
+    const q = permitFor(w, g, b.runId);
+    g.records = { ...g.records, [`${b.runId}:${ENV}`]: dispatched(b.runId, q) };
+    await g.tick();
+    assert.equal(w.receipts.length, 1);
+    assert.equal(g.record(b.runId, ENV).state, 'dispatched');
+    assert.ok(w.lines.some((l) => l.includes(`the store's record of jti ${q.jti} is missing; no receipt, left for the operator`)), w.lines.join('\n'));
+  } finally { await w.close(); }
+});
+
+test('MIP-CONF-982 a deployment whose event ref is not refs/heads/<scope.branch> is rejected at the event also when its commit is the branch\'s head: no pending record, the callback rejected naming the ref, one deploy_rejected alert not_branch_ref each', async () => {
+  const w = await world();
+  try {
+    const g = w.gate();
+    for (const ref of ['refs/tags/v1', 'refs/heads/feature']) {
+      const a = await event(w, g, { ref });
+      assert.equal(g.record(a.runId, ENV).state, 'rejected', ref);
+      assert.deepEqual(decided(w.gw, a.runId).map((x) => [x.state, x.comment]), [['rejected', `RiftSeal: the deployment's ref ${ref} is not refs/heads/main`]]);
+    }
+    assert.deepEqual(w.alerts.filter((x) => x.kind === 'deploy_rejected').map((x) => x.detail.cause), ['not_branch_ref', 'not_branch_ref']);
+    assert.deepEqual(g.pending(), []);
   } finally { await w.close(); }
 });

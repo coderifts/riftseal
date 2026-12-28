@@ -108,7 +108,9 @@ function checks(iss, req, permit, ev, p) {
   const storeIssue = storeOfActivation(iss, cp, req, ev.get('consumption_point_id'));
   if (storeIssue) return { final: false, detail: storeIssue, retry: 'none' };
   const inv = iss.config.inventory(permit.get('target_scope'));
-  if (inv === 'unknown') return { final: false, detail: 'the inventory is unknown (transient)', retry: 'allowed' };
+  // hook-gate-1 (MIP 1.2bb, MIP-HOOK-6): the hook gate reads no inventory of the developer's machine; `unknown` is its standing state
+  // there, not a transient one, so it does not stop the activation (the Permit and the receipt say unknown, never clean)
+  if (inv === 'unknown' && cp.kind !== 'hook_gate') return { final: false, detail: 'the inventory is unknown (transient)', retry: 'allowed' };
   if (inv === 'tainted') return { final: true, detail: 'the inventory is tainted' };
   return null;
 }

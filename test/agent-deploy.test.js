@@ -51,10 +51,13 @@ async function deliver(gw, ref = 'refs/heads/main') {
 }
 
 test('MIP-CONF-947, MIP-CONF-948, MIP-CONF-951 through riftseal-agent deploy: the command lists the pending deployments, gets the Permit for one through the approver service with two approvals and hands it to the gate (the callback approved, the bundle on the receipt ref read by the verifier with exit 0), declines another (state rejected, nothing consumed), and stops a deployment from another branch with E_MANDATE_SCOPE before any approval is asked', async () => {
-  await deployment({}, async ({ gw, m, statePath }) => {
+  await deployment({}, async ({ gw, m, statePath, svc }) => {
     const approved = await deliver(gw);
     const declined = await deliver(gw);
-    const feature = await deliver(gw, 'refs/heads/feature');
+    // hook-gate-1 (review-051, MIP-CONF-982): a deployment from another ref is rejected at its event now; the agent's stop is measured
+    // on a pending record of the feature branch kept from before (written as 0.5.1 wrote it)
+    const feature = await deliver(gw);
+    svc.deploy.records = { ...svc.deploy.records, [`${feature}:${ENV}`]: { ...svc.deploy.records[`${feature}:${ENV}`], ref: 'refs/heads/feature' } };
 
     // the list: the three pending deployments, each with its window
     const list = await agentDeploy(m, statePath, []);

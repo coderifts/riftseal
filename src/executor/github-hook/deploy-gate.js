@@ -198,6 +198,9 @@ export class DeployGate {
     } catch (e) {
       return this.#rejectAt(base, 'ref_unread', `RiftSeal: the head of ${this.scope.ref} cannot be read (${e.message})`, e.message);
     }
+    // hook-gate-1 (review-051, MIP-GIT-32): the event's ref is the protected branch itself; a deployment from another ref is rejected
+    // also when its commit is the branch's head (a tag or another branch on the same commit is not the protected branch's run)
+    if (payload.ref !== this.scope.ref) return this.#rejectAt(base, 'not_branch_ref', `RiftSeal: the deployment's ref ${payload.ref} is not ${this.scope.ref}`, `the event's ref is ${payload.ref}, not ${this.scope.ref}`);
     if (head !== sha) return this.#rejectAt(base, 'not_branch_head', `RiftSeal: the commit ${sha} is not the head of ${this.scope.ref} (${head})`, `the head of ${this.scope.ref} is ${head}`);
     // the commit and its tree, read through the check App (MIP-GIT-9 over the tree)
     let commit; let sha256;
@@ -405,9 +408,25 @@ export class DeployGate {
     if (rec.state === 'pending' && this.now() >= rec.deadline) out = await this.#decline(runId, environment, 'window');
     else if (rec.state === 'rejecting' && rec.post && !rec.post.sent_at && !rec.post.terminal) out = await this.#send(runId, environment);
     else if (rec.state === 'consuming') out = await this.#resume(rec);
-    else if (rec.state === 'dispatched' || rec.state === 'receipt_pending') out = await this.#receipt(rec);
+    else if (rec.state === 'dispatched' || rec.state === 'receipt_pending') out = await this.#dispatched(rec);
     if ((this.record(runId, environment)?.status_queue ?? []).length) await this.#flushStatus(runId, environment);
     return out;
+  }
+
+  /**
+   * hook-gate-1 (review-051, MIP-GIT-35): a dispatched record (the callback taken) goes on by the store's record of its jti: ATTEMPTED (a
+   * restart between the callback's 204 and the commit) is committed first, then the receipt; COMMITTED writes the receipt; any other
+   * record is left for the operator and no receipt is written.
+   */
+  async #dispatched(rec) {
+    const jti = rec.jti ? new Uint8Array(Buffer.from(rec.jti, 'hex')) : null;
+    const state = jti ? this.cp.store.recordOf(jti)?.get?.('state') ?? null : null;
+    if (state === 'ATTEMPTED') this.cp.store.commit(jti, { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
+    else if (state !== 'COMMITTED') {
+      this.log?.(`deploy: run ${rec.run_id} (${rec.environment}): the store's record of jti ${rec.jti} is ${state ?? 'missing'}; no receipt, left for the operator`);
+      return null;
+    }
+    return this.#receipt(this.record(rec.run_id, rec.environment));
   }
 
   /** fix-050: a consuming record after a restart or a failed callback, by the store's record of its jti. */

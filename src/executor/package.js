@@ -53,6 +53,25 @@ export function deployBinding({ repositoryId, environment, sha, treeSha256, doma
 }
 
 /**
+ * hook-gate-1 (MIP 1.2bb, MIP-HOOK-2): the binding of one Claude Code tool call that a PreToolUse hook gates. The action_digest is the
+ * 2.2 `action-digest` of the array ['hook', tool_name, input_digest, cwd_digest]: input_digest is the 2.2 `input` digest of the JCS
+ * bytes of tool_input (RFC 8785, any JSON number), cwd_digest the 2.2 `input` digest of the UTF-8 bytes of the canonical cwd. The
+ * atomicity domain names the session and the tool call (`claude-code:<session_id>#<tool_use_id>`).
+ */
+export const hookInputDigest = (toolInput) => digest('input', canonicalBytes(toolInput, { integersOnly: false }));
+export const pathDigest = (path) => digest('input', new TextEncoder().encode(path));
+export const hookActionDigest = ({ toolName, inputDigest, cwdDigest }) => digest('action-digest', encode(['hook', toolName, inputDigest, cwdDigest]));
+export const hookDomain = (sessionId, toolUseId) => `claude-code:${sessionId}#${toolUseId}`;
+
+export function hookBinding({ toolName, toolInput, cwd, sessionId, toolUseId }) {
+  return M([
+    ['form', 'request'], ['atomicity_domain', hookDomain(sessionId, toolUseId)], ['effect_class', 'MUTATE'], ['reversibility', 'none'],
+    ['precondition', 'atomic_on_write'], ['predicates', M([])],
+    ['action_digest', hookActionDigest({ toolName, inputDigest: hookInputDigest(toolInput), cwdDigest: pathDigest(cwd) })], ['wire_digest', null],
+  ]);
+}
+
+/**
  * MCP tools/call binding: the action_digest over the bytes of `JCS({method, name, arguments})` (MIP-WIRE-2; the JSON-RPC `jsonrpc` and `id` are not part of it).
  * The preimage carries only integers: a non-integer in the seal input is MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap fix); the JCS
  * library's own E_NUMBER code (src/jcs.js) does not escape the seal boundary. `adapters` is the sealer's adapter register (MIP-SEAL-28).
@@ -71,12 +90,24 @@ export function mcpBinding({ call, domain, precondition = 'atomic_on_write', eff
   ]);
 }
 
+const BLAST_KEYS = Object.freeze(['files', 'hunks', 'tables', 'hosts']);
+
+/** hook-gate-1: the package's blast_radius (2.1 four uints); absent: the stub's fixed 1, 1, 0, 1. */
+function blastRadius(b) {
+  if (b === undefined) return M([['files', 1], ['hunks', 1], ['tables', 0], ['hosts', 1]]);
+  if (!b || BLAST_KEYS.some((k) => !Number.isSafeInteger(b[k]) || b[k] < 0) || Object.keys(b).some((k) => !BLAST_KEYS.includes(k))) {
+    throw new SealError('E_SEAL_REJECTED', 'blast_radius is { files, hunks, tables, hosts }, each a non-negative integer');
+  }
+  return M(BLAST_KEYS.map((k) => [k, b[k]]));
+}
+
 /** The per-field salt: 16 bytes from the platform CSPRNG (MIP-OBJ-37, Node `crypto.randomBytes`). */
 export const freshSalt = () => new Uint8Array(randomBytes(16));
 
 /**
  * @param o { bindings, policyDigest, mandateDigest, workloadId, executorId, expiresAt, commitments: [{ path, value }], salt?: (i) => bytes,
- *   toolSchemaDigest?: the tools/list surface pin (P5a, src/adapter/mcp/surface.js), translators?: [{type, version, digest}] (P5b, src/xlt/) }
+ *   toolSchemaDigest?: the tools/list surface pin (P5a, src/adapter/mcp/surface.js), translators?: [{type, version, digest}] (P5b, src/xlt/),
+ *   blastRadius?: { files, hunks, tables, hosts } (hook-gate-1: the consumer's own count; default 1, 1, 0, 1 as before) }
  */
 export function sealPackage(o) {
   const salts = o.commitments.map((_, i) => (o.salt ? o.salt(i) : freshSalt()));
@@ -88,7 +119,7 @@ export function sealPackage(o) {
     ['translators', o.translators ?? [M([['type', 'F1'], ['version', '1'], ['digest', digest('input', new TextEncoder().encode('translator-f1'))]])]],
     ['policy_digest', o.policyDigest], ['mandate_digest', o.mandateDigest], ['tool_schema_digest', o.toolSchemaDigest ?? digest('input', new TextEncoder().encode('tool-schema'))],
     ['workload_id', o.workloadId], ['executor_id', o.executorId], ['size', o.bindings.length],
-    ['blast_radius', M([['files', 1], ['hunks', 1], ['tables', 0], ['hosts', 1]])], ['test_result', null], ['expires_at', o.expiresAt],
+    ['blast_radius', blastRadius(o.blastRadius)], ['test_result', null], ['expires_at', o.expiresAt],
     ['commitments', o.commitments.map((c, i) => digest('salted-commitment', encode([salts[i], c.path, c.value])))],
   ]);
   // the structural part of the pre-seal checker (MIP-SEAL-17, src/sealer/structure.js): runs on every seal

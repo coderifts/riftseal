@@ -5,7 +5,7 @@
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { requestActionDigest } from '../broker/canonical.js';
-import { deployActionDigest, gitActionDigest } from '../executor/package.js';
+import { deployActionDigest, gitActionDigest, hookActionDigest, hookInputDigest, pathDigest } from '../executor/package.js';
 import { oidBytes, OID_REASON } from '../git-oid.js';
 import { MATERIAL_MISMATCH, XltError } from './registry.js';
 
@@ -44,6 +44,14 @@ export function materialDigest(kind, m) {
     const sha = oidBytes(m.sha);
     if (!sha || typeof m.environment !== 'string') throw new XltError(MATERIAL_MISMATCH, `the deploy material's sha: ${OID_REASON}, or no environment (MIP-XLT-10)`);
     return deployActionDigest({ repositoryId: m.repository_id, environment: m.environment, sha, treeSha256: hexBytes(m.tree_sha256) });
+  }
+  if (kind === 'hook') {
+    // hook-gate-1 (MIP 1.2bb, MIP-HOOK-2): the digest covers tool_name, the JCS of tool_input and the canonical cwd (src/executor/package.js)
+    const object = m?.tool_input !== null && typeof m?.tool_input === 'object' && !Array.isArray(m.tool_input);
+    if (typeof m?.tool_name !== 'string' || !object || typeof m.cwd !== 'string') throw new XltError(MATERIAL_MISMATCH, 'the hook material is { tool_name, tool_input (an object), cwd } (MIP-XLT-10)');
+    let inputDigest;
+    try { inputDigest = hookInputDigest(m.tool_input); } catch (e) { throw new XltError(MATERIAL_MISMATCH, `the hook material's tool_input has no JCS form: ${e.message} (MIP-XLT-10)`); }
+    return hookActionDigest({ toolName: m.tool_name, inputDigest, cwdDigest: pathDigest(m.cwd) });
   }
   return kindActionDigest(kind, m);
 }
