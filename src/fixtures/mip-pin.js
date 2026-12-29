@@ -76,6 +76,6 @@ export const MIP_BB_SHA256 = 'e8e5de4e21bcc95c345c6dee9260eab0facd7788e8b8fb3e0b
 // MIP 1.2bc (fix-060): the fixes of the 0.6.1 round (changes12bc.py over 1.2bb, the 1.2bb annex frozen from the v0.6.0 tag), the default
 // layer of the generator: MIP-HOOK-4, MIP-HOOK-5, MIP-HOOK-7 and MIP-PROTO-46 (review-060), U-228, U-229 and MIP-CONF-995…1006. The P11
 // meta test, the CONF coverage, the known CONF id module, the README numbers and the 5.1 table reader read it; the 1.2bb pin above is
-// the reproduction target of MIP_LAYER=12bb. The README "Implements MIP" line and the package name stay 1.2bb until the release.
+// the reproduction target of MIP_LAYER=12bb. From 0.6.1 on the README "Implements MIP" line and the package name 1.2bc.
 export const MIP_BC_FILE = 'spec/mip/riftseal-mip-v1.2bc.md';
 export const MIP_BC_SHA256 = '4aefee6708f58625ca473235c63bebddfcf6d8d3b20e95ec4b5d3a1b0a95b32b';

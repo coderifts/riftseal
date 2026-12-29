@@ -657,3 +657,25 @@ new code, as for 0.5.1 above.
   committed before the receipt is written (MIP-GIT-35).
 - The deploy translator's base reads a deployment's statuses over at most three pages of 100, as its
   deployments (MIP-GIT-32).
+
+## Upgrading a deployment to 0.6.1
+
+0.6.1 implements MIP 1.2bc, a fix release over 0.6.0 with the same 2.1 table version 1.2av. There is no
+new App permission and no new event (`src/issuer/github/config.js` is that of 0.6.0). The policy and the
+mandate are not signed again: the ten translator modules and hook/1 are byte for byte those of 0.6.0
+(`src/xlt` has no change), so the digests the mandate pins are the same. The hosted runtime
+(`src/issuer/github`, `src/executor/github-hook`) has no change. The hook gate's runner changed, so
+`riftseal-hook serve` is started again on the 0.6.1 code.
+
+- The records a 0.6.0 `riftseal-hook serve` left in `store/hook-pending.json` go on at the first tick
+  (every 15 s) by the store's record of their jti ([After a stop](hook-gate.md#after-a-stop)): a
+  consuming record is attempted when the store holds the consumption, and refused with one
+  `hook_rejected` alert when it does not (the Permit was not consumed). An attempted record whose store
+  record is COMMITTED has no observed outcome in a 0.6.0 file, so it is left for the operator, and the
+  log names its jti.
+- A pending record whose window ended while the service was stopped is refused at the tick with one
+  `hook_rejected` alert. A `hook-pending.json` that cannot be read stops `riftseal-hook serve` with
+  `E_STORE_FILE` naming the file.
+- A record is receipted only when the verifier reads its receipt with exit 0; otherwise it stays
+  `receipt_pending`, naming the receipt and the verdict, with one `hook_receipt_failed` alert, an alert
+  kind that is new in 0.6.1.

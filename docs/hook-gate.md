@@ -4,7 +4,7 @@ The hook gate puts a RiftSeal decision in front of a Claude Code tool call, on t
 PreToolUse command hook hands the call to the gate's service; the approvers decide on the call as the
 gate renders it; the gate consumes the Permit and lets Claude Code's own permission flow go on. The
 receipt proves the decision and not the effect, and the developer can turn the hook off. The rules are
-MIP-HOOK-1 to MIP-HOOK-9 (MIP 1.2bb, section 6.1), with the decisions U-225, U-226 and U-227.
+MIP-HOOK-1 to MIP-HOOK-9 (MIP 1.2bc, section 6.1), with the decisions U-225, U-226 and U-227.
 
 The hook gate's runner, `riftseal-hook serve`, runs its own issuer, store and consumption point
 (`cp-hook-1`) without GitHub. Its approver is a second instance of `riftseal-approver serve` with its own
@@ -198,4 +198,6 @@ One PASS, FAIL or SKIP line per step, then a SUMMARY; exit 0 only without a FAIL
 
 A policy and a mandate signed for 0.5.1 keep serving the git and the deploy targets on this code; only
 the hook gate needs them signed again ([Upgrading a deployment to
-0.6.0](operations.md#upgrading-a-deployment-to-060)).
+0.6.0](operations.md#upgrading-a-deployment-to-060)). From 0.6.0 nothing is signed again, and the records
+a 0.6.0 service left go on as [After a stop](#after-a-stop) says ([Upgrading a deployment to
+0.6.1](operations.md#upgrading-a-deployment-to-061)).
