@@ -458,7 +458,7 @@ test('MIP-CONF-1026 riftseal-gitea init and check (MIP-FORGE-7): init writes a n
     assert.throws(() => initGiteaDir({ giteaDir: dir, server: 'https://gitea.test', repo: 'o/r', tokenFile, tlsKey: pem, listen: '127.0.0.1:8452', now: gw.now, out: () => {} }), (e) => e instanceof GiteaInitError && /exists: init does not write over a gate directory/.test(e.message));
     const check = async () => { const lines = []; const r = await runGiteaCheck({ giteaDir: dir, live: true, transport: gw.mock.transport(), out: (t) => lines.push(t) }); return { ...r, text: lines.join('') }; };
     let c = await check();
-    assert.match(c.text, /^FAIL \(f\) webhook: no active webhook sends to http:\/\/127\.0\.0\.1:8452\/riftseal\/gitea$/m);
+    assert.match(c.text, /^FAIL \(f\) webhook: no active webhook sends to http:\/\/127\.0\.0\.1:8452\/riftseal\/gitea \(see docs\/gitea-gate\.md#the-gitea-side\)$/m);
     await gw.client.call('POST', '/repos/o/r/hooks', { body: { type: 'gitea', config: { url: 'http://127.0.0.1:8452/riftseal/gitea', content_type: 'json' }, events: ['pull_request', 'push'], active: true } });
     c = await check();
     for (const s of ['(a) config', '(b) tls', '(c) token: the token is the user riftseal-bot', '(d) repo: Repository.id 4242', '(e) protect', '(f) webhook', '(g) inventory: 0 writer(s)']) assert.match(c.text, new RegExp(`^PASS ${s.replace(/[()]/g, '\\$&')}`, 'm'), c.text);
@@ -467,7 +467,7 @@ test('MIP-CONF-1026 riftseal-gitea init and check (MIP-FORGE-7): init writes a n
     gw.mock.protections.set('main', { ...gw.mock.protections.get('main'), block_admin_merge_override: false });
     gw.mock.faults.push({ path: /\/keys$/, status: 500 });
     c = await check();
-    assert.match(c.text, /^FAIL \(e\) protect: block_admin_merge_override is false: the repository admins merge without the status, and the receipts carry no INVENTORY_CLEAN$/m);
+    assert.match(c.text, /^FAIL \(e\) protect: block_admin_merge_override is false: the repository admins merge without the status, and the receipts carry no INVENTORY_CLEAN \(see docs\/gitea-gate\.md#the-gitea-side\)$/m);
     assert.match(c.text, /^FAIL \(g\) inventory: the inventory cannot be read \(the deploy keys: GET \/repos\/o\/r\/keys: HTTP 500: injected\): unknown$/m);
     assert.equal(c.exitCode, 1);
   });

@@ -30,6 +30,8 @@ import { WEBHOOK_PATH } from './webhook.js';
 export const GITEA_INIT_PORTS = Object.freeze({ page: 8449, agent: 8450, issuer: 8451 });
 export const GITEA_WORKLOAD = 'spiffe://riftseal.com/workload/gitea-gate';
 export const GITEA_AUD = 'riftseal:cp-gitea-1';
+/** gitea-gate-2: the docs section of the Gitea side (the protection, the context, the bot's token and its scopes, the webhook). */
+export const GITEA_SIDE_DOC = 'docs/gitea-gate.md#the-gitea-side';
 export const CHECK_STEPS = Object.freeze(['(a) config', '(b) tls', '(c) token', '(d) repo', '(e) protect', '(f) webhook', '(g) inventory', '(h) live']);
 
 export class GiteaInitError extends Error {
@@ -91,7 +93,11 @@ export function initGiteaDir(o) {
 export async function runGiteaCheck(o) {
   const rows = [];
   const word = (pass) => (pass === 'skip' ? 'SKIP' : pass ? 'PASS' : 'FAIL');
-  const row = (step, pass, detail) => { rows.push({ step, pass, detail }); o.out(`${word(pass)} ${step}: ${detail}\n`); };
+  // gitea-gate-2: a FAIL of the Gitea side (the token, the protection and its context, the webhook, or a read the token's scopes do
+  // not allow: HTTP 401 or 403) names the section of the docs that sets it up
+  const sideStep = new Set([CHECK_STEPS[2], CHECK_STEPS[4], CHECK_STEPS[5]]);
+  const pointer = (step, pass, detail) => (pass === false && (sideStep.has(step) || /HTTP 40[13]\b/.test(detail)) ? `${detail} (see ${GITEA_SIDE_DOC})` : detail);
+  const row = (step, pass, text) => { const detail = pointer(step, pass, text); rows.push({ step, pass, detail }); o.out(`${word(pass)} ${step}: ${detail}\n`); };
   let config = null; let client = null; let bot = null;
   try {
     config = readGiteaConfig(o.giteaDir);

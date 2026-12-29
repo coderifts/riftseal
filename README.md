@@ -27,6 +27,19 @@ entry mode is the software authenticator, `key_class` B, the labelled weaker mod
 and the receipt says so, since the `substitutes` of its `solo` descriptor then omit `second_hardware_key`. The strict mode is the
 solo profile with two enrolled hardware keys, `key_class` A ([The solo approver](docs/approver.md#the-solo-approver)).
 
+On a Gitea server the Gitea gate stands behind a required commit status: the protected branch requires
+the status context `riftseal`, and the gate writes it `success` only after the approvers decided on the
+pull request's head and the gate consumed the Permit. Its receipt is `enforcement: observe` and proves at
+most the decision; the merge is observed, not consumed. The receipt is verifiable without contacting the
+vendor or the operator, with the operator's published keys. The status context is not bound to an
+identity, so the gate reads its status back and names its creator. The repository admins merge without
+the status unless `block_admin_merge_override` is set, and the users and teams of the bypass allowlist
+merge without it; the receipt counts them as writers ([The Gitea gate](docs/gitea-gate.md)). The gate was
+measured against a mock of the Gitea API; a run against a real Gitea is not measured in this release.
+
+The package's commands: `riftseal-verify` (the verifier), `riftseal-hook` (the Claude Code hook gate)
+and `riftseal-gitea` (the Gitea gate).
+
 ## What is open
 
 Everything in this repository: the MIP and its generator (`spec/mip/`), the issuer, the executor-side consumption points and
@@ -107,8 +120,8 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | CONF tests measured by this repository | 916 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1999 (`npm test`, the run of 2026-12-29, gitea-gate-1, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 993 (`pytest python/tests`, the run of 2026-12-29, gitea-gate-1; a run count, not generated) |
+| JS tests | 2002 (`npm test`, the run of 2026-12-29, gitea-gate-2, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2026-12-29, gitea-gate-2; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -213,6 +226,9 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/hook-gate.md](docs/hook-gate.md): the Claude Code hook gate: its setup with `riftseal-hook init`,
   the path, the window and the settings entry, what its receipt proves and what it does not, Code Mode,
   its boundaries and `riftseal-hook check`.
+- [docs/gitea-gate.md](docs/gitea-gate.md): the Gitea gate: what its receipt proves and what it does not,
+  its setup with `riftseal-gitea init`, the Gitea side (the branch protection, the bot's token, the
+  webhook), a local Gitea for a trial, after a stop, and what is not measured.
 - [docs/operations.md](docs/operations.md): the deployment obligations, the Permit chain index, the receipt ref, the objects a refused publication leaves and the deployment gate.
 - [docs/live-deployment.md](docs/live-deployment.md): the measurements of the live solo deployment of 2026-12-07.
 - [docs/comparisons.md](docs/comparisons.md): RiftSeal next to a platform approval, gittuf, ASU, and the EMILIA Protocol and Permission Protocol.

@@ -6,7 +6,7 @@
 // the gate reads and writes: the repository's id, the protection's fields, the PR's head sha from GET, the status POST (201) and its
 // read back with the creator, and the head's tree over its pages. The gate's own path is measured on the mock (test/gitea-gate.test.js).
 // The creating routes (POST /user/repos, POST branch_protections, POST contents, POST pulls) are not measured against the swagger
-// in this release (only the GET routes and POST hooks and statuses are); a refusal names the route. Run: node --test test/p12/gitea-live.test.js
+// in this release (only the GET routes and POST hooks and statuses are); a refusal names the route. Run: npm run test:gitea-live (node --test test/p12/gitea-live.test.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,8 +16,10 @@ import { GiteaClient, spkiOf } from '../../src/forge/gitea/client.js';
 const URL_ = process.env.RIFTSEAL_GITEA_URL;
 const TOKEN = process.env.RIFTSEAL_GITEA_TOKEN;
 const KEY = process.env.RIFTSEAL_GITEA_TLS_KEY;
-const skip = !URL_ || !TOKEN || !KEY ? 'RIFTSEAL_GITEA_URL, RIFTSEAL_GITEA_TOKEN and RIFTSEAL_GITEA_TLS_KEY are not all set: no live Gitea'
-  : !URL_.startsWith('https://') ? 'RIFTSEAL_GITEA_URL is not https: the gate talks to Gitea only over https with a pinned key' : false;
+// gitea-gate-2: the SKIP names the three variables and the docs section of a local Gitea for a trial
+const LOCAL_DOC = 'docs/gitea-gate.md#a-local-gitea-for-a-trial';
+const skip = !URL_ || !TOKEN || !KEY ? `RIFTSEAL_GITEA_URL, RIFTSEAL_GITEA_TOKEN and RIFTSEAL_GITEA_TLS_KEY are not all set: no live Gitea (see ${LOCAL_DOC})`
+  : !URL_.startsWith('https://') ? `RIFTSEAL_GITEA_URL is not https: the gate talks to Gitea only over https with a pinned key (see ${LOCAL_DOC})` : false;
 
 test('gitea-live: the Gitea gate against a real Gitea (MIP-FORGE-1…MIP-FORGE-7)', { skip }, async () => {
   const spki = spkiOf(readFileSync(KEY, 'utf8'));
