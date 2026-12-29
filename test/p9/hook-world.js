@@ -80,12 +80,15 @@ export function hookWorld(o = {}) {
   hw.approver = o.approverApi ?? fakeApprover(hw, o.approver);
   const m = w.iss.mandate.payload;
   const hist = signObject(w.K.owner, 'mandate-history', M([[6, m.get(5)], ['mandate_version', m.get('mandate_version')], ['mandate_digest', w.iss.mandate.digest], ['valid_from', m.get(5)], ['previous_mandate_digest', null]]));
-  hw.service = new HookService({
+  const options = {
     iss: w.iss, cp, executorKey: w.K.executor.privateKey, executorKid: w.K.executor.kid, workloadId: o.workloadId ?? SPIFFE, workspace,
     file: join(hookDir, 'store', HOOK_PENDING_FILE), receiptDir: join(hookDir, 'receipts'), waitS: o.waitS ?? 300, now: w.now,
     sleep: async (ms) => { w.clock.t += Math.max(1, Math.ceil(ms / 1000)); }, approver: hw.approver, sameMachine: o.sameMachine ?? false,
     owner: w.K.owner, issuerKey: w.K.issuer, policyBytes: w.policyBytes, mandateBytes: w.mandateBytes, mandateHistory: [hist], inventory: () => 'clean',
-  });
+  };
+  hw.service = new HookService(options);
+  // fix-060: a restart of the service over the same pending file, store and receipt directory (the in-memory records are gone)
+  hw.restart = (over = {}) => { hw.service.stop(); hw.service = new HookService({ ...options, ...over }); return hw.service; };
   hw.serve = async () => { hw.socket = join(home, 'h.sock'); hw.server = await serveHookGate(hw.service, hw.socket); return hw.socket; };
   hw.close = async () => { hw.service.stop(); if (hw.server) await new Promise((r) => hw.server.close(r)); rmSync(home, { recursive: true, force: true }); };
   return hw;

@@ -31,7 +31,7 @@ import { ConsumptionPoint } from '../executor/consumption-point.js';
 import { approverAgentClient } from '../approver/client.js';
 import { closeServer } from '../server-close.js';
 import { coseKeyFromKeyObject, thumbprint } from '../thumbprint.js';
-import { HookService, HOOK_PENDING_FILE, HOOK_POINT_ID, HOOK_WAIT_VAR, hookWaitOf } from './service.js';
+import { HookService, HookStateError, HOOK_PENDING_FILE, HOOK_POINT_ID, HOOK_WAIT_VAR, hookWaitOf } from './service.js';
 import { hookTargetScope } from './input.js';
 import { serveHookGate } from './ipc.js';
 
@@ -128,11 +128,18 @@ export async function startHookRunner(o) {
     activate: async (m) => { const { status, body, hint } = activateInProcess(iss, m); if (hint) log(`activation rejected (issuer): ${hint}`); return { status, body }; },
   });
   const approver = o.approver ?? approverAgentClient({ port: config.approver.port, rpId: config.approver.rp_id, ca: read(HOOK_FILES.approverTlsCert), key: read(HOOK_FILES.agentKey), cert: read(HOOK_FILES.agentCert) });
-  const service = new HookService({
-    iss, cp, executorKey, executorKid: executorSigner.kid, workloadId: config.workload_id, workspace, file: join(storeDir, HOOK_PENDING_FILE), receiptDir: join(dir, 'receipts'),
-    waitS, now, sleep: o.sleep, approver, sameMachine: config.same_machine, owner: ownerPin(ownerKey), issuerKey: issuerSigner,
-    policyBytes, mandateBytes, mandateHistory: existsSync(join(dir, HOOK_FILES.mandateHistory)) ? [read(HOOK_FILES.mandateHistory)] : [], inventory: () => 'unknown', log,
-  });
+  let service;
+  try {
+    service = new HookService({
+      iss, cp, executorKey, executorKid: executorSigner.kid, workloadId: config.workload_id, workspace, file: join(storeDir, HOOK_PENDING_FILE), receiptDir: join(dir, 'receipts'),
+      waitS, now, sleep: o.sleep, approver, sameMachine: config.same_machine, owner: ownerPin(ownerKey), issuerKey: issuerSigner,
+      policyBytes, mandateBytes, mandateHistory: existsSync(join(dir, HOOK_FILES.mandateHistory)) ? [read(HOOK_FILES.mandateHistory)] : [], inventory: () => 'unknown', log,
+    });
+  } catch (e) {
+    // fix-060 (review-060 Note 5): an unreadable hook-pending.json stops serve by name (E_STORE_FILE)
+    if (e instanceof HookStateError) throw new HookRunnerError(e.message);
+    throw e;
+  }
   let issuerServer = null;
   if (config.issuer_listen) {
     const [host, port] = config.issuer_listen.split(':');

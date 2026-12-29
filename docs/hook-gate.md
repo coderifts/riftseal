@@ -91,14 +91,29 @@ both with the same `RIFTSEAL_HOOK_WAIT_S` as `init`. Then `riftseal-hook check -
    fields of Bash, Edit, Write, REPL and the `mcp__` tools. The approvers decide; the approver takes its
    nonces from the runner's `/v1/approval` on 127.0.0.1.
 4. The runner's issuer issues the Permit (a human decision: a hook target takes no automatic Permit) and
-   the gate consumes it at `cp-hook-1` (ATTEMPTED). The hook exits 0 without a decision: it never answers
-   `permissionDecision` `allow`, so Claude Code's own permission prompt stays.
+   the gate consumes it at `cp-hook-1` (ATTEMPTED). The hook exits 0 with no output, which the hooks page
+   describes as no decision to report: the call goes on through Claude Code's own permission flow, and
+   the gate never prints permissionDecision allow.
 5. Without a Permit (no decision within the window, a veto, a refusal), the hook exits 2 and prints
    `permissionDecision` `deny` with the reason, which is also on stderr; nothing is consumed, no receipt
-   is written, and one `hook_rejected` alert names the call.
+   is written, and one `hook_rejected` alert names the call. A pending record whose window ended while
+   the service was stopped gets the same alert at the service's next tick.
 6. `riftseal-hook post` with the PostToolUse or PostToolUseFailure of the same tool_use_id commits the
    record (`REQUEST_DISPATCHED`) and writes the receipt under `receipts/`; without either within the
-   window after the consumption the record is RECONCILING with one `hook_unobserved` alert.
+   window after the consumption the record is RECONCILING with one `hook_unobserved` alert. A record is
+   receipted only when the verifier reads the receipt's bundle with exit 0; otherwise it stays
+   `receipt_pending`, naming the receipt and the verdict, with one `hook_receipt_failed` alert.
+
+## After a stop
+
+The service writes each record to `store/hook-pending.json` before the store's write it leads to, and
+after a stop each record goes on by the store's record of its Permit: a record that was consuming is
+attempted when the store holds the consumption, and refused with one `hook_rejected` alert when it does
+not (the Permit was not consumed); a Post's outcome is written before the store's COMMITTED, so a call
+whose Post came is committed and its receipt written, not reported unobserved; a receipt directory is
+written once per call, and the next receipt's `receipt_seq` follows the highest directory under
+`receipts/`. A `hook-pending.json` that cannot be read stops `riftseal-hook serve` with `E_STORE_FILE`
+naming the file, because the consumed calls of the store would not go on.
 
 ## The window and the settings entry
 
@@ -108,10 +123,11 @@ consumed. The approver's request lifetime stays 900 s. The settings entry is typ
 
 Outside Code Mode, the hooks page says that on PreToolUse a command hook that times out does not block
 the tool call unless its failure blocks the action, which is what `onFailure` `"block"` sets
-(code.claude.com/docs/en/hooks, measured 2026-12-28). In Code Mode, version 2.1.329 or later, a command
-hook that times out is refused with or without `onFailure`; a hook that fails another way goes on to the
-permission checks without `onFailure`, with rare exceptions the page names, and is refused with `"block"`
-(code.claude.com/docs/en/code-mode, measured 2026-12-27 and 2026-12-28).
+(code.claude.com/docs/en/hooks, measured 2026-12-28). In Code Mode, version 2.1.329 or later, the outcome
+follows the handler's `onFailure`: unset, a hook that times out is refused and a hook that fails another
+way goes on to the permission checks, with rare exceptions the page names; with `"block"` both are
+refused; with `"continue"` both go on to the permission checks (code.claude.com/docs/en/code-mode,
+measured 2026-12-27 and 2026-12-28). The printed entries set `"block"`.
 
 ## What the receipt proves and what it does not
 
@@ -139,7 +155,7 @@ permission checks without `onFailure`, with rare exceptions the page names, and 
 | `outcome` | `ok` (PostToolUse), `failed` (PostToolUseFailure) or `unobserved` |
 | `tool_response_digest` | the 2.2 `input` digest of the JCS of `tool_response`, or of `{error, is_interrupt}` |
 | `same_machine` | the operator's statement in `hook-config.json` |
-| `key_class` | `A`, `B` or `mixed` |
+| `key_class` | `A`, `B`, `mixed` or null (an approving credential not in the mandate, or without the class A or B) |
 | `hook_source` | `unknown` |
 
 ## Code Mode
@@ -172,8 +188,8 @@ One PASS, FAIL or SKIP line per step, then a SUMMARY; exit 0 only without a FAIL
 | step | PASS when |
 |---|---|
 | (a) config | `hook-config.json` is valid and its workspace is canonical (and is `CLAUDE_PROJECT_DIR`, when that is set) |
-| (b) settings | the settings file has the PreToolUse handler of this bin and directory with `onFailure` `"block"`, a timeout of at least the window + 30 s and not `async`, and the PostToolUse and PostToolUseFailure handlers; SKIP without `--settings` (the file is only read) |
-| (c) service | `<dir>/hook.sock` answers |
+| (b) settings | the settings file has, in both matcher groups, the PreToolUse handler whose command, read as shell words, is node, this bin, `pre`, `--hook-dir` and this directory, with `onFailure` `"block"`, a timeout of at least the window + 30 s and not `async`, and the PostToolUse and PostToolUseFailure handlers of `post`; SKIP without `--settings` (the file is only read) |
+| (c) service | `<dir>/hook.sock` answers a ping, for the workspace of `hook-config.json` |
 | (d) approver | the approver's agent API answers over mTLS |
 | (e) mandate | `scope.workloads` holds the hook workload and hook/1's digest is on the signed list; else a FAIL naming `riftseal-provision sign` |
 | (f) live | with `--live`: a real PreToolUse and PostToolUse pair (a synthetic tool_use_id, the Bash command `riftseal-hook check`), decided by a human on the approver page, and the receipt's bundle read by the verifier with exit 0; SKIP without `--live` |

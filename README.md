@@ -15,8 +15,10 @@ output (MIP-VER-25). How much a receipt proves is capped by what was measured (M
 
 On GitHub the receipt writer stands behind two gates, named: the merge queue, where the hosted check on the merge group consumes the Permit of a merge, and an environment's deployment protection rule, where a waiting workflow job goes on only after the Permit of its deployment is consumed ([The deployment gate](docs/operations.md#the-deployment-gate)). A merge on GitHub is one effect among several. The git hook run by you, the MCP and HTTP broker and the DB adapter are
 consumption points of the same chain of mandate, Permit and consumption.
-On the developer's machine the Claude Code hook gate decides a tool call before it runs, with a receipt
-that proves the decision and not the effect; the developer can turn the hook off ([The Claude Code hook
+On the developer's machine the Claude Code hook gate can refuse a tool call before it runs. The hook
+exits 0 with no output, which the hooks page describes as no decision to report: the call goes on through
+Claude Code's own permission flow, and the gate never prints permissionDecision allow. Its receipt proves
+the decision and not the effect; the developer can turn the hook off ([The Claude Code hook
 gate](docs/hook-gate.md)). In this release live receipt writers stand behind the GitHub path and the hook
 gate (`riftseal-hook serve`); the receipts of the git hook, the broker and the DB adapter are written by
 the test worlds; the table in
@@ -100,12 +102,12 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 341 (`spec/mip/riftseal-mip-v1.2bb.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 888 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 884 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 341 (`spec/mip/riftseal-mip-v1.2bc.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 900 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 896 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1965 (`npm test`, the run of 2026-12-28, hook-gate-2, Node 24 and Node 22; a run count, not generated) |
+| JS tests | 1979 (`npm test`, the run of 2026-12-29, fix-060, Node 24 and Node 22; a run count, not generated) |
 | Python tests | 993 (`pytest python/tests`, the run of 2026-12-28, hook-gate-1; a run count, not generated) |
 
 ## What it does NOT prove

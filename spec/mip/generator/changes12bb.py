@@ -12,6 +12,10 @@
 # section numbers 12.1…12.9, 17.x and 18 are anchors of the generator layers and of the meta tests; the README's rule count reads the
 # `## N.` headings, so the HOOK rows count under 1–12.0. No 2.1 field row changes: spec_version stays 1.2av; no 2.2 label is added
 # (the two path digests are 2.2 `input` digests).
+# fix-060 (1.2bc): the published 1.2bb annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.6.0 tag,
+# frozen/error-codes-1.2bb.json, 488 codes), so a new or moved code in src/ changes only the 1.2bc annex (changes12bc.py) and
+# MIP_LAYER=12bb keeps reproducing 1.2bb byte for byte.
+import os
 import changes12aq as AQ
 import changes12as as AS
 import changes12av as AV
@@ -20,6 +24,14 @@ import changes12ba as BA
 
 VERSION = "1.2bb"
 OUT_NAME = "riftseal-mip-v1.2bb.md"
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2bb.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2bb snapshot (the v0.6.0 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 
 HEADER_OLD = BA.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bb — wire identifier riftseal-mip/1.0 — supersedes 1.2ba"
@@ -280,7 +292,7 @@ def apply(ba_text):
             text = AV._append_to_line(text, prefix, ids)
     t22 = [f"MIP-CONF-{n}" for n, _, tt, _ in CONF_ROWS if tt == "T22"]
     text = AV._append_to_line(text, "| T22 | propagating effect (CI, webhook) unmodeled;", t22)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

@@ -7,7 +7,8 @@
 //   riftseal-hook.js init --hook-dir <dir> --project-dir <dir> [--same-machine]   a new hook directory, and the settings entries printed
 //   riftseal-hook.js check --hook-dir <dir> [--settings <path>] [--live]          the PASS / FAIL / SKIP lines (src/hook/check.js)
 // The settings entry of `pre` is type command, onFailure "block", timeout at least RIFTSEAL_HOOK_WAIT_S + 30 s (MIP-HOOK-5). The hook
-// passes CLAUDE_PROJECT_DIR on and nothing else of its environment. No subcommand writes a settings file.
+// passes CLAUDE_PROJECT_DIR on and nothing else of its environment. No subcommand writes a settings file. fix-060: pre and post wait
+// for the service at most RIFTSEAL_HOOK_WAIT_S + 60 s (src/hook/ipc.js), then exit 2 (pre) or 1 (post).
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callHookGate } from '../src/hook/ipc.js';
@@ -78,7 +79,10 @@ if (cmd === 'serve') {
     try { name = JSON.parse(stdin)?.hook_event_name ?? null; } catch { name = null; }
     event = POST_EVENTS.includes(name) ? name : 'PostToolUse';
   }
-  const res = await callHookGate({ event, socketPath: target, stdin, projectDir: process.env.CLAUDE_PROJECT_DIR ?? null });
+  // fix-060: the hook process waits at most the window + 60 s (an invalid RIFTSEAL_HOOK_WAIT_S here: the default window; serve refuses it)
+  let waitS;
+  try { waitS = hookWaitOf(process.env[HOOK_WAIT_VAR]); } catch { waitS = hookWaitOf(undefined); }
+  const res = await callHookGate({ event, socketPath: target, stdin, projectDir: process.env.CLAUDE_PROJECT_DIR ?? null, waitS });
   if (res.stdout) process.stdout.write(res.stdout);
   if (res.stderr) process.stderr.write(res.stderr);
   process.exit(res.exit);

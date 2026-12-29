@@ -4,12 +4,15 @@
 //   (b) settings   the settings file (only read) has the PreToolUse entry of this bin and hook directory with onFailure "block", a timeout of
 //                  at least the window + 30 s and not async, and the PostToolUse and PostToolUseFailure entries of the same bin; SKIP
 //                  without --settings
-//   (c) service    the hook service answers on its socket
+//   (c) service    the hook service answers a ping on its socket, for this workspace
 //   (d) approver   the approver service's agent API answers over mTLS
 //   (e) mandate    the owner-signed mandate's scope.workloads holds the hook workload and hook/1's digest is on the signed translator list
 //   (f) live       with --live: a real PreToolUse and PostToolUse pair (a synthetic tool_use_id, the Bash command "riftseal-hook check"),
 //                  decided by a human on the approver page, and the receipt's bundle read by the verifier with exit 0; SKIP without --live
-import net from 'node:net';
+// fix-060 (MIP 1.2bc, review-060 Note 8): (b) reads each handler's command as shell words (single and double quotes, backslash; a
+// command with an unquoted shell operator or expansion is no handler of this bin) and wants node, this bin, the subcommand, --hook-dir
+// and this hook directory, word for word; each event has a handler in both matcher groups init prints (HOOK_MATCHERS). (c) sends a
+// ping and wants the pong of the workspace in hook-config.json.
 import { createPublicKey, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +22,8 @@ import { loadBundleFile, BUNDLE_FILE_NAME } from '../verifier/bundle-file.js';
 import { verifyBundle } from '../verifier/index.js';
 import { newestBuiltin, translatorDigest } from '../xlt/registry.js';
 import { canonicalPath } from './input.js';
-import { callHookGate } from './ipc.js';
+import { callHookGate, pingHookGate } from './ipc.js';
+import { HOOK_MATCHERS } from './init.js';
 import { HOOK_FILE } from './receipt.js';
 import { HOOK_FILES, HOOK_SOCKET, HookRunnerError, readHookConfig } from './runner.js';
 import { hookSettingsIssue, HOOK_WAIT_VAR, hookWaitOf } from './service.js';
@@ -28,11 +32,66 @@ export const CHECK_STEPS = Object.freeze(['(a) config', '(b) settings', '(c) ser
 export const LIVE_COMMAND = 'riftseal-hook check';
 const hex = (b) => Buffer.from(b).toString('hex');
 
+/** Characters a POSIX shell gives a meaning outside quotes; a command with one of them is not read as plain words. */
+const SHELL_OPERATORS = new Set(['|', '&', ';', '<', '>', '(', ')', '$', '`', '*', '?', '[', ']', '{', '}', '~', '#', '!', '\n', '\r']);
+
+/**
+ * fix-060: the words of a command line as a POSIX shell splits them, for the quoting init uses (shellWord: single quotes, `'\''`) and
+ * the plain forms beside it (double quotes, a backslash); null for a command it does not read as plain words.
+ */
+export function commandWords(command) {
+  const words = [];
+  let word = null;
+  let i = 0;
+  const add = (c) => { word = (word ?? '') + c; };
+  while (i < command.length) {
+    const c = command[i];
+    if (c === ' ' || c === '\t') { if (word !== null) words.push(word); word = null; i += 1; continue; }
+    if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end < 0) return null;
+      add(command.slice(i + 1, end));
+      i = end + 1;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let part = '';
+      for (; j < command.length && command[j] !== '"'; j += 1) {
+        if (command[j] === '$' || command[j] === '`') return null;
+        if (command[j] === '\\' && ['"', '\\', '$', '`'].includes(command[j + 1])) { part += command[j + 1]; j += 1; } else part += command[j];
+      }
+      if (j >= command.length) return null;
+      add(part);
+      i = j + 1;
+      continue;
+    }
+    if (c === '\\') { if (i + 1 >= command.length || command[i + 1] === '\n') return null; add(command[i + 1]); i += 2; continue; }
+    if (SHELL_OPERATORS.has(c)) return null;
+    add(c);
+    i += 1;
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+/** The directory a command names is this hook directory (the canonical path init prints, or a path to it). */
+function sameDir(named, hookDir) {
+  if (named === hookDir) return true;
+  try { return realpathSync(named) === hookDir; } catch { return false; }
+}
+
+/** fix-060: a command that runs `sub` of this bin for this hook directory: node, the bin, the subcommand, --hook-dir and the directory. */
+function runsBin(command, { binPath, hookDir, sub }) {
+  const w = typeof command === 'string' ? commandWords(command) : null;
+  return Array.isArray(w) && w.length === 5 && w[0] !== '' && w[1] === binPath && w[2] === sub && w[3] === '--hook-dir' && sameDir(w[4], hookDir);
+}
+
 /** The handlers of one event in a settings object whose command runs `sub` of this bin for this hook directory. */
 function handlersOf(settings, event, { binPath, hookDir, sub }) {
   const groups = Array.isArray(settings?.hooks?.[event]) ? settings.hooks[event] : [];
   return groups.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks.map((h) => ({ ...h, matcher: g.matcher ?? '' })) : []))
-    .filter((h) => typeof h.command === 'string' && h.command.includes(binPath) && h.command.includes(` ${sub} --hook-dir `) && h.command.includes(hookDir));
+    .filter((h) => h?.type === 'command' && runsBin(h.command, { binPath, hookDir, sub }));
 }
 
 /** (b): null or the reason, from the parsed settings object. */
@@ -41,15 +100,18 @@ export function settingsIssue(settings, { binPath, hookDir, waitS }) {
   if (!pre.length) return `no PreToolUse handler runs ${binPath} pre --hook-dir ${hookDir}`;
   const good = pre.filter((h) => hookSettingsIssue(h, waitS) === null);
   if (!good.length) return `the PreToolUse handler: ${hookSettingsIssue(pre[0], waitS)}`;
-  for (const e of ['PostToolUse', 'PostToolUseFailure']) if (!handlersOf(settings, e, { binPath, hookDir, sub: 'post' }).length) return `no ${e} handler runs ${binPath} post --hook-dir ${hookDir}`;
+  const post = {};
+  for (const e of ['PostToolUse', 'PostToolUseFailure']) {
+    post[e] = handlersOf(settings, e, { binPath, hookDir, sub: 'post' });
+    if (!post[e].length) return `no ${e} handler runs ${binPath} post --hook-dir ${hookDir}`;
+  }
+  // fix-060: both matcher groups, on each event (the exact names, and the MCP tools: a regular-expression matcher is not anchored)
+  const byEvent = { PreToolUse: good, ...post };
+  for (const [e, hs] of Object.entries(byEvent)) {
+    for (const m of HOOK_MATCHERS) if (!hs.some((h) => h.matcher === m)) return `no ${e} handler in the matcher group ${JSON.stringify(m)} runs ${binPath} ${e === 'PreToolUse' ? 'pre' : 'post'} --hook-dir ${hookDir}${e === 'PreToolUse' ? ' with onFailure "block" and the timeout' : ''}`;
+  }
   return null;
 }
-
-const connect = (path) => new Promise((ok) => {
-  const s = net.createConnection(path);
-  s.on('connect', () => { s.destroy(); ok(null); });
-  s.on('error', (e) => ok(e.code ?? e.message));
-});
 
 /** The receipt directory of a tool_use_id (its hook.json names it), or null. */
 function receiptOf(dir, toolUseId) {
@@ -95,8 +157,10 @@ export async function runHookCheck(o) {
     }
   }
   const sock = join(o.hookDir, HOOK_SOCKET);
-  const down = await connect(sock);
-  row(CHECK_STEPS[2], down === null, down === null ? `${sock} answers` : `${sock} does not answer (${down}): riftseal-hook serve --hook-dir ${o.hookDir}`);
+  const ping = await pingHookGate(sock);
+  if (ping.error) row(CHECK_STEPS[2], false, `${sock} does not answer (${ping.error}): riftseal-hook serve --hook-dir ${o.hookDir}`);
+  else if (config && ping.workspace !== config.workspace) row(CHECK_STEPS[2], false, `${sock} answers for the workspace ${ping.workspace}, not ${config.workspace}`);
+  else row(CHECK_STEPS[2], true, `${sock} answers a ping${ping.workspace ? ` for ${ping.workspace}` : ''}`);
   let approver = o.approver ?? null;
   if (!approver && config) {
     try {
@@ -133,9 +197,9 @@ async function live(o, config, waitS) {
   const base = { session_id: 'riftseal-check', cwd: config.workspace, permission_mode: 'default', tool_name: 'Bash', tool_input: { command: LIVE_COMMAND }, tool_use_id: toolUseId };
   o.out(`live: the approvers see the Bash command "${LIVE_COMMAND}" (${toolUseId}) on ${config.approver.origin ?? `the approver page of ${config.approver.rp_id}`}; waiting up to ${waitS} s\n`);
   const sock = join(o.hookDir, HOOK_SOCKET);
-  const pre = await callHookGate({ event: 'PreToolUse', socketPath: sock, stdin: JSON.stringify({ ...base, hook_event_name: 'PreToolUse' }), projectDir: config.workspace });
+  const pre = await callHookGate({ event: 'PreToolUse', socketPath: sock, stdin: JSON.stringify({ ...base, hook_event_name: 'PreToolUse' }), projectDir: config.workspace, waitS });
   if (pre.exit !== 0) return [false, `the PreToolUse was refused (exit ${pre.exit}): ${pre.stderr.trim()}`];
-  const post = await callHookGate({ event: 'PostToolUse', socketPath: sock, stdin: JSON.stringify({ ...base, hook_event_name: 'PostToolUse', tool_response: { stdout: '', stderr: '', interrupted: false } }), projectDir: config.workspace });
+  const post = await callHookGate({ event: 'PostToolUse', socketPath: sock, stdin: JSON.stringify({ ...base, hook_event_name: 'PostToolUse', tool_response: { stdout: '', stderr: '', interrupted: false } }), projectDir: config.workspace, waitS });
   if (post.exit !== 0) return [false, `the PostToolUse was not taken (exit ${post.exit}): ${post.stderr.trim()}`];
   const dir = receiptOf(o.hookDir, toolUseId);
   if (!dir) return [false, `no receipt of ${toolUseId} under ${join(o.hookDir, 'receipts')}`];

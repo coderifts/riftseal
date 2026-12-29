@@ -7,6 +7,14 @@
 //   No Permit, a refusal, or the end of the window: exit 2 with permissionDecision deny and the reason; nothing is consumed, no receipt.
 //   PostToolUse or PostToolUseFailure of the same tool_use_id → COMMITTED with the observed outcome → the receipt, its bundle and the
 //   unsigned hook.json under receipts/. No Post within the window after the consumption: RECONCILING and one hook_unobserved alert.
+// fix-060 (MIP 1.2bc, review-060): a record follows the store's record of its jti after a stop. A consuming record (the store write
+//   of the consumption is durable before the record's next write) is attempted with the store's ATTEMPTED record and refused, with one
+//   hook_rejected alert and nothing consumed, without one; a Post's observed outcome is durable before the store's COMMITTED, so an
+//   attempted record whose store record is COMMITTED is committed and its receipt written (not unobserved); a committed record whose
+//   receipt is not marked is written again, and the receipt chain reads the receipt directory (src/hook/receipt.js). A record is
+//   receipted only with the verifier's exit 0; else it stays receipt_pending with one hook_receipt_failed alert. A pending record past
+//   its window at the tick gets the hook_rejected alert of a refusal. A pending file that cannot be read stops the service
+//   (E_STORE_FILE): the store's ATTEMPTED records would not go on. The tick leaves alone the records a call is working on.
 // The hook runs with the developer's rights from the developer's settings file; the developer can turn it off (disableAllHooks, the
 // entry removed), and the gate does not measure that (MIP-HOOK-6): the receipt is `enforcement: observe`, `proves: decision`.
 import { existsSync, readFileSync } from 'node:fs';
@@ -69,6 +77,11 @@ export function denial(reason) {
 const PASS = Object.freeze({ exit: 0, stdout: '', stderr: '' });
 
 /** The blast radius of one tool call (the consumer's count, MIP-XLT-11): a file for Edit and Write, nothing counted otherwise. */
+/** fix-060 (review-060 Note 5): the pending file cannot be read; the service does not start. */
+export class HookStateError extends Error {
+  constructor(message) { super(message); this.name = 'HookStateError'; this.code = 'E_STORE_FILE'; }
+}
+
 const blastOf = (toolName) => (['Edit', 'Write'].includes(toolName) ? { files: 1, hunks: 1, tables: 0, hosts: 0 } : { files: 0, hunks: 0, tables: 0, hosts: 0 });
 
 export class HookService {
@@ -86,6 +99,8 @@ export class HookService {
     this.workspace = canonicalPath(o.workspace, 'the workspace');
     this.records = this.#load();
     this.alerts = [];
+    // fix-060: the records a call (a PreToolUse) or a tick's step is working on; the tick leaves them alone until it ends
+    this.held = new Set();
     // MIP-HOOK-9 (U-226): the issuer's material source is this service's pending record, written from the PreToolUse stdin
     this.iss.config = { ...this.iss.config, xlt: this.materialSource() };
   }
@@ -101,12 +116,15 @@ export class HookService {
     };
   }
 
+  /** fix-060 (review-060 Note 5): an unreadable pending file stops the service by name instead of starting empty. */
   #load() {
     if (!this.file || !existsSync(this.file)) return {};
-    try { return JSON.parse(readFileSync(this.file, 'utf8')); } catch (e) {
-      this.log?.(`hook: ${this.file} cannot be read (${e.message}); no pending tool call is resumed`);
-      return {};
+    let v;
+    try { v = JSON.parse(readFileSync(this.file, 'utf8')); } catch (e) { v = new Error(e.message); }
+    if (v instanceof Error || !v || typeof v !== 'object' || Array.isArray(v)) {
+      throw new HookStateError(`E_STORE_FILE: ${this.file} cannot be read as the gate's pending records (${v instanceof Error ? v.message : 'not a JSON object'}): the consumed tool calls of the store would not go on; the service does not start`);
     }
+    return v;
   }
 
   #save() { if (this.file) writeDurable(this.file, `${JSON.stringify(this.records)}\n`); }
@@ -144,6 +162,11 @@ export class HookService {
       // one tool_use_id, one decision: a second PreToolUse of it is refused and consumes nothing
       return denial(`the tool_use_id ${input.toolUseId} of this session was seen before (${this.records[call.domain].state}): one tool call has one decision`);
     }
+    this.held.add(call.domain);
+    try { return await this.#pre(input, call, workspace); } finally { this.held.delete(call.domain); }
+  }
+
+  async #pre(input, call, workspace) {
     const now = this.now();
     const rec = this.#put({
       domain: call.domain, session_id: input.sessionId, tool_use_id: input.toolUseId, tool_name: input.toolName, cwd: input.cwd,
@@ -202,6 +225,7 @@ export class HookService {
     }
   }
 
+  /** A refusal: the record refused, one hook_rejected alert, exit 2 with permissionDecision deny. */
   #refuse(domain, cause, reason) {
     const rec = this.#patch(domain, { state: 'refused', reason: cause, refused_at: this.now() });
     this.#alert('hook_rejected', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, cause, message: reason });
@@ -215,6 +239,7 @@ export class HookService {
     const tsh = targetScopeHash(own);
     const jti = hex(permit.payload.get(7));
     const evidence = activationEvidence({ jti: permit.payload.get(7), aud: permit.payload.get(3), iat: this.now(), packageDigest: permit.payload.get('package_digest'), consumptionPointId: HOOK_POINT_ID, targetScopeHash: tsh, nonce: new Uint8Array(randomBytes(32)) }, this.executorKey);
+    // the record names the jti before the store's write, so that after a stop the tick finds the store's record (fix-060)
     this.#patch(domain, { state: 'consuming', jti, permit: hex(permit.bytes) });
     const r = await this.cp.consume({
       permitBytes: permit.bytes, permit: permit.payload, evidence, targetScopeHash: tsh, ownTargetScope: own, check: 'consume', runId: null, git: null, targetKind: 'hook',
@@ -236,16 +261,31 @@ export class HookService {
       return { exit: 0, stdout: '', stderr: '' };
     }
     const failed = input.event === 'PostToolUseFailure';
-    const jti = raw(rec.jti);
-    if (this.cp.store.lastStateOf(jti) !== 'ATTEMPTED') {
-      this.log?.(`hook: ${input.event} of ${input.toolUseId}: the store's record of jti ${rec.jti} is ${this.cp.store.lastStateOf(jti)}; left for the operator`);
+    const stored = this.cp.store.lastStateOf(raw(rec.jti));
+    if (stored !== 'ATTEMPTED' && stored !== 'COMMITTED') {
+      this.log?.(`hook: ${input.event} of ${input.toolUseId}: the store's record of jti ${rec.jti} is ${stored}; left for the operator`);
       return { exit: 0, stdout: '', stderr: '' };
     }
-    this.cp.store.commit(jti, { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
     const outcome = failed ? 'failed' : 'ok';
     const responseDigestHex = responseDigest(failed ? { error: input.error, is_interrupt: input.isInterrupt } : input.toolResponse);
-    this.#patch(rec.domain, { state: 'committed', outcome, committed_at: this.now(), tool_response_digest: responseDigestHex });
-    return this.#receipt(rec.domain);
+    // fix-060 (review-060 Low 2): the observed outcome is durable before the store's COMMITTED, so a stop between the two is finished
+    // by the tick with this outcome
+    this.#patch(rec.domain, { outcome, observed_at: this.now(), tool_response_digest: responseDigestHex });
+    return this.#commitObserved(rec.domain);
+  }
+
+  /** An attempted record with its observed outcome: the store's COMMITTED (unless it is there), the record committed, the receipt. */
+  async #commitObserved(domain) {
+    const rec = this.records[domain];
+    const jti = raw(rec.jti);
+    const stored = this.cp.store.lastStateOf(jti);
+    if (stored === 'ATTEMPTED') this.cp.store.commit(jti, { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
+    else if (stored !== 'COMMITTED') {
+      this.log?.(`hook: ${rec.tool_use_id}: the store's record of jti ${rec.jti} is ${stored}; left for the operator`);
+      return { exit: 0, stdout: '', stderr: '' };
+    }
+    this.#patch(domain, { state: 'committed', committed_at: this.now() });
+    return this.#receipt(domain);
   }
 
   async #receipt(domain) {
@@ -261,37 +301,96 @@ export class HookService {
         inventory: this.inventory, rec, permit, hook,
       });
     } catch (e) {
-      this.#patch(domain, { state: 'receipt_pending', receipt_error: e.message });
-      this.log?.(`hook: the receipt of ${rec.tool_use_id} (jti ${rec.jti}) was not written: ${e.message}; retried at the next tick`);
+      this.#receiptFailed(domain, { receipt_error: e.message }, `the receipt of ${rec.tool_use_id} (jti ${rec.jti}) was not written: ${e.message}`);
       return { exit: 0, stdout: '', stderr: '' };
     }
-    this.#patch(domain, { state: 'receipted', receipt_path: receipt.path });
     this.lastReceipt = receipt;
+    // fix-060 (review-060 Note 7): receipted only when the verifier reads the receipt's bundle with exit 0
+    if (receipt.verifier.exitCode !== 0) {
+      const why = `the verifier reads the receipt ${receipt.path} with exit ${receipt.verifier.exitCode}${receipt.verifier.output?.receipt_verdict ? ` (${receipt.verifier.output.receipt_verdict})` : ''}`;
+      this.#receiptFailed(domain, { receipt_path: receipt.path, receipt_error: why }, `the receipt of ${rec.tool_use_id} (jti ${rec.jti}): ${why}`);
+      return { exit: 0, stdout: '', stderr: '' };
+    }
+    this.#patch(domain, { state: 'receipted', receipt_path: receipt.path, receipt_error: null });
     return { exit: 0, stdout: '', stderr: '' };
+  }
+
+  /** A receipt not written, or not read with exit 0: receipt_pending with the reason, one hook_receipt_failed alert per record. */
+  #receiptFailed(domain, fields, message) {
+    const rec = this.#patch(domain, { state: 'receipt_pending', ...fields });
+    this.log?.(`hook: ${message}; retried at the next tick`);
+    if (rec.receipt_alerted) return;
+    this.#patch(domain, { receipt_alerted: true });
+    this.#alert('hook_receipt_failed', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, path: rec.receipt_path ?? null, message });
   }
 
   /**
    * The window's end and the retries: a consumed call without its Post within the window after the consumption is RECONCILING with
-   * one hook_unobserved alert; a receipt not written is written again.
+   * one hook_unobserved alert; a receipt not written is written again. fix-060: a record goes on by the store's record of its jti
+   * (a consuming record, an attempted one whose Post was observed, a committed one without its receipt), a pending record past its
+   * window is refused with one hook_rejected alert, and the records a call is working on are left alone.
    */
   async tick() {
     const out = [];
-    for (const rec of Object.values(this.records)) {
-      if (rec.state === 'attempted' && this.now() >= rec.attempted_at + this.waitS) {
-        const jti = raw(rec.jti);
-        if (this.cp.store.lastStateOf(jti) === 'ATTEMPTED') this.cp.store.reconcile(jti, this.cp.lease());
-        this.#patch(rec.domain, { state: 'reconciling', outcome: 'unobserved' });
-        this.#alert('hook_unobserved', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, message: `no PostToolUse or PostToolUseFailure within ${this.waitS} s after the consumption: RECONCILING` });
-        out.push({ domain: rec.domain, state: 'RECONCILING' });
-      } else if (rec.state === 'pending' && this.now() >= rec.deadline) {
-        this.#patch(rec.domain, { state: 'refused', reason: 'window' });
-        out.push({ domain: rec.domain, state: 'REFUSED' });
-      } else if (rec.state === 'receipt_pending') {
-        await this.#receipt(rec.domain);
-        out.push({ domain: rec.domain, state: this.records[rec.domain].state.toUpperCase() });
-      }
+    for (const domain of Object.keys(this.records)) {
+      if (this.held.has(domain)) continue;
+      this.held.add(domain);
+      try {
+        const r = await this.#tickOne(domain);
+        if (r) out.push({ domain, state: r });
+      } finally { this.held.delete(domain); }
     }
     return out;
+  }
+
+  /** One record at the tick. @returns the new state's name (upper case) or null */
+  async #tickOne(domain) {
+    const rec = this.records[domain];
+    if (rec.state === 'consuming') return this.#resume(rec);
+    if (rec.state === 'attempted') {
+      const jti = raw(rec.jti);
+      const stored = this.cp.store.lastStateOf(jti);
+      // fix-060 (review-060 Low 2): the Post was observed (its outcome is durable) and the record stopped before it was committed
+      if (rec.outcome && (stored === 'ATTEMPTED' || stored === 'COMMITTED')) { await this.#commitObserved(domain); return this.records[domain].state.toUpperCase(); }
+      if (stored === 'COMMITTED') {
+        this.log?.(`hook: ${rec.tool_use_id}: the store's record of jti ${rec.jti} is COMMITTED and the record has no observed outcome; left for the operator`);
+        return null;
+      }
+      if (this.now() < rec.attempted_at + this.waitS) return null;
+      if (stored === 'ATTEMPTED') this.cp.store.reconcile(jti, this.cp.lease());
+      this.#patch(domain, { state: 'reconciling', outcome: 'unobserved' });
+      this.#alert('hook_unobserved', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, message: `no PostToolUse or PostToolUseFailure within ${this.waitS} s after the consumption: RECONCILING` });
+      return 'RECONCILING';
+    }
+    if (rec.state === 'pending' && this.now() >= rec.deadline) {
+      // fix-060 (review-060 Note 4): the refusal of the window, with its hook_rejected alert, as a PreToolUse that is still waiting gives
+      this.#refuse(domain, 'window', `no decision within ${this.waitS} s`);
+      return 'REFUSED';
+    }
+    // fix-060 (review-060 Low 3): a committed record whose receipt is not marked (a stop after the receipt directory's rename) goes on
+    if (rec.state === 'receipt_pending' || rec.state === 'committed') {
+      await this.#receipt(domain);
+      return this.records[domain].state.toUpperCase();
+    }
+    return null;
+  }
+
+  /** fix-060 (review-060 Low 1, the pattern of the deployment gate's #resume): a consuming record by the store's record of its jti. */
+  async #resume(rec) {
+    const stored = rec.jti ? this.cp.store.recordOf(raw(rec.jti)) : null;
+    const state = stored?.get?.('state') ?? null;
+    if (!state) {
+      this.#refuse(rec.domain, 'restart', `the consumption of jti ${rec.jti} has no store record (it stopped before it): the Permit was not consumed`);
+      return 'REFUSED';
+    }
+    if (state === 'ATTEMPTED') {
+      const at = stored.get('attempted_at');
+      this.#patch(rec.domain, { state: 'attempted', attempted_at: Number.isSafeInteger(at) ? at : this.now() });
+      this.log?.(`hook: ${rec.tool_name} ${rec.tool_use_id}: the consumption of jti ${rec.jti} is ATTEMPTED in the store; the record is attempted`);
+      return 'ATTEMPTED';
+    }
+    this.log?.(`hook: ${rec.tool_use_id}: the store's record of jti ${rec.jti} is ${state}; left for the operator`);
+    return null;
   }
 
   start(intervalS = 15) { this.timer = setInterval(() => { this.tick().catch((e) => this.log?.(`hook: ${e.message}`)); }, intervalS * 1000); this.timer.unref?.(); }

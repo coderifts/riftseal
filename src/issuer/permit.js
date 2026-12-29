@@ -89,7 +89,10 @@ function checkTargetScope(iss, req) {
     if (!(scope.get('hosts') ?? []).map((h) => String(h).toLowerCase()).includes(host.toLowerCase())) deny('the host is outside the mandate scope.hosts');
     return;
   }
-  // hook-gate-1 (hook-measure): the DB and the CI target by name stay outside this rule; any other map is no target of MIP-OBJ-40
+  // hook-gate-1 (hook-measure): the DB and the CI target by name stay outside this rule; any other map is no target of MIP-OBJ-40.
+  // fix-060 (review-060 Note 9, MIP 1.2bc U-228): another key beside dsn_hash or ci_oidc_digest is not refused here (the 2.1 table's
+  // target_scope is an open map, the activation reads only `tables`); it is part of the target_scope_hash, so a consumption point
+  // whose own target has no such key does not take the Permit (MIP-PROTO-11)
   if (ts.has('dsn_hash') || ts.has('ci_oidc_digest')) return;
   const keys = [...ts.keys()].map((k) => String(k)).sort().join(', ') || 'none';
   deny(`the target_scope (keys: ${keys}) is none of the MIP-OBJ-40 shapes: git, deploy, hook, MCP/HTTP (host), DB (dsn_hash), CI (ci_oidc_digest)`);
