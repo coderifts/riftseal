@@ -102,13 +102,13 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 341 (`spec/mip/riftseal-mip-v1.2bc.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 900 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 896 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 349 (`spec/mip/riftseal-mip-v1.2bd.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 920 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 916 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 1979 (`npm test`, the run of 2026-12-29, fix-060, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 993 (`pytest python/tests`, the run of 2026-12-28, hook-gate-1; a run count, not generated) |
+| JS tests | 1999 (`npm test`, the run of 2026-12-29, gitea-gate-1, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2026-12-29, gitea-gate-1; a run count, not generated) |
 
 ## What it does NOT prove
 

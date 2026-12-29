@@ -9,6 +9,10 @@
 # key class not read is null) and MIP-PROTO-46 (a DB or CI target with another key), adds the decisions U-228 and U-229, section
 # 17.13 and the new tests MIP-CONF-995…MIP-CONF-1006, and regenerates annex 18 from the live grep of src/. MIP_LAYER=12bb keeps
 # reproducing 1.2bb byte for byte. No rule is added, no 2.1 field row changes: spec_version stays 1.2av.
+# gitea-gate-1 (1.2bd): the published 1.2bc annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.6.1 tag,
+# frozen/error-codes-1.2bc.json, 488 codes), so a new or moved code in src/ changes only the 1.2bd annex (changes12bd.py) and
+# MIP_LAYER=12bc keeps reproducing 1.2bc byte for byte.
+import os
 import changes12aq as AQ
 import changes12as as AS
 import changes12av as AV
@@ -16,6 +20,14 @@ import changes12bb as BB
 
 VERSION = "1.2bc"
 OUT_NAME = "riftseal-mip-v1.2bc.md"
+
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2bc.json")
+
+
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2bc snapshot (the v0.6.1 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
 
 HEADER_OLD = BB.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bc — wire identifier riftseal-mip/1.0 — supersedes 1.2bb"
@@ -151,7 +163,7 @@ def apply(bb_text):
             text = AV._append_to_line(text, prefix, ids)
     t22 = [f"MIP-CONF-{n}" for n, _, tt, _ in CONF_ROWS if tt == "T22"]
     text = AV._append_to_line(text, "| T22 | propagating effect (CI, webhook) unmodeled;", t22)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

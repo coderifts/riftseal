@@ -79,3 +79,10 @@ export const MIP_BB_SHA256 = 'e8e5de4e21bcc95c345c6dee9260eab0facd7788e8b8fb3e0b
 // the reproduction target of MIP_LAYER=12bb. From 0.6.1 on the README "Implements MIP" line and the package name 1.2bc.
 export const MIP_BC_FILE = 'spec/mip/riftseal-mip-v1.2bc.md';
 export const MIP_BC_SHA256 = '4aefee6708f58625ca473235c63bebddfcf6d8d3b20e95ec4b5d3a1b0a95b32b';
+// MIP 1.2bd (gitea-gate-1): the Gitea required status check gate (changes12bd.py over 1.2bc, the 1.2bc annex frozen from the v0.6.1
+// tag), the default layer of the generator: MIP-FORGE-1…MIP-FORGE-8 (section 6.2), MIP-HOOK-4 and MIP-HOOK-5 (review-061), U-230,
+// U-231, U-232 and MIP-CONF-1007…1026. The P11 meta test, the CONF coverage, the known CONF id module, the README numbers and the 5.1
+// table reader read it; the 1.2bc pin above is the reproduction target of MIP_LAYER=12bc. The README "Implements MIP" line and the
+// package name stay 1.2bc until the release.
+export const MIP_BD_FILE = 'spec/mip/riftseal-mip-v1.2bd.md';
+export const MIP_BD_SHA256 = '0e054701bb9937876739bbeae6938dcbdba860771fe193c349a68641b9c7ff6a';

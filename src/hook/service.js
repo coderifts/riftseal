@@ -389,8 +389,10 @@ export class HookService {
       this.log?.(`hook: ${rec.tool_name} ${rec.tool_use_id}: the consumption of jti ${rec.jti} is ATTEMPTED in the store; the record is attempted`);
       return 'ATTEMPTED';
     }
-    this.log?.(`hook: ${rec.tool_use_id}: the store's record of jti ${rec.jti} is ${state}; left for the operator`);
-    return null;
+    // gitea-gate-1 (MIP 1.2bd, review-061 Note b): a store record in another state (REJECTED, RECONCILING, COMMITTED) is no consumption
+    // this call goes on with: the record is refused with its hook_rejected alert, not left with a log line only
+    this.#refuse(rec.domain, 'restart', `the consumption of jti ${rec.jti} is ${state} in the store (it stopped before the record was attempted): the call is refused`);
+    return 'REFUSED';
   }
 
   start(intervalS = 15) { this.timer = setInterval(() => { this.tick().catch((e) => this.log?.(`hook: ${e.message}`)); }, intervalS * 1000); this.timer.unref?.(); }

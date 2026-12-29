@@ -102,16 +102,16 @@ test('MIP-CONF-991 riftseal-hook check (b) settings (MIP-HOOK-5): the printed en
   const binPath = '/opt/riftseal/bin/riftseal-hook.js';
   const hookDir = '/h/hook';
   const good = hookSettings({ nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 });
-  assert.equal(settingsIssue(good, { binPath, hookDir, waitS: 300 }), null);
+  assert.equal(settingsIssue(good, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), null);
   const pre = (f) => ({ hooks: { ...good.hooks, PreToolUse: good.hooks.PreToolUse.map((g) => ({ ...g, hooks: g.hooks.map(f) })) } });
-  assert.equal(settingsIssue(pre((h) => ({ ...h, onFailure: undefined })), { binPath, hookDir, waitS: 300 }), 'the PreToolUse handler: onFailure is undefined, not "block": a hook that times out or fails would not block the call');
-  assert.equal(settingsIssue(pre((h) => ({ ...h, timeout: 300 })), { binPath, hookDir, waitS: 300 }), 'the PreToolUse handler: timeout is 300, not at least the window 300 s + 30 s');
-  assert.equal(settingsIssue(good, { binPath, hookDir, waitS: 600 }), 'the PreToolUse handler: timeout is 330, not at least the window 600 s + 30 s');
-  assert.equal(settingsIssue(pre((h) => ({ ...h, async: true })), { binPath, hookDir, waitS: 300 }), 'the PreToolUse handler: an async hook cannot block the call');
-  assert.equal(settingsIssue({ hooks: { PreToolUse: good.hooks.PreToolUse, PostToolUse: good.hooks.PostToolUse } }, { binPath, hookDir, waitS: 300 }), `no PostToolUseFailure handler runs ${binPath} post --hook-dir ${hookDir}`);
-  assert.equal(settingsIssue({ hooks: { PreToolUse: good.hooks.PreToolUse } }, { binPath, hookDir, waitS: 300 }), `no PostToolUse handler runs ${binPath} post --hook-dir ${hookDir}`);
-  assert.equal(settingsIssue(good, { binPath: '/other/riftseal-hook.js', hookDir, waitS: 300 }), `no PreToolUse handler runs /other/riftseal-hook.js pre --hook-dir ${hookDir}`);
-  assert.equal(settingsIssue({}, { binPath, hookDir, waitS: 300 }), `no PreToolUse handler runs ${binPath} pre --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue(pre((h) => ({ ...h, onFailure: undefined })), { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), 'the PreToolUse handler: onFailure is undefined, not "block": a hook that times out or fails would not block the call');
+  assert.equal(settingsIssue(pre((h) => ({ ...h, timeout: 300 })), { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), 'the PreToolUse handler: timeout is 300, not at least the window 300 s + 30 s');
+  assert.equal(settingsIssue(good, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 600 }), 'the PreToolUse handler: timeout is 330, not at least the window 600 s + 30 s');
+  assert.equal(settingsIssue(pre((h) => ({ ...h, async: true })), { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), 'the PreToolUse handler: an async hook cannot block the call');
+  assert.equal(settingsIssue({ hooks: { PreToolUse: good.hooks.PreToolUse, PostToolUse: good.hooks.PostToolUse } }, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PostToolUseFailure handler runs /usr/bin/node ${binPath} post --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue({ hooks: { PreToolUse: good.hooks.PreToolUse } }, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PostToolUse handler runs /usr/bin/node ${binPath} post --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue(good, { nodePath: '/usr/bin/node', binPath: '/other/riftseal-hook.js', hookDir, waitS: 300 }), `no PreToolUse handler runs /usr/bin/node /other/riftseal-hook.js pre --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue({}, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PreToolUse handler runs /usr/bin/node ${binPath} pre --hook-dir ${hookDir}`);
 });
 
 test('MIP-CONF-992 riftseal-hook check on the real path: (a)…(e) PASS with the printed settings and both services up, (f) --live gates a real Bash "riftseal-hook check" call decided on the approver page and the receipt is read with exit 0; without --live and --settings those two are SKIP; with the services down (c) and (d) FAIL, and (f) is not run', async () => {

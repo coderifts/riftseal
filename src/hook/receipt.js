@@ -7,6 +7,7 @@
 // fix-060 (MIP 1.2bc, review-060 Low 3): the receipt directories are the chain's record, chain.json follows them: the next receipt_seq
 // is past the highest directory and its previous core digest is that directory's receipt, so a stop between a directory's rename and
 // the chain.json write repeats no receipt_seq; a call whose receipt directory is there (its permit.cose) gets no second receipt.
+// gitea-gate-1 (MIP 1.2bd): the chain helpers are exported; the Gitea gate's receipts (src/forge/core.js) keep their chain the same way.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -64,7 +65,7 @@ export function hookRecord(rec, { outcome, responseDigestHex, sameMachine, keyCl
   };
 }
 
-function readChain(dir) {
+export function readChain(dir) {
   const f = join(dir, CHAIN_FILE);
   if (!existsSync(f)) return { seq: 0, previous: null };
   const c = JSON.parse(readFileSync(f, 'utf8'));
@@ -77,23 +78,23 @@ export function receiptDirsOf(dir) {
   return readdirSync(dir).filter((x) => /^\d{8}-[0-9a-f]{64}$/.test(x)).map((name) => ({ name, seq: Number(name.slice(0, 8)) })).sort((a, b) => a.seq - b.seq || (a.name < b.name ? -1 : 1));
 }
 
-const coreDigestOf = (receiptBytes) => digest('receipt-core', decode(receiptBytes)[2]);
+export const coreDigestOf = (receiptBytes) => digest('receipt-core', decode(receiptBytes)[2]);
 
 /**
  * fix-060: the chain's next entry: chain.json, or past the highest receipt directory when that one is not in it yet (a stop between
  * its rename and the chain.json write). @returns { seq, previous, last }
  */
-function chainOf(dir, dirs) {
+export function chainOf(dir, dirs) {
   const chain = readChain(dir);
   const top = dirs.at(-1);
   if (!top || top.seq < chain.seq) return chain;
   return { seq: top.seq + 1, previous: coreDigestOf(new Uint8Array(readFileSync(join(dir, top.name, 'receipt.cose')))), last: top.name };
 }
 
-const writeChain = (dir, { seq, previous, last }) => writeDurable(join(dir, CHAIN_FILE), `${JSON.stringify({ seq, previous: hex(previous), last })}\n`);
+export const writeChain = (dir, { seq, previous, last }) => writeDurable(join(dir, CHAIN_FILE), `${JSON.stringify({ seq, previous: hex(previous), last })}\n`);
 
 /** fix-060: the receipt directory of this Permit (its permit.cose), when one is there. */
-function receiptOfPermit(dir, dirs, permitBytes) {
+export function receiptOfPermit(dir, dirs, permitBytes) {
   for (const d of dirs) {
     let b = null;
     try { b = readFileSync(join(dir, d.name, 'permit.cose')); } catch { b = null; }

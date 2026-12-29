@@ -34,11 +34,14 @@ import { coseKeyFromKeyObject, thumbprint } from '../thumbprint.js';
 import { HookService, HookStateError, HOOK_PENDING_FILE, HOOK_POINT_ID, HOOK_WAIT_VAR, hookWaitOf } from './service.js';
 import { hookTargetScope } from './input.js';
 import { serveHookGate } from './ipc.js';
+import { holdPidFile, releasePidFile } from '../store-lock.js';
 
 export const HOOK_CONFIG_FILE = 'hook-config.json';
 export const HOOK_CONFIG_FORMAT = 'riftseal-hook-config/1';
 export const HOOK_SOCKET = 'hook.sock';
 export const HOOK_STORE_ID = 'hook-store-1';
+/** gitea-gate-1 (review-061 Note a): the serve's pid file in the hook directory, held for the serve's whole run (src/store-lock.js). */
+export const HOOK_SERVE_PID = 'hook-serve.pid';
 export const HOOK_FILES = Object.freeze({
   policy: RUNTIME_FILES.policy, mandate: RUNTIME_FILES.mandate, mandateHistory: RUNTIME_FILES.mandateHistory, reattestation: RUNTIME_FILES.reattestation, ownerKey: RUNTIME_FILES.ownerKey,
   issuerKey: RUNTIME_KEYS.issuer, executorKey: RUNTIME_KEYS.executor, agentKey: `${LIVE_KEY_DIR}/hook-agent.key.pem`, agentCert: `${LIVE_KEY_DIR}/hook-agent.cert.pem`,
@@ -78,10 +81,22 @@ export function readHookConfig(dir) {
  *   sleep, faults } @returns { service, server, issuerServer, socketPath, close }
  */
 export async function startHookRunner(o) {
+  const config = readHookConfig(o.hookDir);
+  // gitea-gate-1 (MIP 1.2bd, review-061 Note a): one serve per hook directory. The pid file is created exclusively before the store is
+  // opened (the pattern of the hosted runtime's serve.pid); a second serve on the same directory stops by name and writes nothing
+  const lock = holdPidFile(o.hookDir, {
+    name: HOOK_SERVE_PID,
+    held: (pid, file) => new HookRunnerError(`another riftseal-hook serve runs on ${o.hookDir} (process ${pid}, ${file}): a second serve does not start on the same hook directory; nothing was started`),
+  });
+  let r;
+  try { r = await startHeld(o, config); } catch (e) { releasePidFile(lock.file); throw e; }
+  return { ...r, close: async () => { try { await r.close(); } finally { releasePidFile(lock.file); } } };
+}
+
+async function startHeld(o, config) {
   const dir = o.hookDir;
   const log = o.log ?? (() => {});
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
-  const config = readHookConfig(dir);
   let waitS;
   try { waitS = hookWaitOf(o.env?.[HOOK_WAIT_VAR]); } catch (e) { throw new HookRunnerError(e.message); }
   const read = (f) => { try { return new Uint8Array(readFileSync(join(dir, f))); } catch { throw new HookRunnerError(`${join(dir, f)} cannot be read`); } };

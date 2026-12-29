@@ -13,9 +13,11 @@
 // command with an unquoted shell operator or expansion is no handler of this bin) and wants node, this bin, the subcommand, --hook-dir
 // and this hook directory, word for word; each event has a handler in both matcher groups init prints (HOOK_MATCHERS). (c) sends a
 // ping and wants the pong of the workspace in hook-config.json.
+// gitea-gate-1 (MIP 1.2bd, review-061 Note c): (b) wants the first word to be the absolute path of node (this process's, or the one
+// the caller names), or a path to the same file; a relative word or another program is no handler of this bin.
 import { createPublicKey, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { ownerObjects } from '../approver/approval.js';
 import { approverAgentClient } from '../approver/client.js';
 import { loadBundleFile, BUNDLE_FILE_NAME } from '../verifier/bundle-file.js';
@@ -81,34 +83,45 @@ function sameDir(named, hookDir) {
   try { return realpathSync(named) === hookDir; } catch { return false; }
 }
 
-/** fix-060: a command that runs `sub` of this bin for this hook directory: node, the bin, the subcommand, --hook-dir and the directory. */
-function runsBin(command, { binPath, hookDir, sub }) {
+/** gitea-gate-1 (review-061 Note c): the first word is the node binary: its absolute path, or a path to the same file. */
+function sameNode(named, nodePath) {
+  if (!isAbsolute(named)) return false;
+  if (named === nodePath) return true;
+  try { return realpathSync(named) === realpathSync(nodePath); } catch { return false; }
+}
+
+/**
+ * fix-060: a command that runs `sub` of this bin for this hook directory: node, the bin, the subcommand, --hook-dir and the directory.
+ * gitea-gate-1 (MIP 1.2bd, review-061 Note c): the first word is the absolute path of node (the one the check runs with, or the one
+ * named), not any word.
+ */
+function runsBin(command, { nodePath, binPath, hookDir, sub }) {
   const w = typeof command === 'string' ? commandWords(command) : null;
-  return Array.isArray(w) && w.length === 5 && w[0] !== '' && w[1] === binPath && w[2] === sub && w[3] === '--hook-dir' && sameDir(w[4], hookDir);
+  return Array.isArray(w) && w.length === 5 && sameNode(w[0], nodePath) && w[1] === binPath && w[2] === sub && w[3] === '--hook-dir' && sameDir(w[4], hookDir);
 }
 
 /** The handlers of one event in a settings object whose command runs `sub` of this bin for this hook directory. */
-function handlersOf(settings, event, { binPath, hookDir, sub }) {
+function handlersOf(settings, event, { nodePath, binPath, hookDir, sub }) {
   const groups = Array.isArray(settings?.hooks?.[event]) ? settings.hooks[event] : [];
   return groups.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks.map((h) => ({ ...h, matcher: g.matcher ?? '' })) : []))
-    .filter((h) => h?.type === 'command' && runsBin(h.command, { binPath, hookDir, sub }));
+    .filter((h) => h?.type === 'command' && runsBin(h.command, { nodePath, binPath, hookDir, sub }));
 }
 
 /** (b): null or the reason, from the parsed settings object. */
-export function settingsIssue(settings, { binPath, hookDir, waitS }) {
-  const pre = handlersOf(settings, 'PreToolUse', { binPath, hookDir, sub: 'pre' });
-  if (!pre.length) return `no PreToolUse handler runs ${binPath} pre --hook-dir ${hookDir}`;
+export function settingsIssue(settings, { nodePath = process.execPath, binPath, hookDir, waitS }) {
+  const pre = handlersOf(settings, 'PreToolUse', { nodePath, binPath, hookDir, sub: 'pre' });
+  if (!pre.length) return `no PreToolUse handler runs ${nodePath} ${binPath} pre --hook-dir ${hookDir}`;
   const good = pre.filter((h) => hookSettingsIssue(h, waitS) === null);
   if (!good.length) return `the PreToolUse handler: ${hookSettingsIssue(pre[0], waitS)}`;
   const post = {};
   for (const e of ['PostToolUse', 'PostToolUseFailure']) {
-    post[e] = handlersOf(settings, e, { binPath, hookDir, sub: 'post' });
-    if (!post[e].length) return `no ${e} handler runs ${binPath} post --hook-dir ${hookDir}`;
+    post[e] = handlersOf(settings, e, { nodePath, binPath, hookDir, sub: 'post' });
+    if (!post[e].length) return `no ${e} handler runs ${nodePath} ${binPath} post --hook-dir ${hookDir}`;
   }
   // fix-060: both matcher groups, on each event (the exact names, and the MCP tools: a regular-expression matcher is not anchored)
   const byEvent = { PreToolUse: good, ...post };
   for (const [e, hs] of Object.entries(byEvent)) {
-    for (const m of HOOK_MATCHERS) if (!hs.some((h) => h.matcher === m)) return `no ${e} handler in the matcher group ${JSON.stringify(m)} runs ${binPath} ${e === 'PreToolUse' ? 'pre' : 'post'} --hook-dir ${hookDir}${e === 'PreToolUse' ? ' with onFailure "block" and the timeout' : ''}`;
+    for (const m of HOOK_MATCHERS) if (!hs.some((h) => h.matcher === m)) return `no ${e} handler in the matcher group ${JSON.stringify(m)} runs ${nodePath} ${binPath} ${e === 'PreToolUse' ? 'pre' : 'post'} --hook-dir ${hookDir}${e === 'PreToolUse' ? ' with onFailure "block" and the timeout' : ''}`;
   }
   return null;
 }
@@ -124,7 +137,8 @@ function receiptOf(dir, toolUseId) {
 }
 
 /**
- * @param o { hookDir, settingsPath, live, env, binPath, out, approver (a test's agent API), sleep, now }
+ * @param o { hookDir, settingsPath, live, env, nodePath (the node binary the entries name; default this process's), binPath, out,
+ *   approver (a test's agent API), sleep, now }
  * @returns { rows, exitCode }
  */
 export async function runHookCheck(o) {
@@ -152,8 +166,9 @@ export async function runHookCheck(o) {
     let settings = null;
     try { settings = JSON.parse(readFileSync(o.settingsPath, 'utf8')); } catch (e) { row(CHECK_STEPS[1], false, `${o.settingsPath} cannot be read as JSON (${e.message})`); }
     if (settings) {
-      const why = settingsIssue(settings, { binPath: o.binPath, hookDir: o.hookDir, waitS });
-      row(CHECK_STEPS[1], why === null, why ?? `${o.settingsPath}: PreToolUse with onFailure "block" and a timeout of at least ${waitS + 30} s, PostToolUse and PostToolUseFailure, all on ${o.binPath}`);
+      const nodePath = o.nodePath ?? process.execPath;
+      const why = settingsIssue(settings, { nodePath, binPath: o.binPath, hookDir: o.hookDir, waitS });
+      row(CHECK_STEPS[1], why === null, why ?? `${o.settingsPath}: PreToolUse with onFailure "block" and a timeout of at least ${waitS + 30} s, PostToolUse and PostToolUseFailure, all on ${nodePath} ${o.binPath}`);
     }
   }
   const sock = join(o.hookDir, HOOK_SOCKET);

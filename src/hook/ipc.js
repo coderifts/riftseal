@@ -8,6 +8,8 @@
 // multi-byte UTF-8 character on a chunk boundary stays one character); the hook process waits at most the window + 60 s
 // (HOOK_CALL_MARGIN_S), then it is exit 2 on PreToolUse and exit 1 on a Post event. review-060 Note 8: the line { "ping": true } is
 // answered with { "pong": true, "workspace" } (riftseal-hook check (c)).
+// gitea-gate-1 (MIP 1.2bd, review-061 Note d): the service side closes a connection whose request line has not ended within the window
+// + 60 s (HOOK_CALL_MARGIN_S), so a client that sends no newline does not hold a connection open.
 import net from 'node:net';
 import { EVENTS, MAX_INPUT_BYTES } from './input.js';
 import { HOOK_WAIT_DEFAULT_S } from './service.js';
@@ -26,20 +28,26 @@ const unreachable = (event, why) => (event === 'PreToolUse'
  * The service side: { event, stdin, project_dir } → service.handle(...) → { exit, stdout, stderr }. A handler error is exit 2 on
  * PreToolUse (never an allow), exit 1 otherwise.
  */
-export function serveHookGate(service, socketPath) {
+export function serveHookGate(service, socketPath, { deadlineMs = hookCallDeadlineMs(service?.waitS ?? HOOK_WAIT_DEFAULT_S) } = {}) {
   const server = net.createServer((sock) => {
     const chunks = [];
     let size = 0;
     let taken = false;
+    // gitea-gate-1 (MIP 1.2bd, review-061 Note d): a connection whose request line does not end within the window + 60 s (no newline,
+    // below MAX_LINE) is closed; the timer stops when the line is there
+    const timer = setTimeout(() => { if (!taken) { taken = true; sock.destroy(); } }, deadlineMs);
+    timer.unref?.();
+    sock.on('close', () => clearTimeout(timer));
     sock.on('error', () => {});
     sock.on('data', async (d) => {
       if (taken) return; // one request per connection
       const at = d.indexOf(NL);
       chunks.push(d);
       size += d.length;
-      if ((at < 0 ? size : size - d.length + at) > MAX_LINE) { taken = true; sock.end(`${JSON.stringify(unreachable('PreToolUse', 'the request is too long'))}\n`); return; }
+      if ((at < 0 ? size : size - d.length + at) > MAX_LINE) { taken = true; clearTimeout(timer); sock.end(`${JSON.stringify(unreachable('PreToolUse', 'the request is too long'))}\n`); return; }
       if (at < 0) return;
       taken = true;
+      clearTimeout(timer);
       const line = Buffer.concat(chunks, size).subarray(0, size - d.length + at).toString('utf8');
       let req = null;
       let res;

@@ -264,18 +264,18 @@ test('MIP-CONF-1002 riftseal-hook check (b) reads the command as shell words and
   const binPath = '/opt/riftseal/bin/riftseal-hook.js';
   const hookDir = "/home/dev/it's a hook";
   const good = hookSettings({ nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 });
-  assert.equal(settingsIssue(good, { binPath, hookDir, waitS: 300 }), null);
+  assert.equal(settingsIssue(good, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), null);
   assert.deepEqual(commandWords(good.hooks.PreToolUse[0].hooks[0].command), ['/usr/bin/node', binPath, 'pre', '--hook-dir', hookDir]);
   assert.deepEqual(commandWords('"/usr/bin/node" /b\\ c post --hook-dir "/a \\"b\\""'), ['/usr/bin/node', '/b c', 'post', '--hook-dir', '/a "b"']);
   assert.equal(commandWords("node /b pre --hook-dir '/h' ; rm -rf /"), null);
   assert.equal(commandWords("node /b pre --hook-dir '/h"), null);
   const longer = hookSettings({ nodePath: '/usr/bin/node', binPath, hookDir: `${hookDir}2`, waitS: 300 });
-  assert.equal(settingsIssue(longer, { binPath, hookDir, waitS: 300 }), `no PreToolUse handler runs ${binPath} pre --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue(longer, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PreToolUse handler runs /usr/bin/node ${binPath} pre --hook-dir ${hookDir}`);
   const tail = { hooks: { ...good.hooks, PreToolUse: good.hooks.PreToolUse.map((g) => ({ ...g, hooks: g.hooks.map((h) => ({ ...h, command: `${h.command} ; true` })) })) } };
-  assert.equal(settingsIssue(tail, { binPath, hookDir, waitS: 300 }), `no PreToolUse handler runs ${binPath} pre --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue(tail, { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PreToolUse handler runs /usr/bin/node ${binPath} pre --hook-dir ${hookDir}`);
   const one = (event) => ({ hooks: { ...good.hooks, [event]: good.hooks[event].filter((g) => g.matcher !== 'mcp__.*') } });
-  assert.equal(settingsIssue(one('PreToolUse'), { binPath, hookDir, waitS: 300 }), `no PreToolUse handler in the matcher group "mcp__.*" runs ${binPath} pre --hook-dir ${hookDir} with onFailure "block" and the timeout`);
-  assert.equal(settingsIssue(one('PostToolUseFailure'), { binPath, hookDir, waitS: 300 }), `no PostToolUseFailure handler in the matcher group "mcp__.*" runs ${binPath} post --hook-dir ${hookDir}`);
+  assert.equal(settingsIssue(one('PreToolUse'), { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PreToolUse handler in the matcher group "mcp__.*" runs /usr/bin/node ${binPath} pre --hook-dir ${hookDir} with onFailure "block" and the timeout`);
+  assert.equal(settingsIssue(one('PostToolUseFailure'), { nodePath: '/usr/bin/node', binPath, hookDir, waitS: 300 }), `no PostToolUseFailure handler in the matcher group "mcp__.*" runs /usr/bin/node ${binPath} post --hook-dir ${hookDir}`);
   // a real hook directory with an apostrophe and a space, its printed settings read from a file
   await withWorld({}, async (hw) => {
     const out = [];
