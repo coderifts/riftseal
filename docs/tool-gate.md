@@ -20,10 +20,10 @@ hook gate ([The Claude Code hook gate](hook-gate.md)).
 - Refused: a request of the MCP tasks extension, that is, a method that begins with `tasks/`. The client
   gets the JSON-RPC error -32601 (`E_MCP_METHOD`), the server does not get the request, and the log names
   it. The gate takes the tasks capability out of the server's answers to `server/discover` and
-  `initialize` (U-238). When a server answers a `tools/call` with a `resultType` other than `complete`,
-  the client gets that answer as it is, the call is consumed, and the gate's record holds the type.
-  The client's own statement that it knows tasks still reaches the server, so a server may answer that
-  way; the client then cannot fetch the task's result through the gate.
+  `initialize`, and out of the client's own statement in `initialize` and in the `_meta` of each request,
+  so the server is not told that the client knows tasks (U-238). When a server answers a `tools/call`
+  with a `resultType` other than `complete` all the same, the client gets that answer as it is, the call
+  is consumed, and the gate's record holds the type; a task's result cannot be fetched through the gate.
 - Not covered: Streamable HTTP. The gate stands in front of stdio servers only.
 - Not in the way of a server started without the gate: a client that has the real server's command can
   start it itself. The server's credential belongs in the gate's environment file, where the client's
@@ -111,10 +111,12 @@ The gate passes both handshakes and answers in the era of the request: a request
 2025-11-25). Claude Code 2.1.358 spoke the modern era to a server with a valid discover result and fell
 back to `initialize` with the other one (two logs, measured 2026-12-30, without this gate).
 
-With `MCP_PROTOCOL_NEGOTIATION=auto` Claude Code tries the modern era first and keeps a server's negative
-answer for seven days. A server that learns the modern era in that time is still spoken to in the legacy
-era; the gate works in both. The setting and the seven days are the operator's note and were not measured
-in this repository.
+With `MCP_PROTOCOL_NEGOTIATION` unset, Claude Code may stop asking a stdio server for the modern era:
+"With that variable unset, Claude Code can skip asking a stdio server for 7 days, for example after the
+server exits when asked." (https://code.claude.com/docs/en/mcp, read 2026-12-30). For an upgraded stdio
+server that still connects on the earlier handshake the same page says to set the variable to `auto`;
+`legacy` stops the asking. So a server that learned the modern era can go on in the legacy era until that
+time ends or the variable is `auto`; the gate works in both.
 
 ## The operator side
 
@@ -210,6 +212,5 @@ To be asked once per call, leave the server out of the hook gate's matchers. `ri
 - A shim under another uid than the serve's.
 - The tasks extension: its page was not read, and what gating it would take is not known here (U-238).
 - The HTTP transport.
-- `MCP_PROTOCOL_NEGOTIATION=auto` and how long a negative answer is kept.
 - The order in which a real Claude Code asks the two gates, and what it does when they disagree.
 - How the approver page looks in a browser: its style sheet and its text nodes are tested, not a picture.

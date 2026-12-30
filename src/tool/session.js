@@ -5,9 +5,9 @@
 // may still come, is refused, so a response always belongs to one request (a cancelled request keeps its id until the server answers it).
 // A server response to a call that was not sent, or under an id nobody asked with, is dropped. No line of either side ends the service.
 // tool-gate-2: a tasks/ request of the client does not go on, and the server's answer to server/discover and initialize goes on without the
-// tasks capability (U-238). While one side's unsent bytes are over the channel's limit the other side is not read (src/tool/channel.js
+// tasks capability (U-238); release-080-prep: the client's own statement goes on without it too. While one side's unsent bytes are over the channel's limit the other side is not read (src/tool/channel.js
 // readHold): the client's lines wait for the server, the server's output for the client; the windows and the tick do not wait.
-import { CAPABILITY_METHODS, clientInfoOf, errorLine, idKey, parseClientLine, plainObject, readCall, TASKS_PREFIX, ToolFrameError, validId, withoutTasks } from './frame.js';
+import { CAPABILITY_METHODS, clientInfoOf, clientWithoutTasks, errorLine, idKey, parseClientLine, plainObject, readCall, TASKS_PREFIX, ToolFrameError, validId, withoutTasks } from './frame.js';
 
 export class ToolSession {
   /** @param conn { hello { uid, pid, session_id }, out (line), refuse (a line of the gate's own that answers a refused line), err (text),
@@ -21,6 +21,7 @@ export class ToolSession {
     this.passing = new Map(); // id → the method of an open request that went on
     this.late = new Map(); // id → the domain of a sent call that is RECONCILING
     this.lines = 0; // the client's lines read so far
+    this.tasksNamed = false; // the log named the client's tasks capability
     this.upstream = null;
     this.left = false; // the client's EOF
     this.ending = null; // the server's or the gate's end, while a consumption is under way
@@ -66,8 +67,9 @@ export class ToolSession {
       if (msg.method === 'notifications/cancelled') { this.#cancelled(msg); return; }
       const request = 'id' in msg;
       if (request) this.#checkId(msg.id);
-      if (msg.method === 'tools/call') { this.#toolsCall(msg, request); return; }
       if (msg.method.startsWith(TASKS_PREFIX)) { this.#tasks(msg.method, request); return; }
+      msg = this.#withoutTasks(msg);
+      if (msg.method === 'tools/call') { this.#toolsCall(msg, request); return; }
       if (request) this.passing.set(idKey(msg.id), msg.method);
       if (msg.method === 'initialize') this.clientInfo = clientInfoOf(msg.params?.clientInfo);
       this.#pass(msg);
@@ -99,6 +101,15 @@ export class ToolSession {
     const name = JSON.stringify(method.slice(0, 80));
     if (request) throw new ToolFrameError('E_MCP_METHOD', `${name} is not passed to the server: the tool gate does not gate the tasks extension`);
     this.gate.log?.(`tool: E_MCP_METHOD: ${name} without an id was dropped, not sent on`);
+  }
+
+  /** U-238: the client's own statement goes on without the tasks capability, so the server is not asked for a task; the log names it once. */
+  #withoutTasks(msg) {
+    const less = clientWithoutTasks(msg);
+    if (!less) return msg;
+    if (!this.tasksNamed) this.gate.log?.(`tool: the tasks capability was taken out of the client's ${JSON.stringify(msg.method.slice(0, 80))}, and is from every message of this connection (U-238)`);
+    this.tasksNamed = true;
+    return less;
   }
 
   #pass(msg) { this.upstream?.send(JSON.stringify(msg)).then((e) => { if (e) this.gate.log?.(`tool: a message was not taken by the server (${e.code ?? e.message})`); }); }

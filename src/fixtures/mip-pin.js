@@ -88,8 +88,8 @@ export const MIP_BD_FILE = 'spec/mip/riftseal-mip-v1.2bd.md';
 export const MIP_BD_SHA256 = '0e054701bb9937876739bbeae6938dcbdba860771fe193c349a68641b9c7ff6a';
 // MIP 1.2be (tool-gate-1): the MCP tool gate (changes12be.py over 1.2bd, the 1.2bd annex frozen from the v0.7.0 tag), the default layer
 // of the generator: MIP-TOOL-1…MIP-TOOL-8 (section 6.3), the tool target of MIP-OBJ-40 and MIP-PROTO-46, MIP-WIRE-2, MIP-FORGE-3,
-// MIP-FORGE-4 and MIP-FORGE-7 (review-070), U-233…U-238 and MIP-CONF-1027…1053 (tool-gate-2: 1049…1053). The P11 meta test, the CONF coverage, the known CONF
+// MIP-FORGE-4 and MIP-FORGE-7 (review-070), U-233…U-238 and MIP-CONF-1027…1054 (tool-gate-2: 1049…1053, release-080-prep: 1054). The P11 meta test, the CONF coverage, the known CONF
 // id module, the README numbers and the 5.1 table reader read it; the 1.2bd pin above is the reproduction target of MIP_LAYER=12bd. The
-// README "Implements MIP" line and the package name stay 1.2bd until the release.
+// README "Implements MIP" line and the package description name 1.2be from 0.8.0 on.
 export const MIP_BE_FILE = 'spec/mip/riftseal-mip-v1.2be.md';
-export const MIP_BE_SHA256 = '97b42fca5bb02554c2e7c40558d9507e01f9a320fdda53cf9ae89393de895a26';
+export const MIP_BE_SHA256 = '81f289f5dbc9006d66537a032bde11d9e80bd461f0afad2ee98700b537eec96d';

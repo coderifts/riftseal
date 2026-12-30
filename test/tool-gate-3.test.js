@@ -1,4 +1,4 @@
-// Covers: MIP-CONF-1049…MIP-CONF-1053 (tool-gate-2, MIP 1.2be, MIP-XLT-16, MIP-TOOL-2, MIP-TOOL-4, MIP-TOOL-7, MIP-TOOL-8, U-238): the
+// Covers: MIP-CONF-1049…MIP-CONF-1054 (tool-gate-2, 1054 release-080-prep, MIP 1.2be, MIP-XLT-16, MIP-TOOL-2, MIP-TOOL-4, MIP-TOOL-7, MIP-TOOL-8, U-238): the
 // approver page keeps the white space of what it shows; the tasks extension does not pass; the channel stops reading one side while the
 // other does not take its bytes; riftseal-tool check; one tool call seen by the hook gate and the tool gate.
 import { test } from 'node:test';
@@ -15,7 +15,7 @@ import { LineReader, MAX_UNSENT, serveToolGate } from '../src/tool/channel.js';
 import { openFileStore } from '../src/store/soft/file-store.js';
 import { runShim } from '../src/tool/shim.js';
 import { startUpstream, resolveServer } from '../src/tool/upstream.js';
-import { ownerParts, toolCall, toolWorld } from './p9/tool-world.js';
+import { modernMeta, ownerParts, toolCall, toolWorld } from './p9/tool-world.js';
 import { hookWorld, postInput, preInput, send } from './p9/hook-world.js';
 
 const BIN = fileURLToPath(new URL('../bin/riftseal-tool.js', import.meta.url));
@@ -87,6 +87,43 @@ test('MIP-CONF-1050 the tasks extension does not pass: the tasks capability is t
     const [rec] = Object.values(JSON.parse(readFileSync(tw.file, 'utf8')));
     assert.deepEqual([rec.result_type, rec.outcome, tw.stateOf(rec)], ['task', 'ok', 'COMMITTED']);
   } finally { await tw.close(); }
+});
+
+test('MIP-CONF-1054 the server does not read that the client knows tasks: the capability is taken out of the client\'s own statement, the capabilities of initialize and the _meta key io.modelcontextprotocol/clientCapabilities of every request, a tools/call included, under the same two names as in the server\'s answer; every other field goes on as it came, and the log names it once per connection (MIP-TOOL-4, U-238)', async () => {
+  const other = { elicitation: { form: {} }, 'x-tasks': { tasks: 1 } };
+  const stated = { ...other, tasks: { list: {} }, extensions: { 'example.com/other': { a: 1 }, 'io.modelcontextprotocol/tasks': { b: 2 } } };
+  const passed = { ...other, extensions: { 'example.com/other': { a: 1 } } };
+  const KEY = 'io.modelcontextprotocol/clientCapabilities';
+  const info = { name: 'claude-code', version: '2.1.358' };
+  for (const era of ['modern', 'legacy']) {
+    const tw = toolWorld({ mock: { era } });
+    try {
+      const named = () => tw.lines.filter((l) => l.includes('the tasks capability was taken out of the client\'s')).length;
+      const messages = (caps) => (era === 'modern' ? [
+        { id: 1, method: 'server/discover', params: { _meta: modernMeta({ [KEY]: caps }) } },
+        { id: 2, method: 'tools/list', params: { cursor: 'c', _meta: modernMeta({ [KEY]: caps, 'example.com/kept': 1 }) } },
+        toolCall(3, 'echo', { tasks: { q: 1 } }, { toolUseId: 'toolu_caps', meta: { [KEY]: caps } }),
+      ] : [
+        { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: caps, clientInfo: info } },
+        { id: 2, method: 'ping', params: { capabilities: { tasks: {} } } }, // no statement of the client: only initialize has one there
+        toolCall(3, 'echo', { tasks: { q: 1 } }, { era: 'legacy', toolUseId: 'toolu_caps' }),
+      ]);
+      const c = tw.client();
+      for (const m of messages(stated)) await c.call(m);
+      assert.deepEqual(c.up.received, messages(passed).map((m) => ({ jsonrpc: '2.0', ...m })), era);
+      assert.equal(named(), 1, tw.lines.join('\n'));
+      // a statement without the capability, or one that is no object, goes on as it came; another connection is named again
+      const d = tw.client({ session_id: 'sess-2' });
+      for (const [i, caps] of [{ elicitation: {} }, { extensions: [] }, 'tasks', null].entries()) {
+        const m = { ...messages(caps)[0], id: 20 + i };
+        await d.call(m);
+        assert.deepEqual(d.up.received.at(-1), { jsonrpc: '2.0', ...m });
+      }
+      assert.equal(named(), 1);
+      await d.call({ ...messages(stated)[0], id: 30 });
+      assert.equal(named(), 2);
+    } finally { await tw.close(); }
+  }
 });
 
 /** The gate behind its real socket with a real child server, and a raw client on the socket. */

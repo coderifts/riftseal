@@ -8,12 +8,13 @@
 // result with isError and the authorization denial envelope of SEP-2643 (a draft, U-236: the requested operation was not performed); an
 // uncertain result carries no envelope; a JSON-RPC error answers only a line that is no tools/call the gate can read, and (tool-gate-2,
 // U-238) a request of the tasks extension: the gate does not gate it, so it does not pass it, and takes the tasks capability out of the
-// server's answer to server/discover and initialize.
+// server's answer to server/discover and initialize, and (release-080-prep) out of the client's own statement.
 import { canonicalBytes } from '../jcs.js';
 
 export const GATE_INFO = Object.freeze({ name: 'riftseal-tool-gate', version: '1' });
 export const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
 export const CLIENT_INFO_KEY = 'io.modelcontextprotocol/clientInfo';
+export const CLIENT_CAPABILITIES_KEY = 'io.modelcontextprotocol/clientCapabilities';
 export const SERVER_INFO_KEY = 'io.modelcontextprotocol/serverInfo';
 export const AUTHORIZATION_KEY = 'io.modelcontextprotocol/authorization';
 export const TOOL_USE_KEY = 'claudecode/toolUseId';
@@ -65,15 +66,29 @@ export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
 /** The requests whose result carries the server's capabilities. */
 export const CAPABILITY_METHODS = Object.freeze(['server/discover', 'initialize']);
 
-/** The server's answer without the tasks capability (`capabilities.tasks`, and the extension's entry), or null when it has none. */
-export function withoutTasks(msg) {
-  const caps = msg?.result?.capabilities;
+/** Capabilities without the tasks capability (`tasks`, and the extension's entry in `extensions`), or null when they have none. */
+function capsWithoutTasks(caps) {
   if (!plainObject(caps)) return null;
   const inExtensions = plainObject(caps.extensions) && Object.hasOwn(caps.extensions, TASKS_EXTENSION);
   if (!Object.hasOwn(caps, 'tasks') && !inExtensions) return null;
   const drop = (o, name) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== name));
-  const capabilities = { ...drop(caps, 'tasks'), ...(inExtensions ? { extensions: drop(caps.extensions, TASKS_EXTENSION) } : {}) };
-  return { ...msg, result: { ...msg.result, capabilities } };
+  return { ...drop(caps, 'tasks'), ...(inExtensions ? { extensions: drop(caps.extensions, TASKS_EXTENSION) } : {}) };
+}
+
+/** The server's answer without the tasks capability, or null when it has none. */
+export function withoutTasks(msg) {
+  const capabilities = capsWithoutTasks(msg?.result?.capabilities);
+  return capabilities && { ...msg, result: { ...msg.result, capabilities } };
+}
+
+/** A client message whose own statement (the capabilities of initialize, the _meta clientCapabilities) has no tasks capability, or null when it had none. */
+export function clientWithoutTasks(msg) {
+  const p = msg.params;
+  if (!plainObject(p)) return null;
+  const capabilities = msg.method === 'initialize' ? capsWithoutTasks(p.capabilities) : null;
+  const inMeta = plainObject(p._meta) ? capsWithoutTasks(p._meta[CLIENT_CAPABILITIES_KEY]) : null;
+  if (!capabilities && !inMeta) return null;
+  return { ...msg, params: { ...p, ...(capabilities ? { capabilities } : {}), ...(inMeta ? { _meta: { ...p._meta, [CLIENT_CAPABILITIES_KEY]: inMeta } } : {}) } };
 }
 
 export const eraOf = (msg) => (typeof msg?.params?._meta?.[PROTOCOL_KEY] === 'string' ? 'modern' : 'legacy');

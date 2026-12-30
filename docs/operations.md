@@ -704,3 +704,24 @@ started again on the 0.7.0 code.
   approver instance of its own, beside those of the other gates. Its receipt is `enforcement: observe`
   and proves at most the decision; the merge is observed, not consumed. The gate was measured against a
   mock of the Gitea API; a run against a real Gitea is not measured in this release.
+
+## Upgrading a deployment to 0.8.0
+
+0.8.0 implements MIP 1.2be: the MCP tool gate and the review-070 fixes of the Gitea gate, with the same
+2.1 table version 1.2av. For the git, the deploy and the hook targets no signed object changes: the
+translator modules those targets use are byte for byte those of 0.7.0, so the digests the mandate pins
+are the same and the policy and the mandate are not signed again. There is no new App permission and no
+new event; `src/issuer/github` and `src/executor/github-hook` have no change. The issuer's Permit and
+activation modules know the tool target now, so `serve` is started again on the new code.
+
+- The approver page keeps the white space of what it shows and wraps long values, for every gate:
+  `riftseal-approver serve` is started again on the 0.8.0 code, and an open page is loaded again.
+- The Gitea gate: `riftseal-gitea serve` is started again. A `pending` status that Gitea did not take is
+  sent again at every tick (MIP-FORGE-4), the combined status is read over its pages (MIP-FORGE-7), and a
+  delivery signed with `X-Forgejo-Signature` alone is refused (MIP-FORGE-3).
+- The MCP tool gate is new and optional ([The MCP tool gate](tool-gate.md)). It needs a mandate of its
+  own: `scope.workloads` with `spiffe://riftseal.com/workload/tool-gate`, and mcp/1 on the signed
+  translator list. It also needs an approver instance of its own, beside those of the other gates. Its
+  receipt is `enforcement: observe` and proves at most the decision; the server's response is the
+  server's statement and the effect is not observed. A run with a real Claude Code is not measured in
+  this release.

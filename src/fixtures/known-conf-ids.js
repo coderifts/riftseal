@@ -3,7 +3,7 @@
 // passport.js reads no MIP file at runtime; test/p11-mip-meta.test.js checks that the generated module matches 12.9 and
 // this generator's output. Written by `node src/fixtures/known-conf-ids.js`.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { MIP_BE_FILE as MIP_AZ_FILE, MIP_BE_SHA256 as MIP_AZ_SHA256 } from './mip-pin.js'; // tool-gate-1: the current edition (MIP 1.2be, MIP-CONF-1027…1053); gitea-gate-1: the current edition (MIP 1.2bd, MIP-CONF-1007…1026); fix-060: the current edition (MIP 1.2bc, MIP-CONF-995…1006); hook-gate-1: the current edition (MIP 1.2bb, MIP-CONF-968…994); fix-050: the current edition (MIP 1.2ba, MIP-CONF-957…967); deploy-gate-1: the current edition (MIP 1.2az, MIP-CONF-947…956); fix-041: the current edition (MIP 1.2ay, MIP-CONF-942…946); t6b-sidecar-f1: the current edition (MIP 1.2ax, MIP-CONF-927…931); release-030-prep: the current edition (MIP 1.2aw, MIP-CONF-915…926; semakor-a-2: 1.2av)
+import { MIP_BE_FILE as MIP_AZ_FILE, MIP_BE_SHA256 as MIP_AZ_SHA256 } from './mip-pin.js'; // tool-gate-1: the current edition (MIP 1.2be, MIP-CONF-1027…1054); gitea-gate-1: the current edition (MIP 1.2bd, MIP-CONF-1007…1026); fix-060: the current edition (MIP 1.2bc, MIP-CONF-995…1006); hook-gate-1: the current edition (MIP 1.2bb, MIP-CONF-968…994); fix-050: the current edition (MIP 1.2ba, MIP-CONF-957…967); deploy-gate-1: the current edition (MIP 1.2az, MIP-CONF-947…956); fix-041: the current edition (MIP 1.2ay, MIP-CONF-942…946); t6b-sidecar-f1: the current edition (MIP 1.2ax, MIP-CONF-927…931); release-030-prep: the current edition (MIP 1.2aw, MIP-CONF-915…926; semakor-a-2: 1.2av)
 
 const ROOT = new URL('../../', import.meta.url);
 export const KNOWN_CONF_IDS_FILE = 'src/sealer/known-conf-ids.js';

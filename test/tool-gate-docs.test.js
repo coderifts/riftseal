@@ -24,7 +24,9 @@ test('tool-gate-2: docs/tool-gate.md keeps its prose within 105 characters, with
   for (const s of ['`enforcement: observe` and `proves` at most `decision`', 'The server\'s response is the server\'s statement.', 'does not observe the effect',
     'verifiable without contacting the vendor or the operator, with the operator\'s published keys', 'the JSON-RPC error -32601 (`E_MCP_METHOD`)',
     'A secret of the server goes into the environment file and not into an argument', 'claude mcp add <name> -- node bin/riftseal-tool.js shim --tool-dir <dir>',
-    '`claude-code:<session_id>#<tool_use_id>`', '`tool:<gate_id>#<128 random bits in hex>`', '`MCP_PROTOCOL_NEGOTIATION=auto`', 'for seven days']) assert.ok(f.includes(s), s);
+    '`claude-code:<session_id>#<tool_use_id>`', '`tool:<gate_id>#<128 random bits in hex>`', '"With that variable unset, Claude Code can skip asking a stdio server for 7 days, for example after the server exits when asked." (https://code.claude.com/docs/en/mcp, read 2026-12-30)',
+    'to set the variable to `auto`; `legacy` stops the asking', 'so the server is not told that the client knows tasks (U-238)']) assert.ok(f.includes(s), s);
+  assert.equal(f.includes('seven days'), false);
   const open = flat(doc.slice(doc.indexOf('\n## Not measured\n')));
   for (const s of ['with a real Claude Code', 'Another MCP client', 'another uid', 'The tasks extension', 'The HTTP transport']) assert.ok(open.includes(s), s);
 });
