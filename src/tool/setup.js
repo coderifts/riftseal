@@ -2,7 +2,7 @@
 // [--upstream-cwd <dir>] [--env-file <path>] --project-dir <dir> [--same-machine]`: a new tool directory (0700) with tool-config.json,
 // the key and certificate material of the hook gate's layout (src/hook/init.js) and approver.env. The environment file is named, not
 // copied, and only the names in it are printed. Not written: the owner's objects (MIP-DIV-21), and any file of the MCP client: init
-// prints the command that adds the shim. (`check` is the next round's.)
+// prints the command that adds the shim. `check` is src/tool/check.js.
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';

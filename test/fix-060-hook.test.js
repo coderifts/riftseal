@@ -451,9 +451,9 @@ test('fix-060 docs (review-060 Notes 4, 6, 11, 12): docs/hook-gate.md and the RE
   for (const l of doc.split('\n')) if (!l.startsWith('|') && !l.startsWith('```') && !/^\s*"/.test(l)) assert.ok(l.length <= 105, l);
 });
 
-test('fix-060 (review-060 Note 15): the docs start the hook gate as node bin/riftseal-hook.js (gitea-gate-2: the package.json bin field names riftseal-hook and riftseal-gitea beside riftseal-verify, test/gitea-gate-2.test.js)', () => {
+test('fix-060 (review-060 Note 15): the docs start the hook gate as node bin/riftseal-hook.js (gitea-gate-2: the package.json bin field names riftseal-hook, riftseal-gitea and riftseal-tool beside riftseal-verify, test/gitea-gate-2.test.js)', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.deepEqual(pkg.bin, { 'riftseal-verify': 'bin/riftseal-verify.js', 'riftseal-hook': 'bin/riftseal-hook.js', 'riftseal-gitea': 'bin/riftseal-gitea.js' });
+  assert.deepEqual(pkg.bin, { 'riftseal-verify': 'bin/riftseal-verify.js', 'riftseal-hook': 'bin/riftseal-hook.js', 'riftseal-gitea': 'bin/riftseal-gitea.js', 'riftseal-tool': 'bin/riftseal-tool.js' });
   assert.ok(read('docs/hook-gate.md').includes('node bin/riftseal-hook.js init --hook-dir <dir> --project-dir <project> [--same-machine]'));
 });
 

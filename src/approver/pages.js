@@ -3,6 +3,8 @@
 // details, the warnings, the display_digest); it never shows text from the agent. It calls the native WebAuthn API
 // (navigator.credentials.create / get) with the server's options through PublicKeyCredential.parseCreationOptionsFromJSON /
 // parseRequestOptionsFromJSON and credential.toJSON(), without a polyfill, and writes only through textContent.
+// tool-gate-2 (review of tool-gate-1): the rendered lines keep their white space (pre-wrap): without it a browser shows a run of spaces as
+// one, and two values that differ in it alone would look the same to the approver; a long value wraps (overflow-wrap) inside its box.
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -45,6 +47,7 @@ li { list-style: none; border: 1px solid #999; border-radius: 6px; padding: 1rem
 .sentence { font-weight: 600; }
 .digest { font-family: ui-monospace, monospace; font-size: 0.85rem; word-break: break-all; }
 .warning { color: #8a1c00; }
+li p { white-space: pre-wrap; overflow-wrap: anywhere; }
 button { font-size: 1rem; padding: 0.5rem 1rem; }
 `;
 

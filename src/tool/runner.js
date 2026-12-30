@@ -109,21 +109,21 @@ function openStore({ dir, iss, executorKey, now, read }) {
   return { store, epoch: lease.epoch, lease: () => { if (now() >= lease.expiresAt - 120) lease = controller.acquire(TOOL_STORE_ID, lease.holder, { store }); return lease; } };
 }
 
-async function startHeld(o, config) {
-  const dir = o.toolDir;
-  const log = o.log ?? (() => {});
-  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
-  const { waitS, responseWaitS, server, childEnv } = upstreamOf(o, config);
-  const read = (f) => { try { return new Uint8Array(readFileSync(join(dir, f))); } catch { throw new ToolRunnerError(`${join(dir, f)} cannot be read`); } };
+/** The gate's own keys and the owner's public key, each read and of its type. */
+export function readToolKeys(dir) {
   const key = (f) => { try { return createPrivateKey(readFileSync(join(dir, f))); } catch { throw new ToolRunnerError(`the key ${f} cannot be read`); } };
-  let ownerKey;
-  try { ownerKey = createPublicKey(readFileSync(join(dir, TOOL_FILES.ownerKey))); } catch { throw new ToolRunnerError(`${TOOL_FILES.ownerKey} is not a public key`); }
   const issuerSigner = signerOf(key(TOOL_FILES.issuerKey));
   const executorKey = key(TOOL_FILES.executorKey);
   if (executorKey.asymmetricKeyType !== 'ec') throw new ToolRunnerError('the executor signing key is P-256 (the receipt is ESP256)');
-  const executorSigner = signerOf(executorKey);
+  return { issuerSigner, executorKey, executorSigner: signerOf(executorKey) };
+}
+
+/** The issuer of the tool directory with the owner's policy and mandate loaded; the serve and the check read them the same way. */
+export function toolIssuer({ dir, config, now, read, keys }) {
+  let ownerKey;
+  try { ownerKey = createPublicKey(readFileSync(join(dir, TOOL_FILES.ownerKey))); } catch { throw new ToolRunnerError(`${TOOL_FILES.ownerKey} is not a public key`); }
   const iss = new Issuer({
-    signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
+    signer: keys.issuerSigner, ownerKey, executorKeys: [keys.executorSigner.coseKey], now,
     config: {
       aud: config.aud, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: TOOL_STORE_ID } },
       rpId: config.approver.rp_id, profile: config.profile ?? 'team', ...(config.approver.origin ? { approvalOrigin: config.approver.origin } : {}),
@@ -134,6 +134,21 @@ async function startHeld(o, config) {
   iss.loadPolicy(policyBytes);
   iss.installMandate(mandateBytes);
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(config.workload_id)) throw new ToolRunnerError(`the tool gate's workload ${config.workload_id} is not in the mandate's scope.workloads (MIP-PROTO-46 tool branch)`);
+  return { iss, ownerKey, policyBytes, mandateBytes };
+}
+
+/** A file of the tool directory as bytes. */
+export const readerOf = (dir) => (f) => { try { return new Uint8Array(readFileSync(join(dir, f))); } catch { throw new ToolRunnerError(`${join(dir, f)} cannot be read`); } };
+
+async function startHeld(o, config) {
+  const dir = o.toolDir;
+  const log = o.log ?? (() => {});
+  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const { waitS, responseWaitS, server, childEnv } = upstreamOf(o, config);
+  const read = readerOf(dir);
+  const keys = readToolKeys(dir);
+  const { issuerSigner, executorKey, executorSigner } = keys;
+  const { iss, ownerKey, policyBytes, mandateBytes } = toolIssuer({ dir, config, now, read, keys });
   const { store, epoch, lease } = openStore({ dir, iss, executorKey, now, read });
   const cp = new ConsumptionPoint({
     id: TOOL_POINT_ID, store, now, timeErrorBound: 120, anchorGrace: iss.policy.payload.get('anchor_grace'), aud: config.aud, mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload,

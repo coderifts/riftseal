@@ -1,0 +1,215 @@
+# The MCP tool gate
+
+The tool gate puts a RiftSeal decision in front of a `tools/call` of an MCP client to a stdio MCP server.
+The client starts the gate's shim in the place of the server; the gate starts the real server and sends
+it a call only after the approvers decided on it and the gate consumed the Permit. The receipt proves the
+decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2be, section 6.3), with the
+decisions U-233 to U-238.
+
+The gate's runner, `riftseal-tool serve`, runs its own issuer, store and consumption point (`cp-tool-1`)
+without GitHub. Its approver is an instance of `riftseal-approver serve` with its own ports, as for the
+hook gate ([The Claude Code hook gate](hook-gate.md)).
+
+## What the gate gates and what it does not
+
+- Gated: every `tools/call` of the client. The approvers see the server's command, arguments and working
+  directory, the protocol era, the tool's name and every argument as path = JSON, rendered by mcp/1.
+- Not gated, and passed on in order: `server/discover`, `initialize`, `tools/list`, `ping`, resources,
+  prompts, `subscriptions/listen`, notifications, the server's own requests and the client's answers to
+  them. The gate states nothing of an input that reaches the server in such a message.
+- Refused: a request of the MCP tasks extension, that is, a method that begins with `tasks/`. The client
+  gets the JSON-RPC error -32601 (`E_MCP_METHOD`), the server does not get the request, and the log names
+  it. The gate takes the tasks capability out of the server's answers to `server/discover` and
+  `initialize` (U-238). When a server answers a `tools/call` with a `resultType` other than `complete`,
+  the client gets that answer as it is, the call is consumed, and the gate's record holds the type.
+  The client's own statement that it knows tasks still reaches the server, so a server may answer that
+  way; the client then cannot fetch the task's result through the gate.
+- Not covered: Streamable HTTP. The gate stands in front of stdio servers only.
+- Not in the way of a server started without the gate: a client that has the real server's command can
+  start it itself. The server's credential belongs in the gate's environment file, where the client's
+  configuration does not have it.
+
+## What the receipt proves and what it does not
+
+- The receipt is `enforcement: observe` and `proves` at most `decision`, with OBSERVE_ONLY;
+  `writers_outside_executor_at_consumption` is null and INVENTORY_CLEAN is never claimed (MIP-TOOL-6).
+  The receipt is verifiable without contacting the vendor or the operator, with the operator's published
+  keys: `riftseal-verify --bundle-file <receipt dir>/bundle.cbor --pin <the operator's pin.json>
+  --sidecar <receipt dir>/sidecar.cose`.
+- The server's response is the server's statement. The gate writes its digest into `tool.json` and does
+  not observe the effect: a response that says "deleted" is not evidence that something was deleted.
+- The server is named by its command line: `server_identity_hash` covers the realpath of the command, the
+  arguments and the working directory, not the code (U-234). The SHA-256 of the command's file is in
+  `tool.json` as information.
+- The tool's description and annotations are the server's statements; the approvers do not see them.
+- `tool.json`, beside each receipt, is not signed.
+
+## The flow
+
+The client starts the shim (`riftseal-tool shim`). The shim talks to the service (`riftseal-tool serve`)
+over the unix socket `<dir>/tool.sock`; the service starts one real server, the upstream, per shim. One
+`tools/call` goes through these steps, and the gate writes each mark to the disk before the step it leads
+to:
+
+1. a pending record in `store/tool-pending.json`;
+2. the approval request, rendered by the approver service itself, and the decision;
+3. the Permit consumed at `cp-tool-1`: ATTEMPTED in the store;
+4. the record's forwarding mark, then the call written to the server;
+5. the response's outcome and digest on the record, then COMMITTED in the store;
+6. the response to the client, then the receipt under `receipts/`.
+
+A refused call is a tool result with `isError` true whose text names the gate. It carries the denial key
+`io.modelcontextprotocol/authorization` of SEP-2643, which is a draft (U-236). A call that was sent and
+whose response the gate did not see is RECONCILING with one `tool_unobserved` alert: the client, unless
+it cancelled, reads "dispatched, result unknown", and the gate does not send the call again. After a stop
+the same rules hold for the records the stop left behind (MIP-TOOL-4).
+
+When one side has more than 8 MiB it has not read, the gate stops reading the other side until that is
+drained: the unsent bytes stay within that limit and the lines of the chunk being read. While a client's
+lines wait, a cancel may be among them, so a Permit that comes then is not consumed before the lines are
+read; a client whose lines waited 300 s is disconnected. The windows below do not wait. A response that
+is still unread when the response window ends leaves the call RECONCILING.
+
+## The binding and its domain
+
+The binding's `action_digest` covers the array `mcp`, the tool's name, the digest of the arguments and
+`server_identity_hash`. A retry with the answers to an `input_required` result also covers the digests of
+`inputResponses` and `requestState`, and is a new decision (MIP-TOOL-2). The same content in a new
+request is a new decision, and the approvers read that the gate saw it before.
+
+The atomicity domain has one of two forms:
+
+- `claude-code:<session_id>#<tool_use_id>`, when the shim has `CLAUDE_CODE_SESSION_ID`, the request's
+  `_meta` has `claudecode/toolUseId`, and the gate has no record in that domain. Both names were measured
+  with Claude Code 2.1.358 on 2026-12-30; they are not documented (U-233).
+- `tool:<gate_id>#<128 random bits in hex>` in every other case.
+
+Of the request's `_meta` only `progressToken`, the `io.modelcontextprotocol/` keys and
+`claudecode/toolUseId` go on to the server. Another key is dropped and the log names it (U-235).
+
+## The windows and the cancel
+
+| variable of the serve | meaning | default | range |
+|---|---|---|---|
+| `RIFTSEAL_TOOL_WAIT_S` | the time for a decision | 300 | 1 to 900 |
+| `RIFTSEAL_TOOL_RESPONSE_WAIT_S` | the time for the server's response | 1800 | 1 to 86400 |
+
+The tick that ends them runs every 15 s. While the approvers decide, a request with a `progressToken`
+gets a `notifications/progress` every 30 s; whether it restarts the client's own timeout is the client's
+choice (U-237).
+
+- A cancel, or the client's end of input, before the consumption: refused, nothing is consumed, and a
+  Permit that comes later is dropped.
+- A cancel after the call was sent: passed to the server, and the record is RECONCILING.
+- The client's end of input after the call was sent: the response is still read, and the call gets its
+  receipt.
+
+## The two protocol eras
+
+The gate passes both handshakes and answers in the era of the request: a request whose `_meta` has
+`io.modelcontextprotocol/protocolVersion` is modern (2026-07-28), another is legacy (`initialize`,
+2025-11-25). Claude Code 2.1.358 spoke the modern era to a server with a valid discover result and fell
+back to `initialize` with the other one (two logs, measured 2026-12-30, without this gate).
+
+With `MCP_PROTOCOL_NEGOTIATION=auto` Claude Code tries the modern era first and keeps a server's negative
+answer for seven days. A server that learns the modern era in that time is still spoken to in the legacy
+era; the gate works in both. The setting and the seven days are the operator's note and were not measured
+in this repository.
+
+## The operator side
+
+Each step of `riftseal-tool check` that fails points here.
+
+### 1. The tool directory
+
+```
+node bin/riftseal-tool.js init --tool-dir <dir> --upstream-cmd <command> \
+  [--upstream-arg <arg>]... [--upstream-cwd <dir>] [--env-file <file>] --project-dir <project>
+```
+
+`init` makes `<dir>` (0700) and refuses (exit 2) a directory that exists or one inside the project. It
+writes `tool-config.json`, the key and certificate material of the gate and `approver.env`. A secret of
+the server goes into the environment file and not into an argument: the approvers and `tool.json` show
+the arguments. The environment file has one `KEY=value` per line, belongs to the uid of the serve and is
+0600 (`chmod 600 <file>`). `init` does not copy it, and the gate prints the names in it, never a value.
+
+### 2. The owner's objects
+
+The owner key is not on this machine (MIP-DIV-21). The owner puts into `<dir>`: `policy.cose` and
+`mandate.cose`, where the mandate's `scope.workloads` holds `spiffe://riftseal.com/workload/tool-gate`
+and the signed translator list holds mcp/1's digest (`init` prints it); `mandate-history.cose` and
+`owner-public.pem`. Without `mandate-history.cose` the verifier does not accept the receipts, and they
+stay `receipt_pending`.
+
+### 3. The approver
+
+From `<dir>`: `riftseal-approver serve --env approver.env`.
+
+### 4. The serve
+
+`node bin/riftseal-tool.js serve --tool-dir <dir>`. The first start provisions the store and stops with
+`E_REATTESTATION_REQUIRED`, naming the `counter_id` and the `chain_id` the owner signs into
+`store-reattestation.cose` (MIP-PROTO-43). One serve runs per tool directory.
+
+### 5. The client
+
+Remove the real server's entry from the client, then add the shim (`init` prints the line with its
+absolute paths):
+
+```
+claude mcp add <name> -- node bin/riftseal-tool.js shim --tool-dir <dir>
+```
+
+The shim runs under the uid of the serve, because the directory is 0700 and the socket 0600. A client
+under that uid can also read the configuration and the environment file, and the serve warns of it at
+each connection (MIP-TOOL-7).
+
+### 6. The check
+
+```
+node bin/riftseal-tool.js check --tool-dir <dir>
+```
+
+One PASS or FAIL line per step, then a SUMMARY; exit 0 only when every step is PASS. The check starts
+nothing and calls no tool.
+
+| step | PASS when |
+|---|---|
+| (a) config | the tool directory, `tool-config.json` and the gate's own keys and certificates are read |
+| (b) upstream | the realpath of the server's command is there and executable, and its working directory is a directory |
+| (c) env file | the environment file is 0600, of the uid that runs the check, and is read; or none is configured |
+| (d) directory | the tool directory is 0700 |
+| (e) approver | the approver's agent API answers over mTLS |
+| (f) mandate | the owner-signed policy and mandate load as the serve loads them, and `scope.workloads` holds the tool gate's workload |
+| (g) translator | mcp/1's digest is on the signed translator list |
+| (h) owner files | `owner-public.pem` and `mandate-history.cose` are there |
+| (i) reattestation | `store-reattestation.cose` is signed by the owner over the ids of the store; or neither is there yet, and the line says what the first start does |
+
+## Beside the hook gate
+
+The hook gate's matcher `mcp__.*` takes every MCP tool; `mcp__<server>__.*` takes those of one server.
+With the hook gate on the same project, Claude Code's PreToolUse hands it the call that the client then
+sends to the tool gate. One tool call then has two decisions.
+
+Measured in the tests with one session id and one tool use id, in both orders (MIP-CONF-1053):
+
+- Each gate has its own records and its own store, and neither sees the other's record. Both records have
+  the domain `claude-code:<session_id>#<tool_use_id>`.
+- The two bindings have different digests, and each call has its own Permit and its own receipt.
+- A second call under the same id is refused at the hook gate; the tool gate decides on it again in a
+  domain `tool:<gate_id>#...`.
+
+To be asked once per call, leave the server out of the hook gate's matchers. `riftseal-hook check
+--settings` wants the matcher `mcp__.*` and then gives a FAIL in its step (b).
+
+## Not measured
+
+- A run of this gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and
+  a real child process.
+- Another MCP client.
+- A shim under another uid than the serve's.
+- The tasks extension: its page was not read, and what gating it would take is not known here (U-238).
+- The HTTP transport.
+- `MCP_PROTOCOL_NEGOTIATION=auto` and how long a negative answer is kept.
+- The order in which a real Claude Code asks the two gates, and what it does when they disagree.
+- How the approver page looks in a browser: its style sheet and its text nodes are tested, not a picture.

@@ -177,6 +177,10 @@ gate does not state the order of the calls inside a REPL (MIP-HOOK-8).
 - One gate serves one workspace: a `CLAUDE_PROJECT_DIR` whose canonical path is another one is `E_INPUT`.
 - One tool_use_id of a session has one decision; a second PreToolUse of it is refused. Whether Claude
   Code reuses a tool_use_id is not measured.
+- With [the MCP tool gate](tool-gate.md) behind the same MCP server, an `mcp__` call is decided twice:
+  here at PreToolUse and there at the `tools/call`. Each gate has its own records, store, Permit and
+  receipt. Measured in the tests, in either order: both records have the domain
+  `claude-code:<session_id>#<tool_use_id>`, and neither gate sees the other's record (MIP-CONF-1053).
 - The tests run the bin with the stdin fields the hooks page names; a run under a real Claude Code
   session is not measured in this release.
 

@@ -37,8 +37,18 @@ the status unless `block_admin_merge_override` is set, and the users and teams o
 merge without it; the receipt counts them as writers ([The Gitea gate](docs/gitea-gate.md)). The gate was
 measured against a mock of the Gitea API; a run against a real Gitea is not measured in this release.
 
-The package's commands: `riftseal-verify` (the verifier), `riftseal-hook` (the Claude Code hook gate)
-and `riftseal-gitea` (the Gitea gate).
+In front of a stdio MCP server the MCP tool gate stands as the server the client starts: it carries every
+message but a `tools/call`, which goes to the real server only after the approvers decided on the call as
+the gate renders it and the gate consumed the Permit. Its receipt is `enforcement: observe` and proves at
+most the decision; the server's response is the server's own statement, and the tool's effect is not
+observed. The receipt is verifiable without contacting the vendor or the operator, with the operator's
+published keys. The server is named by its command line, not by its code. Requests of the MCP tasks
+extension are refused, and Streamable HTTP is not covered ([The MCP tool gate](docs/tool-gate.md)). The
+gate was measured against a mock and a child process of the tests; a run with a real Claude Code is not
+measured.
+
+The package's commands: `riftseal-verify` (the verifier), `riftseal-hook` (the Claude Code hook gate),
+`riftseal-gitea` (the Gitea gate) and `riftseal-tool` (the MCP tool gate).
 
 ## What is open
 
@@ -116,12 +126,12 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | | |
 |---|---|
 | MIP rules | 357 (`spec/mip/riftseal-mip-v1.2be.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 942 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 938 (`docs/reports/conf-coverage.md`) |
+| MIP conformance tests (CONF) | 947 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 943 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 2024 (`npm test`, the run of 2026-12-30, tool-gate-1, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 993 (`pytest python/tests`, the run of 2026-12-30, tool-gate-1; a run count, not generated) |
+| JS tests | 2032 (`npm test`, the run of 2026-12-30, tool-gate-2, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2026-12-30, tool-gate-2; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -229,6 +239,9 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/gitea-gate.md](docs/gitea-gate.md): the Gitea gate: what its receipt proves and what it does not,
   its setup with `riftseal-gitea init`, the Gitea side (the branch protection, the bot's token, the
   webhook), a local Gitea for a trial, after a stop, and what is not measured.
+- [docs/tool-gate.md](docs/tool-gate.md): the MCP tool gate: what it gates and what it does not, its
+  ceiling, the binding, the windows, the operator's steps with `riftseal-tool init` and `riftseal-tool
+  check`, the hook gate beside it, and what is not measured.
 - [docs/operations.md](docs/operations.md): the deployment obligations, the Permit chain index, the receipt ref, the objects a refused publication leaves and the deployment gate.
 - [docs/live-deployment.md](docs/live-deployment.md): the measurements of the live solo deployment of 2026-12-07.
 - [docs/comparisons.md](docs/comparisons.md): RiftSeal next to a platform approval, gittuf, ASU, and the EMILIA Protocol and Permission Protocol.

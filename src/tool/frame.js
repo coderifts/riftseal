@@ -6,7 +6,9 @@
 // claudecode/toolUseId; the other keys are dropped and named. The gate's own answers have the shape of the request's era: a modern
 // request (its _meta names io.modelcontextprotocol/protocolVersion) gets resultType and the serverInfo in _meta. A refusal is a tool
 // result with isError and the authorization denial envelope of SEP-2643 (a draft, U-236: the requested operation was not performed); an
-// uncertain result carries no envelope; a JSON-RPC error answers only a line that is no tools/call the gate can read.
+// uncertain result carries no envelope; a JSON-RPC error answers only a line that is no tools/call the gate can read, and (tool-gate-2,
+// U-238) a request of the tasks extension: the gate does not gate it, so it does not pass it, and takes the tasks capability out of the
+// server's answer to server/discover and initialize.
 import { canonicalBytes } from '../jcs.js';
 
 export const GATE_INFO = Object.freeze({ name: 'riftseal-tool-gate', version: '1' });
@@ -23,7 +25,7 @@ export const MAX_DEPTH = 256;
 export const MAX_CALL_BYTES = 1024 * 1024 - 64 * 1024;
 const UNPRINTED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 /** The JSON-RPC 2.0 error code of each frame error. */
-const RPC_CODES = Object.freeze({ E_MCP_JSON: -32700, E_MCP_FRAME: -32600, E_MCP_NAME: -32602, E_MCP_ARGUMENTS: -32602 });
+const RPC_CODES = Object.freeze({ E_MCP_JSON: -32700, E_MCP_FRAME: -32600, E_MCP_METHOD: -32601, E_MCP_NAME: -32602, E_MCP_ARGUMENTS: -32602 });
 
 export class ToolFrameError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.name = 'ToolFrameError'; this.code = code; }
@@ -55,6 +57,23 @@ export function parseClientLine(line) {
   if (m.method !== undefined && typeof m.method !== 'string') fail('E_MCP_FRAME', 'method is not a string');
   if (m.method === undefined && !('result' in m) && !('error' in m)) fail('E_MCP_FRAME', 'the message is no request, notification or response');
   return m;
+}
+
+/** U-238: the methods of the tasks extension, and its name among the capabilities and the extensions. */
+export const TASKS_PREFIX = 'tasks/';
+export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
+/** The requests whose result carries the server's capabilities. */
+export const CAPABILITY_METHODS = Object.freeze(['server/discover', 'initialize']);
+
+/** The server's answer without the tasks capability (`capabilities.tasks`, and the extension's entry), or null when it has none. */
+export function withoutTasks(msg) {
+  const caps = msg?.result?.capabilities;
+  if (!plainObject(caps)) return null;
+  const inExtensions = plainObject(caps.extensions) && Object.hasOwn(caps.extensions, TASKS_EXTENSION);
+  if (!Object.hasOwn(caps, 'tasks') && !inExtensions) return null;
+  const drop = (o, name) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== name));
+  const capabilities = { ...drop(caps, 'tasks'), ...(inExtensions ? { extensions: drop(caps.extensions, TASKS_EXTENSION) } : {}) };
+  return { ...msg, result: { ...msg.result, capabilities } };
 }
 
 export const eraOf = (msg) => (typeof msg?.params?._meta?.[PROTOCOL_KEY] === 'string' ? 'modern' : 'legacy');

@@ -188,6 +188,18 @@ export class ToolGate {
     }
   }
 
+  /** Until the client's lines are read again and a step has passed without a new one (the ones that waited are read); the window ends it. */
+  async #clientRead(call) {
+    const { session, domain } = call;
+    const deadline = this.record(domain).deadline;
+    if (!session.waiting()) return;
+    this.log?.(`tool: ${domain}: lines of the client wait unread; the Permit is not consumed before they are read`);
+    for (let before = null; (session.waiting() || session.lines !== before) && this.record(domain).state === 'pending' && this.now() < deadline;) {
+      before = session.lines;
+      await this.#wait(call, 1000);
+    }
+  }
+
   async #decide(call) {
     const { domain } = call;
     const rec = this.record(domain);
@@ -202,6 +214,8 @@ export class ToolGate {
       approver: this.approver, iss: this.iss, rec, sealed, targetScope, executorKid: this.executorKid, workloadId: this.workloadId, now: this.now, sleep: (ms) => this.#wait(call, ms),
       pollS: this.pollS, waitS: this.waitS, log: this.log, label: 'tool', aborted: () => (this.record(domain).state === 'pending' ? null : 'the call is not pending any more'),
     });
+    // tool-gate-2: while lines of the client wait unread a cancel may be among them: the Permit waits, within the window
+    if (d.bytes) await this.#clientRead(call);
     // MIP-TOOL-5: refused in the meantime (a cancel, the client's or the server's end, the window at the tick): a late Permit is dropped
     if (this.record(domain).state !== 'pending') { if (d.bytes) this.log?.(`tool: ${domain}: a Permit came after the call was refused: it is dropped, not consumed`); return; }
     if (d.refused) { this.refuse(domain, d.cause, d.refused); return; }

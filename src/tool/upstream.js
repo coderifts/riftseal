@@ -11,7 +11,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { boundedStop } from '../bounded-stop.js';
 import { serverIdentityOf } from '../executor/package.js';
 import { readEnvPath } from '../provision/env-file.js';
-import { LineReader } from './channel.js';
+import { LineReader, readHold } from './channel.js';
 
 export const BASE_ENV = Object.freeze(['PATH', 'HOME', 'LANG', 'TMPDIR']);
 const STOP_GRACE_MS = 2000;
@@ -45,9 +45,10 @@ export function upstreamEnv({ envFile = null, env = process.env }) {
 
 /**
  * Starts the server. @param o { server (resolveServer), env, onLine (text), onBad (code, why), onErr (text), onExit (why: called once,
- * after the output is read) } @returns { pid, commandDigest, alive (), send (line) → Promise<Error | null>, stop () → Promise }
+ * after the output is read), onHold (held: the server does not take its input: the client's lines wait; tool-gate-2) }
+ * @returns { pid, commandDigest, alive (), send (line) → Promise<Error | null>, pause (), resume () (the reading of its output), stop () → Promise }
  */
-export function startUpstream({ server, env, onLine, onBad, onErr, onExit }) {
+export function startUpstream({ server, env, onLine, onBad, onErr, onExit, onHold = () => {} }) {
   const now = resolveServer({ command: server.argv0, args: server.args, cwd: server.cwd });
   if (hex(now.identityHash) !== hex(server.identityHash)) throw new UpstreamError(`the upstream command ${server.argv0} is now ${now.command}, not ${server.command}: another server than the serve started with; restart the serve`);
   const child = spawn(now.command, now.args, { argv0: now.argv0, cwd: now.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -55,6 +56,8 @@ export function startUpstream({ server, env, onLine, onBad, onErr, onExit }) {
   let told = false;
   const tell = (why) => { alive = false; if (!told) { told = true; onExit(why); } };
   const reader = new LineReader({ onLine, onBad });
+  const input = readHold(onHold);
+  const resume = () => { child.stdout.resume(); child.stderr.resume(); };
   child.stdout.on('data', (d) => reader.push(d));
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (t) => onErr(t));
@@ -62,6 +65,7 @@ export function startUpstream({ server, env, onLine, onBad, onErr, onExit }) {
   child.on('error', (e) => tell(`the server did not start (${e.code ?? e.message})`));
   child.on('exit', (code, signal) => {
     alive = false;
+    resume(); // what is left is at most what the pipes hold
     const why = `the server ended (${signal ? `signal ${signal}` : `exit ${code}`})`;
     // the lines written before the exit are read first; a grandchild that keeps the pipe open is waited for a moment only
     const t = setTimeout(() => tell(why), STOP_GRACE_MS);
@@ -73,7 +77,10 @@ export function startUpstream({ server, env, onLine, onBad, onErr, onExit }) {
     send: (line) => new Promise((ok) => {
       if (!alive) { ok(new Error('the server is not running')); return; }
       child.stdin.write(`${line}\n`, (e) => ok(e ?? null));
+      input.wrote(child.stdin);
     }),
+    pause: () => { if (alive) { child.stdout.pause(); child.stderr.pause(); } },
+    resume,
     // the server's stdin closed and SIGTERM, then SIGKILL after the grace
     stop: () => (told && child.pid === undefined ? Promise.resolve() : boundedStop(child, { graceMs: STOP_GRACE_MS, begin: () => { child.stdin.end(); child.kill('SIGTERM'); } })),
   };

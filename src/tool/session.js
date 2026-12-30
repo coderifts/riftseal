@@ -4,18 +4,23 @@
 // know its result. A client id is taken once while it is open: a request with the id of an open request, or of a sent call whose response
 // may still come, is refused, so a response always belongs to one request (a cancelled request keeps its id until the server answers it).
 // A server response to a call that was not sent, or under an id nobody asked with, is dropped. No line of either side ends the service.
-import { clientInfoOf, errorLine, idKey, parseClientLine, plainObject, readCall, ToolFrameError, validId } from './frame.js';
+// tool-gate-2: a tasks/ request of the client does not go on, and the server's answer to server/discover and initialize goes on without the
+// tasks capability (U-238). While one side's unsent bytes are over the channel's limit the other side is not read (src/tool/channel.js
+// readHold): the client's lines wait for the server, the server's output for the client; the windows and the tick do not wait.
+import { CAPABILITY_METHODS, clientInfoOf, errorLine, idKey, parseClientLine, plainObject, readCall, TASKS_PREFIX, ToolFrameError, validId, withoutTasks } from './frame.js';
 
 export class ToolSession {
-  /** @param conn { hello { uid, pid, session_id }, out (line), err (text), end (why) } */
+  /** @param conn { hello { uid, pid, session_id }, out (line), refuse (a line of the gate's own that answers a refused line), err (text),
+   *  end (why), hold (the client's lines wait, or go on), held () → whether they wait } */
   constructor(gate, conn) {
     this.gate = gate;
     this.conn = conn;
     this.sessionId = typeof conn.hello?.session_id === 'string' ? conn.hello.session_id.slice(0, 256) : null;
     this.clientInfo = null; // of initialize (the legacy era)
     this.calls = new Map(); // id → the open tools/call
-    this.passing = new Set(); // the ids of the open requests that went on
+    this.passing = new Map(); // id → the method of an open request that went on
     this.late = new Map(); // id → the domain of a sent call that is RECONCILING
+    this.lines = 0; // the client's lines read so far
     this.upstream = null;
     this.left = false; // the client's EOF
     this.ending = null; // the server's or the gate's end, while a consumption is under way
@@ -28,21 +33,31 @@ export class ToolSession {
     gate.log?.(`tool: a client connected (shim pid ${Number(conn.hello?.pid) || 'unknown'}, uid ${Number.isSafeInteger(uid) ? uid : 'unknown'})`);
     if (Number.isSafeInteger(uid) && uid === gate.uid) gate.log?.(`tool: WARNING: the shim runs as uid ${uid}, the uid of this serve: the client can read the server's configuration and environment file and start the server without the gate (MIP-TOOL-7)`);
     try {
-      this.upstream = gate.startUpstream({ onLine: (l) => this.#fromServer(l), onBad: (_c, why) => gate.log?.(`tool: the server wrote ${why}; dropped`), onErr: (t) => conn.err(t), onExit: (why) => this.#serverEnded(why) });
+      this.upstream = gate.startUpstream({ onLine: (l) => this.#fromServer(l), onBad: (_c, why) => gate.log?.(`tool: the server wrote ${why}; dropped`), onErr: (t) => { if (!this.left) conn.err(t); }, onExit: (why) => this.#serverEnded(why), onHold: (held) => conn.hold?.(held) });
     } catch (e) { this.#serverEnded(e.message); }
   }
 
   out(line) { if (!this.left && !this.ended) this.conn.out(line); }
+
+  /** An error line for a line of the client: with a client that does not read them, its next lines wait too. */
+  #refuseLine(line) { if (!this.left && !this.ended) (this.conn.refuse ?? this.conn.out)(line); }
+
+  /** Whether lines of the client wait unread: a cancel may be among them. */
+  waiting() { return !this.left && this.conn.held?.() === true; }
+
+  /** The client does not take its lines (true) or took them (false): the server's output waits. A client that left holds nothing. */
+  hold(held) { if (held && !this.left) this.upstream?.pause?.(); else this.upstream?.resume?.(); }
 
   /** The answer of an open call. */
   answer(call, line) { this.forget(call); this.out(line); }
 
   forget(call) { if (this.calls.get(call.key) === call) this.calls.delete(call.key); }
 
-  bad(code, why) { this.out(errorLine(null, new ToolFrameError(code, why))); }
+  bad(code, why) { this.#refuseLine(errorLine(null, new ToolFrameError(code, why))); }
 
   /** One line of the client. */
   line(text) {
+    this.lines += 1;
     if (this.ended || this.left) return;
     let msg = null;
     try {
@@ -52,13 +67,14 @@ export class ToolSession {
       const request = 'id' in msg;
       if (request) this.#checkId(msg.id);
       if (msg.method === 'tools/call') { this.#toolsCall(msg, request); return; }
-      if (request) this.passing.add(idKey(msg.id));
+      if (msg.method.startsWith(TASKS_PREFIX)) { this.#tasks(msg.method, request); return; }
+      if (request) this.passing.set(idKey(msg.id), msg.method);
       if (msg.method === 'initialize') this.clientInfo = clientInfoOf(msg.params?.clientInfo);
       this.#pass(msg);
     } catch (e) {
       const known = e instanceof ToolFrameError ? e : new ToolFrameError('E_MCP_FRAME', `the gate cannot process the message (${e.name})`);
       this.gate.log?.(`tool: a client line was refused: ${e.message}`);
-      if (e instanceof ToolFrameError || (msg?.method !== undefined && validId(msg?.id))) this.out(errorLine(e.openId ? null : msg?.id, known));
+      if (e instanceof ToolFrameError || (msg?.method !== undefined && validId(msg?.id))) this.#refuseLine(errorLine(e.openId ? null : msg?.id, known));
     }
   }
 
@@ -76,6 +92,13 @@ export class ToolSession {
     const call = Object.assign(readCall(msg), { session: this, key: idKey(msg.id), cancelled: null });
     this.calls.set(call.key, call);
     this.gate.take(call);
+  }
+
+  /** U-238: a request of the tasks extension is refused by name; the server does not get it. */
+  #tasks(method, request) {
+    const name = JSON.stringify(method.slice(0, 80));
+    if (request) throw new ToolFrameError('E_MCP_METHOD', `${name} is not passed to the server: the tool gate does not gate the tasks extension`);
+    this.gate.log?.(`tool: E_MCP_METHOD: ${name} without an id was dropped, not sent on`);
   }
 
   #pass(msg) { this.upstream?.send(JSON.stringify(msg)).then((e) => { if (e) this.gate.log?.(`tool: a message was not taken by the server (${e.code ?? e.message})`); }); }
@@ -103,6 +126,7 @@ export class ToolSession {
   gone() {
     if (this.left || this.ended) return;
     this.left = true;
+    this.upstream?.resume?.(); // nobody is waited for any more: a sent call's response is still read
     for (const call of [...this.calls.values()]) if (this.gate.record(call.domain)?.state !== 'forwarding') this.#guard(() => this.#stopCall(call, 'the client closed the connection'));
     this.idle();
   }
@@ -137,8 +161,11 @@ export class ToolSession {
       return;
     }
     if (this.late.has(k)) { this.gate.lateResponse(this.late.get(k), msg); this.late.delete(k); return; }
+    const method = this.passing.get(k);
     if (!this.passing.delete(k)) { this.gate.log?.('tool: the server answered under an id that is no open request\'s; dropped'); return; }
-    this.out(line);
+    const less = CAPABILITY_METHODS.includes(method) ? withoutTasks(msg) : null;
+    if (less) this.gate.log?.(`tool: the tasks capability was taken out of the server's answer to ${method} (U-238)`);
+    this.out(less ? JSON.stringify(less) : line);
   }
 
   /** The server's end: a call not yet sent is refused, a sent one is RECONCILING, then the connection ends. */

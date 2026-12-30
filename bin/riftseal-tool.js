@@ -4,12 +4,13 @@
 //                         --project-dir <dir> [--same-machine]            a new tool directory (src/tool/setup.js)
 //   riftseal-tool.js serve --tool-dir <dir>                               the gate (src/tool/runner.js)
 //   riftseal-tool.js shim --tool-dir <dir>                                the stdio server the MCP client starts (src/tool/shim.js)
+//   riftseal-tool.js check --tool-dir <dir>                               the PASS / FAIL lines (src/tool/check.js), exit 0 when all are PASS
 // The windows are RIFTSEAL_TOOL_WAIT_S (a decision, default 300, 1 to 900) and RIFTSEAL_TOOL_RESPONSE_WAIT_S (the server's response,
 // default 1800, 1 to 86400), of the serve. No subcommand prints a value of an environment variable.
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const TOOL_USAGE = 'usage: riftseal-tool.js init --tool-dir <dir> --upstream-cmd <command> [--upstream-arg <arg>]... [--upstream-cwd <dir>] [--env-file <path>] --project-dir <dir> [--same-machine] | serve --tool-dir <dir> | shim --tool-dir <dir>\n';
+export const TOOL_USAGE = 'usage: riftseal-tool.js init --tool-dir <dir> --upstream-cmd <command> [--upstream-arg <arg>]... [--upstream-cwd <dir>] [--env-file <path>] --project-dir <dir> [--same-machine] | serve --tool-dir <dir> | shim --tool-dir <dir> | check --tool-dir <dir>\n';
 
 const usage = () => { process.stderr.write(TOOL_USAGE); process.exit(2); };
 
@@ -48,6 +49,11 @@ if (cmd === 'shim') {
     process.stderr.write(`riftseal-tool serve: ${e instanceof ToolRunnerError ? e.message : e.stack}\n`);
     process.exit(2);
   }
+} else if (cmd === 'check') {
+  const o = options(args, ['--tool-dir']);
+  if (!o['--tool-dir']) usage();
+  const { runToolCheck } = await import('../src/tool/check.js');
+  process.exitCode = (await runToolCheck({ toolDir: resolve(o['--tool-dir']), out: (t) => process.stdout.write(t) })).exitCode;
 } else if (cmd === 'init') {
   const o = options(args, ['--tool-dir', '--upstream-cmd', '--upstream-cwd', '--env-file', '--project-dir'], { flags: ['--same-machine'], repeated: ['--upstream-arg'] });
   if (!['--tool-dir', '--upstream-cmd', '--project-dir'].every((k) => o[k])) usage();

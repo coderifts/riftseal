@@ -23,7 +23,8 @@
   "bin": {
     "riftseal-verify": "bin/riftseal-verify.js",
     "riftseal-hook": "bin/riftseal-hook.js",
-    "riftseal-gitea": "bin/riftseal-gitea.js"
+    "riftseal-gitea": "bin/riftseal-gitea.js",
+    "riftseal-tool": "bin/riftseal-tool.js"
   },
   "files": [
     "bin",

@@ -3,8 +3,9 @@
 // the serve's lines back. Of its environment it sends one value, CLAUDE_CODE_SESSION_ID (the atomicity domain, U-233), beside its uid and
 // pid; no other name or value of the environment leaves the process (the client's variables hold API keys). When the serve is not there,
 // or ends the connection, the shim says so on stderr and exits 1: the client then has no server, and no tool call goes anywhere.
+// tool-gate-2: it reads neither side while the other side has more than 8 MiB it did not take (src/tool/channel.js readHold).
 import net from 'node:net';
-import { LineReader, MAX_CHANNEL_LINE, writer } from './channel.js';
+import { LineReader, MAX_CHANNEL_LINE, readHold, writer } from './channel.js';
 
 export const SESSION_VAR = 'CLAUDE_CODE_SESSION_ID';
 
@@ -17,15 +18,19 @@ export function runShim({ socketPath, stdin, stdout, stderr, env, uid = process.
     let clientEnded = false;
     let error = null;
     let why = null;
-    const fromClient = new LineReader({ onLine: (line) => send({ t: 'm', line }), onBad: (code, w) => send({ t: 'bad', code, why: w }) });
+    const input = readHold((held) => (held ? stdin.pause() : stdin.resume()));
+    const output = readHold((held) => (held ? sock.pause() : sock.resume()));
+    const toServe = (obj) => { send(obj); input.wrote(sock); };
+    const toClient = (stream, text) => { stream.write(text); output.wrote(stream); };
+    const fromClient = new LineReader({ onLine: (line) => toServe({ t: 'm', line }), onBad: (code, w) => toServe({ t: 'bad', code, why: w }) });
     const fromServe = new LineReader({
       max: MAX_CHANNEL_LINE,
       onBad: () => sock.destroy(),
       onLine: (text) => {
         let m;
         try { m = JSON.parse(text); } catch { sock.destroy(); return; }
-        if (m.t === 'm') stdout.write(`${m.line}\n`);
-        else if (m.t === 'e') stderr.write(m.text);
+        if (m.t === 'm') toClient(stdout, `${m.line}\n`);
+        else if (m.t === 'e') toClient(stderr, m.text);
         else if (m.t === 'end') why = m.why;
       },
     });
@@ -38,6 +43,7 @@ export function runShim({ socketPath, stdin, stdout, stderr, env, uid = process.
       stdin.on('error', eof);
     });
     stdout.on('error', eof); // the client closed its end
+    stderr.on('error', () => {}); // nobody reads it: the messages go on
     sock.on('data', (d) => fromServe.push(d));
     sock.on('error', (e) => { error = e.code ?? e.message; });
     sock.on('close', () => {

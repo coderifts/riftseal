@@ -7,7 +7,8 @@
 # MIP-TOOL-1…MIP-TOOL-8) after the FORGE rules, their trace rows after MIP-FORGE-8's, the text of MIP-OBJ-40 (the tool target),
 # MIP-PROTO-46 (its tool branch), MIP-DEF-19 (cp-tool-1), MIP-WIRE-2 (the tool binding's array), the T22 row, MIP-FORGE-3, MIP-FORGE-4,
 # MIP-FORGE-7 and MIP-CONF-1024 (review-070), the decisions U-233…U-237, section 17.15 and the new tests MIP-CONF-1027…MIP-CONF-1048, and
-# regenerates annex 18 from the live grep of src/. MIP_LAYER=12bd keeps reproducing 1.2bd byte for byte.
+# regenerates annex 18 from the live grep of src/. tool-gate-2 (the edition is still open): the tasks extension and the held channel in
+# MIP-TOOL-4 and MIP-TOOL-8, U-238, and MIP-CONF-1049…MIP-CONF-1053. MIP_LAYER=12bd keeps reproducing 1.2bd byte for byte.
 # The section is 6.3, a subsection of 6 (GIT) after 6.2 (FORGE), for the reason changes12bb.py gives: a new `## N.` would renumber
 # sections 7 to 18. Section 7 (MCP, the library broker) does not change. No 2.1 field row changes: spec_version stays 1.2av; no 2.2
 # label is added.
@@ -25,10 +26,10 @@ HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2be — wire 
 
 RELEASE = ("the items of section 17.15: the MCP tool gate, a decision-side consumption point between an MCP client and one stdio MCP server "
            "(the new area TOOL, section 6.3, the rules MIP-TOOL-1…MIP-TOOL-8; the tool target of MIP-OBJ-40 and its branch in "
-           "MIP-PROTO-46; MIP-DEF-19; the exception of MIP-WIRE-2; the decisions U-233…U-237), the review-070 notes of the Gitea gate "
+           "MIP-PROTO-46; MIP-DEF-19; the exception of MIP-WIRE-2; the decisions U-233…U-238), the review-070 notes of the Gitea gate "
            "(MIP-FORGE-3: a delivery with the Forgejo signature alone is refused; MIP-FORGE-4: the pending status sent again, a "
            "COMMITTED store record after a stop; MIP-FORGE-7: the combined status over its pages), and the new tests "
-           "MIP-CONF-1027…MIP-CONF-1048; outside the 2.1 table")
+           "MIP-CONF-1027…MIP-CONF-1053; outside the 2.1 table")
 
 SPEC = "modelcontextprotocol.io/specification/2026-07-28"
 SRC_BASIC = f"{SPEC}/basic (measured 2026-12-30)"
@@ -86,9 +87,15 @@ TOOL_RULES = [
      f"the binding is not approvable (MIP-XLT-2). | 1.2be; MIP-XLT-2; MIP-XLT-9; MIP-XLT-16; {SRC_TOOLS} |"),
     ("| MIP-TOOL-4 | MUST | The flow: the client starts the shim (stdio), the shim talks to the gate's service over a unix socket on an "
      "ordered channel of many messages, and the service starts the server, one process per shim connection, on pipes, its stderr carried "
-     "to the client. Every message but a `tools/call` passes in both directions in its order (`server/discover`, `initialize`, "
+     "to the client. Every message but a `tools/call` and a request of the tasks extension passes in both directions in its order (`server/discover`, `initialize`, "
      "`tools/list`, `ping`, resources, prompts, `subscriptions/listen`, notifications, the server's own requests and the client's answers "
-     "to them); the gate states nothing of an input that reaches the server in such a message. A `tools/call` makes a record written durably before any other step; the package is sealed over the binding, the "
+     "to them); the gate states nothing of an input that reaches the server in such a message. The tasks extension is the exception (U-238): the gate "
+     "takes the tasks capability (`capabilities.tasks` and the `io.modelcontextprotocol/tasks` entry of `capabilities.extensions`) out of the "
+     "server's result of `server/discover` and `initialize`, and a request of the client whose method begins with `tasks/` is refused "
+     "(MIP-TOOL-8), does not reach the server and is named in the log; a `tools/call` result whose `resultType` is not `complete` is a "
+     "response like any other, and the record holds its `result_type`. While one side has more than 8 MiB it did not take, the other side "
+     "is not read until that is drained; the windows and the tick do not wait for it. While the client's lines wait a cancel may be among "
+     "them: a Permit is not consumed before they are read, and a client held for 300 s is disconnected (its end of input, MIP-TOOL-5). A `tools/call` makes a record written durably before any other step; the package is sealed over the binding, the "
      "approver service renders it with `mcp/1` and the approvers decide; the Permit is consumed at `cp-tool-1` (activation, then "
      "ATTEMPTED, MIP-PROTO-11); the record's forwarding mark is durable before the call is written to the server; the response's outcome "
      "and digest are durable on the record before the store's COMMITTED with `REQUEST_DISPATCHED`; then the client gets the response as "
@@ -100,7 +107,7 @@ TOOL_RULES = [
      "on by the store's record of its jti (the pattern of U-229): a record not consumed is refused; an ATTEMPTED one without a durable "
      "outcome is RECONCILING and is not sent again, also when the forwarding mark is missing (MIP-WIRE-8); one with a durable outcome is "
      "committed and gets its receipt. One serve runs per tool directory, and a record file that cannot be read stops it (E_STORE_FILE). | "
-     f"1.2be; U-229; U-237; MIP-PROTO-11; MIP-PROTO-12; MIP-WIRE-8; {SRC_STDIO}; {SRC_PROGRESS}; {SRC_LOG} |"),
+     f"1.2be; U-229; U-237; U-238; MIP-PROTO-11; MIP-PROTO-12; MIP-WIRE-8; {SRC_STDIO}; {SRC_PROGRESS}; {SRC_LOG} |"),
     ("| MIP-TOOL-5 | MUST | The windows and the cancel: a decision has `RIFTSEAL_TOOL_WAIT_S` seconds (default 300, 1 to 900), the server's "
      "response `RIFTSEAL_TOOL_RESPONSE_WAIT_S` (default 1800, 1 to 86400), and the tick runs every 15 s. A `notifications/cancelled` of "
      "the request, or the client's end of input, before the consumption refuses the record: nothing is consumed, the client gets no "
@@ -127,24 +134,24 @@ TOOL_RULES = [
      "a request whose `_meta` has `io.modelcontextprotocol/protocolVersion` gets `resultType` `complete` and the gate's `serverInfo` in "
      "the result's `_meta`, another gets neither. A refusal and the window's end are a tool result with `isError` true whose text names the "
      "gate, with the `_meta` key `io.modelcontextprotocol/authorization` {`reason` `insufficient_authorization`, `remediation` "
-     "`unavailable`} (a draft, U-236); a result that is unknown has no such key. A JSON-RPC error answers a framing error only: "
-     "E_MCP_JSON (-32700), E_MCP_FRAME (-32600: no single JSON-RPC 2.0 message, a batch, a nesting deeper than 256, an unknown `params` "
+     "`unavailable`} (a draft, U-236); a result that is unknown has no such key. A JSON-RPC error answers a framing error and a `tasks/` request only: "
+     "E_MCP_JSON (-32700), E_MCP_METHOD (-32601: a `tasks/` request, U-238), E_MCP_FRAME (-32600: no single JSON-RPC 2.0 message, a batch, a nesting deeper than 256, an unknown `params` "
      "field, the id of an open request, a cancelled one until it is answered), E_MCP_NAME and E_MCP_ARGUMENTS (-32602, also a content the "
-     "approver service would not take, above 983040 bytes); such a line does not reach the server. A `tools/call` without an id is dropped. "
-     f"| 1.2be; U-236; {SRC_BASIC}; {SRC_VERSIONING}; {SRC_SEP}; {SCHEMA}, lines 257–309 and 1812–1853 |"),
+     "approver service would not take, above 983040 bytes); such a line does not reach the server. A `tools/call` and a `tasks/` message without an id are dropped. "
+     f"| 1.2be; U-236; U-238; {SRC_BASIC}; {SRC_VERSIONING}; {SRC_SEP}; {SCHEMA}, lines 257–309 and 1812–1853 |"),
 ]
 N_MUST = sum(1 for r in TOOL_RULES if " | MUST | " in r[:26])
 N_MUST_NOT = sum(1 for r in TOOL_RULES if " | MUST NOT | " in r[:30])
 
 TOOL_TRACE = [
     "| MIP-TOOL-1 | MUST | MIP-CONF-1027, MIP-CONF-1039, MIP-CONF-1045 | tool-gate | — | T1 | issuer |",
-    "| MIP-TOOL-2 | MUST | MIP-CONF-1027, MIP-CONF-1028, MIP-CONF-1035, MIP-CONF-1036, MIP-CONF-1037 | tool-gate | — | T3 | consumption point |",
+    "| MIP-TOOL-2 | MUST | MIP-CONF-1027, MIP-CONF-1028, MIP-CONF-1035, MIP-CONF-1036, MIP-CONF-1037, MIP-CONF-1053 | tool-gate | — | T3 | consumption point |",
     "| MIP-TOOL-3 | MUST | MIP-CONF-1038 | tool-gate | — | T12 | issuer |",
-    "| MIP-TOOL-4 | MUST | MIP-CONF-1027, MIP-CONF-1028, MIP-CONF-1030, MIP-CONF-1037, MIP-CONF-1040, MIP-CONF-1041, MIP-CONF-1042, MIP-CONF-1043 | tool-gate | — | T22 | consumption point |",
+    "| MIP-TOOL-4 | MUST | MIP-CONF-1027, MIP-CONF-1028, MIP-CONF-1030, MIP-CONF-1037, MIP-CONF-1040, MIP-CONF-1041, MIP-CONF-1042, MIP-CONF-1043, MIP-CONF-1050, MIP-CONF-1051 | tool-gate | — | T22 | consumption point |",
     "| MIP-TOOL-5 | MUST | MIP-CONF-1030, MIP-CONF-1031, MIP-CONF-1032, MIP-CONF-1033, MIP-CONF-1034, MIP-CONF-1042, MIP-CONF-1044 | tool-gate | — | T22 | consumption point |",
     "| MIP-TOOL-6 | MUST NOT | MIP-CONF-1027, MIP-CONF-1033, MIP-CONF-1039 | tool-gate | — | T22, T23 | consumption point |",
-    "| MIP-TOOL-7 | MUST | MIP-CONF-1043, MIP-CONF-1044, MIP-CONF-1045 | tool-gate | — | T1 | consumption point |",
-    "| MIP-TOOL-8 | MUST | MIP-CONF-1028, MIP-CONF-1029, MIP-CONF-1040 | tool-gate | — | T1 | consumption point |",
+    "| MIP-TOOL-7 | MUST | MIP-CONF-1043, MIP-CONF-1044, MIP-CONF-1045, MIP-CONF-1052 | tool-gate | — | T1 | consumption point |",
+    "| MIP-TOOL-8 | MUST | MIP-CONF-1028, MIP-CONF-1029, MIP-CONF-1040, MIP-CONF-1050 | tool-gate | — | T1 | consumption point |",
 ]
 
 CONF_ROWS = [
@@ -170,6 +177,11 @@ CONF_ROWS = [
     (1046, "fault injection", "T22", "A Gitea pending status that was not taken is sent again at every tick until its 201, also while the approvers decide, not after it, and never once the record is decided (MIP-FORGE-4)."),
     (1047, "negative", "T23", "The combined status is read over its pages: a foreign creator on a later page is found; a read that ends below total_count is named on the record and in the log (MIP-FORGE-7)."),
     (1048, "fault injection", "T22", "A stop after the store's COMMITTED and before the Gitea record's: the record goes on to the merge without a second status, a failure or an alert, and gets its receipt (MIP-FORGE-4)."),
+    (1049, "negative", "T12", "The approver page: two calls whose arguments differ in one double space are two different text nodes, and the style sheet keeps the white space and wraps a long value on every line of a request (MIP-XLT-16)."),
+    (1050, "negative", "T1", "The tasks extension does not pass: the capability is taken out of the server's answers to server/discover and initialize and nothing else of them; a `tasks/` request is the JSON-RPC error -32601 (E_MCP_METHOD), does not reach the server and is named in the log; a result with another resultType than complete is COMMITTED with its type on the record (MIP-TOOL-4, MIP-TOOL-8)."),
+    (1051, "fault injection", "T22", "A side that does not take its bytes holds the other: with a client that does not read, the service keeps at most 8 MiB and the lines of the chunk being read, and the record of a call ends its window all the same; a server that does not read holds the client's lines, a Permit waits for them so that a cancel among them is honored, and a client that goes away, or is held too long, ends the session; the shim holds both ways (MIP-TOOL-4)."),
+    (1052, "negative", "T1", "riftseal-tool check: nine steps, exit 0 only when every one is PASS; each fault is a FAIL of its step that names the docs section; no value of the environment file is printed (MIP-TOOL-1, MIP-TOOL-7)."),
+    (1053, "positive", "T3", "One tool call seen by the hook gate and the tool gate, in either order: the same domain at each gate's own records and store, two decisions, two Permits, two receipts; a second call under that id is refused at the hook gate and gets a domain of the gate at the tool gate (MIP-TOOL-2)."),
 ]
 CONF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | 1.2be |" for n, kind, t, text in CONF_ROWS)
 NEW_CONF = [f"MIP-CONF-{n}" for n, _, _, _ in CONF_ROWS]
@@ -181,6 +193,7 @@ T_PREFIX = {
 }
 TRACES = [
     ("| MIP-PROTO-46 | MUST | MIP-CONF-246", ["MIP-CONF-1039"]),
+    ("| MIP-XLT-16 | MUST | MIP-CONF-895", ["MIP-CONF-1049"]),
     ("| MIP-FORGE-4 | MUST | MIP-CONF-1011", ["MIP-CONF-1046", "MIP-CONF-1048"]),
     ("| MIP-FORGE-7 | MUST | MIP-CONF-1017", ["MIP-CONF-1047"]),
 ]
@@ -241,6 +254,11 @@ U_ROWS = [
      "restarts the client's timeout is the client's choice (the specification allows it); the measured client takes it and does not show "
      "it to the model, and after 120 s it moves the call to the background. Its value is below 0 and increasing, so that a server that "
      "reports its own progress from 0 on the same token keeps it increasing. |"),
+    ("| U-238 | decision (wording) | MIP-TOOL-4, MIP-TOOL-8 (tool-gate-2): the tasks extension is not gated, and what gating it needs is not "
+     "measured (the extension's page was not read). A `tasks/` request could carry an input to a call after its decision, so the gate does "
+     "not pass one, and does not offer the client a capability it refuses. The client's own statement of the extension, in the `_meta` of a "
+     "request, is not changed: a server that answers a `tools/call` with a task has its response recorded, and the client cannot ask "
+     "for the task's result through the gate. |"),
 ]
 
 ITEMS_17_15 = [
@@ -255,9 +273,11 @@ ITEMS_17_15 = [
      "pending status sent again; MIP-FORGE-7: the combined status over its pages; MIP-CONF-1024 (review-070)"),
     ("Threats", "wording", "T22: the tool gate's point is decision-side, the tool's effect after it is not modeled"),
     ("Decisions", "normative", "U-233: the tool use id is measured, not documented; U-234: the identity from the command line; U-235: the "
-     "closed `_meta` list; U-236: the denial envelope is a draft; U-237: the progress is a sign of life"),
-    ("Tests", "normative", "MIP-CONF-1027…MIP-CONF-1048: the tool gate's paths in both eras, refusals, windows, cancels, lost responses, "
-     "repeat, input_required, `_meta`, render, target, framing, stops, real processes, runner and init; the review-070 notes"),
+     "closed `_meta` list; U-236: the denial envelope is a draft; U-237: the progress is a sign of life; U-238: the tasks "
+     "extension is not passed"),
+    ("Tests", "normative", "MIP-CONF-1027…MIP-CONF-1053: the tool gate's paths in both eras, refusals, windows, cancels, lost responses, "
+     "repeat, input_required, `_meta`, render, target, framing, stops, real processes, runner, init and check, the tasks extension, the held channel, the approver page's "
+     "white space, the call both gates see; the review-070 notes"),
 ]
 
 EDITS = [
@@ -306,7 +326,7 @@ def apply(bd_text):
 
 
 def adjust_stats(stats):
-    """tool-gate-1: 1.2be adds MIP-TOOL-1…MIP-TOOL-8 (seven MUST, one MUST NOT) and 22 tests (MIP-CONF-1027…MIP-CONF-1048)."""
+    """tool-gate-1: 1.2be adds MIP-TOOL-1…MIP-TOOL-8 (seven MUST, one MUST NOT) and 27 tests (MIP-CONF-1027…MIP-CONF-1053)."""
     kw = dict(stats["keywords"])
     kw["MUST"] = kw.get("MUST", 0) + N_MUST
     kw["MUST NOT"] = kw.get("MUST NOT", 0) + N_MUST_NOT
