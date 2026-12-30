@@ -679,3 +679,28 @@ mandate are not signed again: the ten translator modules and hook/1 are byte for
 - A record is receipted only when the verifier reads its receipt with exit 0; otherwise it stays
   `receipt_pending`, naming the receipt and the verdict, with one `hook_receipt_failed` alert, an alert
   kind that is new in 0.6.1.
+
+## Upgrading a deployment to 0.7.0
+
+0.7.0 implements MIP 1.2bd: the Gitea gate and the four review-061 fixes of the hook gate, with the same
+2.1 table version 1.2av. For the git, the deploy and the hook targets no signed object changes: the
+policy and the mandate are not signed again, since the ten translator modules and hook/1 are byte for
+byte those of 0.6.1 (`src/xlt` has no change) and the digests the mandate pins are the same. There is no
+new App permission and no new event, and the hosted runtime (`src/issuer/github`,
+`src/executor/github-hook`) has no change. The hook gate's runner changed, so `riftseal-hook serve` is
+started again on the 0.7.0 code.
+
+- One `riftseal-hook serve` runs per hook directory (`hook-serve.pid`): stop the 0.6.1 one, which holds
+  no such file, before the start; from then on a second serve on the same directory does not start
+  (MIP-HOOK-4).
+- A consuming record whose store record is in a state other than ATTEMPTED is refused at the first tick
+  with one `hook_rejected` alert; 0.6.1 left it for the operator (MIP-HOOK-4).
+- `riftseal-hook check` (b) wants the first word of each hook command to be the absolute path of node, or
+  a path to the same file. Run the check with the node that the settings entry names: an entry with a
+  bare `node`, or with another node binary, is a FAIL (MIP-HOOK-5).
+- The Gitea gate is new and optional ([The Gitea gate](gitea-gate.md)). It needs a mandate of its own:
+  `scope.repo` the Gitea repository URL, `scope.branch` the protected branch, `scope.workloads` with
+  `spiffe://riftseal.com/workload/gitea-gate`, and git/3 on the signed translator list. It also needs an
+  approver instance of its own, beside those of the other gates. Its receipt is `enforcement: observe`
+  and proves at most the decision; the merge is observed, not consumed. The gate was measured against a
+  mock of the Gitea API; a run against a real Gitea is not measured in this release.
