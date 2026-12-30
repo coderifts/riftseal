@@ -11,7 +11,9 @@
 import net from 'node:net';
 
 const NL = 0x0a;
-/** The longest MCP line the gate reads, in bytes, and the longest channel line (a JSON string of that line at most doubles it). */
+/** The longest MCP line the gate reads, in bytes, and the longest channel line: the JSON string of a line that is JSON at most doubles it
+ *  (quotes, backslashes, tabs). A raw control character takes six bytes there and is in no JSON: such a line, when it is too long for the
+ *  channel, is refused by the shim as E_MCP_JSON (fix-080, src/tool/shim.js). */
 export const MAX_LINE = 16 << 20;
 export const MAX_CHANNEL_LINE = 2 * MAX_LINE + 4096;
 export const HELLO_TIMEOUT_MS = 10000;
@@ -83,7 +85,7 @@ export const writer = (stream) => (obj) => { if (!stream.destroyed && stream.wri
 /**
  * The serve's side: gate.connect({ hello, out (line), refuse (line), err (text), end (why), hold (held),
  * held () (whether the client's lines wait) }) → a session with line (text),
- * bad (code, why), gone (), hold (held).
+ * bad (code, why), gone (), hold (held); or null, when the gate has ended the connection (it is stopping).
  * @returns Promise<net.Server> (its `sockets` the open connections)
  */
 export function serveToolGate(gate, socketPath, { helloTimeoutMs = HELLO_TIMEOUT_MS, probeMs = HOLD_PROBE_MS, holdMaxMs = HOLD_MAX_MS } = {}) {
@@ -92,9 +94,10 @@ export function serveToolGate(gate, socketPath, { helloTimeoutMs = HELLO_TIMEOUT
     sockets.add(sock);
     const send = writer(sock);
     let session = null;
+    let ended = false; // the gate took no session
     const timer = setTimeout(() => { if (!session) sock.destroy(); }, helloTimeoutMs);
     timer.unref?.();
-    // two reasons not to read the client: the server does not take its lines, or the client does not take the gate's error lines
+    // two reasons not to read the client: the server does not take its lines, or the client does not take the gate's own lines
     const reasons = new Set();
     let timers = null;
     const free = () => { clearInterval(timers?.probe); clearTimeout(timers?.max); timers = null; reasons.clear(); sock.resume(); };
@@ -115,6 +118,7 @@ export function serveToolGate(gate, socketPath, { helloTimeoutMs = HELLO_TIMEOUT
       max: MAX_CHANNEL_LINE,
       onBad: () => sock.destroy(),
       onLine: (text) => {
+        if (ended) return;
         let m;
         try { m = JSON.parse(text); } catch { sock.destroy(); return; }
         if (!session) {
@@ -124,6 +128,7 @@ export function serveToolGate(gate, socketPath, { helloTimeoutMs = HELLO_TIMEOUT
             hello: m, out: (line) => toClient({ t: 'm', line }), err: (t) => toClient({ t: 'e', text: t }), end, hold: (held) => holdClient('server', held), held: () => reasons.size > 0,
             refuse: (line) => { toClient({ t: 'm', line }); refusals.wrote(sock); },
           });
+          ended = session === null;
         } else if (m?.t === 'm' && typeof m.line === 'string') session.line(m.line);
         else if (m?.t === 'bad') session.bad(m.code === 'E_MCP_JSON' ? 'E_MCP_JSON' : 'E_MCP_FRAME', String(m.why).slice(0, 200));
         else sock.destroy();

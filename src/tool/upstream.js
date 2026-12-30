@@ -10,7 +10,7 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from 'nod
 import { delimiter, isAbsolute, join } from 'node:path';
 import { boundedStop } from '../bounded-stop.js';
 import { serverIdentityOf } from '../executor/package.js';
-import { readEnvPath } from '../provision/env-file.js';
+import { EnvFileError, readEnvPath } from '../provision/env-file.js';
 import { LineReader, readHold } from './channel.js';
 
 export const BASE_ENV = Object.freeze(['PATH', 'HOME', 'LANG', 'TMPDIR']);
@@ -38,8 +38,11 @@ export function resolveServer({ command, args, cwd }) {
   return Object.freeze({ command: real, argv0: command, args: Object.freeze([...args]), cwd: dir, identityHash: serverIdentityOf({ command: real, args, cwd: dir }), commandDigest: createHash('sha256').update(file).digest('hex') });
 }
 
-/** The upstream's environment: the four names of the serve's, then the environment file's variables. */
+/** The upstream's environment: the four names of the serve's, then the environment file's variables. fix-080: a file others may read, or
+ *  with any other mode bit than its owner's read and write, is refused (E_ENV). */
 export function upstreamEnv({ envFile = null, env = process.env }) {
+  const mode = envFile ? (statSync(envFile, { throwIfNoEntry: false })?.mode ?? 0) & 0o777 : 0;
+  if (mode & ~0o600) throw new EnvFileError(`the environment file ${envFile} is 0${mode.toString(8)}, wider than 0600 (chmod 600 ${envFile})`);
   return { ...Object.fromEntries(BASE_ENV.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])), ...(envFile ? readEnvPath(envFile) : {}) };
 }
 

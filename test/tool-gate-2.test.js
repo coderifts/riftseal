@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,7 +100,8 @@ test('MIP-CONF-1042 a stop from the consumption on (S7, S8, S9, S10, S13 to S16)
     assert.equal(storeOf(half.tw, half.rec), 'RECONCILING');
 
     // S14: the outcome is durable, the store's COMMITTED missing
-    const s14 = await run((tw) => overCp(tw, { store: over(tw.cp.store, { commit: () => { throw new Error('stopped'); } }) }), { until: (_tw, c) => c.answer(1) });
+    const s14 = await run((tw) => overCp(tw, { store: over(tw.cp.store, { commit: () => { throw new Error('stopped'); } }) }), { until: (tw) => tw.records()[0]?.outcome });
+    assert.equal(s14.c.answer(1), null, 'fix-080: the client waits for COMMITTED (MIP-CONF-1061)');
     assert.deepEqual([s14.before.state, s14.before.outcome], ['forwarding', 'ok']);
     // S15: COMMITTED, the receipt missing (the record as the stop leaves it)
     const s15 = await run((tw) => { const put = tw.gate.store.put.bind(tw.gate.store); let dead = false; tw.gate.store.put = (r) => { if (dead) return r; dead = r.state === 'committed'; return put(r); }; }, { until: (_tw, c) => c.answer(1) });
@@ -158,7 +159,7 @@ async function runnerWorld() {
   const project = join(home, 'p');
   mkdirSync(project);
   const envFile = join(home, 'up.env');
-  writeFileSync(envFile, 'UP_MODE=blue\nUP_TOKEN=tok-secret-7f3a\n');
+  writeFileSync(envFile, 'UP_MODE=blue\nUP_TOKEN=tok-secret-7f3a\n', { mode: 0o600 });
   const out = [];
   const made = initToolDir({ toolDir: join(home, 't'), upstreamCmd: process.execPath, upstreamArgs: [CHILD, 'real'], envFile, projectDir: project, nodePath: process.execPath, binPath: BIN, now: () => Math.floor(Date.now() / 1000), out: (t) => out.push(t) });
   const dir = made.toolDir;
@@ -263,6 +264,9 @@ test('MIP-CONF-1044 the runner: a second serve on the tool directory stops by na
     writeFileSync(x.envFile, 'UP_MODE=blue\nUP_TOKEN=$(secret-99)\n');
     await assert.rejects(x.start(), (e) => /line 2 \(UP_TOKEN\)/.test(e.message) && !e.message.includes('secret-99'));
     writeFileSync(x.envFile, 'UP_MODE=blue\n');
+    chmodSync(x.envFile, 0o644);
+    await assert.rejects(x.start(), /^ToolRunnerError: E_ENV: the environment file .*up\.env is 0644, wider than 0600/);
+    chmodSync(x.envFile, 0o600);
     const file = join(x.dir, 'tool-config.json');
     const config = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...config, upstream: { ...config.upstream, command: '/nonexistent/server' } }));

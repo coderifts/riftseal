@@ -725,3 +725,12 @@ activation modules know the tool target now, so `serve` is started again on the 
   receipt is `enforcement: observe` and proves at most the decision; the server's response is the
   server's statement and the effect is not observed. A run with a real Claude Code is not measured in
   this release.
+
+## Upgrading a deployment to 0.8.1
+
+0.8.1 implements MIP 1.2bf, the wording of the tool gate's rules after the review of 0.8.0; no signed
+object changes, and the policy and the mandate are not signed again. `chmod 600` the environment file of
+the tool gate first: `riftseal-tool serve` does not start with a wider mode (`E_ENV`). Then stop and start
+`riftseal-tool serve`, `riftseal-approver serve` and `riftseal-gitea serve` (it shares the record store
+that changed) on the 0.8.1 code, let the MCP client start its shim again, and load an open approver page
+again.

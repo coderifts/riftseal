@@ -3,6 +3,68 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
+## 0.8.1
+
+RiftSeal 0.8.1 fixes the findings of the review of 0.8.0 (review-080), nearly all of them in the MCP tool gate. There is no new command and no new rule. The verifiers' outputs on the conformance bundles are unchanged. MIP 1.2bf records the wording; 1.2be is frozen.
+
+### Fixed
+
+The findings of review-080, by name:
+
+- failed-write-loses-answer-and-alert: a record changes only with its durable write. When that write fails, the client gets its answer and the one alert goes out all the same, the connection and the server end after the client's end of input, no later Permit is consumed for a refused call, and the next tick writes what is missing (MIP-TOOL-5, MIP-CONF-1055).
+- cancelled-line-skips-the-checks: a notification with an id is refused with `E_MCP_FRAME` and does not reach the server, so the server cannot answer under the id of an open call; the client's statement of tasks is taken out of every line that goes on, a cancel included (MIP-TOOL-8, MIP-CONF-1056).
+- second-alert-on-late-write-error: an error of the write that is known only after the record is RECONCILING raises no second alert and does not change the outcome (MIP-CONF-1057).
+- connection-accepted-while-stopping: a serve that is stopping takes no new connection and no new call; a connection that is there and has not said hello is ended with the reason `stopping` (MIP-CONF-1058).
+- error-null-recorded-as-error: a response with an `error` of null and a `result` has the outcome `ok` and the digest of the result (MIP-CONF-1059).
+- response-digest-silently-null: a response without a JCS form has `response_digest_reason` beside the null digest, in `tool.json` and on the record, and the log names it (MIP-CONF-1060).
+- client-answered-before-committed: when the store's COMMITTED cannot be written, the client waits until the tick wrote it. At the end of the response window or of the connection it reads that the result is unknown (MIP-TOOL-4, MIP-CONF-1061).
+- gate-results-not-held: the gate's own results count for the 8 MiB limit, so a client that calls and does not read them is not read either (MIP-CONF-1062).
+- control-character-line-ends-connection: a long line of control characters is answered with `E_MCP_JSON` and the connection goes on (MIP-CONF-1063).
+- overlong-id-truncated-into-domain: a session id or a tool use id above 256 characters is not cut; the call gets a domain of the gate (MIP-TOOL-2, MIP-CONF-1064).
+- nonstring-method-server-line-passes: a line of the server that is neither a request, a notification nor a response is dropped and named in the log (MIP-CONF-1065).
+- session-id-value-in-log-and-record: MIP-TOOL-7 and the docs state that the value of `CLAUDE_CODE_SESSION_ID` stands in the record, in `tool.json` and in the log (U-239, MIP-CONF-1066). The behavior was already that.
+- check-pass-is-not-start: step (i) of `riftseal-tool check` reads the store's `counter.json` too, and `docs/tool-gate.md` lists the states in which a serve stops although every step is PASS.
+- env-file-mode-only-checked-by-check: `riftseal-tool serve` does not start with an environment file of a mode wider than 0600 (`E_ENV`).
+- details-close-at-every-poll: the approver page keeps the details an approver opened, for every gate.
+- busy-client-defers-the-permit: after a hold a Permit waits one second for the lines that waited, however many new ones come.
+- mip-pin-default-layer-comments: the outdated comments on the pins of the earlier editions are corrected.
+
+### Spec
+
+- MIP 1.2be is frozen: `spec/mip/riftseal-mip-v1.2be.md`, sha256 `81f289f5dbc9006d66537a032bde11d9e80bd461f0afad2ee98700b537eec96d`; its error code annex is `spec/mip/generator/frozen/error-codes-1.2be.json`, sha256 `1dba6cc9d3fb7de36c09fbe31490bbccfb01c245e4b7812cf0fd1c1eeb4807b7`.
+- MIP 1.2bf is the edition this release implements: `spec/mip/riftseal-mip-v1.2bf.md`, sha256 `b8c2651c44e4bbea3ba410b9c5b67ed973155dec63aced1ad5f98af5cc2f3615`, 357 rules (357 in 1.2be) and 960 conformance tests (948 in 1.2be). Changed: the wording of MIP-TOOL-4, MIP-TOOL-5, MIP-TOOL-7 and MIP-TOOL-8. New: the decision U-239 and the tests MIP-CONF-1055 to MIP-CONF-1066. The 2.1 field table stays 1.2av and the wire identifier stays `riftseal-mip/1.0`.
+
+### Boundaries
+
+- A receipt is made when its outcome is there. When that is more than 330 s after the Permit was issued, the verifier does not accept the receipt and the record stays `receipt_pending`: at the tool gate a server that answers later, at the Gitea gate a pull request that ends later. 0.8.0 does the same; this release does not change it.
+- What is owed after a failed record write is in the serve's memory. A stop before the next tick loses it: the record then ends by the rules for a stop, with an alert of its own.
+- Findings of review-080 that stay: pending-file-only-grows, grandchild-output-unheld, spawn-emfile-may-end-the-service, unsafe-integers-rounded and changelog-not-packed.
+- On the 224 conformance bundles, the JS verifier of 0.8.0 (the v0.8.0 tag) and of 0.8.1 give the same exit code, the same output bytes and the same reasons on every bundle, so do the Python verifiers of the two releases, and so do the JS and the Python verifier of 0.8.1: 0 differences of 224 in each of the three pairs.
+- No signed object changes: the digests of the twelve translators of 0.8.0 are the same in 0.8.1.
+- The interop profile src/anchor/interop-tsa.js is still not shipped in the npm package.
+
+### Not measured in this release
+
+- A run of the tool gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and a real child process.
+- Another MCP client.
+- A shim under another uid than the serve's.
+- The MCP tasks extension: what gating it would take is not known here.
+- The HTTP transport.
+- How the approver page looks in a browser: its style sheet, its text nodes and its open details are tested, not a picture.
+- A run of the Gitea gate against a real Gitea.
+
+### Upgrading from 0.8.0
+
+No signed object changes, and there is no new App permission and no new event. `riftseal-tool serve` and `riftseal-approver serve` are stopped and started again on the 0.8.1 code, the MCP client starts its shim again, and an open approver page is loaded again. The environment file of the tool gate is 0600 before the start (`chmod 600 <file>`). The Gitea gate shares the changed record store, so `riftseal-gitea serve` is started again too. The steps are in the section "Upgrading a deployment to 0.8.1" of `docs/operations.md`.
+
+### Numbers
+
+- JS tests: 2048 (`npm test`, Node 24.12.0 and Node 22.23.2, the run of 2026-12-30), 2033 in 0.8.0.
+- Python tests: 993 (`pytest python/tests`, Python 3.12, the run of 2026-12-30), 993 in 0.8.0.
+- Verifier bundles: 224 (`conformance/bundles/`), bundle files: 4 (`conformance/bundle-files/`), sidecar vectors: 8 files (`conformance/sidecar/`), all unchanged.
+- MIP rules: 357 (357 in 0.8.0). MIP conformance tests: 960, 956 of them measured by this repository (948 and 944 in 0.8.0).
+- npm package: 393 files, 3384184 bytes packed, 12257874 bytes unpacked (`npm pack --dry-run` with the version 0.8.1); 391 files in 0.8.0. The new files are `spec/mip/riftseal-mip-v1.2bf.md` and `spec/mip/generator/frozen/error-codes-1.2be.json`.
+
 ## 0.8.0
 
 RiftSeal 0.8.0 adds the MCP tool gate: a RiftSeal decision in front of a `tools/call` of an MCP client to a stdio MCP server. It also closes the notes of review-070 on the Gitea gate. The verifiers' outputs on the conformance bundles are unchanged. MIP 1.2be records the changes; 1.2bd is frozen.

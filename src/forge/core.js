@@ -63,9 +63,11 @@ export class PendingRecords {
 
   all() { return Object.values(this.records); }
 
+  /** fix-080 (review-080): the memory changes after the durable write; a write that throws leaves the record as it was. */
   put(rec) {
-    this.records = { ...this.records, [rec.domain]: rec };
-    if (this.file) writeDurable(this.file, `${JSON.stringify(this.records)}\n`);
+    const next = { ...this.records, [rec.domain]: rec };
+    if (this.file) writeDurable(this.file, `${JSON.stringify(next)}\n`);
+    this.records = next;
     return rec;
   }
 

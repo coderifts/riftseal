@@ -3,8 +3,8 @@
 The tool gate puts a RiftSeal decision in front of a `tools/call` of an MCP client to a stdio MCP server.
 The client starts the gate's shim in the place of the server; the gate starts the real server and sends
 it a call only after the approvers decided on it and the gate consumed the Permit. The receipt proves the
-decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2be, section 6.3), with the
-decisions U-233 to U-238.
+decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2bf, section 6.3), with the
+decisions U-233 to U-239.
 
 The gate's runner, `riftseal-tool serve`, runs its own issuer, store and consumption point (`cp-tool-1`)
 without GitHub. Its approver is an instance of `riftseal-approver serve` with its own ports, as for the
@@ -24,6 +24,10 @@ hook gate ([The Claude Code hook gate](hook-gate.md)).
   so the server is not told that the client knows tasks (U-238). When a server answers a `tools/call`
   with a `resultType` other than `complete` all the same, the client gets that answer as it is, the call
   is consumed, and the gate's record holds the type; a task's result cannot be fetched through the gate.
+- Refused as well: a notification that has an id. The client gets the JSON-RPC error -32600
+  (`E_MCP_FRAME`) and the server does not get the line, so it cannot answer under the id of an open call.
+- Dropped, and named in the log: a line of the server that is neither a request, a notification nor a
+  response.
 - Not covered: Streamable HTTP. The gate stands in front of stdio servers only.
 - Not in the way of a server started without the gate: a client that has the real server's command can
   start it itself. The server's credential belongs in the gate's environment file, where the client's
@@ -38,6 +42,12 @@ hook gate ([The Claude Code hook gate](hook-gate.md)).
   --sidecar <receipt dir>/sidecar.cose`.
 - The server's response is the server's statement. The gate writes its digest into `tool.json` and does
   not observe the effect: a response that says "deleted" is not evidence that something was deleted.
+  A response that has no JCS form (RFC 8785), for example one with a lone surrogate or a number beyond
+  the double range, has no digest: `response_digest` is null, `response_digest_reason` stands beside it
+  in `tool.json` and on the record, and the log names it.
+- A receipt is made when the response is there. When that is more than 330 s after the Permit was issued
+  (its 300 s and the 30 s leeway of MIP-OBJ-4), the verifier does not accept the receipt: the record
+  stays `receipt_pending` with one `tool_receipt_failed` alert. The call itself is COMMITTED.
 - The server is named by its command line: `server_identity_hash` covers the realpath of the command, the
   arguments and the working directory, not the code (U-234). The SHA-256 of the command's file is in
   `tool.json` as information.
@@ -58,16 +68,25 @@ to:
 5. the response's outcome and digest on the record, then COMMITTED in the store;
 6. the response to the client, then the receipt under `receipts/`.
 
+When the COMMITTED of step 5 cannot be written, the client waits and the tick writes it. At the end of
+the response window, or when the connection ends, the client reads "dispatched, result unknown" instead,
+and the record still goes on to COMMITTED and its receipt. When a record's own write fails, the record
+stays as it was: the client gets its answer and the one alert goes out, no later Permit is consumed for a
+refused call, and the next tick writes the record and does what is left (MIP-TOOL-5).
+
 A refused call is a tool result with `isError` true whose text names the gate. It carries the denial key
 `io.modelcontextprotocol/authorization` of SEP-2643, which is a draft (U-236). A call that was sent and
 whose response the gate did not see is RECONCILING with one `tool_unobserved` alert: the client, unless
 it cancelled, reads "dispatched, result unknown", and the gate does not send the call again. After a stop
-the same rules hold for the records the stop left behind (MIP-TOOL-4).
+the same rules hold for the records the stop left behind (MIP-TOOL-4). A serve that is stopping takes no
+new connection and no new call.
 
 When one side has more than 8 MiB it has not read, the gate stops reading the other side until that is
-drained: the unsent bytes stay within that limit and the lines of the chunk being read. While a client's
-lines wait, a cancel may be among them, so a Permit that comes then is not consumed before the lines are
-read; a client whose lines waited 300 s is disconnected. The windows below do not wait. A response that
+drained: the unsent bytes stay within that limit and the lines of the chunk being read. The gate's own
+results and errors count too: a client that calls and does not read them is not read either. While a
+client's lines wait, a cancel may be among them, so a Permit that comes then is not consumed until the
+gate reads the client again and one second more has passed; new lines do not lengthen that. A client
+whose lines waited 300 s is disconnected. The windows below do not wait. A response that
 is still unread when the response window ends leaves the call RECONCILING.
 
 ## The binding and its domain
@@ -82,7 +101,12 @@ The atomicity domain has one of two forms:
 - `claude-code:<session_id>#<tool_use_id>`, when the shim has `CLAUDE_CODE_SESSION_ID`, the request's
   `_meta` has `claudecode/toolUseId`, and the gate has no record in that domain. Both names were measured
   with Claude Code 2.1.358 on 2026-12-30; they are not documented (U-233).
-- `tool:<gate_id>#<128 random bits in hex>` in every other case.
+- `tool:<gate_id>#<128 random bits in hex>` in every other case, also when one of the two ids is longer
+  than 256 characters: such an id is not kept, and the log names its length.
+
+So the value of `CLAUDE_CODE_SESSION_ID` stands in the record, in `tool.json` and in the log. It is the
+one value of an environment variable the gate writes down (MIP-TOOL-7, U-239); the log also states the
+seconds of the two windows below.
 
 Of the request's `_meta` only `progressToken`, the `io.modelcontextprotocol/` keys and
 `claudecode/toolUseId` go on to the server. Another key is dropped and the log names it (U-235).
@@ -133,7 +157,8 @@ node bin/riftseal-tool.js init --tool-dir <dir> --upstream-cmd <command> \
 writes `tool-config.json`, the key and certificate material of the gate and `approver.env`. A secret of
 the server goes into the environment file and not into an argument: the approvers and `tool.json` show
 the arguments. The environment file has one `KEY=value` per line, belongs to the uid of the serve and is
-0600 (`chmod 600 <file>`). `init` does not copy it, and the gate prints the names in it, never a value.
+0600 (`chmod 600 <file>`); the serve does not start with a file of a wider mode (`E_ENV`). `init` does
+not copy it, and the gate prints the names in it, never a value.
 
 ### 2. The owner's objects
 
@@ -185,7 +210,25 @@ nothing and calls no tool.
 | (f) mandate | the owner-signed policy and mandate load as the serve loads them, and `scope.workloads` holds the tool gate's workload |
 | (g) translator | mcp/1's digest is on the signed translator list |
 | (h) owner files | `owner-public.pem` and `mandate-history.cose` are there |
-| (i) reattestation | `store-reattestation.cose` is signed by the owner over the ids of the store; or neither is there yet, and the line says what the first start does |
+| (i) reattestation | `store-reattestation.cose` is signed by the owner over the ids of the store, and the store's `counter.json` is there and at the store's last head; or neither is there yet, and the line says what the first start does |
+
+A check with every step PASS is not a start. The serve also stops, by name, in these states, which the
+check does not look at:
+
+- the first start, which provisions the store (step (i) says so);
+- a value of `RIFTSEAL_TOOL_WAIT_S` or `RIFTSEAL_TOOL_RESPONSE_WAIT_S` outside its range;
+- another serve on the directory: a live process in `tool-serve.pid`, a takeover file left behind, or a
+  live process that holds the store's write lock;
+- a store that is RECONCILING, whose records do not give its last head, or whose interrupted write cannot
+  be finished;
+- a `store/tool-pending.json` or a `mandate-history.cose` that is there and cannot be read;
+- with `issuer_listen`: a key, a certificate or a CA of the issuer endpoint that is not valid, a key and
+  a certificate that do not belong together, and a port that is taken or above 65535;
+- a `tool.sock` that cannot be made, and a directory that is not writable or a full disk.
+
+The other way round, the serve starts all the same with a FAIL of (d), of (e), of (g), of (c) when only
+the file's owner is another uid, and of (h) when only `mandate-history.cose` is missing. With (e) or (g)
+failing every call is refused; without `mandate-history.cose` the receipts stay `receipt_pending`.
 
 ## Beside the hook gate
 

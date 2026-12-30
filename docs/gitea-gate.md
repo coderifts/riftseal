@@ -4,7 +4,7 @@ The Gitea gate puts a RiftSeal decision in front of a pull request merge on a Gi
 branch requires the commit status context `riftseal`; the gate writes that status `success` only after
 the approvers decided on the pull request's head and the gate consumed the Permit. The receipt proves
 the decision and not the merge: the merge is observed, not consumed. The rules are MIP-FORGE-1 to
-MIP-FORGE-8 (MIP 1.2be, section 6.2), with the decisions U-230, U-231 and U-232.
+MIP-FORGE-8 (MIP 1.2bf, section 6.2), with the decisions U-230, U-231 and U-232.
 
 The gate's runner, `riftseal-gitea serve`, runs its own issuer, store and consumption point
 (`cp-gitea-1`) without GitHub. Its approver is an instance of `riftseal-approver serve` with its own

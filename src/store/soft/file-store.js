@@ -101,7 +101,8 @@ function finishInterruptedWrite(dir, paths) {
 
 const tpmState = (t) => ({ hostSeed: t.hostSeed, counter: t.counter, chain: t.chain, written: t.written });
 
-function loadTpm(state) {
+/** The software counter and head chain of a decoded counter.json (also read by `riftseal-tool check`, which does not open the store). */
+export function loadTpm(state) {
   const t = new SoftTpm(state.hostSeed);
   Object.assign(t, { counter: state.counter, chain: state.chain, written: { ...state.written } });
   return t;

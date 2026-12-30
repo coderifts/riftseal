@@ -91,6 +91,23 @@ export function clientWithoutTasks(msg) {
   return { ...msg, params: { ...p, ...(capabilities ? { capabilities } : {}), ...(inMeta ? { _meta: { ...p._meta, [CLIENT_CAPABILITIES_KEY]: inMeta } } : {}) } };
 }
 
+/** A server's answer: { isError, value } from its error (an error of null is none) or from its result, an object; null when it has neither. */
+export function answerOf(msg) {
+  if (msg.error !== undefined && msg.error !== null) return { isError: true, value: msg.error };
+  return plainObject(msg.result) ? { isError: msg.result.isError === true, value: msg.result } : null;
+}
+
+/** Whether a server line is a request or a notification (a method, no result and no error), or a response (an id, or an error that knows none). */
+export function isServerMessage(msg) {
+  if (!plainObject(msg)) return false;
+  if (msg.method !== undefined) return typeof msg.method === 'string' && msg.result === undefined && msg.error === undefined;
+  return validId(msg.id) || (msg.id == null && plainObject(msg.error));
+}
+
+/** An id the gate keeps as text (a session's, a tool use's): at most 256 characters, never a cut one; else null. */
+export const MAX_ID = 256;
+export const keptId = (v) => (typeof v === 'string' && v.length <= MAX_ID ? v : null);
+
 export const eraOf = (msg) => (typeof msg?.params?._meta?.[PROTOCOL_KEY] === 'string' ? 'modern' : 'legacy');
 
 /** The parts of a tools/call the gate binds and sends on. @throws ToolFrameError */

@@ -3,6 +3,7 @@
 // the serve's lines back. Of its environment it sends one value, CLAUDE_CODE_SESSION_ID (the atomicity domain, U-233), beside its uid and
 // pid; no other name or value of the environment leaves the process (the client's variables hold API keys). When the serve is not there,
 // or ends the connection, the shim says so on stderr and exits 1: the client then has no server, and no tool call goes anywhere.
+// fix-080: a line whose form on the channel is longer than the channel takes has raw control characters, so it is no JSON: E_MCP_JSON.
 // tool-gate-2: it reads neither side while the other side has more than 8 MiB it did not take (src/tool/channel.js readHold).
 import net from 'node:net';
 import { LineReader, MAX_CHANNEL_LINE, readHold, writer } from './channel.js';
@@ -22,7 +23,11 @@ export function runShim({ socketPath, stdin, stdout, stderr, env, uid = process.
     const output = readHold((held) => (held ? sock.pause() : sock.resume()));
     const toServe = (obj) => { send(obj); input.wrote(sock); };
     const toClient = (stream, text) => { stream.write(text); output.wrote(stream); };
-    const fromClient = new LineReader({ onLine: (line) => toServe({ t: 'm', line }), onBad: (code, w) => toServe({ t: 'bad', code, why: w }) });
+    const carry = (line) => {
+      const m = { t: 'm', line };
+      toServe(Buffer.byteLength(JSON.stringify(m)) <= MAX_CHANNEL_LINE ? m : { t: 'bad', code: 'E_MCP_JSON', why: 'a line with control characters' });
+    };
+    const fromClient = new LineReader({ onLine: carry, onBad: (code, w) => toServe({ t: 'bad', code, why: w }) });
     const fromServe = new LineReader({
       max: MAX_CHANNEL_LINE,
       onBad: () => sock.destroy(),

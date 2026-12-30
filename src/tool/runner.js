@@ -185,8 +185,9 @@ async function startHeld(o, config) {
   return {
     gate, server: socket, issuerServer, socketPath, config,
     close: async () => {
-      await gate.stop();
+      // the socket stops taking connections first; one that is there and says hello from now on is ended (gate.stopping)
       const closed = new Promise((done) => socket.close(done));
+      await gate.stop();
       for (const s of socket.sockets) s.destroy();
       await closed;
       if (issuerServer) await closeServer(issuerServer, { what: 'the tool gate issuer endpoint' });

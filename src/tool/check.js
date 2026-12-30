@@ -9,7 +9,9 @@
 //   (g) translator     mcp/1's digest is on the signed translator list
 //   (h) owner files    owner-public.pem and mandate-history.cose are there
 //   (i) reattestation  store-reattestation.cose is there, signed by the owner over the ids of the store; or no serve has run yet, and the
-//                      step says what the first one does. One of the two without the other is a FAIL: the serve does not start
+//                      step says what the first one does. One of the two without the other is a FAIL: the serve does not start.
+//                      fix-080: the store's counter.json is read too: missing, unreadable, of another store or not at the store's last
+//                      head is a FAIL. The other states in which a serve stops are in the docs section, and are not looked at here
 // It starts nothing, calls no tool and writes nothing. No line has a value of the environment file.
 import { createPublicKey } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -20,7 +22,7 @@ import { decode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
 import { TYP } from '../issuer/constants.js';
 import { readEnvPath } from '../provision/env-file.js';
-import { decodeState, STORE_FILES } from '../store/soft/file-store.js';
+import { decodeState, loadTpm, STORE_COMMIT_FILE, STORE_FILES } from '../store/soft/file-store.js';
 import { newestBuiltin, translatorDigest } from '../xlt/registry.js';
 import { readerOf, readToolConfig, readToolKeys, TOOL_FILES, toolIssuer } from './runner.js';
 import { resolveServer } from './upstream.js';
@@ -102,8 +104,31 @@ function checkOwnerFiles({ dir }) {
 function storeIds(dir) {
   const store = join(dir, 'store');
   if (!existsSync(store) || !readdirSync(store).length) return null;
-  const reg = decodeState(readFileSync(join(store, STORE_FILES.disk), 'utf8')).registered;
-  return { counter: hex(reg.counterId), chain: hex(reg.chainId) };
+  const read = () => readFileSync(join(store, STORE_FILES.disk), 'utf8');
+  let text = read();
+  let issue = counterIssue(store, decodeState(text));
+  // a serve that runs may write both files between the two reads: an issue counts when disk.json stayed the same
+  for (let i = 0, next = read(); issue && next !== text && i < 5; i += 1, next = read()) {
+    text = next;
+    issue = counterIssue(store, decodeState(text));
+  }
+  const disk = decodeState(text);
+  if (issue) throw new Error(`${join(store, STORE_FILES.counter)} ${issue}: riftseal-tool serve does not start on this store`);
+  return { counter: hex(disk.registered.counterId), chain: hex(disk.registered.chainId) };
+}
+
+/** Why the opening would not take counter.json beside this disk.json, or null; an unfinished write is the opening's to finish. */
+function counterIssue(store, disk) {
+  if (existsSync(join(store, STORE_COMMIT_FILE))) return null;
+  const file = join(store, STORE_FILES.counter);
+  if (!existsSync(file)) return `is not there beside ${STORE_FILES.disk}`;
+  let t;
+  // the parser's own message would show a part of the file
+  try { t = loadTpm(decodeState(readFileSync(file, 'utf8'))).read(); } catch { return 'cannot be read as the counter of a store'; }
+  if (hex(t.counterId) !== hex(disk.registered.counterId) || hex(t.chainId) !== hex(disk.registered.chainId)) return 'is the counter of another store';
+  const head = disk.heads.at(-1);
+  if (t.counter < disk.lastSeenCounter || (!disk.inFlight && (t.counter !== head.counter || hex(t.chain) !== hex(head.chain)))) return `is not at the last head of ${STORE_FILES.disk}: one of the two was put back`;
+  return null;
 }
 
 const STOPS = 'stops with E_REATTESTATION_REQUIRED and prints the counter_id and chain_id the owner signs';

@@ -4,7 +4,7 @@ The hook gate puts a RiftSeal decision in front of a Claude Code tool call, on t
 PreToolUse command hook hands the call to the gate's service; the approvers decide on the call as the
 gate renders it; the gate consumes the Permit and lets Claude Code's own permission flow go on. The
 receipt proves the decision and not the effect, and the developer can turn the hook off. The rules are
-MIP-HOOK-1 to MIP-HOOK-9 (MIP 1.2be, section 6.1; 1.2bd extended MIP-HOOK-4 with one serve per hook
+MIP-HOOK-1 to MIP-HOOK-9 (MIP 1.2bf, section 6.1; 1.2bd extended MIP-HOOK-4 with one serve per hook
 directory, the consuming record whose store record is in another state and the service's own deadline
 of a request line, and MIP-HOOK-5 with node as the first word of the command), with the decisions U-225,
 U-226 and U-227.

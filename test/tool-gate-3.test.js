@@ -184,7 +184,8 @@ test('MIP-CONF-1051 a side that does not take its bytes holds the other: with a 
 
   // a cancel behind the held lines: the Permit is there and is not consumed before the cancel is read
   let decide = null;
-  const d = await socketWorld({ world: { onSleep: () => new Promise((r) => { setTimeout(r, 100); }) } });
+  // a step is its real second: after the hold's end the gate gives the waiting lines one (fix-080)
+  const d = await socketWorld({ world: { onSleep: () => new Promise((r) => { setTimeout(r, 1000); }) } });
   try {
     const take = d.tw.approver.take.bind(d.tw.approver);
     d.tw.gate.approver = { submit: (b) => d.tw.approver.submit(b), take: async (id) => { await new Promise((r) => { decide = r; }); return take(id); } };
@@ -305,6 +306,19 @@ test('MIP-CONF-1052 riftseal-tool check: nine steps, exit 0 only when every one 
     await fails('(i) reattestation', /is over other ids than the store's/);
     x.attest(ids);
     assert.match((await run()).text, /PASS \(i\) reattestation: store-reattestation\.cose is signed by the owner over the store's counter_id/);
+    // fix-080: the counter beside the store: gone, not readable, of another store, behind the store's last head
+    const counter = at('store/counter.json');
+    const kept = readFileSync(counter, 'utf8');
+    await without(counter, () => fails('(i) reattestation', /counter\.json is not there beside disk\.json: riftseal-tool serve does not start on this store/));
+    const state = JSON.parse(kept);
+    for (const [text, why] of [['{"hostSeed":"seed-77', /cannot be read as the counter of a store/], ['{}', /cannot be read as the counter of a store/],
+      [JSON.stringify({ ...state, hostSeed: { $b: '00'.repeat(32) } }), /is the counter of another store/], [JSON.stringify({ ...state, counter: state.counter + 1 }), /is not at the last head of disk\.json: one of the two was put back/]]) {
+      writeFileSync(counter, text);
+      await fails('(i) reattestation', why);
+    }
+    writeFileSync(counter, kept);
+    assert.equal((await run()).exitCode, 0);
+    assert.equal(all.join('').includes('seed-77') || all.join('').includes(state.hostSeed.$b), false);
     chmodSync(x.envFile, 0o644);
     await fails('(c) env file', /is 0644, not 0600/);
     chmodSync(x.envFile, 0o600);

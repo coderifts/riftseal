@@ -5,6 +5,7 @@
 // parseRequestOptionsFromJSON and credential.toJSON(), without a polyfill, and writes only through textContent.
 // tool-gate-2 (review of tool-gate-1): the rendered lines keep their white space (pre-wrap): without it a browser shows a run of spaces as
 // one, and two values that differ in it alone would look the same to the approver; a long value wraps (overflow-wrap) inside its box.
+// fix-080 (review-080): the list is built again at every poll; the details an approver opened stay open, by the request's id.
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -55,13 +56,13 @@ export const APP_JS = `const $ = (s) => document.querySelector(s);
 const status = (t) => { $('#status').textContent = t; };
 const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }).then(async (r) => ({ ok: r.ok, body: await r.json() }));
 
-function item(r) {
+function item(r, open) {
   const li = document.createElement('li');
   li.dataset.id = r.id;
   const p = document.createElement('p'); p.className = 'sentence'; p.textContent = r.sentence; li.append(p);
   const need = document.createElement('p'); need.textContent = 'Approvals: ' + r.done + ' of ' + r.needed; li.append(need);
   for (const w of r.warnings) { const x = document.createElement('p'); x.className = 'warning'; x.textContent = 'Warning: ' + w; li.append(x); }
-  const d = document.createElement('details');
+  const d = document.createElement('details'); d.open = open === true;
   const s = document.createElement('summary'); s.textContent = 'Details'; d.append(s);
   for (const line of r.details) { const x = document.createElement('p'); x.textContent = line; d.append(x); }
   const dd = document.createElement('p'); dd.className = 'digest'; dd.textContent = 'display_digest ' + r.display_digest; d.append(dd);
@@ -75,7 +76,8 @@ function item(r) {
 async function load() {
   const r = await fetch('/api/requests').then((x) => x.json());
   const ul = $('#requests');
-  ul.replaceChildren(...r.requests.map(item));
+  const open = new Set([...ul.children].filter((li) => li.querySelector('details').open).map((li) => li.dataset.id));
+  ul.replaceChildren(...r.requests.map((q) => item(q, open.has(q.id))));
   $('#empty').hidden = r.requests.length > 0;
 }
 

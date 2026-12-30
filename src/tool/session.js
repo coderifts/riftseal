@@ -7,20 +7,24 @@
 // tool-gate-2: a tasks/ request of the client does not go on, and the server's answer to server/discover and initialize goes on without the
 // tasks capability (U-238); release-080-prep: the client's own statement goes on without it too. While one side's unsent bytes are over the channel's limit the other side is not read (src/tool/channel.js
 // readHold): the client's lines wait for the server, the server's output for the client; the windows and the tick do not wait.
-import { CAPABILITY_METHODS, clientInfoOf, clientWithoutTasks, errorLine, idKey, parseClientLine, plainObject, readCall, TASKS_PREFIX, ToolFrameError, validId, withoutTasks } from './frame.js';
+// fix-080 (review-080): a notification with an id is refused before anything else is done with it; the client's statement of tasks is
+// taken out of every line that goes on; the gate's own results count for the client's side of the channel as its error lines do; a
+// server line that is neither a request, a notification nor a response is dropped; a stopping gate reads no line any more.
+import { answerOf, CAPABILITY_METHODS, clientInfoOf, clientWithoutTasks, errorLine, idKey, isServerMessage, keptId, parseClientLine, readCall, TASKS_PREFIX, ToolFrameError, validId, withoutTasks } from './frame.js';
+
+const NOTIFICATIONS = 'notifications/';
 
 export class ToolSession {
-  /** @param conn { hello { uid, pid, session_id }, out (line), refuse (a line of the gate's own that answers a refused line), err (text),
+  /** @param conn { hello { uid, pid, session_id }, out (line), refuse (a line of the gate's own: a result or an error), err (text),
    *  end (why), hold (the client's lines wait, or go on), held () → whether they wait } */
   constructor(gate, conn) {
     this.gate = gate;
     this.conn = conn;
-    this.sessionId = typeof conn.hello?.session_id === 'string' ? conn.hello.session_id.slice(0, 256) : null;
+    this.sessionId = keptId(conn.hello?.session_id);
     this.clientInfo = null; // of initialize (the legacy era)
     this.calls = new Map(); // id → the open tools/call
     this.passing = new Map(); // id → the method of an open request that went on
     this.late = new Map(); // id → the domain of a sent call that is RECONCILING
-    this.lines = 0; // the client's lines read so far
     this.tasksNamed = false; // the log named the client's tasks capability
     this.upstream = null;
     this.left = false; // the client's EOF
@@ -32,6 +36,8 @@ export class ToolSession {
     const { gate, conn } = this;
     const uid = conn.hello?.uid;
     gate.log?.(`tool: a client connected (shim pid ${Number(conn.hello?.pid) || 'unknown'}, uid ${Number.isSafeInteger(uid) ? uid : 'unknown'})`);
+    const given = conn.hello?.session_id;
+    if (typeof given === 'string' && this.sessionId === null) gate.log?.(`tool: a session id of ${given.length} characters is not kept; the calls of this connection get domains of the gate`);
     if (Number.isSafeInteger(uid) && uid === gate.uid) gate.log?.(`tool: WARNING: the shim runs as uid ${uid}, the uid of this serve: the client can read the server's configuration and environment file and start the server without the gate (MIP-TOOL-7)`);
     try {
       this.upstream = gate.startUpstream({ onLine: (l) => this.#fromServer(l), onBad: (_c, why) => gate.log?.(`tool: the server wrote ${why}; dropped`), onErr: (t) => { if (!this.left) conn.err(t); }, onExit: (why) => this.#serverEnded(why), onHold: (held) => conn.hold?.(held) });
@@ -40,8 +46,8 @@ export class ToolSession {
 
   out(line) { if (!this.left && !this.ended) this.conn.out(line); }
 
-  /** An error line for a line of the client: with a client that does not read them, its next lines wait too. */
-  #refuseLine(line) { if (!this.left && !this.ended) (this.conn.refuse ?? this.conn.out)(line); }
+  /** A line of the gate's own (an error, a result): with a client that does not read them, its next lines wait too. */
+  #own(line) { if (!this.left && !this.ended) (this.conn.refuse ?? this.conn.out)(line); }
 
   /** Whether lines of the client wait unread: a cancel may be among them. */
   waiting() { return !this.left && this.conn.held?.() === true; }
@@ -49,26 +55,28 @@ export class ToolSession {
   /** The client does not take its lines (true) or took them (false): the server's output waits. A client that left holds nothing. */
   hold(held) { if (held && !this.left) this.upstream?.pause?.(); else this.upstream?.resume?.(); }
 
-  /** The answer of an open call. */
+  /** The answer of an open call: the server's line, and the gate's own result. */
   answer(call, line) { this.forget(call); this.out(line); }
+
+  reply(call, line) { this.forget(call); this.#own(line); }
 
   forget(call) { if (this.calls.get(call.key) === call) this.calls.delete(call.key); }
 
-  bad(code, why) { this.#refuseLine(errorLine(null, new ToolFrameError(code, why))); }
+  bad(code, why) { this.#own(errorLine(null, new ToolFrameError(code, why))); }
 
   /** One line of the client. */
   line(text) {
-    this.lines += 1;
-    if (this.ended || this.left) return;
+    if (this.ended || this.left || this.gate.stopping) return;
     let msg = null;
     try {
       msg = parseClientLine(text);
-      if (msg.method === undefined) { this.#pass(msg); return; }
-      if (msg.method === 'notifications/cancelled') { this.#cancelled(msg); return; }
+      if (msg.method === undefined) { this.#pass(this.#withoutTasks(msg)); return; }
       const request = 'id' in msg;
       if (request) this.#checkId(msg.id);
+      if (request && msg.method.startsWith(NOTIFICATIONS)) throw new ToolFrameError('E_MCP_FRAME', 'a notification has no id');
       if (msg.method.startsWith(TASKS_PREFIX)) { this.#tasks(msg.method, request); return; }
       msg = this.#withoutTasks(msg);
+      if (msg.method === 'notifications/cancelled') { this.#cancelled(msg); return; }
       if (msg.method === 'tools/call') { this.#toolsCall(msg, request); return; }
       if (request) this.passing.set(idKey(msg.id), msg.method);
       if (msg.method === 'initialize') this.clientInfo = clientInfoOf(msg.params?.clientInfo);
@@ -76,7 +84,7 @@ export class ToolSession {
     } catch (e) {
       const known = e instanceof ToolFrameError ? e : new ToolFrameError('E_MCP_FRAME', `the gate cannot process the message (${e.name})`);
       this.gate.log?.(`tool: a client line was refused: ${e.message}`);
-      if (e instanceof ToolFrameError || (msg?.method !== undefined && validId(msg?.id))) this.#refuseLine(errorLine(e.openId ? null : msg?.id, known));
+      if (e instanceof ToolFrameError || (msg?.method !== undefined && validId(msg?.id))) this.#own(errorLine(e.openId ? null : msg?.id, known));
     }
   }
 
@@ -107,7 +115,7 @@ export class ToolSession {
   #withoutTasks(msg) {
     const less = clientWithoutTasks(msg);
     if (!less) return msg;
-    if (!this.tasksNamed) this.gate.log?.(`tool: the tasks capability was taken out of the client's ${JSON.stringify(msg.method.slice(0, 80))}, and is from every message of this connection (U-238)`);
+    if (!this.tasksNamed) this.gate.log?.(`tool: the tasks capability was taken out of the client's ${msg.method === undefined ? 'answer' : JSON.stringify(msg.method.slice(0, 80))}, and is from every message of this connection (U-238)`);
     this.tasksNamed = true;
     return less;
   }
@@ -160,13 +168,16 @@ export class ToolSession {
   }
 
   #serverMessage(msg, line) {
-    const answers = msg !== null && typeof msg === 'object' && msg.method === undefined && validId(msg.id);
-    if (!answers) { this.out(line); return; }
+    if (!isServerMessage(msg)) { this.gate.log?.('tool: the server wrote a line that is neither a request, a notification nor a response; dropped'); return; }
+    if (msg.method !== undefined || !validId(msg.id)) { this.out(line); return; }
     const k = idKey(msg.id);
     const call = this.calls.get(k);
     if (call) {
-      if (this.gate.record(call.domain)?.state === 'forwarding') {
-        if ('error' in msg || plainObject(msg.result)) this.gate.response(call, msg, line);
+      const rec = this.gate.record(call.domain);
+      // the first response waits for the store's COMMITTED (MIP-TOOL-4): it is the call's, another is not
+      if (rec?.outcome) this.gate.log?.(`tool: the server answered ${call.name} a second time; dropped`);
+      else if (rec?.state === 'forwarding') {
+        if (answerOf(msg)) this.gate.response(call, msg, line);
         else this.gate.unobserved(call.domain, 'unobserved', 'the server\'s answer has neither a result nor an error');
       } else this.gate.log?.(`tool: the server answered ${call.name}, a call that was not sent; dropped`);
       return;
