@@ -63,6 +63,7 @@ export class GiteaGate {
     this.store = new PendingRecords(o.file);
     this.alerts = [];
     this.running = new Set();
+    this.posting = new Map(); // domain → the last status POST of the record
     this.inventory = { state: 'unknown', writers: null };
     this.iss.config = { ...this.iss.config, xlt: this.materialSource(), inventory: () => this.inventory.state };
   }
@@ -88,9 +89,23 @@ export class GiteaGate {
     };
   }
 
-  /** One POST of a commit status; the record notes it. @returns the HTTP status or null */
-  async #status(domain, state, description) {
+  /**
+   * One POST of a commit status; the record notes it. tool-gate-1 (review-070 pending-status-nem-ismétlődik): the POSTs of one record go
+   * one after the other, and a repeated pending is sent only while the record is still pending, so it never lands after the success or
+   * the failure. @returns the HTTP status or null
+   */
+  #status(domain, state, description) {
+    const before = this.posting.get(domain) ?? Promise.resolve();
+    const run = before.then(() => this.#post(domain, state, description));
+    const tail = run.catch(() => {});
+    this.posting.set(domain, tail);
+    tail.then(() => { if (this.posting.get(domain) === tail) this.posting.delete(domain); });
+    return run;
+  }
+
+  async #post(domain, state, description) {
     const rec = this.record(domain);
+    if (state === 'pending' && (rec.state !== 'pending' || rec.status_pending)) return null; // decided, or taken, while this POST waited its turn
     const body = { context: GITEA_CONTEXT, state, description, ...(this.receiptUrl ? { target_url: this.receiptUrl } : {}) };
     const r = await this.client.createStatus(rec.head_sha, body);
     if (r.status === 201) { this.store.patch(domain, { [`status_${state}`]: this.now() }); return 201; }
@@ -250,6 +265,8 @@ export class GiteaGate {
       const foreign = [...new Set(ours.map((x) => x?.creator?.login ?? null).filter((l) => l !== this.botLogin))];
       // U-230: the receipt names a foreign creator when there is one (the bot's own status beside it is not the context's only writer)
       this.store.patch(domain, { status_creator: foreign.length ? foreign.join(', ') : creator, status_read_at: this.now() });
+      // tool-gate-1 (review-070 combined-status-egylap): a read-back that is not whole is named, with what it read
+      if (c?.truncated) { this.store.patch(domain, { status_truncated: c.truncated }); this.log?.(`gitea: the combined status of ${rec.head_sha} was not read whole (${c.truncated}): a "${GITEA_CONTEXT}" status beyond it is not seen`); }
       if (foreign.length) this.#alert('gitea_context_foreign', { domain, pr_number: rec.pr_number, head_sha: rec.head_sha, creators: foreign, message: `the "${GITEA_CONTEXT}" status of ${rec.head_sha} has a creator that is not the bot user ${this.botLogin}: ${foreign.join(', ')} (U-230)` });
     } catch (e) { this.log?.(`gitea: the status of ${rec.head_sha} cannot be read back (${e.message}); the receipt names no creator`); }
     this.log?.(`gitea: PR ${rec.pr_number} head ${rec.head_sha}: Permit ${rec.jti} consumed, status success (COMMITTED); the merge is observed next`);
@@ -324,10 +341,21 @@ export class GiteaGate {
   async tick() {
     const out = [];
     for (const key of Object.keys(this.records)) {
+      await this.#pendingAgain(key);
       const r = await this.store.hold(key, () => this.#tickOne(key));
       if (r) out.push({ domain: key, state: r.state });
     }
     return out;
+  }
+
+  /**
+   * tool-gate-1 (MIP 1.2be, MIP-FORGE-4, review-070 pending-status-nem-ismétlődik): a pending status Gitea has not taken (no 201 on the
+   * record) is sent again at every tick until its 201 or the end of the window, also while the approvers decide (the record is held).
+   */
+  async #pendingAgain(domain) {
+    const rec = this.record(domain);
+    if (rec?.state !== 'pending' || rec.status_pending || this.now() >= rec.deadline) return;
+    await this.#status(domain, 'pending', AWAITING);
   }
 
   async #tickOne(domain) {

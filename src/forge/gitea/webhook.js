@@ -1,7 +1,8 @@
 // gitea-gate-1 (MIP 1.2bd, MIP-FORGE-3, MIP-FORGE-8): the webhook of the Gitea gate. A delivery is taken only when its signature is
 // the HMAC-SHA256 of the raw body with the configured secret, in lowercase hex without a prefix (X-Gitea-Signature; grok-forge-gates-
 // get-1, docs.gitea.com/usage/repository/webhooks, measured 2026-12-29); a Forgejo delivery also carries X-Forgejo-Signature (and
-// X-Forgejo-Event beside X-Gitea-Event): when both names are there their values must be the same, else the delivery is refused. The
+// X-Forgejo-Event beside X-Gitea-Event): when both names are there their values must be the same, else the delivery is refused. tool-gate-1
+// (MIP 1.2be, review-070 forgejo-only-alairas): X-Gitea-Signature is needed; a delivery with X-Forgejo-Signature alone is refused. The
 // comparison is constant-time. The gate's listener is plain HTTP on the address the configuration names (the signature is the
 // delivery's authentication); one request is at most MAX_BODY bytes.
 import http from 'node:http';
@@ -21,9 +22,9 @@ export function checkDelivery(headers, raw, secret) {
   const events = ['x-gitea-event', 'x-forgejo-event'].map((n) => one(headers, n));
   if (sigs[0] !== null && sigs[1] !== null && sigs[0] !== sigs[1]) return { ok: false, why: 'X-Gitea-Signature and X-Forgejo-Signature differ' };
   if (events[0] !== null && events[1] !== null && events[0] !== events[1]) return { ok: false, why: 'X-Gitea-Event and X-Forgejo-Event differ' };
-  const sig = sigs[0] ?? sigs[1];
+  const sig = sigs[0];
   const event = events[0] ?? events[1];
-  if (!sig || !/^[0-9a-f]{64}$/.test(sig)) return { ok: false, why: 'no X-Gitea-Signature of 64 lowercase hex characters' };
+  if (!sig || !/^[0-9a-f]{64}$/.test(sig)) return { ok: false, why: `no X-Gitea-Signature of 64 lowercase hex characters${sig === null && sigs[1] !== null ? ' (X-Forgejo-Signature alone is not taken)' : ''}` };
   if (!event) return { ok: false, why: 'no X-Gitea-Event' };
   const want = createHmac('sha256', secret).update(raw).digest();
   if (!timingSafeEqual(want, Buffer.from(sig, 'hex'))) return { ok: false, why: 'the signature is not the HMAC-SHA256 of the body with the configured secret' };

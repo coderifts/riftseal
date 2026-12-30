@@ -36,7 +36,7 @@ test('MIP-CONF-983 the issuer\'s target_scope shapes (MIP-PROTO-46): a map that 
   const w = makeWorld();
   const r = issue(w, seal(w), { targetScope: M([['foo', 1], ['bar', 'x']]) });
   assert.deepEqual(rejected(r), ['E_MANDATE_SCOPE', 'target_scope']);
-  assert.equal(r.rejection.hint, 'the target_scope (keys: bar, foo) is none of the MIP-OBJ-40 shapes: git, deploy, hook, MCP/HTTP (host), DB (dsn_hash), CI (ci_oidc_digest) (MIP-PROTO-46)');
+  assert.equal(r.rejection.hint, 'the target_scope (keys: bar, foo) is none of the MIP-OBJ-40 shapes: git, deploy, hook, tool, MCP/HTTP (host), DB (dsn_hash), CI (ci_oidc_digest) (MIP-PROTO-46)');
   assert.deepEqual(rejected(issue(w, seal(w), { targetScope: M([]) })), ['E_MANDATE_SCOPE', 'target_scope']);
   assert.deepEqual(rejected(issue(w, seal(w), { targetScope: M([...HOOK_SCOPE, ['ref', 'refs/heads/main']]) })), ['E_MANDATE_SCOPE', 'target_scope']);
   assert.deepEqual(rejected(issue(w, seal(w), { targetScope: M([['workspace_hash', new Uint8Array(31)], ['tool_name', 'Bash']]) })), ['E_MANDATE_SCOPE', 'target_scope']);

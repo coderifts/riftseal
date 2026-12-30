@@ -22,7 +22,7 @@ import { hookWorld, preInput, send } from './p9/hook-world.js';
 import { M } from './p2a/world.js';
 
 /** The translator list 0.5.1 signs (src/provision/objects.js over the 0.5.1 BUILTINS: every built-in of this code but hook/1). */
-const LIST_051 = BUILTINS.filter((t) => t.kind !== 'hook').map(translatorDigest);
+const LIST_051 = BUILTINS.filter((t) => !['hook', 'mcp'].includes(t.kind)).map(translatorDigest);
 const lines = (out) => out.split('\n').filter((l) => /^(PASS|FAIL|SKIP) \([a-f]\) [a-z]+: /.test(l));
 const receiptsOf = (dir) => (existsSync(join(dir, 'receipts')) ? readdirSync(join(dir, 'receipts')).filter((f) => /^\d{8}-[0-9a-f]{64}$/.test(f)) : []);
 

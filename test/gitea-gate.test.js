@@ -392,7 +392,7 @@ test('MIP-CONF-1023 the merge observed without a webhook: a dispatched PR read m
   });
 });
 
-test('MIP-CONF-1024 the Forgejo headers (MIP-FORGE-8): a delivery with X-Forgejo-Signature and X-Gitea-Signature of different values, or X-Forgejo-Event and X-Gitea-Event of different values, is refused; the same values, or the Forgejo names alone, are taken (MIP-FORGE-3)', async () => {
+test('MIP-CONF-1024 the Forgejo headers (MIP-FORGE-8): a delivery with X-Forgejo-Signature and X-Gitea-Signature of different values, or X-Forgejo-Event and X-Gitea-Event of different values, is refused; the same values are taken; the Forgejo names alone are refused (MIP 1.2be) (MIP-FORGE-3)', async () => {
   const { checkDelivery } = await import('../src/forge/gitea/webhook.js');
   const { SECRET } = await import('./p3/gitea-world.js');
   await withWorld({}, async (gw) => {
@@ -404,7 +404,9 @@ test('MIP-CONF-1024 the Forgejo headers (MIP-FORGE-8): a delivery with X-Forgejo
     const ev = gw.mock.delivery('pull_request', payload, SECRET, { forgejo: { event: 'push' } });
     assert.deepEqual(checkDelivery(ev.headers, ev.raw, SECRET), { ok: false, why: 'X-Gitea-Event and X-Forgejo-Event differ' });
     const { 'x-gitea-signature': _s, 'x-gitea-event': _e, ...forgejoOnly } = same.headers;
-    assert.deepEqual(checkDelivery(forgejoOnly, same.raw, SECRET), { ok: true, event: 'pull_request' });
+    assert.deepEqual(checkDelivery(forgejoOnly, same.raw, SECRET), { ok: false, why: 'no X-Gitea-Signature of 64 lowercase hex characters (X-Forgejo-Signature alone is not taken)' });
+    const { 'x-gitea-event': _g, ...eventOfForgejo } = same.headers;
+    assert.deepEqual(checkDelivery(eventOfForgejo, same.raw, SECRET), { ok: true, event: 'pull_request' });
   });
 });
 

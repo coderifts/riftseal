@@ -5,9 +5,9 @@
 //   deploy keys (repoListKeys) with read_only false
 //   the branch protection (repoGetBranchProtection): with enable_bypass_allowlist the bypass_allowlist_usernames and _teams (the docs:
 //   "Let them bypass approvals, status checks and protected file rules when merging"); with enable_push and enable_push_whitelist the
-//   push_whitelist_usernames and _teams, with enable_push and without the push allowlist every writer (already counted), and the deploy
-//   keys when push_whitelist_deploy_keys; block_admin_merge_override false is one writer, the repository admins' merge override
-//   ("Remove the automatic bypass for repository admins")
+//   push_whitelist_usernames and _teams, with enable_push and without the push allowlist every writer (already counted). The
+//   field push_whitelist_deploy_keys is not read: a deploy key with read_only false is a writer above whatever that field says.
+//   block_admin_merge_override false is one writer, the repository admins' merge override ("Remove the automatic bypass for repository admins")
 // A read that fails is the state `unknown` (a transient refusal at the activation, as on the hosted path); a complete read is `clean`
 // with the list of the writers it found, and INVENTORY_CLEAN needs 0 of them (so block_admin_merge_override true).
 export const WRITE_PERMISSIONS = Object.freeze(['write', 'admin', 'owner']);

@@ -54,6 +54,7 @@
     "spec/mip/riftseal-mip-v1.2bb.md",
     "spec/mip/riftseal-mip-v1.2bc.md",
     "spec/mip/riftseal-mip-v1.2bd.md",
+    "spec/mip/generator/README.md",
     "spec/mip/generator/frozen/error-codes-1.2bc.json",
     "conformance/bundles/valid.v1"
   ],

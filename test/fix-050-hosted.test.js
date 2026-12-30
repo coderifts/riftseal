@@ -170,7 +170,7 @@ test('MIP-CONF-981 the deploy translator\'s base reads a deployment\'s statuses 
 });
 
 test('MIP-CONF-994 the hosted deployment gate under a policy signed by 0.5.1 (the ten translator digests, no hook/1): the deploy Permit is issued as before (the issuer renders deploy/1), nothing asks for a new signature', async () => {
-  const LIST_051 = BUILTINS.filter((t) => t.kind !== 'hook').map(translatorDigest);
+  const LIST_051 = BUILTINS.filter((t) => !['hook', 'mcp'].includes(t.kind)).map(translatorDigest);
   assert.equal(LIST_051.length, 10);
   await served(async ({ gw, d, svc }) => {
     const runId = await deliver(gw);

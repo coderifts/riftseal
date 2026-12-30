@@ -72,6 +72,28 @@ export function hookBinding({ toolName, toolInput, cwd, sessionId, toolUseId }) 
 }
 
 /**
+ * tool-gate-1 (MIP 1.2be, MIP-TOOL-1, MIP-TOOL-2): the binding of one MCP tools/call the tool gate holds back. The action_digest is the
+ * 2.2 `action-digest` of the array ['mcp', tool_name, arguments_digest, server_identity_hash]: arguments_digest is the 2.2 `input`
+ * digest of the JCS bytes of `arguments` (absent: {}; any JSON number), server_identity_hash the 2.2 `input` digest of the JCS bytes of
+ * [command (realpath), argv, cwd]. A retry of an `input_required` result adds the digest of its inputResponses as the fifth element, and
+ * with a requestState the digest of that as the sixth (the fifth is null when only the requestState is there). This is the gate's own
+ * form (MIP-WIRE-2), not the {method, name, arguments} preimage of the library broker below.
+ */
+export const jsonDigest = (v) => digest('input', canonicalBytes(v, { integersOnly: false }));
+export const serverIdentityOf = ({ command, args, cwd }) => jsonDigest([command, args, cwd]);
+export function toolActionDigest({ toolName, argumentsDigest, serverIdentityHash, inputResponsesDigest = null, requestStateDigest = null }) {
+  const retry = requestStateDigest ? [inputResponsesDigest, requestStateDigest] : inputResponsesDigest ? [inputResponsesDigest] : [];
+  return digest('action-digest', encode(['mcp', toolName, argumentsDigest, serverIdentityHash, ...retry]));
+}
+
+export function toolBinding({ domain, actionDigest }) {
+  return M([
+    ['form', 'request'], ['atomicity_domain', domain], ['effect_class', 'MUTATE'], ['reversibility', 'none'],
+    ['precondition', 'atomic_on_write'], ['predicates', M([])], ['action_digest', actionDigest], ['wire_digest', null],
+  ]);
+}
+
+/**
  * MCP tools/call binding: the action_digest over the bytes of `JCS({method, name, arguments})` (MIP-WIRE-2; the JSON-RPC `jsonrpc` and `id` are not part of it).
  * The preimage carries only integers: a non-integer in the seal input is MIP-SEAL-7 (E_SEAL_REJECTED, MIP 1.2ap fix); the JCS
  * library's own E_NUMBER code (src/jcs.js) does not escape the seal boundary. `adapters` is the sealer's adapter register (MIP-SEAL-28).

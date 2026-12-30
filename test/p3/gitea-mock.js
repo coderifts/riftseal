@@ -23,6 +23,8 @@ export class GiteaMock {
     this.repositoryId = o.repositoryId ?? 4242;
     this.listPage = o.listPage ?? 2;
     this.treePage = o.treePage ?? 1000;
+    this.statusPage = o.statusPage ?? 30; // the combined status's page; samePage: a server that does not read `page`
+    this.samePage = o.samePage ?? false;
     this.blobs = new Map(); this.trees = new Map(); this.commits = new Map(); this.refs = new Map();
     this.pulls = new Map(); this.statuses = new Map(); this.protections = new Map(); this.hooks = [];
     this.collaborators = [{ login: 'riftseal-bot', permission: 'write' }];
@@ -139,7 +141,8 @@ export class GiteaMock {
     }
     if (method === 'GET' && (m = /^\/commits\/([^/]+)\/status$/.exec(r))) {
       const list = this.statuses.get(m[1]) ?? [];
-      return json(200, { sha: m[1], state: list.at(-1)?.status ?? 'pending', statuses: list, total_count: list.length });
+      const at = this.samePage ? 0 : (page - 1) * this.statusPage;
+      return json(200, { sha: m[1], state: list.at(-1)?.status ?? 'pending', statuses: list.slice(at, at + this.statusPage), total_count: list.length });
     }
     if (method === 'GET' && (m = /^\/branch_protections\/([^/]+)$/.exec(r))) { const bp = this.protections.get(decodeURIComponent(m[1])); return bp ? json(200, bp) : json(404, { message: 'protection not found' }); }
     if (method === 'GET' && r === '/collaborators') return paged(this.collaborators.map((c) => ({ login: c.login, id: 1 })));

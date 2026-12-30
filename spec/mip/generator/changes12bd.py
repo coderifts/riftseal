@@ -11,6 +11,11 @@
 # The section is 6.2, a subsection of 6 (GIT) after 6.1 (HOOK), for the reason changes12bb.py gives: a new `## N.` would renumber
 # sections 7 to 18. No 2.1 field row changes: spec_version stays 1.2av; no 2.2 label is added; the target is the self-hosted shape
 # of MIP-OBJ-40, the binding the git binding of MIP-GIT-9 and the translator git/3, all unchanged.
+# tool-gate-1 (1.2be): the published 1.2bd annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.7.0 tag,
+# frozen/error-codes-1.2bd.json, 488 codes), so a new or moved code in src/ changes only the 1.2be annex (changes12be.py) and
+# MIP_LAYER=12bd keeps reproducing 1.2bd byte for byte.
+import os
+
 import changes12aq as AQ
 import changes12as as AS
 import changes12av as AV
@@ -19,6 +24,7 @@ import changes12bc as BC
 
 VERSION = "1.2bd"
 OUT_NAME = "riftseal-mip-v1.2bd.md"
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2bd.json")
 
 HEADER_OLD = BC.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bd — wire identifier riftseal-mip/1.0 — supersedes 1.2bc"
@@ -253,6 +259,11 @@ EDITS = [
 ]
 
 
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2bd snapshot (the v0.7.0 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
+
 def apply(bc_text):
     """The 1.2bd text from the 1.2bc text."""
     text = bc_text
@@ -278,7 +289,7 @@ def apply(bc_text):
             text = AV._append_to_line(text, prefix, ids)
     t22 = [f"MIP-CONF-{n}" for n, _, tt, _ in CONF_ROWS if tt == "T22"]
     text = AV._append_to_line(text, "| T22 | propagating effect (CI, webhook) unmodeled;", t22)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

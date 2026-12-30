@@ -7,10 +7,13 @@
 //   sealForge           the package over the git binding (MIP-GIT-9: ['git', repository_id, ref, parent_oid, tree_sha256]) with the
 //                       git/3 translator's descriptor and the record's atomicity domain
 //   decide              the approvals (the approver service's agent API) and the Permit of the in-process issuer within the window
-//   consumeForge        the activation evidence (a fresh nonce) and the consumption at the gate's point (targetKind git)
+//   consumeForge        the activation evidence (a fresh nonce) and the consumption at the gate's point (targetKind git by default)
 //   storeStateOf        the store's record of a jti (the resume after a stop goes by it)
 //   writeForgeReceipt   the observe receipt, its bundle, the sidecar and the gate's unsigned file in one receipt directory, the
 //                       chain kept from the receipt directories (src/hook/receipt.js)
+// tool-gate-1 (MIP 1.2be): the MCP tool gate (src/tool/service.js) uses PendingRecords, decide, consumeForge, storeStateOf and
+// writeForgeReceipt too: decide takes a `label` (the log's and the task id's prefix, default forge) and an `aborted` () → a reason or
+// null (a call its client cancelled: the wait ends and a Permit that comes is dropped), consumeForge a `targetKind` (default git).
 // A forge's own part (its REST client, its webhook, its status, its inventory) is an adapter beside this module (src/forge/gitea/).
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
@@ -98,18 +101,22 @@ export const gitTranslatorDigest = () => hex(translatorDigest(GIT_XLT));
 
 /**
  * The approvals and the Permit within the window. @param o { approver { submit, take }, iss, rec, sealed, targetScope, executorKid,
- *   workloadId, now, sleep (ms), pollS, waitS, log } @returns { bytes, payload, display } or { refused, cause }
+ *   workloadId, now, sleep (ms), pollS, waitS, log, label (default 'forge'), aborted () → reason or null }
+ * @returns { bytes, payload, display } or { refused, cause }
  */
 export async function decide(o) {
   const { rec, sealed } = o;
+  const label = o.label ?? 'forge';
+  const gone = () => { const why = o.aborted?.() ?? null; return why ? { refused: why, cause: 'cancelled' } : null; };
   let put;
   try { put = await o.approver.submit({ package_hex: hex(encode(sealed.pkg)), binding_index: 0, material: rec.material }); } catch (e) {
     return { refused: `the approver service does not answer (${e.message})`, cause: 'approver' };
   }
   if (put?.status !== 201 || typeof put.json?.id !== 'string') return { refused: `the approval request was not taken (HTTP ${put?.status}${put?.json?.error ? `: ${put.json.error}` : ''})`, cause: 'approver' };
-  o.log?.(`forge: ${rec.domain}: approval request ${put.json.id}, until ${rec.deadline}`);
+  o.log?.(`${label}: ${rec.domain}: approval request ${put.json.id}, until ${rec.deadline}`);
   let records = null;
   while (!records) {
+    if (gone()) return gone();
     if (o.now() >= rec.deadline) return { refused: `no decision within ${o.waitS} s`, cause: 'window' };
     let r;
     try { r = await o.approver.take(put.json.id); } catch (e) { r = { status: null, json: { error: e.message } }; }
@@ -119,8 +126,9 @@ export async function decide(o) {
   }
   const content = records[0]?.get?.('content');
   const display = Array.isArray(content) && content[2] instanceof Uint8Array ? content[2] : null;
-  const req = permitRequest({ pkg: sealed.pkg, aud: o.iss.config.aud, executorKid: o.executorKid, targetScope: o.targetScope, approvals: records, displayDigest: display, taskId: `forge-${rec.domain}` });
+  const req = permitRequest({ pkg: sealed.pkg, aud: o.iss.config.aud, executorKid: o.executorKid, targetScope: o.targetScope, approvals: records, displayDigest: display, taskId: `${label}-${rec.domain}` });
   for (;;) {
+    if (gone()) return gone();
     if (o.now() >= rec.deadline) return { refused: `no Permit within ${o.waitS} s`, cause: 'window' };
     try {
       const bytes = o.iss.requestPermit(req, { workloadId: o.workloadId });
@@ -135,10 +143,10 @@ export async function decide(o) {
 }
 
 /** The consumption at the gate's point: the evidence (a fresh nonce), then cp.consume with the effect. */
-export async function consumeForge({ cp, permit, executorKey, pointId, ownTargetScope, now, effect }) {
+export async function consumeForge({ cp, permit, executorKey, pointId, ownTargetScope, now, effect, targetKind = 'git' }) {
   const tsh = targetScopeHash(ownTargetScope);
   const evidence = activationEvidence({ jti: permit.payload.get(7), aud: permit.payload.get(3), iat: now(), packageDigest: permit.payload.get('package_digest'), consumptionPointId: pointId, targetScopeHash: tsh, nonce: new Uint8Array(randomBytes(32)) }, executorKey);
-  return cp.consume({ permitBytes: permit.bytes, permit: permit.payload, evidence, targetScopeHash: tsh, ownTargetScope, check: 'consume', runId: null, git: null, targetKind: 'git', effect });
+  return cp.consume({ permitBytes: permit.bytes, permit: permit.payload, evidence, targetScopeHash: tsh, ownTargetScope, check: 'consume', runId: null, git: null, targetKind, effect });
 }
 
 /** The store's state of a jti (hex), or null without a record. */

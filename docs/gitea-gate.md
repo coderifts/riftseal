@@ -269,15 +269,19 @@ it is SKIP, naming them and this section.
 The gate writes each record to `store/gitea-pending.json` before the store's write it leads to, and
 after a stop each record goes on by the store's record of its Permit (MIP-FORGE-4). A record whose
 consumption is ATTEMPTED and whose status `success` was taken (its 201 on the record) is committed
-without a second status; an ATTEMPTED record without it sends the `success` again; a record with no
-store record, or with another state, is refused with the status `failure` and one `gitea_rejected`
-alert, and its Permit was not consumed. A `gitea-pending.json` that cannot be read stops
+without a second status; an ATTEMPTED record without it sends the `success` again; a record whose store
+record is COMMITTED is finished: it goes on to the merge without a second status and without a
+`failure`; a record with no store record (its Permit was not consumed), or with another state, is
+refused with the status `failure` and one `gitea_rejected` alert. A `pending`, `success` or `failure`
+status Gitea did not take is sent again at every tick, the `pending` only until the decision or the end
+of the window. A `gitea-pending.json` that cannot be read stops
 `riftseal-gitea serve` with `E_STORE_FILE` naming the file.
 
 ## Forgejo
 
 A Forgejo delivery carries `X-Forgejo-Signature` and `X-Forgejo-Event` beside the Gitea names; the gate
-takes it only when the two values of each pair are the same, and states nothing else of a Forgejo server
+takes it only when the two values of each pair are the same; a delivery with `X-Forgejo-Signature` and
+no `X-Gitea-Signature` is refused (MIP-FORGE-3). It states nothing else of a Forgejo server
 (MIP-FORGE-8).
 
 ## Not measured

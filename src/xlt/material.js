@@ -5,7 +5,7 @@
 import { encode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { requestActionDigest } from '../broker/canonical.js';
-import { deployActionDigest, gitActionDigest, hookActionDigest, hookInputDigest, pathDigest } from '../executor/package.js';
+import { deployActionDigest, gitActionDigest, hookActionDigest, hookInputDigest, jsonDigest, pathDigest, serverIdentityOf, toolActionDigest } from '../executor/package.js';
 import { oidBytes, OID_REASON } from '../git-oid.js';
 import { MATERIAL_MISMATCH, XltError } from './registry.js';
 
@@ -53,7 +53,29 @@ export function materialDigest(kind, m) {
     try { inputDigest = hookInputDigest(m.tool_input); } catch (e) { throw new XltError(MATERIAL_MISMATCH, `the hook material's tool_input has no JCS form: ${e.message} (MIP-XLT-10)`); }
     return hookActionDigest({ toolName: m.tool_name, inputDigest, cwdDigest: pathDigest(m.cwd) });
   }
+  if (kind === 'mcp') return toolMaterialDigest(m);
   return kindActionDigest(kind, m);
+}
+
+const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * tool-gate-1 (MIP 1.2be, MIP-TOOL-2): the material of a gated tools/call { tool_name, arguments, server { command, args, cwd },
+ * input_responses?, request_state?, era, repeat? }; the digest covers the first five (src/executor/package.js toolActionDigest), the
+ * era and the repeat are the gate's own statements, shown and so covered by the display_digest alone.
+ */
+function toolMaterialDigest(m) {
+  const s = m?.server;
+  const ok = typeof m?.tool_name === 'string' && plain(m.arguments) && plain(s) && typeof s.command === 'string' && typeof s.cwd === 'string'
+    && Array.isArray(s.args) && s.args.every((a) => typeof a === 'string') && (m.request_state === undefined || typeof m.request_state === 'string');
+  if (!ok) throw new XltError(MATERIAL_MISMATCH, 'the mcp material is { tool_name, arguments (an object), server { command, args, cwd }, input_responses?, request_state? } (MIP-XLT-10)');
+  try {
+    return toolActionDigest({
+      toolName: m.tool_name, argumentsDigest: jsonDigest(m.arguments), serverIdentityHash: serverIdentityOf(s),
+      inputResponsesDigest: m.input_responses === undefined ? null : jsonDigest(m.input_responses),
+      requestStateDigest: m.request_state === undefined ? null : jsonDigest(m.request_state),
+    });
+  } catch (e) { throw new XltError(MATERIAL_MISMATCH, `the mcp material has no JCS form: ${e.message} (MIP-XLT-10)`); }
 }
 
 /** The binding from the renderable material (MIP-OBJ-10): the action_digest is the material digest; the wire_digest is null at sealing. */

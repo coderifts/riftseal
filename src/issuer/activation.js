@@ -11,6 +11,9 @@ import { BadRequest } from './rejection.js';
 import { checkBody, ACTIVATE_REQUEST } from './wire.js';
 import { TYP, MIP_VERSION, LEEWAY, MIN_NONCE, GIT_OID_LENGTH } from './constants.js';
 
+/** The consumption point kinds that read no inventory: `unknown` is their standing state (MIP-HOOK-6, MIP-TOOL-6). */
+export const NO_INVENTORY_KINDS = Object.freeze(['hook_gate', 'tool_gate']);
+
 const hex = (b) => Buffer.from(b).toString('hex');
 const same = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 const EVIDENCE_KEYS = [7, 3, 6, 'package_digest', 'consumption_point_id', 'target_scope_hash', 'nonce'];
@@ -110,7 +113,8 @@ function checks(iss, req, permit, ev, p) {
   const inv = iss.config.inventory(permit.get('target_scope'));
   // hook-gate-1 (MIP 1.2bb, MIP-HOOK-6): the hook gate reads no inventory of the developer's machine; `unknown` is its standing state
   // there, not a transient one, so it does not stop the activation (the Permit and the receipt say unknown, never clean)
-  if (inv === 'unknown' && cp.kind !== 'hook_gate') return { final: false, detail: 'the inventory is unknown (transient)', retry: 'allowed' };
+  // tool-gate-1 (MIP 1.2be, MIP-TOOL-6): the same for the MCP tool gate; no other kind
+  if (inv === 'unknown' && !NO_INVENTORY_KINDS.includes(cp.kind)) return { final: false, detail: 'the inventory is unknown (transient)', retry: 'allowed' };
   if (inv === 'tainted') return { final: true, detail: 'the inventory is tainted' };
   return null;
 }

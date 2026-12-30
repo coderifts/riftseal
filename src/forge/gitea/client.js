@@ -134,7 +134,28 @@ export class GiteaClient {
     try { return await this.protection(branch); } catch (e) { if (e.status === 404) return null; throw e; }
   }
 
-  combinedStatus(sha) { return this.#get(`${this.repoPath}/commits/${enc(sha)}/status`, `the combined status of ${sha}`); }
+  /**
+   * The combined status over its pages. tool-gate-1 (review-070 combined-status-egylap): repoGetCombinedStatusByRef takes `page` and
+   * `limit` (gitea.com/swagger.v1.json) and answers `statuses` and `total_count`; the pages are read until one brings no status that was
+   * not there before (an empty page, or a server that gives the same page again). `truncated` names a read that ended below the largest
+   * total_count, or at LIST_PAGES_MAX pages; null when it is whole. @returns { statuses, total_count, truncated }
+   */
+  async combinedStatus(sha) {
+    const path = `${this.repoPath}/commits/${enc(sha)}/status`;
+    const seen = new Map();
+    let total = 0;
+    let ended = false;
+    for (let page = 1; page <= LIST_PAGES_MAX && !ended; page += 1) {
+      const b = await this.#get(path, `the combined status of ${sha}`, { page });
+      if (Number.isSafeInteger(b?.total_count)) total = Math.max(total, b.total_count);
+      const fresh = (Array.isArray(b?.statuses) ? b.statuses : []).filter((s) => !seen.has(s?.id));
+      for (const s of fresh) seen.set(s?.id, s);
+      ended = fresh.length === 0;
+    }
+    const statuses = [...seen.values()];
+    const truncated = !ended ? `more than ${LIST_PAGES_MAX} pages` : statuses.length < total ? `${statuses.length} of total_count ${total}` : null;
+    return { statuses, total_count: total, truncated };
+  }
 
   hooks() { return this.#list(`${this.repoPath}/hooks`, 'the webhooks'); }
 
