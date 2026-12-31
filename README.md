@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** 0.8.2. Implements MIP 1.2bh (`spec/mip/riftseal-mip-v1.2bh.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.8.3. Implements MIP 1.2bh (`spec/mip/riftseal-mip-v1.2bh.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
