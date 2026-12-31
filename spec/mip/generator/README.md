@@ -64,7 +64,10 @@ so the generator still reproduces 1.2ap, 1.2aq (with its review copy, `spec/mip/
 - `changes12bg.py`: the 1.2bf → 1.2bg layer (the window of a gate's Permit, a failed record write, section 17.17);
   its annex 18 comes from the frozen snapshot `frozen/error-codes-1.2bg.json` (the `src/` error codes of the v0.8.2 tag, 488 codes),
   so that a new code in `src/` changes only the 1.2bh annex.
-- `changes12bh.py`: the 1.2bg → 1.2bh layer (the renewal of the key status snapshot, the items of review-082, section 17.18; annex 18
+- `changes12bh.py`: the 1.2bg → 1.2bh layer (the renewal of the key status snapshot, the items of review-082, section 17.18);
+  its annex 18 comes from the frozen snapshot `frozen/error-codes-1.2bh.json` (the `src/` error codes of the v0.8.3 tag, 488 codes),
+  so that a new code in `src/` changes only the 1.2bi annex.
+- `changes12bi.py`: the 1.2bh → 1.2bi layer (the two chains of key status snapshots, the items of review-083, section 17.19; annex 18
   from the live grep of `src/`).
 - `copy.py`: the review copy from the internal file, with the name-scrubbing replacements and the forbidden-word count.
 - `components.json`: the 12.9 component column, per MUST and MUST NOT rule. `gen.py` checks that every MUST / MUST NOT rule
@@ -76,14 +79,14 @@ so the generator still reproduces 1.2ap, 1.2aq (with its review copy, `spec/mip/
 cd spec/mip/generator
 python3 gen.py                   # → out/riftseal-mip-v1.2bf.md and out/stats.json
 MIP_LAYER=12aq python3 gen.py && MIP_LAYER=12aq python3 copy.py   # → the 1.2aq file and its review copy
-# copy.py refuses 12ar, 12as, 12at, 12au, 12av, 12aw, 12ax, 12ay, 12az, 12ba, 12bb, 12bc, 12bd, 12be, 12bf, 12bg and 12bh (exit 2): the English editions have no review copy
+# copy.py refuses 12ar, 12as, 12at, 12au, 12av, 12aw, 12ax, 12ay, 12az, 12ba, 12bb, 12bc, 12bd, 12be, 12bf, 12bg, 12bh and 12bi (exit 2): the English editions have no review copy
 ```
 
 The output directory defaults to `out/` (git-ignored). Environment variables override it:
 
 | variable | meaning |
 | --- | --- |
-| `MIP_LAYER` | `12bh` (default), `12bg`, `12bf`, `12be`, `12bd`, `12bc`, `12bb`, `12ba`, `12az`, `12ay`, `12ax`, `12aw`, `12av`, `12au`, `12at`, `12as`, `12ar`, `12aq` or `12ap` (each reproduces the published file of that release) |
+| `MIP_LAYER` | `12bi` (default), `12bh`, `12bg`, `12bf`, `12be`, `12bd`, `12bc`, `12bb`, `12ba`, `12az`, `12ay`, `12ax`, `12aw`, `12av`, `12au`, `12at`, `12as`, `12ar`, `12aq` or `12ap` (each reproduces the published file of that release) |
 | `MIP_OUTDIR` | the output directory |
 | `MIP_OUT` | the path of the internal file (`copy.py` reads it too) |
 | `MIP_STATS` | the path of `stats.json` |

@@ -1,13 +1,13 @@
 // The issuer (P2a): state and operations of the Permit round, activation, countersignature, snapshots, owner objects and the
 // head submission at anchoring. Time is `now()` (integer seconds); the network layer is server.js.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { encode, decode } from '../cbor.js';
 import { digest } from '../digest.js';
 import { signWith, verify as coseVerify } from '../cose.js';
 import { checkPayload } from '../verifier/schema.js';
 import { keyEntry, sameBytes } from '../verifier/keys.js';
 import { ENFORCEMENT } from '../verifier/constants.js';
-import { TYP, ISSUER_NAME, MIP_VERSION, PERMIT_MAX_TTL, WINDOW_MARGIN_S } from './constants.js';
+import { TYP, ISSUER_NAME, LEEWAY, MIP_VERSION, PERMIT_MAX_TTL, WINDOW_MARGIN_S } from './constants.js';
 import { loadPolicySet, checkTiming, PolicyLoadError } from './policy-loader.js';
 import { seal18Issues } from './policy-tables.js';
 import { openMandate, widens, MandateError } from './mandate.js';
@@ -133,7 +133,7 @@ export class Issuer {
     Object.assign(this, {
       packages: new Map(), bindings: new Map(), permits: new Map(), attempts: new Map(), stores: new Map(),
       revokedJtis: new Set(), revokedWriterEpochs: [], alerts: [], alertReceipts: [], audit: [], ownerStore: [],
-      readDecisions: new Map(), seenNonces: new Set(), anchorNonces: new Map(), kssChain: [], tpmPending: new Map(),
+      readDecisions: new Map(), seenNonces: new Set(), anchorNonces: new Map(), kssChain: [], kssRun: hex(randomBytes(16)), tpmPending: new Map(),
     });
   }
 
@@ -417,10 +417,13 @@ export class Issuer {
     return this.#sign('key-register', new Map([[1, ISSUER_NAME], [6, this.now()], ['keys', this.keyRegister.entries()]]));
   }
 
-  /** The chained sequence of key status snapshots (MIP-VER-19): each points to the previous one's ID. */
+  /**
+   * The chained sequence of key status snapshots (MIP-VER-19): each points to the previous one's ID. fix-083 (U-242): the ID carries a
+   * random part of this start of the issuer, so that the chain of another start has no ID in common with it.
+   */
   keyStatusSnapshot() {
     const iat = this.now();
-    const id = `kss-${this.kssChain.length + 1}`;
+    const id = `kss-${this.kssRun}-${this.kssChain.length + 1}`;
     const prev = this.kssChain.at(-1)?.id ?? null;
     const bytes = this.#sign('key-status-snapshot', new Map([[1, ISSUER_NAME], [6, iat], ['snapshot_id', id], ['previous_snapshot_id', prev], ['key_states', this.keyRegister.states()]]));
     this.kssChain = [...this.kssChain, { id, iat, bytes }];
@@ -441,8 +444,28 @@ export class Issuer {
   /** The chain from the snapshot `bytes` on: what a bundle carries, so that one the countersignature named after it is in it too. */
   keyStatusSince(bytes) { return this.kssChain.slice(this.kssChain.findIndex((k) => k.bytes === bytes)).map((k) => k.bytes); }
 
+  /** fix-083 (U-242): the chain from the first of `ids` that is in it: what an API client gets with its countersignature. */
+  keyStatusFrom(...ids) {
+    const at = ids.map((id) => this.kssChain.findIndex((k) => k.id === id)).find((i) => i >= 0);
+    return at === undefined ? [] : this.kssChain.slice(at).map((k) => k.bytes);
+  }
+
+  /** The TTL of the Permit `jtiHex` of this issuer; one it does not hold bounds nothing (the issuer's own TTL does). */
+  permitTtlOf(jtiHex) {
+    const p = this.permits.get(jtiHex);
+    return p ? p.notAfter - p.issuedAt : Infinity;
+  }
+
+  /** The shortest TTL of the Permits that are valid now (with the verifier's leeway): the endpoint's caller names no Permit. */
+  #shortestLiveTtl() {
+    const now = this.now();
+    let ttl = Infinity;
+    for (const p of this.permits.values()) if (now <= p.notAfter + LEEWAY) ttl = Math.min(ttl, p.notAfter - p.issuedAt);
+    return ttl;
+  }
+
   snapshot(kind) {
-    if (kind === 'key-status') return this.latestKeyStatus();
+    if (kind === 'key-status') return this.latestKeyStatus(this.#shortestLiveTtl());
     if (kind === 'revocation') return this.revocationSnapshot();
     if (kind === 'register') return this.keyRegisterObject();
     return null;

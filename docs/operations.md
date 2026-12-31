@@ -351,6 +351,31 @@ list does not carry it; `true` is a FAIL. GitHub's documented answers carry no s
 neither names it the step passes with a line that says the bypass is not measured and that disabling it
 is the deployment's obligation (MIP-GIT-36).
 
+## The key status snapshots
+
+The issuer signs a key status snapshot and names it in its receipts. It makes a new one when the last one
+is as old as half of the TTL, at most half of 3600 s: at a receipt and its countersignature the TTL is
+that of the receipt's own Permit, at `GET /v1/snapshots/key-status` the shortest one of the Permits that
+are valid then, and never more than the issuer's own. On the GitHub path the age is counted from the
+snapshot's signed time to the trusted time (MIP-PROTO-21).
+
+The answer of `POST /v1/countersign` carries `key_status_snapshots`: the chain from the snapshot the
+receipt names to the one the countersignature names. A client that builds its own bundle puts them into
+it.
+
+The chain is kept in the memory of the process and has no upper bound. A start makes one snapshot at the
+first use and none while none is asked for; after that there are at most two in a TTL. With a request at
+every second a day of one process has 573 at a TTL of 300 s, 478 at a TTL of 360 s, 93 at a TTL of 1860 s
+and 48 at a TTL of 3600 s. A bundle carries only the part from the snapshot its receipt names on. A
+restart begins a new chain, and the identifiers of a start have a random part of their own.
+
+A pin that holds earlier snapshots of the issuer does not have to be renewed for that: of two chains with
+no snapshot in common the verifier uses the one whose end was signed later. A pinned and a presented
+snapshot with one identifier and other bytes are `E_SNAPSHOT_BEHIND` (MIP-VER-19). A key that any of the
+signed snapshots outside the chain used gives as revoked or compromised is `REVOKED_KEY`. Before MIP
+1.2bi every start named its first snapshot `kss-1`, so a pin with a snapshot of another start under that
+name gives `E_SNAPSHOT_BEHIND`.
+
 ## The issuer's alerts and audit records
 
 Since 0.1.1 the GitHub path runtime writes the issuer's alerts and audit records next to the store, as well as keeping them in memory:
@@ -787,9 +812,10 @@ signed again, there is no new App permission, no new event and no new setting. T
   change of its own.
 - The receipts that were already written with a stale snapshot stay as they are: their bundle carries it,
   and a Permit has one receipt. At the hook, tool and Gitea gates their records stay `receipt_pending`; at
-  the deployment gate and the merge queue they are `receipt_invalid` and not published.
-  `verifier-output.json` in the receipt's directory names the verdict. The store's record of the
-  consumption is COMMITTED and is not affected.
+  the merge queue they are `receipt_invalid`; at the deployment gate they are `receipt_invalid` since 0.8.2,
+  and until 0.8.1 that gate did not read the verdict and published them. `verifier-output.json` in the
+  receipt's directory names the verdict. The store's record of the consumption is COMMITTED and is not
+  affected.
 - A client of the issuer's API that builds its own bundle reads `GET /v1/snapshots/key-status` after its
   `POST /v1/countersign`, not before: the countersignature may name a newer snapshot than one read earlier.
 - New alerts: `deploy_receipt_failed` and `merge_receipt_failed`, one per record whose receipt could not be

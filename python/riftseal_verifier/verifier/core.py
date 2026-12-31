@@ -14,7 +14,7 @@ from .constants import (
 )
 from ..spec_version import E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupported_message
 from .objects import State, open_signed
-from .status import newest_of_chain, is_ancestor_or_self, key_state, verdict_row, accepting, countersign_status, log_completeness
+from .status import newest_snapshot, is_ancestor_or_self, outside_chain, revocation_in, key_state, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
 from .sidecar import sidecar_field
 from .consume_leaf import consume_leaf_issues, consume_leaf_attempted_at
@@ -177,7 +177,7 @@ def _chain(st, items, slug, keys, own, to_element):
     for data in items:
         o = open_signed(st, slug, data, keys)
         if o.ok:
-            out.append({**to_element(o.payload), "own": own, "kid": o.kid})
+            out.append({**to_element(o.payload), "own": own, "kid": o.kid, "data": o.payload_bytes})
     return out
 
 
@@ -286,10 +286,18 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
     """(evaluation, status lookup kid → dict | None | 'not_evaluated')."""
     if mode == "none":
         return "not_evaluated", lambda kid: "not_evaluated"
-    newest, by_id = newest_of_chain(snapshots)
+    newest, by_id, fork = newest_snapshot(snapshots)
+    # fix-083 (U-242): neither of the two chains is taken silently: no key status is known (fail-closed), whatever the as_of
+    if fork:
+        st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", "a pinned and a presented snapshot have the same snapshot_id and are not the same: the pinned chain does not lead to the presented one (MIP-VER-19)")
+        return "evaluated", lambda kid: None
+
+    others = outside_chain(by_id, newest)  # the newest of a chain decides for that chain; the other chains only by a revocation
 
     def merge(kid):
-        s = key_state(newest["payload"], kid)
+        s = revocation_in(others, kid)
+        if s is None:
+            s = key_state(newest["payload"], kid)
         if s is None:
             return None
         reg = find_by_kid(reg_keys, kid)
@@ -307,7 +315,7 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
         return "evaluated", merge
     if newest is None or not is_ancestor_or_self(by_id, newest, named):
         st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", "the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)")
-        return "not_evaluated", lambda kid: "not_evaluated"
+        return "not_evaluated", lambda kid: revocation_in(by_id.values(), kid) or "not_evaluated"
     return "evaluated", merge
 
 

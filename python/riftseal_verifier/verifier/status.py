@@ -60,6 +60,70 @@ def newest_of_chain(elements):
     return best, by_id
 
 
+def _chain_roots(by_id):
+    """The id of the first element of the chain each element is in (of a cycle: one element of it); the JS chainRoots."""
+    roots = {}
+    for start in by_id.values():
+        path, seen, e, root = [], set(), start, None
+        while root is None:
+            if e["id"] in roots:
+                root = roots[e["id"]]
+            elif e["id"] in seen:
+                root = e["id"]
+            else:
+                seen.add(e["id"])
+                path.append(e["id"])
+                following = by_id.get(e["previous"]) if e["previous"] is not None else None
+                if following is None:
+                    root = e["id"]
+                else:
+                    e = following
+        for i in path:
+            roots[i] = root
+    return roots
+
+
+def newest_snapshot(elements):
+    """fix-083 (MIP 1.2bi, U-242, MIP-VER-19): the newest key status snapshot of the pinned and the presented ones: within one chain the end
+    of the longest; of chains with no snapshot in common the end with the later signed time (at the same time the verifier's own, then
+    the longer). fork: a pinned and a presented snapshot have one id and are not the same. The JS newestSnapshot is the same rule."""
+    _, by_id = newest_of_chain(elements)
+    depths = chain_depths(by_id)
+    roots = _chain_roots(by_id)
+    ends = {}
+    for e in by_id.values():
+        best = ends.get(roots[e["id"]])
+        d = depths[e["id"]]
+        if best is None or d > depths[best["id"]] or (d == depths[best["id"]] and e["own"] and not best["own"]):
+            ends[roots[e["id"]]] = e
+    newest = None
+    for e in ends.values():
+        if (newest is None or e["iat"] > newest["iat"]
+                or (e["iat"] == newest["iat"] and (depths[e["id"]] > depths[newest["id"]] if e["own"] == newest["own"] else e["own"]))):
+            newest = e
+    fork = any(not e["own"] and by_id[e["id"]]["own"] and e["data"] != by_id[e["id"]]["data"] for e in elements)
+    return newest, by_id, fork
+
+
+def outside_chain(by_id, start):
+    """The elements of by_id that are not in the chain that ends in start; all of them without one (the JS outsideChain)."""
+    seen, e = set(), start
+    while e is not None and e["id"] not in seen:
+        seen.add(e["id"])
+        e = by_id.get(e["previous"]) if e["previous"] is not None else None
+    return [x for x in by_id.values() if x["id"] not in seen]
+
+
+def revocation_in(elements, kid):
+    """fix-083 (U-242): the state of the first of the elements that gives the kid as revoked or compromised, or None (the JS
+    revocationIn): an unconnected, later snapshot does not hide a revocation the issuer signed."""
+    for e in elements:
+        s = key_state(e["payload"], kid)
+        if s is not None and (s["status"] == "revoked" or s["compromised_at"] is not None):
+            return s
+    return None
+
+
 def is_ancestor_or_self(by_id, start, ancestor_id):
     seen, e = set(), start
     while e is not None and e["id"] not in seen:

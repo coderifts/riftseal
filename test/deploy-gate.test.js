@@ -392,6 +392,25 @@ test('MIP-CONF-1100 a receipt the deployment gate cannot write (fix-082): one de
   });
 });
 
+test('MIP-CONF-1108 a receipt the deployment gate could not write at first (fix-083): once it is written it is read with exit 0, published on the receipt ref once, and further ticks publish nothing more (MIP-GIT-35)', async () => {
+  await served(async ({ gw, d, svc }) => {
+    const { runId } = await deliverDeploy(gw);
+    const p = await requestDeployPermit(gw, d, svc, runId);
+    const { writeReceipt, publishReceipt } = svc.deploy;
+    const published = [];
+    svc.deploy.publishReceipt = async (x) => { published.push(x.jti); return publishReceipt(x); };
+    svc.deploy.writeReceipt = async () => { throw new Error('ENOSPC: no space left on device'); };
+    await hand(d, runId, p.body.get('permit'), p.sealed.pkg);
+    await svc.deploy.tick();
+    const rec = () => svc.deploy.record(runId, ENV);
+    assert.deepEqual([rec().state, rec().published ?? null, published], ['receipt_pending', null, []]);
+    svc.deploy.writeReceipt = writeReceipt;
+    for (let i = 0; i < 3; i += 1) await svc.deploy.tick();
+    const v = verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, receiptDirs(d)[0], 'bundle.cbor')))));
+    assert.deepEqual([rec().state, v.exitCode, typeof rec().published?.bundle, published], ['consumed', 0, 'string', [rec().jti]]);
+  });
+});
+
 test('MIP-CONF-1101 a deployment\'s receipt at the Permit\'s end (fix-082): written late, it is read with exit 0 and published 1 s before the end and 1 s after it (the verifier\'s 30 s leeway); 31 s after it the record is receipt_invalid and nothing is published (MIP-GIT-35, U-240)', async () => {
   for (const at of [-1, 1, 31]) {
     await served(async ({ gw, d, svc }) => {

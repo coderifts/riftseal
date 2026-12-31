@@ -3,11 +3,15 @@
 // discovery for an ATTEMPTED record without a file entry: the merge result commit on the protected ref whose PR head (second
 // parent) carries the record's jti in its CodeRifts-Permit trailer.
 import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { writeDurable } from '../../durable-file.js';
+import { OwedRecords } from '../../owed-records.js';
 import { permitTrailers } from './trailers.js';
 import { isOid } from '../../git-oid.js';
 
 export const OBSERVE_FILE = 'observations.json';
+/** fix-083 (MIP-GIT-3): the marks of the merge_receipt_failed alerts, next to the store and apart from the observations. */
+export const RECEIPT_ALERTS_FILE = 'receipt-alerts.json';
 /** How far back on the first-parent chain of the ref the head of an entry without a file entry is searched. */
 export const HEAD_SEARCH_DEPTH = 50;
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -33,6 +37,23 @@ export function readObservations(file) {
 export function writeObservations(file, entries) {
   if (!file) return;
   writeDurable(file, `${JSON.stringify(entries, null, 2)}\n`); // audit-6 (M6, U-216): fsync, rename, directory fsync
+}
+
+/**
+ * fix-083 (MIP-GIT-3): the marks of the receipt alerts, jti → { jti, head, message, alerted_at }, beside the observations file. A file
+ * that cannot be read marks nothing: an alert may then go out a second time, and none is lost.
+ */
+export function receiptAlerts(observeFile, log) {
+  const file = observeFile ? join(dirname(observeFile), RECEIPT_ALERTS_FILE) : null;
+  let records = {};
+  if (file && existsSync(file)) {
+    try {
+      const v = JSON.parse(readFileSync(file, 'utf8'));
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not a JSON object');
+      records = v;
+    } catch (err) { log?.(`transition: ${file} cannot be read as the marks of the receipt alerts (${err.message}): begun again, an alert may go out twice`); }
+  }
+  return new OwedRecords({ file, keyOf: (r) => r.jti, records, log });
 }
 
 /** The last record per jti in the store: Map jti hex → record. */

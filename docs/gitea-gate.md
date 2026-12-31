@@ -102,10 +102,19 @@ not of the merge: a pull request that the gate reads as merged, closed or supers
 The first reading after the window's end (the tick, every 15 s, or an event) is the last one: a
 merge from before it that no event told still gets its receipt, and a pull request it finds open
 makes the record `receipt_window_passed` with one `gitea_receipt_window` alert. When Gitea cannot be
-read then, the reading is repeated until the Permit's end. A pull request whose merge is observed
-after that last reading has no receipt. The status `success` is out by then and the gate does not
-hold the merge; it goes on observing it and keeps the merge commit on the record (MIP-FORGE-4,
-U-240).
+read then, the reading is repeated until the Permit's end. A reading counts from when it was sent: one
+sent inside the window that finds the pull request open does not end it, also when Gitea answers after
+the window's end. A pull request whose merge is observed after that last reading has no receipt. The
+status `success` is out by then and the gate does not hold the merge; it goes on observing it and keeps
+the merge commit on the record (MIP-FORGE-4, U-240).
+
+The setting can make the window shorter than the Permit, not longer: its maximum, 3540 s, is 60 s less
+than the Permit's 3600 s. The Permit's end, 3600 s after its issuance, is the bound of every receipt: a
+pull request that ended inside the window and is first read after the Permit's end, for example because
+`serve` was stopped, has no receipt.
+
+When two events for one head are evaluated at the same time, the one that has read its material later
+finds the other's record and leaves it as it is: one head has one package and one Permit (MIP-FORGE-3).
 
 ### 3. The receipts
 

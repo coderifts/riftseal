@@ -668,7 +668,7 @@ function issuerScope(processNow) {
       const code = REJECTION_CODES.includes(e.code) ? e.code : 'E_PRECONDITION_FAILED';
       return new Rejection(code, { fieldPath: 'issued_at', hint: "the issuer's trusted time cannot be read; MIP-PROTO-41; no Permit is issued", retryable: true, nextAction: 'retry' });
     }
-    if (what === 'activation') return Object.assign(new Error(`${why}; no activation`), { status: 503 });
+    if (what === 'activation' || what === 'key status snapshot') return Object.assign(new Error(`${why}; no ${what}`), { status: 503 });
     const err = new Error(`no countersignature: ${why}`);
     if (TIME_CONFIG_CODES.includes(e.code)) err.code = e.code;
     return err;
@@ -685,6 +685,12 @@ function issuerScope(processNow) {
       return scope.t.now;
     },
     up(t) { trusted = t; },
+    /** fix-083: `fn` with the reading `t`, which the caller already has, as the issuer's time. */
+    at(t, fn) {
+      const outer = scope;
+      scope = { what: 'receipt', t, reading: false };
+      try { return fn(); } finally { scope = outer; }
+    },
     pinned(what, fn) {
       return (...args) => {
         const outer = scope;
@@ -830,6 +836,11 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   iss.requestPermit = issuerTime.pinned('permit', issueRequest);
   const countersignReceipt = iss.countersign.bind(iss);
   iss.countersign = issuerTime.pinned('countersign', countersignReceipt);
+  // fix-083 (U-242): the age of a key status snapshot is what lies between its signed time and the trusted clock, at the endpoint, at
+  // the receipt (below, with the receipt's own reading) and at the countersignature; the process's time does not come into it
+  const snapshotOf = iss.snapshot.bind(iss);
+  const keyStatusNow = issuerTime.pinned('key status snapshot', () => snapshotOf('key-status'));
+  iss.snapshot = (kind) => (kind === 'key-status' ? keyStatusNow() : snapshotOf(kind));
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
   controller.resume(STORE_ID, store.disk.epoch);
   await faults?.at?.('start:before-book');
@@ -982,8 +993,6 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // fixed value then, and the log names it
     const rendered = iss.packages.get(hex(permit.payload.get('package_digest')))?.render?.translator?.digest ?? null;
     if (!rendered) log(`receipt for jti ${hex(permit.payload.get(7))}: this process holds no render of the package (issued before the start), so translator_digests keeps the fixed value`);
-    const kss = iss.latestKeyStatus(permit.payload.get(4) - permit.payload.get(6));
-    const kssId = decode(coseVerify(kss, issuerSigner.publicKey).payload).get('snapshot_id');
     const chain = receiptChain(rc.receiptDir, chainFile);
     // hosted-sweep-1 (7, MIP-OBJ-23): the receipt's store_id and writer_epoch are those of the consume record (its COMMITTED, written
     // under the writer that observed the transition), not of this run's writer: after a restart the lease's epoch is greater (the
@@ -994,6 +1003,8 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // hotfix-011 (MIP-PROTO-41): the receipt's iat, its time_error_bound and the bundle's as_of are one reading of the trusted clock;
     // without one no receipt is written (an unreachable source or an exceeded bound is retried, a configuration error is not)
     const t = receiptTime(trusted);
+    const kss = issuerTime.at(t, () => iss.latestKeyStatus(permit.payload.get(4) - permit.payload.get(6)));
+    const kssId = decode(coseVerify(kss, issuerSigner.publicKey).payload).get('snapshot_id');
     const payload = hostedReceiptPayload({
       permit: permit.payload, outcome, iat: t.now, displayDigest, workloadId: rc.workloadId, keyStatusSnapshotId: kssId,
       storeId: STORE_ID, writerEpoch: record.get('writer_epoch'), timeErrorBound: t.timeErrorBound, maxTimeErrorBound: iss.policy.payload.get('max_time_error_bound'),

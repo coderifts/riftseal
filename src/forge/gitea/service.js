@@ -173,10 +173,14 @@ export class GiteaGate {
     for (const old of this.store.all().filter((r) => r.pr_number === number && r.domain !== domain)) await this.#supersede(old);
     const base = { domain, pr_number: number, head_sha: head, head_ref: pr.head?.ref ?? null, ref: this.ref, repository_id: this.repositoryId, created_at: this.now(), deadline: this.now() + this.waitS, translator_digest: gitTranslatorDigest() };
     let material;
+    // fix-083 (review-083): another evaluation of this head may have made its record while this one read: that record stays as it is
+    const made = () => (this.record(domain) ? { state: this.record(domain).state.toUpperCase(), idempotent: true } : null);
     try { material = await this.#material(head); } catch (e) {
+      if (made()) return made();
       this.store.put({ ...base, state: 'refusing', reason: 'tree', message: e.message });
       return this.#refuse(domain, 'tree', `RiftSeal: the tree of ${head} cannot be read`, e.message);
     }
+    if (made()) return made();
     this.store.put({ ...base, state: 'pending', parent_oid: material.body.parent_oid, tree_oid: material.tree_oid, tree_sha256: material.body.tree_sha256, material: { kind: 'git', body: material.body } });
     this.log?.(`gitea: PR ${number} head ${head} waits on ${this.ref}; pending until ${new Date((this.now() + this.waitS) * 1000).toISOString()}`);
     await this.#status(domain, 'pending', AWAITING);
@@ -316,10 +320,12 @@ export class GiteaGate {
   /**
    * A dispatched record by its PR: merged (push when the pushed `after` is the merge commit, else poll), closed, or a new head. fix-082:
    * the receipt window ends with a reading that finds the PR open, the last one; an end this reading finds still gets its receipt.
+   * fix-083: a reading says what was so when it was sent: one sent inside the window does not end it, however late its answer comes.
    */
   async #observe(domain, { after = null } = {}) {
     await this.#readBack(domain);
     const rec = this.record(domain);
+    const sent = this.now();
     let pr;
     try { pr = await this.client.pull(rec.pr_number); } catch (e) { this.log?.(`gitea: PR ${rec.pr_number} cannot be read (${e.message}); observed later`); return this.#windowEnds(domain, { unread: true }); }
     if (pr?.merged === true && oidBytes(pr.merge_commit_sha)) {
@@ -329,13 +335,13 @@ export class GiteaGate {
     }
     if (pr?.state === 'closed') return this.#end(domain, 'closed');
     if (pr?.head?.sha && pr.head.sha !== rec.head_sha) { const r = await this.#end(domain, 'superseded'); await this.evaluate(rec.pr_number); return r; }
-    return this.#windowEnds(domain);
+    return this.#windowEnds(domain, { at: sent });
   }
 
   /** After a reading without an end: whether the window ended now; a PR that cannot be read is read again until the Permit's end. */
-  #windowEnds(domain, { unread = false } = {}) {
+  #windowEnds(domain, { unread = false, at = this.now() } = {}) {
     if (this.record(domain).state !== 'dispatched') return null;
-    return this.#windowPassed(domain, { unread }) ? { state: 'RECEIPT_WINDOW_PASSED' } : null;
+    return this.#windowPassed(domain, { unread, at }) ? { state: 'RECEIPT_WINDOW_PASSED' } : null;
   }
 
   /** A dispatched record ends: merged (TRANSITION_OBSERVED), or closed or superseded (REQUEST_DISPATCHED); then its receipt. */
@@ -355,12 +361,12 @@ export class GiteaGate {
    * U-240: whether the receipt window of a record is over; its first time is the state receipt_window_passed and one alert. fix-082: the
    * window is that of the observation; a record whose end was observed (or that cannot be read) has until the Permit's end.
    */
-  #windowPassed(domain, { unread = false } = {}) {
+  #windowPassed(domain, { unread = false, at = this.now() } = {}) {
     const rec = this.record(domain);
     if (rec.state === 'receipt_window_passed') return true;
     const permit = permitOf(rec);
     const end = rec.ended || unread ? permit.payload.get(4) : Math.min(permit.payload.get(6) + this.observeWindowS, permit.payload.get(4));
-    if (this.now() <= end || receiptWritten(this.receiptDir, permit.bytes)) return false;
+    if (at <= end || receiptWritten(this.receiptDir, permit.bytes)) return false;
     this.store.patch(domain, { state: 'receipt_window_passed', window_passed_at: this.now() });
     const message = `the receipt window of PR ${rec.pr_number} head ${rec.head_sha} ended ${end - permit.payload.get(6)} s after the Permit ${rec.jti} was issued: the status success stays, and ${rec.ended ? `the pull request, ${rec.ended}, has no receipt` : 'a merge observed from here on has no valid receipt'}`;
     this.#alert('gitea_receipt_window', { domain, pr_number: rec.pr_number, head_sha: rec.head_sha, jti: rec.jti, message });

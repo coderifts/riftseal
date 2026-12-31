@@ -45,6 +45,53 @@ export function newestOfChain(elements) {
   return { newest: best, byId };
 }
 
+/** The id of the first element of the chain each element is in (of a cycle: one element of it), each element walked once. */
+function chainRoots(byId) {
+  const roots = new Map();
+  for (const start of byId.values()) {
+    const path = []; const seen = new Set();
+    let e = start; let root = null;
+    while (root === null) {
+      if (roots.has(e.id)) root = roots.get(e.id);
+      else if (seen.has(e.id)) root = e.id;
+      else {
+        seen.add(e.id);
+        path.push(e.id);
+        const next = e.previous !== null ? byId.get(e.previous) : undefined;
+        if (next) e = next; else root = e.id;
+      }
+    }
+    for (const id of path) roots.set(id, root);
+  }
+  return roots;
+}
+
+/**
+ * fix-083 (MIP 1.2bi, U-242, MIP-VER-19): the newest key status snapshot of the pinned and the presented ones. Within one chain it is
+ * the end of the longest (newestOfChain). Chains with no snapshot in common (one between them is missing, or the issuer started again)
+ * have no order by length: the end with the later signed time is the newest; at the same time the verifier's own, then the longer.
+ * `fork`: a pinned and a presented snapshot have one id and are not the same (their payload bytes, `data`).
+ * python/riftseal_verifier/verifier/status.py newest_snapshot is the same rule.
+ */
+export function newestSnapshot(elements) {
+  const { byId } = newestOfChain(elements);
+  const depths = chainDepths(byId);
+  const roots = chainRoots(byId);
+  const ends = new Map();
+  for (const e of byId.values()) {
+    const best = ends.get(roots.get(e.id));
+    const d = depths.get(e.id);
+    if (!best || d > depths.get(best.id) || (d === depths.get(best.id) && e.own && !best.own)) ends.set(roots.get(e.id), e);
+  }
+  let newest = null;
+  for (const e of ends.values()) {
+    const later = !newest || e.iat > newest.iat || (e.iat === newest.iat && (e.own === newest.own ? depths.get(e.id) > depths.get(newest.id) : e.own));
+    if (later) newest = e;
+  }
+  const fork = elements.some((e) => !e.own && byId.get(e.id).own && !sameBytes(e.data, byId.get(e.id).data));
+  return { newest, byId, fork };
+}
+
 /** True if `ancestorId` is the `from` chain element itself or its ancestor (via previous links). */
 export function isAncestorOrSelf(byId, from, ancestorId) {
   const seen = new Set();
@@ -53,6 +100,25 @@ export function isAncestorOrSelf(byId, from, ancestorId) {
     seen.add(e.id);
   }
   return false;
+}
+
+/** The elements of `byId` that are not in the chain that ends in `from`; all of them without one. */
+export function outsideChain(byId, from) {
+  const seen = new Set();
+  for (let e = from; e && !seen.has(e.id); e = e.previous !== null ? byId.get(e.previous) : undefined) seen.add(e.id);
+  return [...byId.values()].filter((e) => !seen.has(e.id));
+}
+
+/**
+ * fix-083 (U-242): the state of the first of `elements` that gives the kid as revoked or compromised, or null. A revocation the issuer
+ * signed counts also from a snapshot that is not in the chain used: an unconnected, later snapshot does not hide it.
+ */
+export function revocationIn(elements, kid) {
+  for (const e of elements) {
+    const s = keyState(e.payload, kid);
+    if (s && (s.status === 'revoked' || s.compromised_at !== null)) return s;
+  }
+  return null;
 }
 
 /** The snapshot `key_states` entry for the kid; null for a missing or repeated entry (unknown, fail-closed). */

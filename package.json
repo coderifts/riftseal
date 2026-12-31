@@ -59,12 +59,14 @@
     "spec/mip/riftseal-mip-v1.2bf.md",
     "spec/mip/riftseal-mip-v1.2bg.md",
     "spec/mip/riftseal-mip-v1.2bh.md",
+    "spec/mip/riftseal-mip-v1.2bi.md",
     "spec/mip/generator/README.md",
     "spec/mip/generator/frozen/error-codes-1.2bc.json",
     "spec/mip/generator/frozen/error-codes-1.2bd.json",
     "spec/mip/generator/frozen/error-codes-1.2be.json",
     "spec/mip/generator/frozen/error-codes-1.2bf.json",
     "spec/mip/generator/frozen/error-codes-1.2bg.json",
+    "spec/mip/generator/frozen/error-codes-1.2bh.json",
     "conformance/bundles/valid.v1"
   ],
   "engines": {

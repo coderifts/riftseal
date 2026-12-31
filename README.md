@@ -125,13 +125,13 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 357 (`spec/mip/riftseal-mip-v1.2bh.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 997 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 993 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 357 (`spec/mip/riftseal-mip-v1.2bi.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 1010 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 1006 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 2087 (`npm test`, the run of 2026-12-31, fix-082, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 993 (`pytest python/tests`, the run of 2026-12-31, fix-082; a run count, not generated) |
+| JS tests | 2104 (`npm test`, the run of 2026-12-31, fix-083, Node 24; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2026-12-31, fix-083; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -249,7 +249,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
-- [spec/mip/riftseal-mip-v1.2bh.md](spec/mip/riftseal-mip-v1.2bh.md): MIP 1.2bh, the edition this release implements.
+- [spec/mip/riftseal-mip-v1.2bi.md](spec/mip/riftseal-mip-v1.2bi.md): MIP 1.2bi, the edition of the unreleased changes.
+- [spec/mip/riftseal-mip-v1.2bh.md](spec/mip/riftseal-mip-v1.2bh.md): MIP 1.2bh, the edition of 0.8.3.
 - [spec/mip/riftseal-mip-v1.2bg.md](spec/mip/riftseal-mip-v1.2bg.md): MIP 1.2bg, the edition of 0.8.2.
 - [spec/mip/riftseal-mip-v1.2bf.md](spec/mip/riftseal-mip-v1.2bf.md): MIP 1.2bf, the edition of 0.8.1.
 - [spec/mip/riftseal-mip-v1.2be.md](spec/mip/riftseal-mip-v1.2be.md): MIP 1.2be, the edition of 0.8.0.

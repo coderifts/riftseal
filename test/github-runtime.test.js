@@ -12,6 +12,7 @@ import { copyFileSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { freePort } from './free-port.js';
+import { fullDisk } from './p9/full-disk.js';
 import { join } from 'node:path';
 import { runCli } from '../src/issuer/github/cli.js';
 import { runProvisionCli } from '../src/provision/cli.js';
@@ -1480,9 +1481,98 @@ test('MIP-CONF-1102 a receipt the merge queue cannot write (fix-082): one merge_
     await commitRun(gw, d, head, { faults: { at: (point) => { if (point === 'receipt:in-write') throw new Error('ENOSPC'); } } });
     rmSync(join(d.storeDir, 'observations.json'));
     rmSync(join(d.storeDir, ALERTS_FILE));
+    rmSync(join(d.storeDir, 'receipt-alerts.json')); // fix-083: the alert's mark is not in the observations file any more
     for (let i = 0; i < 2; i += 1) assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => { await svc.hook.observer.poll(); })).code, 0);
     assert.deepEqual(readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'merge_receipt_failed').map((a) => [a.detail.jti, a.detail.message]), [[jti, 'the receipt was not written: its ingredients are missing (no entry in the observations file)']]);
   });
+});
+
+/** The merge_receipt_failed alerts of the runtime, by jti. */
+const mergeAlerts = (d) => readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'merge_receipt_failed').map((a) => a.detail.jti);
+/** `fn` in a serve with a pending activation of PR `number`, `disk` (the named file of the store directory) and `at` (the runtime's fault points). */
+async function withDisk(number, name, at, fn, then = async () => {}) {
+  await runtimeWorld(async (gw, d) => {
+    const { head, jti } = await pendingActivation(gw, d, number);
+    const disk = fullDisk(join(d.storeDir, name));
+    const poll = (svc) => svc.hook.observer.poll().catch(() => {}); // as the poll's timer: an error does not end the serve
+    try {
+      const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+        gw.mock.setRef('refs/heads/main', head);
+        svc.hook.observer.faults = { at: (point) => at(point, disk) };
+        await fn({ gw, d, svc, head, jti, disk, poll });
+      }, { at: (point) => at(point, disk) });
+      assert.equal(run.code, 0, run.err);
+    } finally { disk.close(); }
+    await then({ gw, d, jti });
+  });
+}
+
+test('MIP-CONF-1104 the alert of a merge receipt that is not written (fix-083): it follows the store\'s COMMITTED record, so it goes out while observations.json cannot be written, from the evidence on and at the last attempt, once; it waits for the write of its own mark, and a restart gives no second one; a receipt that can be written is written and published while observations.json cannot be (MIP-GIT-3)', async () => {
+  for (const [number, point] of [[101, 'observer:after-commit'], [102, 'receipt:in-write']]) {
+    let broken = true;
+    await withDisk(number, 'observations.json', (p, disk) => {
+      if (p === point) disk.on = true;
+      if (broken && p === 'receipt:in-write') throw Object.assign(new Error('E_RECEIPT_DIR_DAMAGED'), point === 'receipt:in-write' ? { code: 'E_RECEIPT_DIR_DAMAGED' } : {});
+    }, async ({ gw, d, svc, jti, disk, poll }) => {
+      await poll(svc);
+      assert.ok(disk.failed > 0, 'observations.json was not written');
+      assert.deepEqual(mergeAlerts(d), [jti], point);
+      gw.clock.t += 3600;
+      await poll(svc);
+      disk.on = false;
+      gw.clock.t += 3600;
+      await poll(svc);
+      assert.deepEqual(mergeAlerts(d), [jti], 'one alert');
+      broken = false;
+    });
+  }
+  // the receipt can be written: it is written and published
+  await withDisk(103, 'observations.json', (p, disk) => { if (p === 'observer:after-commit') disk.on = true; }, async ({ d, svc, head, poll }) => {
+    await poll(svc);
+    const r = svc.hook.observer.resultOfHead(head);
+    assert.deepEqual([r?.state, r?.receipt?.verifier?.exitCode, Boolean(r?.receiptRef), mergeAlerts(d)], ['COMMITTED', 0, true, []]);
+  });
+  // its own mark cannot be written: the alert waits for it
+  await withDisk(104, 'receipt-alerts.json', (p, disk) => {
+    if (p === 'observer:after-commit' && disk.failed === 0) disk.on = true;
+    if (p === 'receipt:in-write') throw new Error('ENOSPC');
+  }, async ({ d, svc, jti, disk, poll }) => {
+    await poll(svc);
+    assert.deepEqual([disk.failed > 0, mergeAlerts(d)], [true, []]);
+    disk.on = false;
+    await poll(svc);
+    assert.deepEqual(mergeAlerts(d), [jti]);
+  }, async ({ gw, d, jti }) => {
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => { await svc.hook.observer.poll(); }, { at: (p) => { if (p === 'receipt:in-write') throw new Error('ENOSPC'); } });
+    assert.equal(run.code, 0, run.err);
+    assert.deepEqual(mergeAlerts(d), [jti], 'the restart');
+  });
+});
+
+test('MIP-CONF-1111 the age of a hosted key status snapshot (fix-083, U-242): with a trusted clock 200 s past the process\'s, a snapshot signed 160 s earlier by the trusted clock is older than half of the 300 s TTL, so the endpoint and the next receipt take a new one, dated by the trusted clock (MIP-PROTO-21, MIP-PROTO-41)', async () => {
+  const gw = await githubWorld({ policy: PINNED_POLICY });
+  let d = null;
+  try {
+    d = await deployment(gw);
+    d.clock = testClock(gw, { ahead: 200 }).clock;
+    assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE])).code, 2);
+    reattest(gw, d);
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      const get = async () => { const r = await agent(d, 'client-in-scope').call('GET', '/v1/snapshots/key-status'); assert.equal(r.status, 200); return decode(decode(r.body.get('object'))[2]); };
+      assert.equal((await prToCommit(gw, d, svc, 1)).state, 'COMMITTED');
+      const signed = decode(decode(svc.integ.iss.kssChain.at(-1).bytes)[2]).get(6);
+      assert.equal(signed, gw.now() + 200, 'signed by the trusted clock');
+      gw.clock.t += 160;
+      const got = await get();
+      assert.equal(got.get(6), gw.now() + 200, `the endpoint's snapshot is ${gw.now() + 200 - got.get(6)} s old by the trusted clock`);
+      gw.clock.t += 160;
+      assert.equal((await prToCommit(gw, d, svc, 2)).state, 'COMMITTED');
+      const receipt = payloadOf(join(d.receiptDir, receiptDirs(d).at(-1), 'receipt.cose'));
+      const named = svc.integ.iss.kssChain.find((k) => k.id === receipt.get('key_status_snapshot_id'));
+      assert.ok(receipt.get(6) - named.iat <= 150, `the receipt names a snapshot ${receipt.get(6) - named.iat} s old`);
+    });
+    assert.equal(run.code, 0, run.err);
+  } finally { d?.cleanup(); await gw.close(); }
 });
 
 test('MIP-CONF-1103 the merge queue\'s receipt at the Permit\'s end (fix-082): a merge seen 1 s before and 1 s after the end of the 300 s Permit has a published receipt read with exit 0 (the verifier\'s 30 s leeway; the end of it: MIP-CONF-1081); GET /v1/snapshots/key-status gives a new snapshot once the last is older than half of the TTL (MIP-GIT-3, U-240, U-241)', async () => {

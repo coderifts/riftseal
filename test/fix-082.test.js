@@ -120,7 +120,7 @@ test('MIP-CONF-1091 the chain of key status snapshots (fix-082, U-241): one as o
     const rec = hw.service.record('sess-1', pre.tool_use_id);
     const bundle = loadBundleFile(new Uint8Array(readFileSync(join(rec.receipt_path, BUNDLE_FILE_NAME))));
     assert.deepEqual([rec.state, iss.kssChain.length, bundle.keyStatusSnapshots.length, readOf(rec.receipt_path)], ['receipted', 2, 2, READ]);
-    assert.equal(snapshotOf(iss, bundle.countersignature).get('key_status_snapshot_id'), 'kss-2');
+    assert.equal(snapshotOf(iss, bundle.countersignature).get('key_status_snapshot_id'), iss.kssChain[1].id); // fix-083: the ids carry a random part of the start
   });
 });
 

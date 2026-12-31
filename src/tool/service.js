@@ -267,17 +267,24 @@ export class ToolGate {
     if (e) this.unobserved(domain, 'unobserved', `the write to the server failed (${e.code ?? e.message})`);
   }
 
-  /** Nothing was consumed: the record refused, the client told (unless it cancelled or left), one tool_rejected alert. */
+  /**
+   * The call is not sent: the record refused, the client told (unless it cancelled or left), one tool_rejected alert. fix-083: when its
+   * Permit is consumed already, the same write says that the store's ATTEMPTED is still to end (store_open), so that a stop after it
+   * leaves the next start what it needs to write the REJECTED.
+   */
   refuse(domain, cause, message) {
-    if (!['pending', 'consuming'].includes(this.record(domain).state)) return;
+    const before = this.record(domain);
+    if (!['pending', 'consuming'].includes(before.state)) return;
+    const open = Boolean(before.jti) && storeStateOf(this.cp, before.jti) === 'ATTEMPTED';
     const call = this.live.get(domain) ?? null;
-    const rec = this.store.patch(domain, { state: 'refused', reason: cause, message, refused_at: this.now(), material: null });
+    const rec = this.store.patch(domain, { state: 'refused', reason: cause, message, refused_at: this.now(), material: null, ...(open ? { store_open: true } : {}) });
     this.live.delete(domain);
     this.log?.(`tool: ${rec.tool_name} (${domain}) refused (${cause}): ${message}`);
     if (cause !== 'cancelled') {
       call?.session.reply(call, this.refusal(call, message));
       this.#alert('tool_rejected', { domain, tool_name: rec.tool_name, cause, message });
     } else call?.session.forget(call);
+    if (open) this.#rejectStore(domain);
     call?.session.idle();
   }
 
@@ -287,10 +294,8 @@ export class ToolGate {
    */
   #unsent(domain, cause, message) {
     const rec = this.record(domain);
-    const consumed = Boolean(rec.jti && storeStateOf(this.cp, rec.jti));
     if (rec.state === 'forwarding' && !rec.outcome) this.store.patch(domain, { state: 'consuming' });
     this.refuse(domain, cause, message);
-    if (consumed && this.record(domain).state === 'refused') { this.store.patch(domain, { store_open: true }); this.#rejectStore(domain); }
   }
 
   /** The store's REJECTED of a consumed call that was not sent, once its record is durable; one whose write failed is written again. */

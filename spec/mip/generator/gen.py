@@ -37,9 +37,11 @@ import statetable
 # layer onto it (changes12bf.py); `12be` reproduces 1.2be byte for byte.
 # MIP 1.2bg (fix-081): `MIP_LAYER=12bg` builds the 1.2bf text in memory (with its frozen annex) and applies the 1.2bg
 # layer onto it (changes12bg.py); `12bf` reproduces 1.2bf byte for byte.
-# MIP 1.2bh (fix-082): `MIP_LAYER=12bh` (default) builds the 1.2bg text in memory (with its frozen annex) and applies the 1.2bh
+# MIP 1.2bh (fix-082): `MIP_LAYER=12bh` builds the 1.2bg text in memory (with its frozen annex) and applies the 1.2bh
 # layer onto it (changes12bh.py); `12bg` reproduces 1.2bg byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12bh")
+# MIP 1.2bi (fix-083): `MIP_LAYER=12bi` (default) builds the 1.2bh text in memory (with its frozen annex) and applies the 1.2bi
+# layer onto it (changes12bi.py); `12bh` reproduces 1.2bh byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12bi")
 AQ = None
 AR = None
 AS = None
@@ -58,41 +60,44 @@ BE = None
 BF = None
 BG = None
 BH = None
-if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+BI = None
+if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12ar as AR
-if LAYER in ("12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12as as AS
-if LAYER in ("12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12at as AT
-if LAYER in ("12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12au as AU
-if LAYER in ("12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12av as AV
-if LAYER in ("12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12aw as AW
-if LAYER in ("12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12ax as AX
-if LAYER in ("12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12ay as AY
-if LAYER in ("12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12az as AZ
-if LAYER in ("12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12ba as BA
-if LAYER in ("12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12bb as BB
-if LAYER in ("12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12bc as BC
-if LAYER in ("12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12bd as BD
-if LAYER in ("12be", "12bf", "12bg", "12bh"):
+if LAYER in ("12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12be as BE
-if LAYER in ("12bf", "12bg", "12bh"):
+if LAYER in ("12bf", "12bg", "12bh", "12bi"):
     import changes12bf as BF
-if LAYER in ("12bg", "12bh"):
+if LAYER in ("12bg", "12bh", "12bi"):
     import changes12bg as BG
-if LAYER == "12bh":
+if LAYER in ("12bh", "12bi"):
     import changes12bh as BH
-if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh"):
+if LAYER == "12bi":
+    import changes12bi as BI
+if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg", "12bh", "12bi"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -106,7 +111,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, BH.OUT_NAME if BH else BG.OUT_NAME if BG else BF.OUT_NAME if BF else BE.OUT_NAME if BE else BD.OUT_NAME if BD else BC.OUT_NAME if BC else BB.OUT_NAME if BB else BA.OUT_NAME if BA else AZ.OUT_NAME if AZ else AY.OUT_NAME if AY else AX.OUT_NAME if AX else AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, BI.OUT_NAME if BI else BH.OUT_NAME if BH else BG.OUT_NAME if BG else BF.OUT_NAME if BF else BE.OUT_NAME if BE else BD.OUT_NAME if BD else BC.OUT_NAME if BC else BB.OUT_NAME if BB else BA.OUT_NAME if BA else AZ.OUT_NAME if AZ else AY.OUT_NAME if AY else AX.OUT_NAME if AX else AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -332,6 +337,8 @@ if BG:
     text = BG.apply(text)
 if BH:
     text = BH.apply(text)
+if BI:
+    text = BI.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -378,5 +385,7 @@ if BG:
     stats = BG.adjust_stats(stats)
 if BH:
     stats = BH.adjust_stats(stats)
+if BI:
+    stats = BI.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

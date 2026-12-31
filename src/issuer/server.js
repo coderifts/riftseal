@@ -34,6 +34,17 @@ export function workloadIdOf(socket) {
 
 const wrap = (name, bytes) => encode(new Map([[name, bytes], ['mip_version', MIP_VERSION]]));
 
+/**
+ * The countersignature response (2.3): fix-083 (MIP 1.2bi, U-242): with the chain of key status snapshots from the one the receipt
+ * names, so that the client's bundle has the one the countersignature names, which a later GET may not give any more. A receipt that
+ * names a snapshot of an earlier start of the issuer: the chain from the countersignature's on.
+ */
+function countersignResponse(iss, body) {
+  const bytes = iss.countersign(body);
+  const named = (cose) => decode(decode(cose)[2]).get('key_status_snapshot_id');
+  return encode(new Map([['countersignature', bytes], ['key_status_snapshots', iss.keyStatusFrom(named(body.get('receipt')), named(bytes))], ['mip_version', MIP_VERSION]]));
+}
+
 /** The Permit response (MIP-WIRE-18, 2.3): {permit, mip_version [, solo]}; `solo` is not part of the signed Permit and is not a verdict basis. */
 function permitResponse(iss, bytes) {
   const out = new Map([['permit', bytes], ['mip_version', MIP_VERSION]]);
@@ -136,7 +147,7 @@ async function route(iss, req, { routes, onPermit, executor }) {
     '/v1/permit': () => permitRoute(iss, req, onPermit),
     '/v1/approval': async () => approvalNonce(iss, await cborBody(req)),
     '/v1/activate': async () => encode(iss.activate(await cborBody(req))),
-    '/v1/countersign': async () => wrap('countersignature', iss.countersign(await cborBody(req))),
+    '/v1/countersign': async () => countersignResponse(iss, await cborBody(req)),
     '/v1/anchor': async () => anchor(iss, await cborBody(req)),
     '/v1/owner': async () => encode(iss.ownerObject(await cborBody(req))),
   };

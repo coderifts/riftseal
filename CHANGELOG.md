@@ -3,6 +3,24 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
+## Unreleased
+
+- merge-receipt-alert-depends-on-the-observations-file: the alert follows the store's COMMITTED record and has a mark of its own, `receipt-alerts.json`, so it goes out while `observations.json` cannot be written (MIP-CONF-1104)
+- refused-tool-call-can-leave-the-store-attempted: the write of a refusal names the store's record as open, so a stop after it leaves the next start what it needs to write the REJECTED (MIP-CONF-1105)
+- pinned-snapshot-chain-outranks-the-bundle-chain: both verifiers order chains of key status snapshots with no common element by their signed time, one identifier with other bytes is `E_SNAPSHOT_BEHIND`, and a revocation in a signed snapshot outside the chain used counts (MIP-CONF-1106)
+- api-client-can-miss-the-countersigned-snapshot: `POST /v1/countersign` answers with `key_status_snapshots`, the chain up to the one the countersignature names (MIP-CONF-1107)
+- forge-4-keeps-the-merged-after-the-window-sentence: MIP-FORGE-4 speaks of the last reading and of the Permit's end
+- gitea-window-doc-omits-the-permit-end: docs/gitea-gate.md names the Permit's end beside `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`
+- upgrade-note-says-stale-deployment-receipts-are-unpublished: the note of 0.8.3 names `receipt_invalid` at the deployment gate since 0.8.2 and the publication until 0.8.1
+- gitea-last-reading-is-judged-at-its-answer: a reading sent inside the window does not end it, however late its answer comes (MIP-CONF-1114)
+- key-status-chain-grows-without-bound: the growth of the chain is measured and documented, the behavior is unchanged (MIP-CONF-1113)
+- hosted-snapshot-age-measured-on-process-time: the age of a snapshot on the hosted path is counted from its signed time to the trusted time (MIP-CONF-1111)
+- countersignature-and-endpoint-ignore-the-permit-ttl: the countersignature follows the TTL of the receipt's Permit, the endpoint the shortest one of the valid Permits (MIP-CONF-1112)
+- snapshot-ids-repeat-per-start: the identifier of a key status snapshot has 16 random bytes of the issuer's start (MIP-CONF-1110)
+- conf-1100-does-not-measure-the-publication: MIP-CONF-1108 measures the verdict and the publication of a receipt written after a failure
+- conf-1096-does-not-check-the-restarted-gates-alerts: MIP-CONF-1109 counts the alerts of the restarted hook gate
+- concurrent-evaluate-can-overwrite-a-head-record: the later of two evaluations of one head leaves the record it finds as it is (MIP-CONF-1115)
+
 ## 0.8.3
 
 RiftSeal 0.8.3 fixes a defect of every release so far: a gate that ran longer than its Permit's TTL wrote receipts that do not verify. It also fixes the findings of the review of 0.8.2 (review-082). There is no new command, no new setting and no new rule. The verifier does not change. MIP 1.2bh records the wording; 1.2bg is frozen.
