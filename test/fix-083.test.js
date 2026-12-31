@@ -130,12 +130,12 @@ test('MIP-CONF-1106 the pinned chain of key status snapshots and the bundle\'s (
   // the pin's one snapshot is later than the longer chain that is presented: the presented one does not hide the revocation
   const nts = { anchor: null, asOf: { value: T0 + 200, source: 'nts' } };
   assert.equal(bothRead(t, { ...nts, kss: { presented: DEFAULT_KSS, own: [{ ...later, states: revoked }] } })[0], 1);
-  // anchored: a revocation the pin holds counts beside a later presented snapshot with no element in common, and also when no chain
-  // leads to the snapshot the countersignature names (it is not presented)
+  // anchored: a revocation the pin holds counts beside a later presented snapshot with no element in common (fix-084, U-243: which does
+  // not end the evaluation), and also when no chain leads to the snapshot the countersignature names (it is not presented)
   const pinnedRevocation = [{ id: 'kss-3', previous: 'kss-2', iat: T0 + 100, states: revoked }];
-  for (const presented of [[...DEFAULT_KSS, { id: 'kss-7', previous: 'kss-6', iat: T0 + 190 }], []]) {
+  for (const [presented, evaluated] of [[[...DEFAULT_KSS, { id: 'kss-7', previous: 'kss-6', iat: T0 + 190 }], true], [[], false]]) {
     const [exit, codes, evaluation] = bothRead(t, { kss: { own: pinnedRevocation, presented } });
-    assert.deepEqual([exit, codes.includes('E_SNAPSHOT_BEHIND'), evaluation], [1, true, 'not_evaluated'], `a pinned revocation, ${presented.length} presented`);
+    assert.deepEqual([exit, codes.includes('E_SNAPSHOT_BEHIND'), evaluation], [1, !evaluated, evaluated ? 'evaluated' : 'not_evaluated'], `a pinned revocation, ${presented.length} presented`);
   }
   // the presented one with no element in common says it
   assert.equal(bothRead(t, { kss: { own: [], presented: [...DEFAULT_KSS, { id: 'kss-7', previous: 'kss-6', iat: T0 + 190, states: revoked }] } })[0], 1);

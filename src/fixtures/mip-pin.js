@@ -114,10 +114,10 @@ export const MIP_BG_SHA256 = '7ddc23b05d462e58a1046baa71583f615696ae05085029b2a8
 // "Implements MIP" line and the package description name 1.2bh.
 export const MIP_BH_FILE = 'spec/mip/riftseal-mip-v1.2bh.md';
 export const MIP_BH_SHA256 = '5dfd12ff389703be4e48fa1d42acef007fc286d60fc655e30fc49bf91ec2ecc5';
-// MIP 1.2bi (fix-083): the two chains of key status snapshots and the items of review-083 (changes12bi.py over 1.2bh, the 1.2bh annex
+// MIP 1.2bi (fix-083, fix-084): the two chains of key status snapshots and the items of review-083 and review-084 (changes12bi.py over 1.2bh, the 1.2bh annex
 // frozen from the v0.8.3 tag), the default layer of the generator: MIP-VER-19, MIP-PROTO-21, MIP-GIT-3, MIP-FORGE-3, MIP-FORGE-4,
-// MIP-TOOL-5, the 2.3 row of POST /v1/countersign, U-242 and MIP-CONF-1104…1116, no new rule. The P11 meta test, the CONF coverage, the
+// MIP-TOOL-5, the 2.3 row of POST /v1/countersign, U-242, U-243 and MIP-CONF-1104…1126, no new rule. The P11 meta test, the CONF coverage, the
 // known CONF id module, the README numbers and the 5.1 table reader read it; the 1.2bh pin above is the reproduction target of
 // MIP_LAYER=12bh.
 export const MIP_BI_FILE = 'spec/mip/riftseal-mip-v1.2bi.md';
-export const MIP_BI_SHA256 = '0f4ad495debce7eb3a243a4e147de83c7a9e169d7dd2c32794e96280ab4638f5';
+export const MIP_BI_SHA256 = '51aaccd0d59934f93e720d1d2db90431b1e154958287d0e3fba80db17c429c0c';

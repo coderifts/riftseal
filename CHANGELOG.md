@@ -5,6 +5,8 @@ This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 
 ## Unreleased
 
+The verifier changes, in JavaScript and in Python alike: MIP-CONF-1106 and MIP-CONF-1117 to MIP-CONF-1125.
+
 - merge-receipt-alert-depends-on-the-observations-file: the alert follows the store's COMMITTED record and has a mark of its own, `receipt-alerts.json`, so it goes out while `observations.json` cannot be written (MIP-CONF-1104)
 - refused-tool-call-can-leave-the-store-attempted: the write of a refusal names the store's record as open, so a stop after it leaves the next start what it needs to write the REJECTED (MIP-CONF-1105)
 - pinned-snapshot-chain-outranks-the-bundle-chain: both verifiers order chains of key status snapshots with no common element by their signed time, one identifier with other bytes is `E_SNAPSHOT_BEHIND`, and a revocation in a signed snapshot outside the chain used counts (MIP-CONF-1106)
@@ -20,6 +22,18 @@ This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 - conf-1100-does-not-measure-the-publication: MIP-CONF-1108 measures the verdict and the publication of a receipt written after a failure
 - conf-1096-does-not-check-the-restarted-gates-alerts: MIP-CONF-1109 counts the alerts of the restarted hook gate
 - concurrent-evaluate-can-overwrite-a-head-record: the later of two evaluations of one head leaves the record it finds as it is (MIP-CONF-1115)
+- snapshot-signed-by-a-revoked-key-is-accepted: a key status snapshot whose signer another snapshot gives as revoked or compromised is not used, so a revoked issuer key does not make itself active again; if a revocation or an earlier retirement would be lost with it, no key status is known (MIP-CONF-1117, MIP-CONF-1118)
+- pinned-duplicate-snapshot-id-drops-a-revocation: two pinned snapshots with one identifier and other bytes are `E_SNAPSHOT_BEHIND`, in both orders (MIP-CONF-1119)
+- presented-duplicate-snapshot-id-depends-on-the-file-order: two presented snapshots with one identifier and other bytes are `E_SNAPSHOT_BEHIND`, in both orders of the files (MIP-CONF-1120)
+- retirement-outside-the-used-chain-is-not-counted: the earliest `retired_at` of all the snapshots that are used counts (MIP-CONF-1121)
+- pinned-revocation-is-not-read-without-an-evaluated-as-of: a revocation is `REVOKED_KEY` with a `self_asserted` `as_of` and beside `E_ASOF_ANCHOR` too, and a later snapshot does not lift it (MIP-CONF-1122)
+- issuer-restart-ends-the-evaluation-of-earlier-anchored-receipts: an anchored receipt is evaluated on the chain that has the snapshot its countersignature names, so a pinned snapshot of a later start does not lower its `proves` (MIP-CONF-1123)
+- key-register-state-is-lost-at-a-restart: the documentation says that this release has no command that closes an issuer key; the behavior is unchanged
+- countersignature-for-a-permit-not-held-uses-the-issuer-ttl: the TTL comes from the receipt's `permit_ref` when the issuer does not hold the Permit, at most the issuer's own (MIP-CONF-1126)
+- countersign-route-is-opened-by-no-runner: docs/operations.md says that no `serve` command opens `POST /v1/countersign` and where the route is
+- operations-doc-renews-one-second-early: docs/operations.md says "older than half of the TTL"
+- cycle-decision-depends-on-the-file-order: a chain that is a cycle is `E_SNAPSHOT_BEHIND`, and branches of one length are ordered by the signed time (MIP-CONF-1124)
+- future-dated-snapshot-counts-as-fresh: with an `nts` `as_of` a snapshot dated more than 30 s after it is `E_SNAPSHOT_STALE` (MIP-CONF-1125)
 
 ## 0.8.3
 

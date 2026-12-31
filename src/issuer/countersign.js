@@ -18,8 +18,7 @@ export function countersign(iss, body, { issuerVerified = [] } = {}) {
   }
   if (!opened) throw new BadRequest('the receipt is not signed with a registered executor key');
   // fix-083 (U-242): the receipt's own Permit bounds the age of the snapshot, as at the receipt's writer
-  const jti = decode(opened.payload).get('permit_ref')?.get?.('jti');
-  const ttl = jti instanceof Uint8Array ? iss.permitTtlOf(Buffer.from(jti).toString('hex')) : Infinity;
+  const ttl = iss.permitTtlOf(decode(opened.payload).get('permit_ref'));
   const kss = decode(coseVerify(iss.latestKeyStatus(ttl), iss.signer.publicKey).payload).get('snapshot_id');
   // for an anchored receipt (RFC 3161 token in header 270) the countersignature is `anchored` and carries the token (MIP-OBJ-21)
   const token = opened.unprotected.get(RFC3161_CTT) ?? null;

@@ -3,13 +3,13 @@
 // Steps in MIP order: pin; envelope and payload; signers and key status; mandate; policy; revocation;
 // receipt core; countersignature; proves ceiling; anchor; output.
 import { canonicalize } from '../jcs.js';
-import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP, MIP_VERSIONS } from './constants.js';
+import { V, EXIT, AS_OF_SOURCES, VERIFIER_VERSION, ANCHOR_TYP, MIP_VERSIONS, LEEWAY } from './constants.js';
 import { pinnedKeys, keyEntry, sameBytes, findByKid } from './keys.js';
 import { createState, reason, openSigned, recordInputTyp } from './inputs.js';
 import { writerBaselineIssues } from './writer-baseline.js';
 import { keyChain, bindHistory } from './key-change.js';
 import { digest } from '../digest.js';
-import { newestSnapshot, isAncestorOrSelf, outsideChain, revocationIn, keyState, verdictRow, accepting } from './status.js';
+import { acceptableSnapshots, snapshotChains, newestSnapshot, newestFrom, revocationIn, stateAcross, verdictRow, accepting } from './status.js';
 import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
 import { permitBindingIssues, revocationIssues, policyIssues, permitTtl, writerEpochIssues } from './permit.js';
@@ -151,32 +151,45 @@ function chainElements(st, list, slug, keys, own, toElement) {
   return out;
 }
 
-/** The key-status evaluation mode and the status lookup (MIP-VER-19). */
+const NO_STATUS = () => null;
+const LOST = 'a snapshot that is left out, since its signer is given as revoked or compromised, gives a key as revoked or as retired earlier, and none in use does: no key status is known (MIP-VER-19)';
+const FORK = 'two snapshots have the same snapshot_id and are not the same: neither of their chains leads to the other (MIP-VER-19)';
+const CYCLE = 'the chain is a cycle: the previous links of a snapshot lead back to it (MIP-VER-19)';
+
+/**
+ * The key-status evaluation mode and the status lookup (MIP-VER-19). fix-084 (U-243): `not_evaluated` is about the freshness and the
+ * retirement; a revocation of a snapshot that is used counts whatever the as_of.
+ */
 function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
-  if (mode === 'none') return { evaluation: 'not_evaluated', stateOf: () => 'not_evaluated' };
-  const { newest, byId, fork } = newestSnapshot(snapshots);
-  // fix-083 (U-242): neither of the two chains is taken silently: no key status is known (fail-closed), whatever the as_of
-  if (fork) {
-    reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', 'a pinned and a presented snapshot have the same snapshot_id and are not the same: the pinned chain does not lead to the presented one (MIP-VER-19)');
-    return { evaluation: 'evaluated', stateOf: () => null };
+  const behind = (message) => reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', message);
+  const { kept, lost } = acceptableSnapshots(snapshots);
+  if (lost) {
+    behind(LOST);
+    return { evaluation: mode === 'none' ? 'not_evaluated' : 'evaluated', stateOf: NO_STATUS };
   }
-  const others = outsideChain(byId, newest); // the newest of a chain decides for that chain; the other chains only by a revocation
+  const revokedOnly = { evaluation: 'not_evaluated', stateOf: (kid) => revocationIn(kept, kid) ?? 'not_evaluated' };
+  if (mode === 'none') return revokedOnly;
+  const { byId, fork, cycle } = snapshotChains(kept);
+  // no order: none of them is taken silently, no key status is known (fail-closed)
+  if (fork || cycle) {
+    behind(fork ? FORK : CYCLE);
+    return { evaluation: 'evaluated', stateOf: NO_STATUS };
+  }
+  const newest = mode === 'nts' ? newestSnapshot(byId) : newestFrom(byId, named);
+  // the newest one says which keys are active; the other ones, of its chain and of others, add their revocations and retirements
   const merge = (kid) => {
-    const s = revocationIn(others, kid) ?? keyState(newest.payload, kid);
-    if (!s) return null;
     const r = findByKid(regKeys, kid)?.register;
+    const s = stateAcross(kept, newest, kid, r?.get('retired_at') ?? null);
+    if (!s) return null;
     return { status: s.status, retired_at: s.retired_at ?? r?.get('retired_at') ?? null, compromised_at: s.compromised_at ?? r?.get('compromised_at') ?? null };
   };
-  if (mode === 'nts') {
-    if (!newest || T - newest.iat > ttl) {
-      reason(st, 'key-status-snapshot', 'E_SNAPSHOT_STALE', 'with an nts as_of there is no snapshot fresher than the Permit TTL (MIP-VER-19, MIP-PROTO-21)');
-      return { evaluation: 'evaluated', stateOf: () => null };
-    }
-    return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
+  if (mode === 'nts' && (!newest || T - newest.iat > ttl || newest.iat - T > LEEWAY)) {
+    reason(st, 'key-status-snapshot', 'E_SNAPSHOT_STALE', 'with an nts as_of there is no snapshot fresher than the Permit TTL (MIP-VER-19, MIP-PROTO-21)');
+    return { evaluation: 'evaluated', stateOf: NO_STATUS };
   }
-  if (!newest || !isAncestorOrSelf(byId, newest, named)) {
-    reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', 'the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)');
-    return { evaluation: 'not_evaluated', stateOf: (kid) => revocationIn(byId.values(), kid) ?? 'not_evaluated' };
+  if (!newest) {
+    behind('the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)');
+    return revokedOnly;
   }
   return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
 }

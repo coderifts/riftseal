@@ -450,10 +450,15 @@ export class Issuer {
     return at === undefined ? [] : this.kssChain.slice(at).map((k) => k.bytes);
   }
 
-  /** The TTL of the Permit `jtiHex` of this issuer; one it does not hold bounds nothing (the issuer's own TTL does). */
-  permitTtlOf(jtiHex) {
-    const p = this.permits.get(jtiHex);
-    return p ? p.notAfter - p.issuedAt : Infinity;
+  /**
+   * The TTL of the Permit of a receipt's `permit_ref`: the held Permit's; fix-084 (U-243): of one this issuer does not hold (a start
+   * without a Permit book, or one past its end) that of the receipt itself. Without a usable one the issuer's own TTL is the bound.
+   */
+  permitTtlOf(ref) {
+    const jti = ref?.get?.('jti');
+    const p = jti instanceof Uint8Array ? this.permits.get(hex(jti)) : undefined;
+    const [from, to] = p ? [p.issuedAt, p.notAfter] : [ref?.get?.('issued_at'), ref?.get?.('not_after')];
+    return Number.isSafeInteger(from) && Number.isSafeInteger(to) && to > from ? to - from : Infinity;
   }
 
   /** The shortest TTL of the Permits that are valid now (with the verifier's leeway): the endpoint's caller names no Permit. */

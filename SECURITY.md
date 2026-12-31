@@ -76,6 +76,11 @@ vulnerability report.
   the operator who runs it (README, "What it does NOT prove").
 - **Verifier parity.** The byte-identical output of the two verifiers proves that they agree, not that the profile is right; a
   gap that both share is not caught (README, "What it does NOT prove").
+- **No closing of an issuer key.** This release has no command that closes an issuer key or an executor
+  key: the issuer signs every key of its register as active, so `REVOKED_KEY` and the retired verdicts
+  stand ready in the verifiers and are not connected in the issuer
+  ([docs/operations.md](docs/operations.md), "The key status snapshots"). Against a leaked issuer key there
+  is the verifier's own pin, without that key in `issuer_keys`.
 - **A compromised recovery key.** With one owner, the holder of a leaked recovery key can introduce any owner key with a
   `compromise` key change, and the verifier accepts it, since the pinned recovery key is the root of that step (MIP-DEF-22,
   MIP-OBJ-46, MIP-DIV-21). Replacing the recovery key is not a key change object but a new pin, and it stops the holder only at

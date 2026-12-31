@@ -9,12 +9,13 @@ from ..jcs import canonicalize
 from ..keys import pinned_keys, key_entry, find_by_kid
 from . import rules
 from .constants import (
+    LEEWAY,
     MALFORMED, UNKNOWN_PROFILE_VERSION, SIGNATURE_OR_PERMIT_INVALID, EXIT_VALID, EXIT_INVALID, EXIT_UNJUDGEABLE,
     EXIT_NO_AS_OF, AS_OF_SOURCES, VERIFIER_VERSION, MIP_VERSIONS, ANCHOR_TYP, RFC3161_CTT, SAFE,
 )
 from ..spec_version import E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupported_message
 from .objects import State, open_signed
-from .status import newest_snapshot, is_ancestor_or_self, outside_chain, revocation_in, key_state, verdict_row, accepting, countersign_status, log_completeness
+from .status import acceptable_snapshots, snapshot_chains, newest_snapshot, newest_from, revocation_in, state_across, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
 from .sidecar import sidecar_field
 from .consume_leaf import consume_leaf_issues, consume_leaf_attempted_at
@@ -282,40 +283,49 @@ def _trusted_transition(st, b, o, receipt):
     return ok
 
 
+_LOST = "a snapshot that is left out, since its signer is given as revoked or compromised, gives a key as revoked or as retired earlier, and none in use does: no key status is known (MIP-VER-19)"
+_FORK = "two snapshots have the same snapshot_id and are not the same: neither of their chains leads to the other (MIP-VER-19)"
+_CYCLE = "the chain is a cycle: the previous links of a snapshot lead back to it (MIP-VER-19)"
+
+
 def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
-    """(evaluation, status lookup kid → dict | None | 'not_evaluated')."""
+    """(evaluation, status lookup kid → dict | None | 'not_evaluated'). fix-084 (U-243): not_evaluated is about the freshness and the
+    retirement; a revocation of a snapshot that is used counts whatever the as_of."""
+    behind = lambda message: st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", message)
+    no_status = lambda kid: None
+    kept, lost = acceptable_snapshots(snapshots)
+    if lost:
+        behind(_LOST)
+        return "not_evaluated" if mode == "none" else "evaluated", no_status
+    revoked_only = lambda kid: revocation_in(kept, kid) or "not_evaluated"
     if mode == "none":
-        return "not_evaluated", lambda kid: "not_evaluated"
-    newest, by_id, fork = newest_snapshot(snapshots)
-    # fix-083 (U-242): neither of the two chains is taken silently: no key status is known (fail-closed), whatever the as_of
-    if fork:
-        st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", "a pinned and a presented snapshot have the same snapshot_id and are not the same: the pinned chain does not lead to the presented one (MIP-VER-19)")
-        return "evaluated", lambda kid: None
+        return "not_evaluated", revoked_only
+    by_id, fork, cycle = snapshot_chains(kept)
+    # no order: none of them is taken silently, no key status is known (fail-closed)
+    if fork or cycle:
+        behind(_FORK if fork else _CYCLE)
+        return "evaluated", no_status
+    newest = newest_snapshot(by_id) if mode == "nts" else newest_from(by_id, named)
 
-    others = outside_chain(by_id, newest)  # the newest of a chain decides for that chain; the other chains only by a revocation
-
+    # the newest one says which keys are active; the other ones, of its chain and of others, add their revocations and retirements
     def merge(kid):
-        s = revocation_in(others, kid)
-        if s is None:
-            s = key_state(newest["payload"], kid)
-        if s is None:
-            return None
         reg = find_by_kid(reg_keys, kid)
         r = reg.extra if reg is not None else {}
+        s = state_across(kept, newest, kid, r.get("retired_at"))
+        if s is None:
+            return None
         return {
             "status": s["status"],
             "retired_at": s["retired_at"] if s["retired_at"] is not None else r.get("retired_at"),
             "compromised_at": s["compromised_at"] if s["compromised_at"] is not None else r.get("compromised_at"),
         }
 
-    if mode == "nts":
-        if newest is None or T - newest["iat"] > ttl:
-            st.reason("key-status-snapshot", "E_SNAPSHOT_STALE", "with an nts as_of there is no snapshot fresher than the Permit TTL (MIP-VER-19, MIP-PROTO-21)")
-            return "evaluated", lambda kid: None
-        return "evaluated", merge
-    if newest is None or not is_ancestor_or_self(by_id, newest, named):
-        st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", "the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)")
-        return "not_evaluated", lambda kid: revocation_in(by_id.values(), kid) or "not_evaluated"
+    if mode == "nts" and (newest is None or T - newest["iat"] > ttl or newest["iat"] - T > LEEWAY):
+        st.reason("key-status-snapshot", "E_SNAPSHOT_STALE", "with an nts as_of there is no snapshot fresher than the Permit TTL (MIP-VER-19, MIP-PROTO-21)")
+        return "evaluated", no_status
+    if newest is None:
+        behind("the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)")
+        return "not_evaluated", revoked_only
     return "evaluated", merge
 
 

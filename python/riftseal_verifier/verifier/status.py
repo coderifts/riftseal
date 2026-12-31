@@ -83,55 +83,139 @@ def _chain_roots(by_id):
     return roots
 
 
-def newest_snapshot(elements):
-    """fix-083 (MIP 1.2bi, U-242, MIP-VER-19): the newest key status snapshot of the pinned and the presented ones: within one chain the end
-    of the longest; of chains with no snapshot in common the end with the later signed time (at the same time the verifier's own, then
-    the longer). fork: a pinned and a presented snapshot have one id and are not the same. The JS newestSnapshot is the same rule."""
-    _, by_id = newest_of_chain(elements)
+def _has_cycle(by_id):
+    """True if the previous walk of an element comes back to itself; each element is walked once (the JS hasCycle)."""
+    done = set()
+    for start in by_id.values():
+        path, e = set(), start
+        while e is not None and e["id"] not in done:
+            if e["id"] in path:
+                return True
+            path.add(e["id"])
+            e = by_id.get(e["previous"]) if e["previous"] is not None else None
+        done |= path
+    return False
+
+
+def _name_order(e):
+    """The first id in byte order is the greatest (the JS byName): the complement of each byte, then an end mark above all of them."""
+    return tuple(255 - x for x in e["id"].encode("utf-8")) + (256,)
+
+
+def _is_revocation(s):
+    return s["status"] == "revoked" or s["compromised_at"] is not None
+
+
+def _is_retirement(s):
+    return s["status"] == "retired" or s["retired_at"] is not None
+
+
+def _retired_at(v):
+    """A retirement's time; one that is no time counts as the earliest (unknown, fail-closed)."""
+    return v if is_int(v) and -SAFE <= v <= SAFE else float("-inf")
+
+
+def _statements_against(elements):
+    """What the snapshots say against keys: kid → the time from which the key is out, -inf for a revocation. One pass (the JS
+    statementsAgainst)."""
+    against = {}
+    for e in elements:
+        by_kid = {}
+        for s in e["payload"]["key_states"]:
+            if isinstance(s, dict) and isinstance(s.get("kid"), bytes):
+                by_kid.setdefault(s["kid"], []).append(s)
+        for kid, hits in by_kid.items():
+            if len(hits) != 1:  # a repeated entry says nothing (key_state)
+                continue
+            s = _state_of_entry(hits[0])
+            if _is_revocation(s) or _is_retirement(s):
+                since = float("-inf") if _is_revocation(s) else _retired_at(s["retired_at"])
+                against[kid] = min(since, against.get(kid, float("inf")))
+    return against
+
+
+def acceptable_snapshots(elements):
+    """fix-084 (MIP 1.2bi, U-243, MIP-VER-19): (the key status snapshots that are used, lost). One signed by a key that another one gives as
+    revoked or compromised is left out: it has no place in a chain and says nothing. What a snapshot says of its own signer leaves none
+    out. lost: one that is left out gives a key as revoked, or as retired earlier, and none in use does: the holder of one issuer key
+    could take the revocations out that another one signed, so no key status is known (fail-closed). The JS acceptableSnapshots is the
+    same rule."""
+    signers = {e["kid"] for e in elements}
+    out = {k for k in signers if revocation_in([e for e in elements if e["kid"] != k], k) is not None}
+    kept = [e for e in elements if e["kid"] not in out]
+    in_use = _statements_against(kept)
+    left_out = _statements_against([e for e in elements if e["kid"] in out])
+    return kept, any(since < in_use.get(kid, float("inf")) for kid, since in left_out.items())
+
+
+def snapshot_chains(elements):
+    """(by_id, fork, cycle) of the key status snapshots (MIP-VER-19). fork (fix-083 U-242, fix-084 U-243): two of them, pinned or presented,
+    have one id and are not the same; the same bytes twice are one element, the verifier's own. cycle: the previous links of one lead
+    back to it. With either there is no order. The JS snapshotChains is the same."""
+    by_id = {}
+    for e in elements:
+        if e["id"] not in by_id or (e["own"] and not by_id[e["id"]]["own"]):
+            by_id[e["id"]] = e
+    fork = any(e["data"] != by_id[e["id"]]["data"] for e in elements)
+    return by_id, fork, not fork and _has_cycle(by_id)
+
+
+def newest_snapshot(by_id):
+    """The newest snapshot of chains without a fork or a cycle. Within one chain it is the end of the longest, at one length the one with the
+    later signed time; chains with no snapshot in common have no order by length: the end with the later signed time (fix-083, U-242).
+    Then the verifier's own, then the id's byte order (fix-084, U-243). The JS newestSnapshot is the same rule."""
     depths = chain_depths(by_id)
     roots = _chain_roots(by_id)
-    ends = {}
+    chains = {}
     for e in by_id.values():
-        best = ends.get(roots[e["id"]])
-        d = depths[e["id"]]
-        if best is None or d > depths[best["id"]] or (d == depths[best["id"]] and e["own"] and not best["own"]):
-            ends[roots[e["id"]]] = e
-    newest = None
-    for e in ends.values():
-        if (newest is None or e["iat"] > newest["iat"]
-                or (e["iat"] == newest["iat"] and (depths[e["id"]] > depths[newest["id"]] if e["own"] == newest["own"] else e["own"]))):
-            newest = e
-    fork = any(not e["own"] and by_id[e["id"]]["own"] and e["data"] != by_id[e["id"]]["data"] for e in elements)
-    return newest, by_id, fork
+        chains.setdefault(roots[e["id"]], []).append(e)
+    ends = [max(c, key=lambda e: (depths[e["id"]], e["iat"], e["own"], _name_order(e))) for c in chains.values()]
+    return max(ends, key=lambda e: (e["iat"], e["own"], depths[e["id"]], _name_order(e)), default=None)
 
 
-def outside_chain(by_id, start):
-    """The elements of by_id that are not in the chain that ends in start; all of them without one (the JS outsideChain)."""
-    seen, e = set(), start
-    while e is not None and e["id"] not in seen:
-        seen.add(e["id"])
-        e = by_id.get(e["previous"]) if e["previous"] is not None else None
-    return [x for x in by_id.values() if x["id"] not in seen]
+def newest_from(by_id, start):
+    """fix-084 (U-243): the newest snapshot of the chain that the snapshot start is in: itself or one that leads to it; None without it (the
+    JS newestFrom)."""
+    if start not in by_id:
+        return None
+    depths = chain_depths(by_id)
+    after = {}
+    for e in by_id.values():
+        after.setdefault(e["previous"], []).append(e)
+    found = [by_id[start]]
+    for e in found:
+        found.extend(after.get(e["id"], []))
+    return max(found, key=lambda e: (depths[e["id"]], e["iat"], e["own"], _name_order(e)))
 
 
 def revocation_in(elements, kid):
-    """fix-083 (U-242): the state of the first of the elements that gives the kid as revoked or compromised, or None (the JS
-    revocationIn): an unconnected, later snapshot does not hide a revocation the issuer signed."""
+    """fix-083 (U-242): the revoked state if one of the elements gives the kid as revoked or compromised, or None (the JS revocationIn): it
+    counts from every snapshot that is used, and no later snapshot hides or lifts it (fix-084, U-243)."""
     for e in elements:
         s = key_state(e["payload"], kid)
-        if s is not None and (s["status"] == "revoked" or s["compromised_at"] is not None):
-            return s
+        if s is not None and _is_revocation(s):
+            return {**s, "status": "revoked"}
     return None
 
 
-def is_ancestor_or_self(by_id, start, ancestor_id):
-    seen, e = set(), start
-    while e is not None and e["id"] not in seen:
-        if e["id"] == ancestor_id:
-            return True
-        seen.add(e["id"])
-        e = by_id.get(e["previous"]) if e["previous"] is not None else None
-    return False
+def state_across(elements, newest, kid, registered):
+    """fix-084 (U-243): the state of the kid by all of the elements: a revocation, else what newest has, with the earliest retirement of any;
+    None: unknown. registered: the register's retired_at of the key or None, the time of a retirement that gives none (the JS
+    stateAcross)."""
+    revoked = revocation_in(elements, kid)
+    if revoked is not None:
+        return revoked
+    s = key_state(newest["payload"], kid)
+    if s is None or s["status"] not in ("active", "retired"):
+        return s
+    found = [x for x in (key_state(e["payload"], kid) for e in elements) if x is not None and _is_retirement(x)]
+    if not found:
+        return s
+    return {**s, "status": "retired", "retired_at": min((x["retired_at"] if x["retired_at"] is not None else registered for x in found), key=_retired_at)}
+
+
+def _state_of_entry(s):
+    return {"status": s.get("status"), "retired_at": s.get("retired_at"), "compromised_at": s.get("compromised_at")}
 
 
 def key_state(snapshot_payload, kid):
@@ -139,8 +223,7 @@ def key_state(snapshot_payload, kid):
     hits = [s for s in snapshot_payload["key_states"] if isinstance(s, dict) and s.get("kid") == kid]
     if len(hits) != 1:
         return None
-    s = hits[0]
-    return {"status": s.get("status"), "retired_at": s.get("retired_at"), "compromised_at": s.get("compromised_at")}
+    return _state_of_entry(hits[0])
 
 
 def verdict_row(state, sign_time, anchor_time, sound):

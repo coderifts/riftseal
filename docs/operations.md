@@ -354,14 +354,19 @@ is the deployment's obligation (MIP-GIT-36).
 ## The key status snapshots
 
 The issuer signs a key status snapshot and names it in its receipts. It makes a new one when the last one
-is as old as half of the TTL, at most half of 3600 s: at a receipt and its countersignature the TTL is
-that of the receipt's own Permit, at `GET /v1/snapshots/key-status` the shortest one of the Permits that
-are valid then, and never more than the issuer's own. On the GitHub path the age is counted from the
-snapshot's signed time to the trusted time (MIP-PROTO-21).
+is older than half of the TTL, at most half of 3600 s: at a receipt and its countersignature the TTL is
+that of the receipt's own Permit, also when the issuer does not hold that Permit any more, at
+`GET /v1/snapshots/key-status` the shortest one of the Permits that are valid then, and never more than
+the issuer's own. On the GitHub path the age is counted from the snapshot's signed time to the trusted
+time (MIP-PROTO-21).
 
-The answer of `POST /v1/countersign` carries `key_status_snapshots`: the chain from the snapshot the
-receipt names to the one the countersignature names. A client that builds its own bundle puts them into
-it.
+None of the four `serve` commands opens `POST /v1/countersign`: the gates countersign their receipts
+inside their own process. `riftseal-hook serve`, `riftseal-tool serve` and `riftseal-gitea serve` open
+`POST /v1/approval` only, the issuer's `serve` on the GitHub path `POST /v1/permit`, `POST /v1/approval`
+and the `GET /v1/snapshots/` family. The route is there where a deployment of its own starts the issuer
+endpoint with all of its routes (`createIssuerServer` in `src/issuer/server.js`, without `routes`). There
+its answer carries `key_status_snapshots`: the chain from the snapshot the receipt names to the one the
+countersignature names. A client that builds its own bundle puts them into it.
 
 The chain is kept in the memory of the process and has no upper bound. A start makes one snapshot at the
 first use and none while none is asked for; after that there are at most two in a TTL. With a request at
@@ -369,12 +374,24 @@ every second a day of one process has 573 at a TTL of 300 s, 478 at a TTL of 360
 and 48 at a TTL of 3600 s. A bundle carries only the part from the snapshot its receipt names on. A
 restart begins a new chain, and the identifiers of a start have a random part of their own.
 
-A pin that holds earlier snapshots of the issuer does not have to be renewed for that: of two chains with
-no snapshot in common the verifier uses the one whose end was signed later. A pinned and a presented
-snapshot with one identifier and other bytes are `E_SNAPSHOT_BEHIND` (MIP-VER-19). A key that any of the
-signed snapshots outside the chain used gives as revoked or compromised is `REVOKED_KEY`. Before MIP
+A pin that holds snapshots of another start of the issuer does not have to be renewed for that. With an
+anchored `as_of` the verifier uses the chain that has the snapshot the countersignature names; with an
+`nts` `as_of`, of two chains with no snapshot in common, the one whose end was signed later, and an end
+dated more than 30 s after the `as_of` is `E_SNAPSHOT_STALE`. Two snapshots with one identifier and other
+bytes, pinned or presented, and a chain that is a cycle are `E_SNAPSHOT_BEHIND` (MIP-VER-19). Before MIP
 1.2bi every start named its first snapshot `kss-1`, so a pin with a snapshot of another start under that
 name gives `E_SNAPSHOT_BEHIND`.
+
+A key that any signed snapshot, pinned or presented, gives as revoked or compromised is `REVOKED_KEY`,
+whatever the `as_of` and whatever a later snapshot says. A retirement counts from every one of them too,
+by the earliest time, where the key status is evaluated. A snapshot whose own signer another one gives as
+revoked is not used; if a revocation or an earlier retirement would be lost with it, no key status is
+known: `E_SNAPSHOT_BEHIND` and exit 1.
+
+That is the verifier's side. This release has no command that closes an issuer key: the issuer's key
+register is in the memory of its process, every key in it is active at each start, and no snapshot a
+`serve` signs gives a key as revoked, compromised or retired. A verifier stops accepting a key of the
+issuer when the key is taken out of its pin's `issuer_keys`.
 
 ## The issuer's alerts and audit records
 
