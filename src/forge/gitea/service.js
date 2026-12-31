@@ -12,13 +12,19 @@
 //   gitea.json under receipts/. A PR closed without a merge, or a new head, ends a dispatched record with a REQUEST_DISPATCHED receipt.
 //   No Permit, or the window's end: status failure ("RiftSeal: no Permit", "RiftSeal: no decision within N s"); nothing is consumed.
 //   A new head sha is a new binding: the old record is superseded and its status stays on the old sha.
+// fix-081 (review-081, MIP 1.2bg, U-240): the gate goes by its records' intent (src/owed-records.js): a write that fails is owed to the
+//   tick, which writes first and then goes on, and no status, decision or observation is lost or sent twice for it; only the
+//   consumption waits for its record on the disk, and an alert for the write that marks it. The receipt has a window: the merge is
+//   observed for RIFTSEAL_GITEA_OBSERVE_WINDOW_S from the Permit's issuance; past it the record is receipt_window_passed with one
+//   gitea_receipt_window alert, the observation goes on and no receipt is written (the verifier would read it as expired).
 // The gate's receipt is enforcement observe, proves at most decision (MIP-FORGE-6): the status context is not bound to an identity
 // (any token that writes statuses writes it) and the branch protection's bypasses are the inventory's writers.
-import { decode, encode } from '../../cbor.js';
+import { encode } from '../../cbor.js';
 import { oidBytes } from '../../git-oid.js';
 import { changedPaths, treeSha256, TreeError } from '../../executor/github-hook/tree.js';
 import { pinnedRegistry } from '../../xlt/pinned.js';
-import { consumeForge, decide, gitTranslatorDigest, PendingRecords, sealForge, storeStateOf, writeForgeReceipt } from '../core.js';
+import { consumeForge, decide, gitTranslatorDigest, PendingRecords, permitOf, receiptWritten, sealForge, storeStateOf, writeForgeReceipt } from '../core.js';
+import { GATE_WINDOW_MAX_S } from '../../issuer/constants.js';
 import { giteaEvidence, giteaRecord, GITEA_FILE } from './receipt.js';
 import { readInventory } from './inventory.js';
 import { httpOf } from './client.js';
@@ -30,6 +36,10 @@ export const GITEA_CONTEXT = 'riftseal';
 export const GITEA_WAIT_VAR = 'RIFTSEAL_GITEA_WAIT_S';
 export const GITEA_WAIT_DEFAULT_S = 3600;
 export const GITEA_WAIT_MAX_S = 86400;
+/** fix-081 (MIP-FORGE-4, U-240): how long after the Permit's issuance a merge still gets a receipt; the Permit's TTL is 60 s longer. */
+export const GITEA_OBSERVE_VAR = 'RIFTSEAL_GITEA_OBSERVE_WINDOW_S';
+export const GITEA_OBSERVE_DEFAULT_S = GATE_WINDOW_MAX_S;
+export const GITEA_OBSERVE_MAX_S = GATE_WINDOW_MAX_S;
 export const GITEA_TICK_S = 15;
 export const AWAITING = 'RiftSeal: awaiting an operator decision';
 export const DECLINED = 'RiftSeal: no Permit';
@@ -37,13 +47,15 @@ export const windowText = (s) => `RiftSeal: no decision within ${s} s`;
 export const TRIGGER_ACTIONS = Object.freeze(['opened', 'reopened', 'edited']);
 const hex = (b) => Buffer.from(b).toString('hex');
 
-/** The window from its environment value (seconds); absent: the default. @throws RangeError */
-export function giteaWaitOf(value) {
-  if (value === undefined || value === '') return GITEA_WAIT_DEFAULT_S;
+function windowOf(value, name, byDefault, max) {
+  if (value === undefined || value === '') return byDefault;
   const n = /^[1-9][0-9]*$/.test(String(value)) ? Number(value) : NaN;
-  if (!Number.isSafeInteger(n) || n > GITEA_WAIT_MAX_S) throw new RangeError(`${GITEA_WAIT_VAR} must be a whole number of seconds from 1 to ${GITEA_WAIT_MAX_S}`);
+  if (!Number.isSafeInteger(n) || n > max) throw new RangeError(`${name} must be a whole number of seconds from 1 to ${max}`);
   return n;
 }
+/** The two windows from their environment values (seconds); absent: the default. @throws RangeError */
+export const giteaWaitOf = (value) => windowOf(value, GITEA_WAIT_VAR, GITEA_WAIT_DEFAULT_S, GITEA_WAIT_MAX_S);
+export const giteaObserveOf = (value) => windowOf(value, GITEA_OBSERVE_VAR, GITEA_OBSERVE_DEFAULT_S, GITEA_OBSERVE_MAX_S);
 
 /** MIP-FORGE-2: the atomicity domain of a PR head. */
 export const giteaDomain = ({ host, owner, repo }, number, headSha) => `gitea:${host}/${owner}/${repo}#pr-${number}-${headSha}`;
@@ -51,16 +63,17 @@ export const giteaDomain = ({ host, owner, repo }, number, headSha) => `gitea:${
 export class GiteaGate {
   /**
    * @param o { client (GiteaClient), host, owner, repo, branch, repositoryId (Repository.id), botLogin, targetScope (the self-hosted
-   *   scope, MIP-FORGE-1), iss, cp, executorKey, executorKid, workloadId, approver, file, receiptDir, waitS, now, sleep, pollS, owner_
+   *   scope, MIP-FORGE-1), iss, cp, executorKey, executorKid, workloadId, approver, file, receiptDir, waitS, observeWindowS, now, sleep, pollS, owner_
    *   { coseKey, kid } as ownerPin, issuerKey, policyBytes, mandateBytes, mandateHistory, htmlBase, receiptUrl, log }
    */
   constructor(o) {
     Object.assign(this, o);
     this.waitS ??= GITEA_WAIT_DEFAULT_S;
+    this.observeWindowS ??= GITEA_OBSERVE_DEFAULT_S;
     this.pollS ??= 1;
     this.sleep ??= (ms) => new Promise((r) => setTimeout(r, ms));
     this.ref = `refs/heads/${o.branch}`;
-    this.store = new PendingRecords(o.file);
+    this.store = new PendingRecords(o.file, (t) => this.log?.(`gitea: ${t}`));
     this.alerts = [];
     this.running = new Set();
     this.posting = new Map(); // domain → the last status POST of the record
@@ -72,9 +85,12 @@ export class GiteaGate {
 
   record(domain) { return this.store.get(domain); }
 
+  /** One alert of a record (detail.domain), once the write that marks it is durable. */
   #alert(kind, detail) {
-    this.alerts = [...this.alerts, { kind, detail, at: this.now() }];
-    this.alert?.(kind, detail);
+    this.store.whenWritten(detail.domain, () => {
+      this.alerts = [...this.alerts, { kind, detail, at: this.now() }];
+      this.alert?.(kind, detail);
+    });
   }
 
   /** MIP-XLT-10: the binding's material from the record whose sealed package this is (the gate's own read of the PR). */
@@ -189,8 +205,8 @@ export class GiteaGate {
   async settled() { while (this.running.size) await Promise.all([...this.running]); }
 
   async #supersede(old) {
-    if (['refused', 'superseded', 'receipted'].includes(old.state)) return;
-    if (['dispatched', 'receipt_pending'].includes(old.state)) { await this.#end(old.domain, 'superseded'); return; }
+    if (['refused', 'superseded', 'receipted'].includes(old.state) || old.ended) return;
+    if (['dispatched', 'receipt_window_passed'].includes(old.state)) { await this.store.hold(old.domain, () => this.#end(old.domain, 'superseded')); return; } // one the tick holds is ended by it
     // a consumption under way goes on by the store (the tick); once dispatched, its observation ends it superseded
     if (['consuming', 'attempted'].includes(old.state)) return;
     this.store.patch(old.domain, { state: 'superseded', superseded_at: this.now() });
@@ -224,7 +240,7 @@ export class GiteaGate {
     const rec = this.record(domain);
     if (!rec.rejected_alerted) { this.store.patch(domain, { rejected_alerted: true }); this.#alert('gitea_rejected', { domain, pr_number: rec.pr_number, head_sha: rec.head_sha, cause, message }); }
     this.store.patch(domain, { failure_text: description });
-    const s = await this.#status(domain, 'failure', description);
+    const s = rec.status_failure ? 201 : await this.#status(domain, 'failure', description); // taken before a stop: not sent again
     if (s === 201) this.store.patch(domain, { state: 'refused' });
     this.log?.(`gitea: PR ${rec.pr_number} head ${rec.head_sha} refused (${cause}): ${message}`);
     return { state: 'REFUSED' };
@@ -232,10 +248,14 @@ export class GiteaGate {
 
   /** MIP-FORGE-4: the consumption; its effect is the status success, whose 201 is COMMITTED with REQUEST_DISPATCHED. */
   async #consume(domain) {
-    const rec = this.record(domain);
-    const permitBytes = new Uint8Array(Buffer.from(rec.permit, 'hex'));
-    const permit = { bytes: permitBytes, payload: decode(decode(permitBytes)[2]) };
+    const permit = permitOf(this.record(domain));
     this.store.patch(domain, { state: 'consuming' });
+    if (this.store.owes(domain)) {
+      // a consumption without its record on the disk would be a restart's "nothing consumed": the Permit waits for the tick's write
+      this.store.patch(domain, { state: 'permitted' });
+      this.log?.(`gitea: ${domain}: the Permit is not consumed before its record is written; tried again at the tick`);
+      return { state: 'PERMITTED' };
+    }
     const r = await consumeForge({ cp: this.cp, permit, executorKey: this.executorKey, pointId: GITEA_POINT_ID, ownTargetScope: this.targetScope, now: this.now, effect: () => this.#success(domain) });
     if (!r.activated) {
       // a transient refusal (the inventory unknown): the record waits with its Permit, the tick tries again within the window
@@ -247,7 +267,7 @@ export class GiteaGate {
     return this.#decline(domain, 'activation', `the consumption ended ${r.state} (${r.reason ?? ''})`);
   }
 
-  /** The status success; its 201 is durable on the record before the store's COMMITTED. */
+  /** The status success; its 201 is on the record before the store's COMMITTED, and is not sent again for a write that failed. */
   async #success(domain) {
     let s;
     try { s = await this.#status(domain, 'success', `RiftSeal: approved under Permit ${this.record(domain).jti}`); } catch (e) { s = null; this.log?.(`gitea: ${e.message}`); }
@@ -257,7 +277,16 @@ export class GiteaGate {
   /** COMMITTED: the status read back (U-230), the record dispatched until the merge is observed. */
   async #dispatched(domain) {
     this.store.patch(domain, { state: 'dispatched', committed_at: this.now() });
+    await this.#readBack(domain);
     const rec = this.record(domain);
+    this.log?.(`gitea: PR ${rec.pr_number} head ${rec.head_sha}: Permit ${rec.jti} consumed, status success (COMMITTED); the merge is observed next`);
+    return { state: 'COMMITTED', jti: rec.jti };
+  }
+
+  /** U-230: the combined status of the head, once per record: a stop before it was written, or a read that failed, does it at the next observation. */
+  async #readBack(domain) {
+    const rec = this.record(domain);
+    if (rec.status_read_at) return;
     try {
       const c = await this.client.combinedStatus(rec.head_sha);
       const ours = (c?.statuses ?? []).filter((x) => x?.context === GITEA_CONTEXT).sort((a, b) => (b.id ?? 0) - (a.id ?? 0));
@@ -268,23 +297,24 @@ export class GiteaGate {
       // tool-gate-1 (review-070 combined-status-egylap): a read-back that is not whole is named, with what it read
       if (c?.truncated) { this.store.patch(domain, { status_truncated: c.truncated }); this.log?.(`gitea: the combined status of ${rec.head_sha} was not read whole (${c.truncated}): a "${GITEA_CONTEXT}" status beyond it is not seen`); }
       if (foreign.length) this.#alert('gitea_context_foreign', { domain, pr_number: rec.pr_number, head_sha: rec.head_sha, creators: foreign, message: `the "${GITEA_CONTEXT}" status of ${rec.head_sha} has a creator that is not the bot user ${this.botLogin}: ${foreign.join(', ')} (U-230)` });
-    } catch (e) { this.log?.(`gitea: the status of ${rec.head_sha} cannot be read back (${e.message}); the receipt names no creator`); }
-    this.log?.(`gitea: PR ${rec.pr_number} head ${rec.head_sha}: Permit ${rec.jti} consumed, status success (COMMITTED); the merge is observed next`);
-    return { state: 'COMMITTED', jti: rec.jti };
+    } catch (e) { this.log?.(`gitea: the status of ${rec.head_sha} cannot be read back (${e.message}); read again before the merge is observed`); }
   }
 
   /** MIP-FORGE-4: a push to the base ref whose `after` is a dispatched PR's merge commit. */
   async #observePush(after) {
     let n = 0;
-    for (const rec of this.store.all().filter((r) => r.state === 'dispatched')) {
-      const r = await this.store.hold(rec.domain, () => this.#observe(rec.domain, { after }));
-      if (r) n += 1;
+    for (const rec of this.store.all().filter((r) => r.state === 'dispatched' || (r.state === 'receipt_window_passed' && !r.ended))) {
+      try {
+        const r = await this.store.hold(rec.domain, () => this.#observe(rec.domain, { after }));
+        if (r) n += 1;
+      } catch (e) { this.log?.(`gitea: ${rec.domain}: ${e.message}`); }
     }
     return { state: n ? 'OBSERVED' : 'IGNORED' };
   }
 
   /** A dispatched record by its PR: merged (push when the pushed `after` is the merge commit, else poll), closed, or a new head. */
   async #observe(domain, { after = null } = {}) {
+    await this.#readBack(domain);
     const rec = this.record(domain);
     let pr;
     try { pr = await this.client.pull(rec.pr_number); } catch (e) { this.log?.(`gitea: PR ${rec.pr_number} cannot be read (${e.message}); observed later`); return null; }
@@ -300,14 +330,35 @@ export class GiteaGate {
 
   /** A dispatched record ends: merged (TRANSITION_OBSERVED), or closed or superseded (REQUEST_DISPATCHED); then its receipt. */
   async #end(domain, how) {
-    this.store.patch(domain, { state: 'receipt_pending', ended: how, ...(how === 'merged' ? {} : { merged: false, observed_via: null }) });
+    await this.#readBack(domain);
+    this.store.patch(domain, { ended: how, ...(how === 'merged' ? {} : { merged: false, observed_via: null }) });
+    if (this.#windowPassed(domain)) {
+      const rec = this.record(domain);
+      this.log?.(`gitea: PR ${rec.pr_number} head ${rec.head_sha}: ${how} after the receipt window: no receipt`);
+      return { state: 'RECEIPT_WINDOW_PASSED' };
+    }
+    this.store.patch(domain, { state: 'receipt_pending' });
     return this.#receipt(domain);
   }
 
-  async #receipt(domain) {
+  /** U-240: whether the receipt window of a record is over; its first time is the state receipt_window_passed and one alert. */
+  #windowPassed(domain) {
     const rec = this.record(domain);
-    const permitBytes = new Uint8Array(Buffer.from(rec.permit, 'hex'));
-    const permit = { bytes: permitBytes, payload: decode(decode(permitBytes)[2]) };
+    if (rec.state === 'receipt_window_passed') return true;
+    const permit = permitOf(rec);
+    const end = Math.min(permit.payload.get(6) + this.observeWindowS, permit.payload.get(4));
+    if (this.now() <= end || receiptWritten(this.receiptDir, permit.bytes)) return false;
+    this.store.patch(domain, { state: 'receipt_window_passed', window_passed_at: this.now() });
+    const message = `the receipt window of PR ${rec.pr_number} head ${rec.head_sha} ended ${end - permit.payload.get(6)} s after the Permit ${rec.jti} was issued: the status success stays, and a merge from here on has no valid receipt`;
+    this.#alert('gitea_receipt_window', { domain, pr_number: rec.pr_number, head_sha: rec.head_sha, jti: rec.jti, message });
+    this.log?.(`gitea: ${message}`);
+    return true;
+  }
+
+  async #receipt(domain) {
+    if (this.#windowPassed(domain)) return { state: 'RECEIPT_WINDOW_PASSED' };
+    const rec = this.record(domain);
+    const permit = permitOf(rec);
     const merged = rec.ended === 'merged';
     let receipt;
     try {
@@ -335,15 +386,18 @@ export class GiteaGate {
   }
 
   /**
-   * The tick: the window's end of a pending record, a failure status not taken, a Permit that waits for its consumption, a stop between
+   * The tick: first the writes that are owed; then the window's end of a pending record, a failure status not taken, a Permit that waits for its consumption, a stop between
    * the gate's writes and the store's (by the store's record of the jti), the merge observed by poll, a receipt not written.
    */
   async tick() {
     const out = [];
+    this.store.write();
     for (const key of Object.keys(this.records)) {
-      await this.#pendingAgain(key);
-      const r = await this.store.hold(key, () => this.#tickOne(key));
-      if (r) out.push({ domain: key, state: r.state });
+      try {
+        await this.#pendingAgain(key);
+        const r = await this.store.hold(key, () => this.#tickOne(key));
+        if (r) out.push({ domain: key, state: r.state });
+      } catch (e) { this.log?.(`gitea: ${key}: ${e.message}`); }
     }
     return out;
   }
@@ -368,11 +422,16 @@ export class GiteaGate {
       if (this.now() >= rec.deadline) return this.#decline(domain, 'window', `no consumption within ${this.waitS} s`);
       const inv = await readInventory(this.client, { branch: this.branch, botLogin: this.botLogin });
       this.inventory = { state: inv.state, writers: inv.writers ?? null };
+      if (this.record(domain).state !== 'permitted') return null; // superseded while the inventory was read
       this.store.patch(domain, { inventory_state: inv.state, writers: inv.writers ?? null });
       return this.#consume(domain);
     }
     if (rec.state === 'consuming' || rec.state === 'attempted') return this.#resume(domain);
-    if (rec.state === 'dispatched') return this.#observe(domain);
+    if (rec.state === 'dispatched') {
+      const passed = this.#windowPassed(domain);
+      return (await this.#observe(domain)) ?? (passed ? { state: 'RECEIPT_WINDOW_PASSED' } : null);
+    }
+    if (rec.state === 'receipt_window_passed' && !rec.ended) return this.#observe(domain);
     if (rec.state === 'receipt_pending') return this.#receipt(domain);
     return null;
   }
@@ -382,8 +441,10 @@ export class GiteaGate {
     const rec = this.record(domain);
     const state = storeStateOf(this.cp, rec.jti);
     if (!state) return this.#decline(domain, 'restart', `the consumption of jti ${rec.jti} has no store record (it stopped before it): the Permit was not consumed`);
+    if (state !== 'ATTEMPTED' && state !== 'COMMITTED') return this.#decline(domain, 'restart', `the consumption of jti ${rec.jti} is ${state} in the store`);
+    // a store write that failed left its record in the store's memory: written again first, and until then nothing goes out for it
+    this.cp.store.check(this.cp.lease());
     if (state === 'COMMITTED') return this.#dispatched(domain);
-    if (state !== 'ATTEMPTED') return this.#decline(domain, 'restart', `the consumption of jti ${rec.jti} is ${state} in the store`);
     // ATTEMPTED: the status success, unless its 201 is on the record already (a stop between the 201 and the store's COMMITTED)
     if (!rec.status_success) {
       const s = await this.#success(domain);
@@ -395,7 +456,8 @@ export class GiteaGate {
 
   start(intervalS = GITEA_TICK_S) { this.timer = setInterval(() => { this.tick().catch((e) => this.log?.(`gitea: ${e.message}`)); }, intervalS * 1000); this.timer.unref?.(); }
 
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  /** The ticks end; what is owed is tried once more. */
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; this.store.write(); }
 }
 
 export { TreeError };

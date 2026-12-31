@@ -7,7 +7,11 @@
 # record's write that fails, one alert), MIP-TOOL-7 (the session id is a value that stands in the record, U-239) and MIP-TOOL-8 (a
 # notification with an id), adds section 17.16 and the tests MIP-CONF-1055…MIP-CONF-1066, and regenerates annex 18 from the live grep of
 # src/. No new rule, no 2.1 field row, no 2.2 label: spec_version stays 1.2av. MIP_LAYER=12be keeps reproducing 1.2be byte for byte.
-import changes12aq as AQ
+# fix-081 (1.2bg): the published 1.2bf annex now comes from a frozen snapshot of the grep (the src/ error codes of the v0.8.1 tag,
+# frozen/error-codes-1.2bf.json), so a new or moved code in src/ changes only the 1.2bg annex (changes12bg.py) and MIP_LAYER=12bf
+# keeps reproducing 1.2bf byte for byte.
+import os
+
 import changes12as as AS
 import changes12av as AV
 import changes12bb as BB
@@ -15,6 +19,7 @@ import changes12be as BE
 
 VERSION = "1.2bf"
 OUT_NAME = "riftseal-mip-v1.2bf.md"
+FROZEN_CODES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frozen", "error-codes-1.2bf.json")
 
 HEADER_OLD = BE.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bf — wire identifier riftseal-mip/1.0 — supersedes 1.2be"
@@ -109,6 +114,11 @@ EDITS = [
 ]
 
 
+def frozen_error_codes(path=FROZEN_CODES):
+    """{code: (first file, count)} of the frozen 1.2bf snapshot (the v0.8.1 tag), in the same form as AQ.error_codes()."""
+    return AS.frozen_error_codes(path)
+
+
 def apply(be_text):
     """The 1.2bf text from the 1.2be text."""
     text = be_text
@@ -130,7 +140,7 @@ def apply(be_text):
         ids = [f"MIP-CONF-{n}" for n, _, tt, _ in CONF_ROWS if tt == t]
         if ids:
             text = AV._append_to_line(text, prefix, ids)
-    return AS.live_annex(text, codes=AQ.error_codes())
+    return AS.live_annex(text, codes=frozen_error_codes())
 
 
 def adjust_stats(stats):

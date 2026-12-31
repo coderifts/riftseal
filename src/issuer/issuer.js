@@ -7,7 +7,7 @@ import { signWith, verify as coseVerify } from '../cose.js';
 import { checkPayload } from '../verifier/schema.js';
 import { keyEntry, sameBytes } from '../verifier/keys.js';
 import { ENFORCEMENT } from '../verifier/constants.js';
-import { TYP, ISSUER_NAME, MIP_VERSION } from './constants.js';
+import { TYP, ISSUER_NAME, MIP_VERSION, PERMIT_MAX_TTL, WINDOW_MARGIN_S } from './constants.js';
 import { loadPolicySet, checkTiming, PolicyLoadError } from './policy-loader.js';
 import { seal18Issues } from './policy-tables.js';
 import { openMandate, widens, MandateError } from './mandate.js';
@@ -51,6 +51,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   targetBlocker: () => null,
 });
 
+/** fix-081 (U-240): the Permit TTL of the hook and the tool gate, whose window after the issuance is `windowS`; not below what MIP-PROTO-2 asks for. */
+export const gatePermitTtl = (windowS) => Math.min(PERMIT_MAX_TTL, Math.max(DEFAULT_CONFIG.leaseQueueMax + DEFAULT_CONFIG.margin + 1, Math.ceil(windowS) + WINDOW_MARGIN_S));
+
 /**
  * MIP 1.2aq-c (MIP-SOLO-9): the deployment origin of the approver app (`approvalOrigin`, the reference point for
  * `clientDataJSON.origin`). Mandatory in the solo profile: without it the issuer does not start (fail-closed, it does not silently
@@ -93,6 +96,7 @@ export class Issuer {
     Object.assign(this, { signer, ownerKey, now, def17Log, sink, tsa });
     this.config = { ...DEFAULT_CONFIG, ...config };
     checkTiming(this.config);
+    if (this.config.deployPermitTtl !== undefined) checkTiming({ ...this.config, permitTtl: this.config.deployPermitTtl });
     checkApprovalOrigin(this.config);
     checkRequiredConfig(this.config);
     this.executors = executorKeys.map((k) => keyEntry(k));

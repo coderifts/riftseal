@@ -1,5 +1,5 @@
 // Covers: MIP-CONF-957…MIP-CONF-963 (fix-050, MIP 1.2ba, MIP-GIT-32, MIP-GIT-34, MIP-GIT-35, MIP-GIT-37), MIP-CONF-980 and MIP-CONF-982
-// (hook-gate-1, MIP 1.2bb, review-051: a dispatched record by the store's record; the event's ref): the deployment gate's state
+// (hook-gate-1, MIP 1.2bb, review-051: a dispatched record by the store's record; the event's ref), MIP-CONF-1075 and MIP-CONF-1077 (fix-081, MIP 1.2bg): the deployment gate's state
 // machine (src/executor/github-hook/deploy-gate.js) against the P3 mock GitHub, with a recording consumption point: a restart with a
 // consuming record before and after the consumption, overlapping ticks and a tick beside an offer (a slow callback), a Permit after
 // the gate's window, the commit that is not the protected branch's head, a callback URL of another host, a run that is gone, and the
@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fullDisk, onDisk } from './p9/full-disk.js';
 import { githubWorld, SCOPE } from './p3/github-world.js';
 import { encode, decode } from '../src/cbor.js';
 import { signWith } from '../src/cose.js';
@@ -28,9 +29,10 @@ const decided = (gw, runId) => posts(gw, runId).filter((p) => p.state !== undefi
  */
 function recordingCp({ records = new Map(), crash = null } = {}) {
   const cp = {
-    commits: 0, consumes: 0, records,
+    full: false, commits: 0, consumes: 0, records,
     store: {
       recordOf: (jti) => records.get(hex(jti)) ?? null,
+      check: () => { if (cp.full) throw new Error('ENOSPC: the store'); }, // fix-081: the store writes its records again
       commit: (jti) => { cp.commits += 1; records.set(hex(jti), M([['state', 'COMMITTED']])); },
     },
     lease: () => ({ epoch: 1 }),
@@ -53,15 +55,15 @@ function recordingCp({ records = new Map(), crash = null } = {}) {
 async function world() {
   const gw = await githubWorld();
   const dir = mkdtempSync(join(tmpdir(), 'rs-fix050-'));
-  const alerts = []; const lines = []; const receipts = [];
+  const alerts = []; const lines = []; const receipts = []; const published = [];
   const gate = (o = {}) => new DeployGate({
     app: gw.gh.check, scope: SCOPE, cp: o.cp ?? recordingCp(), executorKey: gw.K.executor.privateKey, issuerPublicKey: gw.iss.signer.publicKey,
     installationId: gw.apps.check.installationId, file: join(dir, 'deploy-pending.json'), waitS: o.waitS ?? 3600, now: gw.now, apiBase: gw.mock.baseUrl,
     log: (m) => lines.push(m), alert: (kind, detail) => alerts.push({ kind, detail }),
-    writeReceipt: async () => { receipts.push(1); return { path: join(dir, `r${receipts.length}`), bundleBytes: new Uint8Array([1]), sidecar: null, deploy: null }; },
-    publishReceipt: async ({ jti }) => ({ url: `https://github.example/o/r-permits/blob/x/receipts/${jti}/bundle.cbor` }),
+    writeReceipt: async () => { receipts.push(1); return { path: join(dir, `r${receipts.length}`), verifier: o.verifier ?? { exitCode: 0 }, bundleBytes: new Uint8Array([1]), sidecar: null, deploy: null }; },
+    publishReceipt: async ({ jti }) => { published.push(jti); return { url: `https://github.example/o/r-permits/blob/x/receipts/${jti}/bundle.cbor` }; },
   });
-  return { gw, dir, alerts, lines, receipts, gate, close: async () => { rmSync(dir, { recursive: true, force: true }); await gw.close(); } };
+  return { gw, dir, alerts, lines, receipts, published, gate, close: async () => { rmSync(dir, { recursive: true, force: true }); await gw.close(); } };
 }
 
 /** A deployment run on the protected branch's head (or `sha`), handed to the gate's handle(). */
@@ -290,5 +292,73 @@ test('MIP-CONF-982 a deployment whose event ref is not refs/heads/<scope.branch>
     }
     assert.deepEqual(w.alerts.filter((x) => x.kind === 'deploy_rejected').map((x) => x.detail.cause), ['not_branch_ref', 'not_branch_ref']);
     assert.deepEqual(g.pending(), []);
+  } finally { await w.close(); }
+});
+
+test('MIP-CONF-1075 a record write that fails at the deployment gate (fix-081): the 204 of the callback is the gate\'s intent, so no second callback goes out and the tick writes the record; the consuming record is durable before the consumption, else the Permit is not consumed and the deployment stays pending; an alert goes out after the write that marks it, once, also across a stop; an ATTEMPTED that the store could not write sends no callback until it is written', async () => {
+  const w = await world();
+  const file = join(w.dir, 'deploy-pending.json');
+  const disk = fullDisk(file);
+  const rejected = () => w.alerts.filter((a) => a.kind === 'deploy_rejected').length;
+  try {
+    // the write after the 204 fails
+    const cp = recordingCp();
+    const g = w.gate({ cp });
+    const a = await event(w, g);
+    disk.when = (records) => records.some((r) => r.state === 'dispatched');
+    const p = permitFor(w, g, a.runId, { notAfter: w.gw.now() + 3600 });
+    assert.equal((await g.offer({ runId: a.runId, environment: ENV, ...p })).state, 'COMMITTED');
+    assert.deepEqual([g.record(a.runId, ENV).state, onDisk(file)[0].state], ['consumed', 'consuming']);
+    await g.tick();
+    disk.on = false;
+    await g.tick();
+    assert.deepEqual([onDisk(file)[0].state, decided(w.gw, a.runId).length, cp.commits, w.receipts.length], ['consumed', 1, 1, 1]);
+    // the consuming record cannot be written: not consumed, still pending, the same Permit is taken later
+    const b = await event(w, g);
+    const q = permitFor(w, g, b.runId, { notAfter: w.gw.now() + 3600 });
+    disk.on = true;
+    assert.match((await g.offer({ runId: b.runId, environment: ENV, ...q })).refused, /the gate cannot write its record \(ENOSPC.*the Permit is not consumed; the deployment stays pending/);
+    assert.deepEqual([cp.consumes, g.record(b.runId, ENV).state, g.record(b.runId, ENV).jti ?? null], [1, 'pending', null]);
+    disk.on = false;
+    assert.equal((await g.offer({ runId: b.runId, environment: ENV, ...q })).state, 'COMMITTED');
+    // the store's own write of the ATTEMPTED record fails: it is in the store's memory, and nothing goes out for it until it is written
+    const late = recordingCp({ crash: 'after' });
+    const gl = w.gate({ cp: late });
+    const l = await event(w, gl);
+    await assert.rejects(gl.offer({ runId: l.runId, environment: ENV, ...permitFor(w, gl, l.runId, { notAfter: w.gw.now() + 3600 }) }));
+    late.full = true;
+    await gl.tick();
+    assert.deepEqual([gl.record(l.runId, ENV).state, decided(w.gw, l.runId).length], ['consuming', 0]);
+    late.full = false;
+    await gl.tick();
+    assert.deepEqual([gl.record(l.runId, ENV).state, decided(w.gw, l.runId).length], ['consumed', 1]);
+    // a decline whose write fails: the callback is out once, the alert waits for the write; a stop before it leaves the restart's alert
+    const c = await event(w, g);
+    disk.on = true;
+    assert.equal((await g.decline(c.runId, ENV)).state, 'REJECTED');
+    assert.equal(rejected(), 0);
+    disk.on = false;
+    const g2 = w.gate({ cp });
+    w.gw.clock.t += 3601;
+    await g2.tick();
+    assert.equal(rejected(), 1);
+    await g2.tick();
+    assert.equal(rejected(), 1);
+  } finally { disk.close(); await w.close(); }
+});
+
+test('MIP-CONF-1077 the deployment gate reads its receipt\'s verifier (fix-081): a receipt read with exit 1 is receipt_invalid: not published, no status report of it, one deploy_receipt_invalid alert, not written again; the callback and the Permit stay (MIP-GIT-35)', async () => {
+  const w = await world();
+  try {
+    const g = w.gate({ verifier: { exitCode: 1, output: { receipt_verdict: 'SIGNATURE_OR_PERMIT_INVALID' }, reason: { code: 'E_PERMIT_EXPIRED', message: 'the Permit expired' } } });
+    const a = await event(w, g);
+    const r = await g.offer({ runId: a.runId, environment: ENV, ...permitFor(w, g, a.runId) });
+    assert.deepEqual([r.state, r.receiptInvalid, r.refs], ['COMMITTED', true, {}]);
+    const rec = g.record(a.runId, ENV);
+    assert.equal(rec.state, 'receipt_invalid');
+    assert.match(rec.receipt_error, /verifier exit 1, SIGNATURE_OR_PERMIT_INVALID, E_PERMIT_EXPIRED/);
+    await g.tick();
+    assert.deepEqual([w.published, w.receipts.length, w.alerts.map((x) => [x.kind, x.detail.jti])], [[], 1, [['deploy_receipt_invalid', rec.jti]]]);
+    assert.deepEqual([posts(w.gw, a.runId).filter((x) => x.state === undefined).length, decided(w.gw, a.runId).map((x) => x.state)], [1, ['approved']]);
   } finally { await w.close(); }
 });

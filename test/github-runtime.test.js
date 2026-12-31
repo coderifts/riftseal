@@ -19,7 +19,7 @@ import { decodeState, encodeState, openFileStore, STORE_FILES } from '../src/sto
 import { Controller } from '../src/store/soft/controller.js';
 import { generateKeyPairSync } from 'node:crypto';
 import { SoftTpm } from '../src/store/soft/soft-tpm.js';
-import { APP_NAMES } from '../src/issuer/github/config.js';
+import { APP_NAMES, observeOf } from '../src/issuer/github/config.js';
 import { RUNTIME_FILES, RUNTIME_KEYS, ISSUER_TLS_PUBLIC } from '../src/issuer/github/runtime.js';
 import { ownerKeyRemovedJournal } from './p5/provisioned.js';
 import { githubWorld, SCOPE, WEBHOOK_SECRET, HOOK_SPIFFE, openPr, preparePr, finishPr, deliverPr, mergeGroup, deliverMergeGroup, addPrApp } from './p3/github-world.js';
@@ -1417,6 +1417,23 @@ test('mip-window-1 (MIP 1.2at U-205) measurement: the hosted receipt bundle carr
     assert.ok(receipt.get(6) > permit.get(4) + 30, 'the receipt iat is after not_after + leeway');
     assert.equal(entry.verifier_reason.split(':')[0], 'E_PERMIT_EXPIRED');
   });
+});
+
+test('MIP-CONF-1081 the merge queue\'s Permit stays 300 s (fix-081, U-240, live-7b), whatever the observation window: a merge seen 329 s after the issuance has a receipt its verifier reads with exit 0, published; one seen 331 s after it is receipt_invalid, COMMITTED and not published; RIFTSEAL_GITHUB_OBSERVE_WINDOW_S keeps its default of 1800 s and has no ceiling', async () => {
+  assert.equal(observeOf({}).windowS, 1800);
+  assert.equal(observeOf({ RIFTSEAL_GITHUB_OBSERVE_WINDOW_S: '7200' }).windowS, 7200);
+  for (const [at, number, exit] of [[329, 81, 0], [331, 82, 1]]) {
+    await runtimeWorld(async (gw, d) => {
+      d.env.RIFTSEAL_GITHUB_OBSERVE_WINDOW_S = '7200';
+      const { head } = await pendingActivation(gw, d, number);
+      gw.clock.t += at;
+      const { result } = await commitRun(gw, d, head);
+      const [name] = receiptDirs(d);
+      const permit = decode(decode(new Uint8Array(readFileSync(join(d.receiptDir, name, 'permit.cose'))))[2]);
+      const read = verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, name, 'bundle.cbor')))));
+      assert.deepEqual([permit.get(4) - permit.get(6), result.state, read.exitCode, result.receiptInvalid ?? false, Boolean(result.receiptRef)], [300, 'COMMITTED', exit, exit !== 0, exit === 0], result.receiptError);
+    });
+  }
 });
 
 /** audit-6 follow-up 1: `riftseal-provision book sign --runtime runtime` on the deployment (the owner's step), in this process. */

@@ -4,7 +4,7 @@ The hook gate puts a RiftSeal decision in front of a Claude Code tool call, on t
 PreToolUse command hook hands the call to the gate's service; the approvers decide on the call as the
 gate renders it; the gate consumes the Permit and lets Claude Code's own permission flow go on. The
 receipt proves the decision and not the effect, and the developer can turn the hook off. The rules are
-MIP-HOOK-1 to MIP-HOOK-9 (MIP 1.2bf, section 6.1; 1.2bd extended MIP-HOOK-4 with one serve per hook
+MIP-HOOK-1 to MIP-HOOK-9 (MIP 1.2bg, section 6.1; 1.2bd extended MIP-HOOK-4 with one serve per hook
 directory, the consuming record whose store record is in another state and the service's own deadline
 of a request line, and MIP-HOOK-5 with node as the first word of the command), with the decisions U-225,
 U-226 and U-227.
@@ -115,12 +115,20 @@ attempted when the store holds the consumption, and refused with one `hook_rejec
 not (the Permit was not consumed); a Post's outcome is written before the store's COMMITTED, so a call
 whose Post came is committed and its receipt written, not reported unobserved; a receipt directory is
 written once per call, and the next receipt's `receipt_seq` follows the highest directory under
-`receipts/`. A `hook-pending.json` that cannot be read stops `riftseal-hook serve` with `E_STORE_FILE`
+`receipts/`.
+
+When a record cannot be written (a full disk), the gate goes on by the record in its memory, and the tick
+writes it first. A Permit is not consumed before its record is on the disk: that call is denied. An
+observed outcome is on the disk before the store's COMMITTED, and an alert goes out after the write that
+marks it. What is still owed at a stop is lost with the process, and the rules above hold for the record
+on the disk. A `hook-pending.json` that cannot be read stops `riftseal-hook serve` with `E_STORE_FILE`
 naming the file, because the consumed calls of the store would not go on.
 
 ## The window and the settings entry
 
-The window is `RIFTSEAL_HOOK_WAIT_S`: default 300 s, from 1 to 3600. A Permit that comes after it is not
+The window is `RIFTSEAL_HOOK_WAIT_S`: default 300 s, from 1 to 3540. A Permit that comes after it is not
+consumed. The Permit's time to live is the window + 60 s, so a Post within the window after the
+consumption has a receipt the verifier accepts (U-240); until then a Permit that is not used can be
 consumed. The approver's request lifetime stays 900 s. The settings entry is type command, `onFailure`
 `"block"`, a timeout of at least the window + 30 s, and not `async` (MIP-HOOK-5).
 

@@ -33,9 +33,11 @@ import statetable
 # layer onto it (changes12bd.py); `12bc` reproduces 1.2bc byte for byte.
 # MIP 1.2be (tool-gate-1): `MIP_LAYER=12be` builds the 1.2bd text in memory (with its frozen annex) and applies the 1.2be
 # layer onto it (changes12be.py); `12bd` reproduces 1.2bd byte for byte.
-# MIP 1.2bf (fix-080): `MIP_LAYER=12bf` (default) builds the 1.2be text in memory (with its frozen annex) and applies the 1.2bf
+# MIP 1.2bf (fix-080): `MIP_LAYER=12bf` builds the 1.2be text in memory (with its frozen annex) and applies the 1.2bf
 # layer onto it (changes12bf.py); `12be` reproduces 1.2be byte for byte.
-LAYER = os.environ.get("MIP_LAYER", "12bf")
+# MIP 1.2bg (fix-081): `MIP_LAYER=12bg` (default) builds the 1.2bf text in memory (with its frozen annex) and applies the 1.2bg
+# layer onto it (changes12bg.py); `12bf` reproduces 1.2bf byte for byte.
+LAYER = os.environ.get("MIP_LAYER", "12bg")
 AQ = None
 AR = None
 AS = None
@@ -52,37 +54,40 @@ BC = None
 BD = None
 BE = None
 BF = None
-if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+BG = None
+if LAYER in ("12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12ar as AR
-if LAYER in ("12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12as as AS
-if LAYER in ("12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12at as AT
-if LAYER in ("12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12au as AU
-if LAYER in ("12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12av as AV
-if LAYER in ("12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12aw as AW
-if LAYER in ("12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12ax as AX
-if LAYER in ("12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12ay as AY
-if LAYER in ("12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12az as AZ
-if LAYER in ("12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12ba as BA
-if LAYER in ("12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12bb as BB
-if LAYER in ("12bc", "12bd", "12be", "12bf"):
+if LAYER in ("12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12bc as BC
-if LAYER in ("12bd", "12be", "12bf"):
+if LAYER in ("12bd", "12be", "12bf", "12bg"):
     import changes12bd as BD
-if LAYER in ("12be", "12bf"):
+if LAYER in ("12be", "12bf", "12bg"):
     import changes12be as BE
-if LAYER == "12bf":
+if LAYER in ("12bf", "12bg"):
     import changes12bf as BF
-if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf"):
+if LAYER == "12bg":
+    import changes12bg as BG
+if LAYER in ("12aq", "12ar", "12as", "12at", "12au", "12av", "12aw", "12ax", "12ay", "12az", "12ba", "12bb", "12bc", "12bd", "12be", "12bf", "12bg"):
     import changes12aq as AQ
     R = {a: [list(x) for x in rs] for a, rs in R.items()}
     DEF = [list(x) for x in DEF]
@@ -96,7 +101,7 @@ VERSION = AQ.VERSION if AQ else "1.2ap"
 
 OUTDIR = os.environ.get("MIP_OUTDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 os.makedirs(OUTDIR, exist_ok=True)
-OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, BF.OUT_NAME if BF else BE.OUT_NAME if BE else BD.OUT_NAME if BD else BC.OUT_NAME if BC else BB.OUT_NAME if BB else BA.OUT_NAME if BA else AZ.OUT_NAME if AZ else AY.OUT_NAME if AY else AX.OUT_NAME if AX else AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
+OUT = os.environ.get("MIP_OUT", os.path.join(OUTDIR, BG.OUT_NAME if BG else BF.OUT_NAME if BF else BE.OUT_NAME if BE else BD.OUT_NAME if BD else BC.OUT_NAME if BC else BB.OUT_NAME if BB else BA.OUT_NAME if BA else AZ.OUT_NAME if AZ else AY.OUT_NAME if AY else AX.OUT_NAME if AX else AW.OUT_NAME if AW else AV.OUT_NAME if AV else AU.OUT_NAME if AU else AT.OUT_NAME if AT else AS.OUT_NAME if AS else AR.OUT_NAME if AR else AQ.OUT_NAME if AQ else "riftseal-mip-v1.2ap.md"))
 STATS = os.environ.get("MIP_STATS", os.path.join(OUTDIR, "stats.json"))
 import annex12ah as annex12ad
 COMP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "components.json"), encoding="utf-8"))
@@ -318,6 +323,8 @@ if BE:
     text = BE.apply(text)
 if BF:
     text = BF.apply(text)
+if BG:
+    text = BG.apply(text)
 open(OUT, "w", encoding="utf-8").write(text + "\n")
 
 kwc = {}
@@ -360,5 +367,7 @@ if BE:
     stats = BE.adjust_stats(stats)
 if BF:
     stats = BF.adjust_stats(stats)
+if BG:
+    stats = BG.adjust_stats(stats)
 json.dump(stats, open(STATS, "w"), ensure_ascii=False, indent=1)
 print(json.dumps(stats, ensure_ascii=False, indent=1))

@@ -293,11 +293,16 @@ directory, 130 / 143 on SIGINT / SIGTERM.
   another value is refused as a configuration error: "RIFTSEAL_RUNTIME_DEPLOY_WAIT_S must be a whole number of seconds from 1 to
   86400"), checked every 15 s; then the callback is `rejected` with "RiftSeal: no decision within <N> s". A
   decline is `rejected` with "RiftSeal: no Permit (the approvers gave none)". Either way nothing is consumed and no receipt is
-  written (MIP-GIT-34). The Permit's TTL counts only from its issuance after the decision.
-- Two alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`,
+  written (MIP-GIT-34). The Permit's TTL (3600 s) counts only from its issuance after the decision.
+  A Permit offered in its last 60 s is not consumed.
+- The approved callback is sent again until 60 s before the end of its Permit. After that the callback is `rejected` with "RiftSeal:
+  the approval was not delivered before the end of its Permit" and one `deploy_rejected` alert (`callback_window`); the Permit stays
+  consumed and there is no receipt (MIP-GIT-35, U-240).
+- Three alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`,
   `commit_unread` when the event's commit could not be read, `ref_unread` or `not_branch_head` for the head of the protected branch,
-  `run_completed` or `run_missing` below) and `deploy_callback_failed` (a callback GitHub did not take, once per run; the callback is
-  sent again with the same body until GitHub takes it, and the Permit stays consumed, MIP-GIT-35).
+  `run_completed` or `run_missing` below, `callback_window` above), `deploy_receipt_invalid` (the verifier does not read the receipt with
+  exit 0: it is not published and the record is `receipt_invalid`) and `deploy_callback_failed` (a callback GitHub did not take, once per run; the callback is
+  sent again with the same body until GitHub takes it or the end above, and the Permit stays consumed, MIP-GIT-35).
 - A callback GitHub does not take for a run that is gone (the GET of the run says `completed`, or answers 404) makes the record
   `rejected` and terminal: one `deploy_rejected` alert (`run_completed` or `run_missing`), and nothing is sent again. A Permit
   consumed for it stays consumed, and no `REQUEST_DISPATCHED` receipt is written.
@@ -734,3 +739,30 @@ the tool gate first: `riftseal-tool serve` does not start with a wider mode (`E_
 `riftseal-tool serve`, `riftseal-approver serve` and `riftseal-gitea serve` (it shares the record store
 that changed) on the 0.8.1 code, let the MCP client start its shim again, and load an open approver page
 again.
+
+## Upgrading a deployment to 0.8.2
+
+0.8.2 implements MIP 1.2bg: the Permit of each gate but the merge queue lives as long as the gate's own
+window, and a record write that fails is owed to the next tick. The policy and the mandate are not signed
+again, there is no new App permission and no new event.
+
+- Settings with a lower ceiling: `RIFTSEAL_HOOK_WAIT_S` (3600 before) and `RIFTSEAL_TOOL_RESPONSE_WAIT_S`
+  (86400 before) are at most 3540. A serve with a larger value does not start and names the variable: lower
+  it before the start. The defaults do not change.
+- New and optional: `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`, 1 to 3540, default 3540. A pull request merged after
+  that window, counted from the Permit's issuance, has no valid receipt (`gitea_receipt_window`).
+- The TTL of a new Permit: the window + 60 s at the hook gate and the tool gate (its response window), 360 s
+  and 1860 s with the default windows; 3600 s at the Gitea gate and the deployment gate. 0.8.1 gave 300 s. A
+  Permit that is not used can be consumed until its TTL ends, and a revocation snapshot may be as old as the
+  TTL (U-240).
+- The merge queue is the exception: its Permit stays 300 s, and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` keeps its
+  default (1800) and has no ceiling. The hosted path is reached over the network, where an unused Permit is to
+  be short, and a late merge is handled there: one seen more than 330 s after the issuance is COMMITTED, and
+  its receipt is `receipt_invalid` and not published, as in 0.8.1.
+- Records of 0.8.1 keep their Permit of 300 s. A deployment whose approved callback GitHub had not taken
+  reads as late at the first tick: its callback is `rejected` with one alert. A dispatched pull request
+  whose Permit has ended goes to `receipt_window_passed`. A `receipt_pending` record whose receipt was
+  written after its Permit's end stays `receipt_pending`.
+- Stop and start `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's
+  `serve` on the 0.8.2 code, and let the MCP client start its shim again. `riftseal-approver serve` has no
+  change of its own.

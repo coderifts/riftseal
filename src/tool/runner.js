@@ -9,7 +9,7 @@
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { Issuer } from '../issuer/issuer.js';
+import { gatePermitTtl, Issuer } from '../issuer/issuer.js';
 import { activateInProcess } from '../issuer/activation.js';
 import { createIssuerServer } from '../issuer/server.js';
 import { signerOf } from '../issuer/github/runtime.js';
@@ -26,7 +26,7 @@ import { HOOK_FILES } from '../hook/runner.js';
 import { ForgeStateError } from '../forge/core.js';
 import { EnvFileError } from '../provision/env-file.js';
 import { serveToolGate } from './channel.js';
-import { ToolGate, TOOL_PENDING_FILE, TOOL_POINT_ID, TOOL_RESPONSE_WAIT_VAR, TOOL_WAIT_VAR, toolResponseWaitOf, toolTargetScope, toolWaitOf } from './service.js';
+import { ToolGate, TOOL_PENDING_FILE, TOOL_POINT_ID, TOOL_RESPONSE_WAIT_DEFAULT_S, TOOL_RESPONSE_WAIT_VAR, TOOL_WAIT_VAR, toolResponseWaitOf, toolTargetScope, toolWaitOf } from './service.js';
 import { resolveServer, startUpstream, UpstreamError, upstreamEnv } from './upstream.js';
 
 export const TOOL_CONFIG_FILE = 'tool-config.json';
@@ -119,13 +119,13 @@ export function readToolKeys(dir) {
 }
 
 /** The issuer of the tool directory with the owner's policy and mandate loaded; the serve and the check read them the same way. */
-export function toolIssuer({ dir, config, now, read, keys }) {
+export function toolIssuer({ dir, config, now, read, keys, responseWaitS = TOOL_RESPONSE_WAIT_DEFAULT_S }) {
   let ownerKey;
   try { ownerKey = createPublicKey(readFileSync(join(dir, TOOL_FILES.ownerKey))); } catch { throw new ToolRunnerError(`${TOOL_FILES.ownerKey} is not a public key`); }
   const iss = new Issuer({
     signer: keys.issuerSigner, ownerKey, executorKeys: [keys.executorSigner.coseKey], now,
     config: {
-      aud: config.aud, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: TOOL_STORE_ID } },
+      aud: config.aud, permitTtl: gatePermitTtl(responseWaitS), enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: TOOL_STORE_ID } },
       rpId: config.approver.rp_id, profile: config.profile ?? 'team', ...(config.approver.origin ? { approvalOrigin: config.approver.origin } : {}),
     },
   });
@@ -148,7 +148,7 @@ async function startHeld(o, config) {
   const read = readerOf(dir);
   const keys = readToolKeys(dir);
   const { issuerSigner, executorKey, executorSigner } = keys;
-  const { iss, ownerKey, policyBytes, mandateBytes } = toolIssuer({ dir, config, now, read, keys });
+  const { iss, ownerKey, policyBytes, mandateBytes } = toolIssuer({ dir, config, now, read, keys, responseWaitS });
   const { store, epoch, lease } = openStore({ dir, iss, executorKey, now, read });
   const cp = new ConsumptionPoint({
     id: TOOL_POINT_ID, store, now, timeErrorBound: 120, anchorGrace: iss.policy.payload.get('anchor_grace'), aud: config.aud, mandateDigest: iss.mandate.digest, mandate: iss.mandate.payload,

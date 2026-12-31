@@ -46,9 +46,9 @@ import { encode, decode } from '../../cbor.js';
 import { lowS, verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
 import { thumbprint, coseKeyFromKeyObject } from '../../thumbprint.js';
-import { Issuer } from '../issuer.js';
+import { DEFAULT_CONFIG, Issuer } from '../issuer.js';
 import { Rejection, CODES as REJECTION_CODES } from '../rejection.js';
-import { LEEWAY } from '../constants.js';
+import { LEEWAY, PERMIT_MAX_TTL } from '../constants.js';
 import { activateInProcess, openPermit } from '../activation.js';
 import { EPOCHS_FILE, EpochFileError, readEpochs, currentEpochs, steppedHistory, writeEpochs } from '../epochs.js';
 import { ISSUED_PERMITS_FILE, PermitBook, restoreIssuedPermits } from '../permit-book.js';
@@ -762,7 +762,11 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
   const iss = new Issuer({
     signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now: issuerTime.now,
     config: {
-      aud: `${config.apps.check.appId}:${config.apps.check.installationId}`, enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
+      aud: `${config.apps.check.appId}:${config.apps.check.installationId}`,
+      // fix-081 (U-240): the merge queue's Permit stays 300 s (live-7b; a merge seen later is receipt_invalid), the deployment gate's lives
+      // the TTL's ceiling
+      permitTtl: DEFAULT_CONFIG.permitTtl, deployPermitTtl: PERMIT_MAX_TTL,
+      enforcement, profile: rc.profile, approvalOrigin: rc.approvalOrigin, rpId: rc.rpId,
       // issuer-sweep-1 (3): unknown until the integration binds the App inventory (src/issuer/github/integration.js), not clean
       inventory: () => 'unknown',
       // deploy-gate-1 (MIP 1.2az): the deployment gate is a second consumption point on the same store (a fresh nonce, no git OIDs)

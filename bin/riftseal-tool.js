@@ -6,7 +6,7 @@
 //   riftseal-tool.js shim --tool-dir <dir>                                the stdio server the MCP client starts (src/tool/shim.js)
 //   riftseal-tool.js check --tool-dir <dir>                               the PASS / FAIL lines (src/tool/check.js), exit 0 when all are PASS
 // The windows are RIFTSEAL_TOOL_WAIT_S (a decision, default 300, 1 to 900) and RIFTSEAL_TOOL_RESPONSE_WAIT_S (the server's response,
-// default 1800, 1 to 86400), of the serve. No subcommand prints a value of an environment
+// default 1800, 1 to 3540), of the serve. No subcommand prints a value of an environment
 // variable but one: the session id the shim sends (CLAUDE_CODE_SESSION_ID) is a part of the atomicity domain (U-233), so it stands in the
 // record, in tool.json and in the serve's log (MIP-TOOL-7, U-239).
 import { join, resolve } from 'node:path';

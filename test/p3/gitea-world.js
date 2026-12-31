@@ -10,6 +10,7 @@ import { signObject } from '../../src/fixtures/bundle-build.js';
 import { selfHostedScope } from '../../src/git-hook/scope.js';
 import { GiteaClient } from '../../src/forge/gitea/client.js';
 import { GiteaGate, GITEA_PENDING_FILE, GITEA_POINT_ID } from '../../src/forge/gitea/service.js';
+import { PERMIT_MAX_TTL } from '../../src/issuer/constants.js';
 import { GIT_XLT } from '../../src/forge/core.js';
 import { translatorDigest } from '../../src/xlt/registry.js';
 import { makeWorld, consumptionPoint, scopeMandate, M, SPIFFE } from '../p2a/world.js';
@@ -30,7 +31,7 @@ export function giteaWorld(o = {}) {
   const w = makeWorld({
     policy: (p) => { p.set('translator_digests', [...p.get('translator_digests'), translatorDigest(GIT_XLT)]); return p; },
     mandate: scopeMandate({ repo: REPO_URL, branch: 'main' }, o.mandate),
-    config: { consumptionPoints: { [GITEA_POINT_ID]: { kind: 'gitea_gate', storeId: 'exec-store-1' } } },
+    config: { permitTtl: PERMIT_MAX_TTL, consumptionPoints: { [GITEA_POINT_ID]: { kind: 'gitea_gate', storeId: 'exec-store-1' } } },
   });
   const targetScope = selfHostedScope({ repoUrl: REPO_URL, identity: { tlsKey: SERVER_KEY }, ref: 'refs/heads/main' });
   const cp = consumptionPoint(w, w.store, () => w.lease, { id: GITEA_POINT_ID, targetScope });
@@ -43,7 +44,7 @@ export function giteaWorld(o = {}) {
   const options = {
     client, host: 'gitea.test', owner: 'o', repo: 'r', branch: 'main', repositoryId: mock.repositoryId, botLogin: 'riftseal-bot', targetScope,
     iss: w.iss, cp, executorKey: w.K.executor.privateKey, executorKid: w.K.executor.kid, workloadId: SPIFFE, approver: gw.approver,
-    file: join(dir, 'store', GITEA_PENDING_FILE), receiptDir: join(dir, 'receipts'), waitS: o.waitS ?? 3600, now: w.now,
+    file: join(dir, 'store', GITEA_PENDING_FILE), receiptDir: join(dir, 'receipts'), waitS: o.waitS ?? 3600, ...(o.observeWindowS ? { observeWindowS: o.observeWindowS } : {}), now: w.now,
     sleep: async (ms) => { w.clock.t += Math.max(1, Math.ceil(ms / 1000)); }, ownerPin: w.K.owner, issuerKey: w.K.issuer,
     policyBytes: w.policyBytes, mandateBytes: w.mandateBytes, mandateHistory: [hist], htmlBase: REPO_URL, log: (t) => gw.lines.push(t),
   };

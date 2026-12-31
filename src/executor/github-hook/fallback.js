@@ -10,7 +10,7 @@
 // destroyed event, its own ref poll): the poll does not replace merge_group destroyed.
 // Every RIFTSEAL_GITHUB_PROBE_S seconds (default 300) the public webhook URL is probed (probe.js); a failed probe logs
 // webhook.unreachable with its code and runs a poll at once instead of waiting for the next tick.
-// live-7b (Peter's decision; the Permit lifetime stays 300 s): while the probe fails (E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN) the
+// live-7b (Peter's decision; the merge queue's Permit lifetime stays 300 s, also in fix-081; the other gates' TTL is that of U-240): while the probe fails (E_WEBHOOK_UNREACHABLE, E_WEBHOOK_FOREIGN) the
 // runtime is degraded: the poll and the probe both run every DEGRADED_INTERVAL_S (60 s, the allowed minimum), so the PR head poll and
 // the group head poll take at most 120 s together plus the checks, inside the Permit's window of 5 min 30 s. At the first passing
 // probe both go back to their configured intervals. Each change of mode is logged once.

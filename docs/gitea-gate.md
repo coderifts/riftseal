@@ -4,7 +4,7 @@ The Gitea gate puts a RiftSeal decision in front of a pull request merge on a Gi
 branch requires the commit status context `riftseal`; the gate writes that status `success` only after
 the approvers decided on the pull request's head and the gate consumed the Permit. The receipt proves
 the decision and not the merge: the merge is observed, not consumed. The rules are MIP-FORGE-1 to
-MIP-FORGE-8 (MIP 1.2bf, section 6.2), with the decisions U-230, U-231 and U-232.
+MIP-FORGE-8 (MIP 1.2bg, section 6.2), with the decisions U-230, U-231, U-232 and U-240.
 
 The gate's runner, `riftseal-gitea serve`, runs its own issuer, store and consumption point
 (`cp-gitea-1`) without GitHub. Its approver is an instance of `riftseal-approver serve` with its own
@@ -94,6 +94,14 @@ on the gate, and `serve` stops naming the reason (MIP-FORGE-5). One serve runs p
 The window is `RIFTSEAL_GITEA_WAIT_S`: default 3600 s, from 1 to 86400. A record with no decision within
 it gets the status `failure` "RiftSeal: no decision within N s", and a Permit that comes after it is not
 consumed; the tick runs every 15 s.
+
+The receipt has a window of its own, `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`: default 3540 s, from 1 to 3540,
+counted from the Permit's issuance. The Permit's time to live is 3600 s, the most MIP-OBJ-4 allows, and a
+receipt made after it reads as expired. So a pull request that is merged, closed or superseded within the
+window has a receipt. After the window the record is `receipt_window_passed` with one
+`gitea_receipt_window` alert, and no receipt is written: a pull request merged after the window has no
+valid receipt. The status `success` is out by then and the gate does not hold the merge; it goes on
+observing it and keeps the merge commit on the record (MIP-FORGE-4, U-240).
 
 ### 3. The receipts
 
@@ -274,7 +282,13 @@ record is COMMITTED is finished: it goes on to the merge without a second status
 `failure`; a record with no store record (its Permit was not consumed), or with another state, is
 refused with the status `failure` and one `gitea_rejected` alert. A `pending`, `success` or `failure`
 status Gitea did not take is sent again at every tick, the `pending` only until the decision or the end
-of the window. A `gitea-pending.json` that cannot be read stops
+of the window. A combined status that was not read before the stop is read then.
+
+When a record cannot be written (a full disk), the gate goes on by the record in its memory, and the tick
+writes it first: a status that has its 201 is not sent again, a Permit is not consumed before its record
+is on the disk, and an alert goes out after the write that marks it. What is still owed at a stop is lost
+with the process, and the rules above hold for the record on the disk. A `gitea-pending.json` that cannot
+be read stops
 `riftseal-gitea serve` with `E_STORE_FILE` naming the file.
 
 ## Forgejo

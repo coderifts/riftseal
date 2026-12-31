@@ -9,9 +9,12 @@ import { setImmediate } from 'node:timers';
 import { join } from 'node:path';
 import { signObject } from '../../src/fixtures/bundle-build.js';
 import { serverIdentityOf } from '../../src/executor/package.js';
-import { ToolGate, TOOL_PENDING_FILE, TOOL_POINT_ID, toolTargetScope } from '../../src/tool/service.js';
+import { ToolGate, TOOL_PENDING_FILE, TOOL_POINT_ID, TOOL_RESPONSE_WAIT_DEFAULT_S, toolTargetScope } from '../../src/tool/service.js';
+import { gatePermitTtl } from '../../src/issuer/issuer.js';
 import { BUILTINS, translatorDigest } from '../../src/xlt/registry.js';
-import { makeWorld, consumptionPoint, M, SPIFFE } from '../p2a/world.js';
+import { EMPTY_ROOT } from '../../src/store/soft/merkle.js';
+import { openFileStore } from '../../src/store/soft/file-store.js';
+import { makeWorld, consumptionPoint, M, reattestation, SPIFFE } from '../p2a/world.js';
 import { ToolMock } from '../p3/tool-mock.js';
 import { fakeApprover } from './hook-world.js';
 
@@ -27,12 +30,23 @@ export function ownerParts(w) {
   return { ownerPin: w.K.owner, issuerKey: w.K.issuer, policyBytes: w.policyBytes, mandateBytes: w.mandateBytes, mandateHistory: [hist] };
 }
 
-/** @param o { approver (fakeApprover options), approverApi, waitS, responseWaitS, mock (ToolMock options), policy, mandate, onSleep, startUpstream, server } */
+/** The world's store in files under `dir` (openFileStore, as the runner opens it), registered at the issuer, with a lease. */
+export function storeInFiles(w, dir, storeId) {
+  const { store } = openFileStore({ dir, storeId, signingKey: w.K.executor.privateKey, now: w.now, verifyReattestation: (b) => Boolean(w.iss.openReattestation(b)), evidenceVerifier: (x) => w.iss.verifyEvidence(x) });
+  const { counterId, chainId } = store.disk.registered;
+  const lease = w.controller.acquire(storeId, `writer-${storeId}`, { store });
+  w.iss.registerStore({ storeId, reattestation: reattestation(w.K.owner, { counterId, chainId }), epoch: lease.epoch });
+  w.iss.setInitialAnchor(storeId, { size: 0, root: EMPTY_ROOT, counter: store.lastHead.counter, chain: store.lastHead.chain });
+  return { store, lease };
+}
+
+/** @param o { files (the store in files, not in the memory), approver (fakeApprover options), approverApi, waitS, responseWaitS, mock (ToolMock options), policy, mandate, onSleep, startUpstream, server } */
 export function toolWorld(o = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'rstl-')));
   mkdirSync(join(home, 'store'));
-  const w = makeWorld({ policy: (p) => (o.policy ?? ((x) => x))(TOOL_POLICY(p)), mandate: o.mandate, config: { consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: 'exec-store-1' } }, ...(o.config ?? {}) } });
+  const w = makeWorld({ policy: (p) => (o.policy ?? ((x) => x))(TOOL_POLICY(p)), mandate: o.mandate, config: { consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: o.files ? 'tool-store-1' : 'exec-store-1' } }, permitTtl: gatePermitTtl(o.responseWaitS ?? TOOL_RESPONSE_WAIT_DEFAULT_S), ...(o.config ?? {}) } });
   const server = o.server ?? SERVER;
+  if (o.files) Object.assign(w, storeInFiles(w, join(home, 'store'), 'tool-store-1'));
   const cp = consumptionPoint(w, w.store, () => w.lease, { id: TOOL_POINT_ID, targetScope: toolTargetScope({ identityHash: server.identityHash, toolName: '' }) });
   const mock = new ToolMock(o.mock);
   const tw = { ...w, w, home, cp, mock, lines: [], file: join(home, 'store', TOOL_PENDING_FILE), clients: [] };

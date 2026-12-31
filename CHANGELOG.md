@@ -3,6 +3,71 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
+## 0.8.2
+
+RiftSeal 0.8.2 fixes the findings of the review of 0.8.1 (review-081): what a failed record write leaves at each gate, and the 330 s limit on the receipt of four of the five gates. There is no new command and no new rule. The verifier does not change. MIP 1.2bg records the wording; 1.2bf is frozen.
+
+### Fixed
+
+The findings of review-081, by name, and the window:
+
+- receipt-window: At the hook, tool, Gitea and deployment gates a receipt made more than 330 s after its Permit was issued no longer reads as expired as long as it is made inside the gate's own window: the Permit now lives for that window and 60 s, at most 3600 s, where 0.8.1 gave it 300 s. The hook gate takes `RIFTSEAL_HOOK_WAIT_S`, the tool gate `RIFTSEAL_TOOL_RESPONSE_WAIT_S`, each at most 3540; the Permit of the Gitea gate and of the deployment gate lives 3600 s. At the Gitea gate a pull request that ends later than `RIFTSEAL_GITEA_OBSERVE_WINDOW_S` after the issuance has no receipt and one `gitea_receipt_window` alert; at the deployment gate an approved callback that GitHub has not taken 60 s before the Permit's end is `rejected` with one alert. The merge queue is the exception: its Permit stays 300 s and `RIFTSEAL_GITHUB_OBSERVE_WINDOW_S` does not change, because the hosted path is reached over the network, where an unused Permit is to be short, and a late merge is handled there: one seen more than 330 s after the issuance is COMMITTED, and its receipt is `receipt_invalid` and not published, as in 0.8.1. (U-240, MIP-CONF-1078 to MIP-CONF-1082).
+- gitea-success-status-reposted-after-failed-write: a status `success` that has its 201 is not sent again when the write after it fails; the tick writes the record (MIP-CONF-1068).
+- gitea-approved-permit-lost-after-failed-write: the Permit, the refusal and the consuming mark stay in the memory and the tick goes on with them. A Permit is not consumed before its record is on the disk (MIP-CONF-1069).
+- gitea-head-lost-after-failed-first-write: a head whose first write failed is pending in the memory and decided after the tick's write (MIP-CONF-1070).
+- gitea-foreign-creator-lost-after-failed-write: the alert goes out and the receipt names the foreign creator, also after a stop before that write (MIP-CONF-1071).
+- gitea-tick-stops-at-first-failed-write: a record whose step fails does not end the tick for the others (MIP-CONF-1072).
+- gitea-push-observation-becomes-poll: a merge seen by a push stays `push` in the receipt (MIP-CONF-1073).
+- hook-and-deploy-records-change-before-the-write: the hook gate and the deployment gate use the same owed records as the other two (MIP-CONF-1067, MIP-CONF-1074, MIP-CONF-1075).
+- second-alert-after-stop-with-owed-end: an alert goes out after the write that marks it, so after a stop in between the restart's alert is the only one (MIP-CONF-1076).
+- deploy-gate-publishes-an-expired-receipt: a receipt the verifier does not read with exit 0 is not published; the record is `receipt_invalid` with one `deploy_receipt_invalid` alert (MIP-CONF-1077).
+- client-lines-ignored-while-stopping: a `tools/call` that comes while the tool gate stops gets a result that names the stop, and a cancel is heard (MIP-CONF-1083).
+- held-client-told-commit-failed-when-record-write-failed: the text names which of the two writes failed.
+- server-line-with-id-only-passes: a server line with an id and neither a result nor an error is dropped and named in the log (MIP-CONF-1084).
+- env-file-stat-error-not-e-env: any error of reading the environment file's mode is `E_ENV` (MIP-CONF-1085).
+- session-id-value-in-log-and-record: MIP-TOOL-7 and U-239 name every place where the seconds of the two windows stand.
+- docs-check-start-list-inexact: `docs/tool-gate.md` names the environment file of mode 0400.
+- conf-1058-no-pending-decision, conf-1061-store-files-not-measured: the two tests have a pending decision and the store's files.
+- Found while this release was reviewed: a store record whose own write failed is written again before a status or a callback goes out for it; a head superseded while the Gitea gate read the inventory is not consumed; a stop tries the owed writes once more.
+
+### Spec
+
+- MIP 1.2bf is frozen: `spec/mip/riftseal-mip-v1.2bf.md`, sha256 `b8c2651c44e4bbea3ba410b9c5b67ed973155dec63aced1ad5f98af5cc2f3615`; its error code annex is `spec/mip/generator/frozen/error-codes-1.2bf.json`, sha256 `734c95703c452f41115d9795068880fcf5e256e570b0a26ad7492c62bdf340f0`.
+- MIP 1.2bg is the edition this release implements: `spec/mip/riftseal-mip-v1.2bg.md`, sha256 `7ddc23b05d462e58a1046baa71583f615696ae05085029b2a8ab80624ea19ae4`, 357 rules (357 in 1.2bf) and 979 conformance tests (960 in 1.2bf). Changed: the wording of MIP-GIT-34, MIP-GIT-35, MIP-HOOK-4, MIP-HOOK-5, MIP-FORGE-4, MIP-TOOL-4, MIP-TOOL-5, MIP-TOOL-7 and U-239. New: the decision U-240 and the tests MIP-CONF-1067 to MIP-CONF-1085. The 2.1 field table stays 1.2av and the wire identifier stays `riftseal-mip/1.0`.
+
+### Boundaries
+
+- What stays: the gates' bundles carry no consume leaf, so the verifier measures the Permit's window on the receipt's `iat` (U-205). A Permit of the hook, tool, Gitea or deployment gate that is not used can therefore be consumed until its longer TTL ends, and a revocation snapshot may be as old as that TTL. A signed `attempted_at`, which would let the Permit be short again, is left to a later release (U-240).
+- A receipt that cannot be written until its Permit has ended, for example on a disk that stays full, still reads as expired: at the hook and tool gates the record stays `receipt_pending` with one alert.
+- What is owed after a failed record write is in the serve's memory. A stop while the disk is still full loses it: the record then goes on by what is on the disk.
+- Findings of review-081 that stay: permit-consumed-after-short-hold, stop-during-consumption-leaves-call-unanswered, server-request-with-null-member-dropped, check-false-fail-beside-running-serve and directory-fsync-failure-leaves-disk-ahead.
+- On the 224 conformance bundles, the JS verifier of 0.8.1 (the v0.8.1 tag) and of 0.8.2 give the same exit code and the same output on every bundle: 0 differences of 224. The files of the Python verifier are byte for byte those of 0.8.1.
+- The policy and the mandate are not signed again: the translators are those of 0.8.1.
+- The interop profile src/anchor/interop-tsa.js is still not shipped in the npm package.
+
+### Not measured in this release
+
+- A full disk itself. The tests make the rename of the durable write fail.
+- A run of the tool gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and a real child process.
+- Another MCP client.
+- A shim under another uid than the serve's.
+- The MCP tasks extension: what gating it would take is not known here.
+- The HTTP transport.
+- How the approver page looks in a browser.
+- A run of the Gitea gate against a real Gitea.
+
+### Upgrading from 0.8.1
+
+No signed object has to be made again, and there is no new App permission and no new event. `RIFTSEAL_HOOK_WAIT_S` and `RIFTSEAL_TOOL_RESPONSE_WAIT_S` are at most 3540: a serve with a larger value does not start. `RIFTSEAL_GITEA_OBSERVE_WINDOW_S` is new and optional. `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's `serve` are stopped and started again on the 0.8.2 code, and the MCP client starts its shim again. A deployment whose approved callback was not taken before the upgrade is `rejected` at the first tick, since its Permit is one of 300 s. The steps are in the section "Upgrading a deployment to 0.8.2" of `docs/operations.md`.
+
+### Numbers
+
+- JS tests: 2068 (`npm test`, Node 24.12.0 and Node 22.23.2, the run of 2026-12-30), 2048 in 0.8.1.
+- Python tests: 993 (`pytest python/tests`, Python 3.12, the run of 2026-12-30), 993 in 0.8.1.
+- Verifier bundles: 224 (`conformance/bundles/`), bundle files: 4 (`conformance/bundle-files/`), sidecar vectors: 8 files (`conformance/sidecar/`), all unchanged.
+- MIP rules: 357 (357 in 0.8.1). MIP conformance tests: 979, 975 of them measured by this repository (960 and 956 in 0.8.1).
+- npm package: 396 files (`npm pack --dry-run`); 393 files in 0.8.1. The new files are `spec/mip/generator/frozen/error-codes-1.2bf.json`, `spec/mip/riftseal-mip-v1.2bg.md` and `src/owed-records.js`.
+
 ## 0.8.1
 
 RiftSeal 0.8.1 fixes the findings of the review of 0.8.0 (review-080), nearly all of them in the MCP tool gate. There is no new command and no new rule. The verifiers' outputs on the conformance bundles are unchanged. MIP 1.2bf records the wording; 1.2be is frozen.

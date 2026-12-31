@@ -4,7 +4,7 @@
 // the gate's own results under the channel's limit, long control characters, overlong ids and the session id's value.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,10 +12,12 @@ import { PassThrough } from 'node:stream';
 import { responseDigest } from '../src/hook/receipt.js';
 import { PendingRecords } from '../src/forge/core.js';
 import { LineReader, MAX_UNSENT, serveToolGate } from '../src/tool/channel.js';
+import { decodeState, STORE_COMMIT_FILE, STORE_FILES } from '../src/store/soft/file-store.js';
 import { TOOL_FIELDS, TOOL_FILE } from '../src/tool/receipt.js';
 import { runShim } from '../src/tool/shim.js';
 import { upstreamEnv } from '../src/tool/upstream.js';
 import { APP_JS } from '../src/approver/pages.js';
+import { fullDisk, onDisk as recordsOnDisk } from './p9/full-disk.js';
 import { modernMeta, toolCall, toolWorld, turn } from './p9/tool-world.js';
 
 const SLACK = 1 << 20;
@@ -27,19 +29,11 @@ const toolJson = (rec) => JSON.parse(readFileSync(join(rec.receipt_path, TOOL_FI
 const receiptsOf = (tw) => (existsSync(join(tw.home, 'receipts')) ? readdirSync(join(tw.home, 'receipts')).filter((x) => /^\d{8}-/.test(x)) : []);
 const callsAt = (c) => c.up.received.filter((m) => m.method === 'tools/call').length;
 
-/** The disk of one file is full while `on`: the write throws where writeDurable renames, after PendingRecords was asked to change. */
-function fullDisk(file) {
-  const rename = fs.renameSync;
-  const d = { on: false, failed: 0 };
-  fs.renameSync = (from, to) => { if (d.on && to === file) { d.failed += 1; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } return rename(from, to); };
-  d.close = () => { fs.renameSync = rename; };
-  return d;
-}
-const onDisk = (tw) => Object.values(JSON.parse(readFileSync(tw.file, 'utf8')));
+const onDisk = (tw) => recordsOnDisk(tw.file);
 async function world(fn, o) { const tw = toolWorld(o); const disk = fullDisk(tw.file); try { await fn(tw, disk); } finally { disk.close(); await tw.close(); } }
 
-test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws) leaves the record as it was; a sent call at the window\'s end, at the server\'s end and at a cancel, a refused call and a receipt\'s failure: the client has its answer, one alert is out, the call is off the open calls, the server ends after the client\'s end of input, a late Permit is not consumed, and the next tick writes the record and does the store\'s step (MIP-TOOL-5)', async () => {
-  // the store itself: the memory changes only with the file
+test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws) leaves the file as it was and is owed (fix-081); a sent call at the window\'s end, at the server\'s end and at a cancel, a refused call and a receipt\'s failure: the client has its answer, one alert is out with the write, the call is off the open calls, the server ends after the client\'s end of input, a late Permit is not consumed, and the next tick writes the record and does the store\'s step (MIP-TOOL-5)', async () => {
+  // the store itself: the memory is the intent, the file follows
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'rstf-')));
   const file = join(home, 'pending.json');
   const full = fullDisk(file);
@@ -47,11 +41,12 @@ test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws
     const p = new PendingRecords(file);
     p.put({ domain: 'a', state: 'pending' });
     full.on = true;
-    assert.throws(() => p.patch('a', { state: 'refused' }), /ENOSPC/);
-    assert.throws(() => p.put({ domain: 'b', state: 'pending' }), /ENOSPC/);
-    assert.deepEqual([p.get('a').state, p.get('b')], ['pending', null]);
-    full.on = false;
     assert.equal(p.patch('a', { state: 'refused' }).state, 'refused');
+    p.put({ domain: 'b', state: 'pending' });
+    assert.deepEqual([p.owes('a'), p.owes('b'), p.write(), Object.keys(JSON.parse(readFileSync(file, 'utf8')))], [true, true, false, ['a']]);
+    assert.throws(() => p.assertWritten('a'), /ENOSPC/);
+    full.on = false;
+    assert.deepEqual([p.write(), p.owes('a'), Object.values(new PendingRecords(file).records).map((r) => r.state)], [true, false, ['refused', 'pending']]);
   } finally { full.close(); rmSync(home, { recursive: true, force: true }); }
 
   // a sent call: the end of the window, the server's end, a cancel
@@ -69,13 +64,13 @@ test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws
       assert.ok(disk.failed > 0, how);
       const answer = c.answer(1);
       if (how === 'cancel') assert.equal(answer, null); else assert.match(textOf(answer), /dispatched, result unknown/, how);
-      assert.deepEqual([kinds(tw.gate), c.session.calls.size, onDisk(tw)[0].state, tw.records()[0].state], [['tool_unobserved'], 0, 'forwarding', 'forwarding'], how);
+      assert.deepEqual([kinds(tw.gate), c.session.calls.size, onDisk(tw)[0].state, tw.records()[0].state], [[], 0, 'forwarding', 'reconciling'], how);
       if (how === 'server') assert.equal(c.ended, 'the server ended (exit 1)');
       else { c.session.gone(); await c.until(() => c.ended, 'the end of the connection'); assert.equal(c.up.up, false); }
       await tw.gate.tick();
-      assert.equal(tw.records()[0].state, 'forwarding', 'the disk is still full');
+      assert.deepEqual([onDisk(tw)[0].state, tw.stateOf(tw.records()[0])], ['forwarding', 'ATTEMPTED'], 'the disk is still full');
       disk.on = false;
-      assert.deepEqual((await tw.gate.tick()).map((x) => x.state), ['RECONCILING'], how);
+      await tw.gate.tick();
       const rec = onDisk(tw)[0];
       assert.deepEqual([rec.state, rec.outcome, tw.stateOf(rec), kinds(tw.gate)], ['reconciling', how === 'cancel' ? 'cancelled' : 'unobserved', 'RECONCILING', ['tool_unobserved']], how);
       assert.deepEqual(await tw.gate.tick(), []);
@@ -124,7 +119,7 @@ test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws
     tw.clock.t += 301;
     await tw.gate.tick();
     assert.match(textOf(c.answer(1)), /was refused and not sent to the server: no decision within 300 s/);
-    assert.deepEqual([kinds(tw.gate), c.session.calls.size, tw.records()[0].state], [['tool_rejected'], 0, 'pending']);
+    assert.deepEqual([kinds(tw.gate), c.session.calls.size, tw.records()[0].state], [[], 0, 'refused']);
     disk.on = false;
     tw.clock.t -= 301;
     decide();
@@ -132,7 +127,7 @@ test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws
     assert.deepEqual([tw.cp.store.disk.records.length, callsAt(c)], [0, 0], 'a late Permit is not consumed');
     c.session.gone();
     await c.until(() => c.ended, 'the end of the connection');
-    assert.deepEqual((await tw.gate.tick()).map((x) => x.state), ['REFUSED']);
+    await tw.gate.tick();
     assert.deepEqual([onDisk(tw)[0].state, onDisk(tw)[0].reason, kinds(tw.gate), c.got.filter((m) => m.id === 1).length], ['refused', 'window', ['tool_rejected'], 1]);
   });
 
@@ -147,22 +142,34 @@ test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws
       assert.deepEqual([c.session.calls.size, tw.cp.store.disk.records.length, callsAt(c)], [0, 0, 0]);
       disk.on = false;
       await tw.gate.tick();
-      assert.deepEqual([tw.records().map((r) => r.state), kinds(tw.gate)], at === 'pending' ? [[], []] : [['refused'], ['tool_rejected']]);
+      assert.deepEqual([tw.records().map((r) => r.state), kinds(tw.gate)], [['refused'], ['tool_rejected']]);
     });
   }
 
-  // the response's outcome cannot be written: unknown to the client, never the server's text
+  // the response's outcome cannot be written: the client waits, and gets the server's response after the tick's write (fix-081)
   await world(async (tw, disk) => {
     const c = tw.client();
     c.send(toolCall(1, 'hold'));
     await c.until(() => c.up.held.length, 'the call sent');
     disk.on = true;
     c.up.release();
-    assert.match(textOf(c.answer(1)), /dispatched, result unknown: the gate failed: ENOSPC/);
-    assert.deepEqual([kinds(tw.gate), c.session.calls.size], [['tool_unobserved'], 0]);
+    assert.deepEqual([c.answer(1), kinds(tw.gate), c.session.calls.size, tw.stateOf(tw.records()[0])], [null, [], 1, 'ATTEMPTED']);
     disk.on = false;
     await tw.gate.tick();
-    assert.deepEqual([tw.records()[0].state, tw.stateOf(tw.records()[0]), kinds(tw.gate)], ['reconciling', 'RECONCILING', ['tool_unobserved']]);
+    assert.equal(textOf(c.answer(1)), 'held');
+    assert.deepEqual([tw.records()[0].state, tw.stateOf(tw.records()[0]), kinds(tw.gate)], ['receipted', 'COMMITTED', []]);
+  });
+
+  // the same at the window's end: the text names the record, not the store
+  await world(async (tw, disk) => {
+    const c = tw.client();
+    c.send(toolCall(1, 'hold'));
+    await c.until(() => c.up.held.length, 'the call sent');
+    disk.on = true;
+    c.up.release();
+    tw.clock.t += 1801;
+    await tw.gate.tick();
+    assert.match(textOf(c.answer(1)), /dispatched, result unknown: the server answered, and the gate's record of the answer could not be written/);
   });
 
   // the receipt fails and so does the mark of it: one alert, the connection ends, the tick writes the receipt
@@ -175,7 +182,7 @@ test('MIP-CONF-1055 a record write that fails (the rename of writeDurable throws
     c.session.gone();
     c.up.release();
     await c.until(() => c.ended, 'the end of the connection');
-    assert.deepEqual([tw.records()[0].state, kinds(tw.gate), c.up.up], ['committed', ['tool_receipt_failed'], false]);
+    assert.deepEqual([tw.records()[0].state, onDisk(tw)[0].state, kinds(tw.gate), c.up.up], ['receipt_pending', 'committed', [], false]);
     await tw.gate.tick();
     disk.on = false;
     tw.iss.countersign = countersign;
@@ -256,17 +263,23 @@ async function socketGate(o) {
   return { tw, server, open, close: async () => { for (const s of server.sockets) s.destroy(); await new Promise((r) => { server.close(r); }); await tw.close(); } };
 }
 
-test('MIP-CONF-1058 a service that is stopping: a connection whose hello comes during the stop is ended with the reason stopping and starts no server, a new call on an open connection is not taken, and the stop does not wait for the approvers (MIP-TOOL-4)', async () => {
+test('MIP-CONF-1058 a service that is stopping: a connection whose hello comes during the stop is ended with the reason stopping and starts no server, a new call on an open connection gets a result that names the stop and a cancel is heard (fix-081), a call that waits for its decision is refused, and the stop does not wait for the approvers (MIP-TOOL-4)', async () => {
   const g = await socketGate();
   try {
     let free = null;
     const a = await g.open();
     a.read();
     await until(() => g.tw.mock.instances.length === 1, 'the first server');
+    // a call whose decision never comes: the stop refuses it and does not wait for the approvers
+    g.tw.approver.take = () => new Promise(() => {});
+    a.send(toolCall(1, 'echo'));
+    await until(() => g.tw.approver.texts.length === 1, 'the approval request');
     const session = [...g.tw.gate.sessions][0];
     session.upstream.stop = () => new Promise((r) => { free = r; });
     const b = await g.open(false);
     b.read();
+    const running = g.tw.gate.settled.bind(g.tw.gate);
+    g.tw.gate.settled = async () => { await Promise.race([running(), new Promise((r) => { setTimeout(r, 50); })]); };
     const stopped = g.tw.gate.stop();
     await until(() => free, 'the stop under way');
     b.put({ t: 'hello', uid: 502, pid: 2, session_id: 's2' });
@@ -274,9 +287,13 @@ test('MIP-CONF-1058 a service that is stopping: a connection whose hello comes d
     session.line(JSON.stringify({ jsonrpc: '2.0', ...toolCall(2, 'echo') }));
     await until(() => b.end !== null, 'the end of the new connection');
     assert.equal(b.end, 'stopping');
+    await until(() => a.got.length === 2, 'the two results');
+    assert.match(textOf(a.got.find((m) => m.id === 1)), /refused and not sent to the server: the gate stops/);
+    assert.match(textOf(a.got.find((m) => m.id === 2)), /refused and not sent to the server: the gate is stopping/);
+    assert.equal(a.end, null, 'the connection is open until the server stopped');
     free();
     await stopped;
-    assert.deepEqual([g.tw.mock.instances.length, g.tw.records().length, g.tw.approver.texts.length], [1, 0, 0]);
+    assert.deepEqual([g.tw.mock.instances.length, g.tw.records().map((r) => r.state), g.tw.approver.texts.length], [1, ['refused'], 1]);
   } finally { await g.close(); }
 });
 
@@ -372,7 +389,7 @@ test('MIP-CONF-1061 the store\'s COMMITTED cannot be written: the client has no 
       assert.deepEqual([c.answer(1), rec.state, c.session.calls.size], [null, 'forwarding', 1]);
       // a second answer under the same id, and one with neither a result nor an error, change nothing while the first waits
       c.up.write({ jsonrpc: '2.0', id: 1, error: { code: -1, message: 'SECOND' } });
-      c.up.write({ jsonrpc: '2.0', id: 1 });
+      c.up.write({ jsonrpc: '2.0', id: 1, error: null });
       assert.deepEqual([c.answer(1), tw.records()[0].outcome, tw.records()[0].response_digest], [null, 'ok', rec.response_digest]);
       await tw.gate.tick();
       assert.deepEqual([c.answer(1), tw.records()[0].state], [null, 'forwarding']);
@@ -382,6 +399,31 @@ test('MIP-CONF-1061 the store\'s COMMITTED cannot be written: the client has no 
       assert.deepEqual([tw.records()[0].state, tw.stateOf(rec), kinds(tw.gate), c.session.calls.size], ['receipted', 'COMMITTED', [], 0]);
       if (after) assert.ok(s.checks > 0, 'the files are written before COMMITTED is taken from the memory');
     } finally { await tw.close(); }
+  }
+  // the store in files, and its disk full from the server's answer on: the files say ATTEMPTED while the client waits, and COMMITTED
+  // before it is answered (fix-081, review-081 conf-1061-store-files-not-measured)
+  {
+    const tw = toolWorld({ files: true });
+    const dir = join(tw.home, 'store');
+    const disk = fullDisk(join(dir, STORE_COMMIT_FILE));
+    try {
+      const inFiles = (rec) => decodeState(readFileSync(join(dir, STORE_FILES.disk), 'utf8')).records.filter((r) => Buffer.from(r.get('jti')).toString('hex') === rec.jti).at(-1).get('state');
+      const c = tw.client();
+      c.send(toolCall(1, 'echo'));
+      await c.until(() => tw.records().find((r) => r.state === 'forwarding'), 'the forwarding mark');
+      disk.on = true;
+      const rec = await c.until(() => tw.records().find((r) => r.outcome), 'the outcome');
+      await turns();
+      await tw.gate.tick();
+      assert.ok(disk.failed > 1);
+      assert.deepEqual([c.answer(1), tw.stateOf(rec), inFiles(rec), tw.records()[0].state], [null, 'COMMITTED', 'ATTEMPTED', 'forwarding']);
+      disk.on = false;
+      const seen = [];
+      const { answer } = c.session;
+      c.session.answer = (...a) => { seen.push(inFiles(rec)); return answer.apply(c.session, a); };
+      await tw.gate.tick();
+      assert.deepEqual([seen, textOf(c.answer(1)), tw.records()[0].state, kinds(tw.gate)], [['COMMITTED'], JSON.stringify({ q: 1 }), 'receipted', []]);
+    } finally { disk.close(); await tw.close(); }
   }
   for (const [how, end] of [
     ['window', async (tw) => { tw.clock.t += 101; await tw.gate.tick(); }],

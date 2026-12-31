@@ -375,6 +375,7 @@ def area_of(path):
 
 def annex_lines(main_text):
     codes = frozen_error_codes()
+    words = set(re.findall(r"\w+", main_text))  # fix-081: the text read once, not once per code (65 s of a layer's run)
     groups = {}
     for c, (first, n) in codes.items(): groups.setdefault(area_of(first), []).append((c, first, n))
     L = ["## 18. Melléklet: hibakódok területenként (nem normatív)", "",
@@ -387,7 +388,7 @@ def annex_lines(main_text):
     for g in sorted(groups):
         L += [f"**{g}** ({len(groups[g])})", "", "| Kód | Első fájl | Előfordulás | MIP |", "|---|---|---|---|"]
         for c, first, n in sorted(groups[g]):
-            normative = "normatív" if re.search(r"\b" + c + r"\b", main_text) else "—"
+            normative = "normatív" if c in words else "—"
             L.append(f"| `{c}` | `{first}` | {n} | {normative} |")
         L.append("")
     return L

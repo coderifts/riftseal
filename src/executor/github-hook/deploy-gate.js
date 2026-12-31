@@ -13,9 +13,12 @@
 // window (RIFTSEAL_RUNTIME_DEPLOY_WAIT_S) answer state rejected with a short comment, one log line and one alert; nothing is consumed.
 // A callback that fails is one alert and is retried with the same bytes, the Permit stays consumed. One run and environment pair has
 // one jti; a second event for the pair reads the record; a new run_id is a new record and needs a new Permit.
+// fix-081 (review-081, MIP 1.2bg): the gate goes by its records' intent (src/owed-records.js): a write that fails is owed to the tick,
+// which writes first; the consumption waits for its record on the disk, an alert for the write that marks it. The approved callback is
+// sent again until 60 s before the Permit's not_after (U-240), then the callback is rejected with one alert; the Permit stays consumed
+// and no receipt is written. A receipt the verifier does not read with exit 0 is receipt_invalid: one alert, nothing published.
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { writeDurable } from '../../durable-file.js';
 import { encode, decode } from '../../cbor.js';
 import { verify as coseVerify } from '../../cose.js';
 import { digest } from '../../digest.js';
@@ -24,6 +27,8 @@ import { deployActionDigest } from '../package.js';
 import { activationEvidence } from '../receipt.js';
 import { fetchTree, treeSha256 } from './tree.js';
 import { httpOf } from '../../issuer/github/rest.js';
+import { WINDOW_MARGIN_S } from '../../issuer/constants.js';
+import { OwedRecords } from '../../owed-records.js';
 import { isDeployTarget } from '../../issuer/permit.js';
 
 export const DEPLOY_EVENT = 'deployment_protection_rule';
@@ -36,10 +41,13 @@ export const DEPLOY_WAIT_DEFAULT_S = 3600;
 export const DEPLOY_WAIT_MAX_S = 86400;
 /** The status reports (no state) this gate sends per rule: one at the pending record, one with the bundle URL (GitHub allows 10). */
 export const DEPLOY_STATUS_REPORTS = 2;
+/** fix-081 (MIP-GIT-35, U-240): the last send of the approved callback comes this long before the Permit's not_after. */
+export const CALLBACK_MARGIN_S = WINDOW_MARGIN_S;
 export const COMMENT_MAX = 1024;
 export const AWAITING_COMMENT = 'RiftSeal: awaiting an operator decision';
 export const DECLINED_COMMENT = 'RiftSeal: no Permit (the approvers gave none)';
 export const windowComment = (s) => `RiftSeal: no decision within ${s} s`;
+export const LATE_COMMENT = 'RiftSeal: the approval was not delivered before the end of its Permit';
 const CALLBACK_PATH = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/deployment_protection_rule$/;
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -68,6 +76,9 @@ export const deployDomain = ({ owner, repo }, runId, environment) => `github:${o
 /** The action_digest of a pending deployment's binding (MIP-OBJ-40 deploy target). */
 export const pendingActionDigest = (rec) => deployActionDigest({ repositoryId: rec.repository_id, environment: rec.environment, sha: oidBytes(rec.sha), treeSha256: new Uint8Array(Buffer.from(rec.tree_sha256, 'hex')) });
 
+/** The payload of a record's Permit. */
+const permitPayload = (rec) => decode(decode(new Uint8Array(Buffer.from(rec.permit, 'hex')))[2]);
+
 export class DeployGate {
   /**
    * @param o { app (the check App), scope { owner, repo, repositoryId, ref }, cp (the consumption point), executorKey, issuerPublicKey,
@@ -78,7 +89,7 @@ export class DeployGate {
   constructor(o) {
     Object.assign(this, o);
     this.waitS ??= DEPLOY_WAIT_DEFAULT_S;
-    this.records = this.#load();
+    this.pendings = new OwedRecords({ file: o.file, keyOf: (r) => keyOf(r.run_id, r.environment), records: this.#load(), log: (t) => this.log?.(`deploy: ${t}`) });
     // fix-050: the records a call is working on (an offer, a decline, a tick's step): another call leaves them alone until it ends
     this.held = new Set();
     this.ticking = null;
@@ -92,9 +103,14 @@ export class DeployGate {
     }
   }
 
-  #save() { if (this.file) writeDurable(this.file, `${JSON.stringify(this.records)}\n`); }
+  get records() { return this.pendings.records; }
 
-  #put(rec) { this.records = { ...this.records, [keyOf(rec.run_id, rec.environment)]: rec }; this.#save(); return rec; }
+  set records(v) { this.pendings.records = v; }
+
+  #put(rec) { return this.pendings.put(rec); }
+
+  /** One alert of a record (detail.run_id, detail.environment), once the write that marks it is durable. */
+  #alert(kind, detail) { this.pendings.whenWritten(keyOf(detail.run_id, detail.environment), () => this.alert?.(kind, detail)); }
 
   /** fix-050: the record as it is now with `fields` over it (never an older snapshot of it). */
   #patch(runId, environment, fields) { return this.#put({ ...this.record(runId, environment), ...fields }); }
@@ -160,7 +176,7 @@ export class DeployGate {
   /** A record rejected at the event (its commit unread, or not the protected branch's head): state rejected, one alert. */
   async #rejectAt(base, cause, comment, message) {
     this.#put({ ...base, state: 'rejecting', reason: cause, post: { body: { environment_name: base.environment, state: 'rejected', comment: clip(comment) }, attempts: 0 } });
-    this.alert?.('deploy_rejected', { run_id: base.run_id, environment: base.environment, cause, message });
+    this.#alert('deploy_rejected', { run_id: base.run_id, environment: base.environment, cause, message });
     return this.#send(base.run_id, base.environment);
   }
 
@@ -231,7 +247,7 @@ export class DeployGate {
     const comment = cause === 'window' ? windowComment(this.waitS) : DECLINED_COMMENT;
     this.#put({ ...rec, state: 'rejecting', reason: cause, post: { body: { environment_name: environment, state: 'rejected', comment }, attempts: 0 } });
     this.log?.(`deploy: run ${runId} (${environment}) rejected: ${comment}`);
-    this.alert?.('deploy_rejected', { run_id: runId, environment, cause, message: comment });
+    this.#alert('deploy_rejected', { run_id: runId, environment, cause, message: comment });
     return this.#send(runId, environment);
   }
 
@@ -256,6 +272,7 @@ export class DeployGate {
   async #send(runId, environment) {
     const rec = this.record(runId, environment);
     if (!rec?.post || rec.post.sent_at || rec.post.terminal) return { ok: rec?.state === 'consumed' || rec?.state === 'dispatched', state: (rec?.state ?? 'unknown').toUpperCase(), jti: rec?.jti ?? null };
+    if (this.#callbackLate(rec)) return this.#tooLate(rec);
     let why;
     try { why = await this.#post(rec, rec.post.body); } catch (e) { why = e.message; }
     const now = this.record(runId, environment);
@@ -270,14 +287,28 @@ export class DeployGate {
     if (gone) {
       const latest = this.record(runId, environment);
       this.#patch(runId, environment, { state: 'rejected', reason: gone, post: { ...latest.post, attempts, error: why, terminal: true } });
-      this.alert?.('deploy_rejected', { run_id: runId, environment, cause: gone, jti: latest.jti ?? null, message: `the callback was not taken (${why}) and the run ${gone === 'run_missing' ? 'is not there' : 'is completed'}${latest.jti ? `; the Permit ${latest.jti} stays consumed, no receipt` : ''}` });
+      // a rejected callback had its deploy_rejected alert when it was decided
+      if (approved) this.#alert('deploy_rejected', { run_id: runId, environment, cause: gone, jti: latest.jti ?? null, message: `the callback was not taken (${why}) and the run ${gone === 'run_missing' ? 'is not there' : 'is completed'}${latest.jti ? `; the Permit ${latest.jti} stays consumed, no receipt` : ''}` });
       this.log?.(`deploy: run ${runId} (${environment}): the callback was not taken (${why}) and the run ${gone === 'run_missing' ? 'is not there' : 'is completed'}: rejected, nothing sent again`);
       return { ok: false, state: 'REJECTED', jti: latest.jti ?? null, terminal: true };
     }
-    if (!now.post.alerted) this.alert?.('deploy_callback_failed', { run_id: runId, environment, jti: now.jti ?? null, cause: why });
     this.#patch(runId, environment, { post: { ...this.record(runId, environment).post, attempts, alerted: true, error: why } });
+    if (!now.post.alerted) this.#alert('deploy_callback_failed', { run_id: runId, environment, jti: now.jti ?? null, cause: why });
     this.log?.(`deploy: the callback of run ${runId} (${environment}) was not taken (attempt ${attempts}): ${why}; retried with the same bytes`);
     return { ok: null, state: this.record(runId, environment).state.toUpperCase(), retry: true };
+  }
+
+  /** Whether an approved callback is past its last send. */
+  #callbackLate(rec) { return rec.post.body.state === 'approved' && this.now() > permitPayload(rec).get(4) - CALLBACK_MARGIN_S; }
+
+  /** The approved callback GitHub did not take in time: the callback rejected instead, one alert; the Permit stays consumed, no receipt. */
+  async #tooLate(rec) {
+    const { run_id: runId, environment, jti } = rec;
+    this.#patch(runId, environment, { state: 'rejecting', reason: 'callback_window', post: { body: { environment_name: environment, state: 'rejected', comment: LATE_COMMENT }, attempts: 0, alerted: true } });
+    const message = `the approved callback was not taken until ${CALLBACK_MARGIN_S} s before the end of the Permit ${jti} (${rec.post.error ?? 'no answer'}): rejected; the Permit stays consumed, no receipt`;
+    this.#alert('deploy_rejected', { run_id: runId, environment, cause: 'callback_window', jti, message });
+    this.log?.(`deploy: run ${runId} (${environment}): ${message}`);
+    return this.#send(runId, environment);
   }
 
   /** The approved callback body of a Permit (the same bytes for every send). */
@@ -310,6 +341,7 @@ export class DeployGate {
     if (!(binding instanceof Map) || Buffer.compare(Buffer.from(binding.get('action_digest') ?? []), Buffer.from(pendingActionDigest(rec))) !== 0) return { ok: false, refused: 'the Permit\'s binding is not this deployment (its action_digest over repository_id, environment, sha and tree_sha256)' };
     if (binding.get('atomicity_domain') !== deployDomain(this.scope, runId, environment)) return { ok: false, refused: `the Permit's binding names another run (atomicity_domain ${binding.get('atomicity_domain')}, not ${deployDomain(this.scope, runId, environment)})` };
     if (this.now() > permit.get(4)) return { ok: false, refused: 'the Permit expired' };
+    if (this.now() > permit.get(4) - CALLBACK_MARGIN_S) return { ok: false, refused: `the Permit ends in less than ${CALLBACK_MARGIN_S} s: it is not consumed, a new one is needed` };
     const jti = hex(permit.get(7));
     const packageDigest = permit.get('package_digest');
     const tsh = digest('target-scope', encode(new Map([...ts].filter(([k]) => k !== 'repository_full_name'))));
@@ -318,12 +350,16 @@ export class DeployGate {
     const evidence = activationEvidence({ jti: permit.get(7), aud: permit.get(3), iat: this.now(), packageDigest, consumptionPointId: DEPLOY_POINT_ID, targetScopeHash: tsh, nonce: new Uint8Array(randomBytes(32)) }, this.executorKey);
     // fix-050: the consuming record and its callback in one durable write (a restart finds both: the tick goes on by the store's record)
     this.#put({ ...rec, state: 'consuming', jti, permit: hex(permitBytes), post: { body: DeployGate.approvedBody(environment, jti), attempts: 0 } });
+    if (this.pendings.owes(keyOf(runId, environment))) {
+      const why = this.pendings.failure?.message;
+      this.#put(rec);
+      return { ok: false, refused: `the gate cannot write its record (${why}): the Permit is not consumed; the deployment stays pending` };
+    }
     const r = await this.cp.consume({
       permitBytes, permit, evidence, targetScopeHash: tsh, ownTargetScope: own, check: 'consume', runId: `deploy-${runId}-${environment}`, git: null, targetKind: 'deploy',
       effect: async () => {
         const sent = await this.#send(runId, environment);
-        if (sent.terminal) return { deferred: true };
-        return sent.retry ? { deferred: true } : { outcome: 'REQUEST_DISPATCHED' };
+        return sent.ok ? { outcome: 'REQUEST_DISPATCHED' } : { deferred: true };
       },
     });
     if (!r.activated) {
@@ -339,8 +375,7 @@ export class DeployGate {
 
   /** The receipt of a dispatched deployment, its publications and the status report with the bundle's URL. */
   async #receipt(rec) {
-    const permitBytes = new Uint8Array(Buffer.from(rec.permit, 'hex'));
-    const permit = { bytes: permitBytes, payload: decode(decode(permitBytes)[2]) };
+    const permit = { bytes: new Uint8Array(Buffer.from(rec.permit, 'hex')), payload: permitPayload(rec) };
     const deploy = { format: 'riftseal-deploy/1', run_id: rec.run_id, environment: rec.environment, sha: rec.sha, ref: rec.ref, event: rec.event,
       deployment_id: rec.deployment_id, deployment_callback_path: rec.callback_path, callback_status: rec.post?.status ?? null, pull_requests: rec.pull_requests };
     let receipt;
@@ -352,10 +387,22 @@ export class DeployGate {
       this.log?.(`deploy: the receipt of run ${rec.run_id} (${rec.environment}, jti ${rec.jti}) was not written: ${e.message}; retried`);
       return { ok: true, state: 'COMMITTED', jti: rec.jti, receipt: null };
     }
+    if (receipt.verifier?.exitCode !== 0) return this.#receiptInvalid(rec, receipt);
     const done = this.#patch(rec.run_id, rec.environment, { state: 'consumed', receipt_path: receipt.path });
     const refs = await this.#publish(done, receipt);
     if (refs.bundle) await this.#status(rec.run_id, rec.environment, `RiftSeal: receipt bundle ${refs.bundle}`);
     return { ok: true, state: 'COMMITTED', jti: rec.jti, receipt, refs };
+  }
+
+  /** As the merge queue's observer: a receipt its own verifier does not accept is not published and not written again; it stays for inspection. */
+  #receiptInvalid(rec, receipt) {
+    const v = receipt.verifier ?? {};
+    const why = [`verifier exit ${v.exitCode ?? 'unknown'}`, v.output?.receipt_verdict, v.reason ? `${v.reason.code}: ${v.reason.message}` : null].filter(Boolean).join(', ');
+    this.#patch(rec.run_id, rec.environment, { state: 'receipt_invalid', receipt_path: receipt.path, receipt_error: why });
+    this.step?.('deploy.receipt_invalid');
+    this.#alert('deploy_receipt_invalid', { run_id: rec.run_id, environment: rec.environment, jti: rec.jti, path: receipt.path, message: why });
+    this.log?.(`deploy: the receipt of run ${rec.run_id} (${rec.environment}, jti ${rec.jti}) is not published: ${why}; it stays in the receipt directory for inspection`);
+    return { ok: true, state: 'COMMITTED', jti: rec.jti, receipt, receiptInvalid: true, refs: {} };
   }
 
   async #publish(rec, receipt) {
@@ -391,9 +438,12 @@ export class DeployGate {
     if (this.ticking) return this.ticking;
     this.ticking = (async () => {
       const out = [];
+      this.pendings.write();
       for (const key of Object.keys(this.records)) {
-        const r = await this.#hold(key, () => this.#tickOne(key));
-        if (r) out.push(r);
+        try {
+          const r = await this.#hold(key, () => this.#tickOne(key));
+          if (r) out.push(r);
+        } catch (e) { this.log?.(`deploy: ${key}: ${e.message}`); }
       }
       return out;
     })();
@@ -422,14 +472,15 @@ export class DeployGate {
     const jti = rec.jti ? new Uint8Array(Buffer.from(rec.jti, 'hex')) : null;
     const state = jti ? this.cp.store.recordOf(jti)?.get?.('state') ?? null : null;
     if (state === 'ATTEMPTED') this.cp.store.commit(jti, { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
-    else if (state !== 'COMMITTED') {
+    else if (state === 'COMMITTED') this.cp.store.check(this.cp.lease()); // one whose write failed is in the store's memory alone: written again
+    else {
       this.log?.(`deploy: run ${rec.run_id} (${rec.environment}): the store's record of jti ${rec.jti} is ${state ?? 'missing'}; no receipt, left for the operator`);
       return null;
     }
     return this.#receipt(this.record(rec.run_id, rec.environment));
   }
 
-  /** fix-050: a consuming record after a restart or a failed callback, by the store's record of its jti. */
+  /** fix-050: a consuming record after a restart, a failed callback or a failed write, by the store's record of its jti. */
   async #resume(rec) {
     const { run_id: runId, environment } = rec;
     const stored = rec.jti ? this.cp.store.recordOf(new Uint8Array(Buffer.from(rec.jti, 'hex'))) : null;
@@ -439,6 +490,8 @@ export class DeployGate {
       this.log?.(`deploy: run ${runId} (${environment}): the consumption of jti ${rec.jti} has no ATTEMPTED record (it stopped before it): pending again, a new Permit is needed`);
       return { ok: null, state: 'PENDING' };
     }
+    // a store write that failed left its record in the store's memory: written again first, and until then no callback goes out for it
+    if (state === 'ATTEMPTED' || state === 'COMMITTED') this.cp.store.check(this.cp.lease());
     if (state === 'COMMITTED') return this.#receipt(this.#patch(runId, environment, { state: 'dispatched' }));
     if (state !== 'ATTEMPTED') { this.log?.(`deploy: run ${runId} (${environment}): the store's record of jti ${rec.jti} is ${state}; left for the operator`); return null; }
     // a record of 0.5.0 has no post yet: the approved body of its Permit
@@ -451,5 +504,6 @@ export class DeployGate {
 
   start(intervalS = 15) { this.timer = setInterval(() => { this.tick().catch((e) => this.log?.(`deploy: ${e.message}`)); }, intervalS * 1000); this.timer.unref?.(); }
 
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  /** The ticks end; what is owed is tried once more. */
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; this.pendings.write(); }
 }

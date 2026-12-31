@@ -9,7 +9,9 @@
 // readHold): the client's lines wait for the server, the server's output for the client; the windows and the tick do not wait.
 // fix-080 (review-080): a notification with an id is refused before anything else is done with it; the client's statement of tasks is
 // taken out of every line that goes on; the gate's own results count for the client's side of the channel as its error lines do; a
-// server line that is neither a request, a notification nor a response is dropped; a stopping gate reads no line any more.
+// server line that is neither a request, a notification nor a response is dropped; a stopping gate takes no new call.
+// fix-081 (review-081): during a stop a tools/call gets the gate's refusal and a cancel is heard; a server line with an id alone is no
+// response: it is dropped and named in the log, and the call it names waits on.
 import { answerOf, CAPABILITY_METHODS, clientInfoOf, clientWithoutTasks, errorLine, idKey, isServerMessage, keptId, parseClientLine, readCall, TASKS_PREFIX, ToolFrameError, validId, withoutTasks } from './frame.js';
 
 const NOTIFICATIONS = 'notifications/';
@@ -29,6 +31,7 @@ export class ToolSession {
     this.upstream = null;
     this.left = false; // the client's EOF
     this.ending = null; // the server's or the gate's end, while a consumption is under way
+    this.closing = false; // the gate stops: the connection stays open until the server stopped
     this.ended = false;
   }
 
@@ -66,10 +69,11 @@ export class ToolSession {
 
   /** One line of the client. */
   line(text) {
-    if (this.ended || this.left || this.gate.stopping) return;
+    if (this.ended || this.left) return;
     let msg = null;
     try {
       msg = parseClientLine(text);
+      if (this.gate.stopping) { this.#whileStopping(msg); return; }
       if (msg.method === undefined) { this.#pass(this.#withoutTasks(msg)); return; }
       const request = 'id' in msg;
       if (request) this.#checkId(msg.id);
@@ -86,6 +90,14 @@ export class ToolSession {
       this.gate.log?.(`tool: a client line was refused: ${e.message}`);
       if (e instanceof ToolFrameError || (msg?.method !== undefined && validId(msg?.id))) this.#own(errorLine(e.openId ? null : msg?.id, known));
     }
+  }
+
+  /** fix-081: during a stop a new call is refused by name and a cancel of a sent one is heard; nothing else is read. */
+  #whileStopping(msg) {
+    if (msg.method === 'notifications/cancelled' && !('id' in msg)) { this.#cancelled(msg); return; }
+    if (msg.method !== 'tools/call' || !('id' in msg)) return;
+    this.#checkId(msg.id);
+    this.#own(this.gate.refusal(readCall(msg), 'the gate is stopping'));
   }
 
   #checkId(id) {
@@ -153,6 +165,7 @@ export class ToolSession {
   /** After the client's EOF, with no call left: the server is stopped and the connection ends. */
   idle() {
     if (this.ended || this.calls.size > 0) return;
+    if (this.closing) return; // close() ends it
     if (this.ending !== null) this.#finish(this.ending);
     else if (this.left) this.close('the client closed the connection');
   }
@@ -219,6 +232,7 @@ export class ToolSession {
 
   /** The gate ends the connection. */
   async close(why) {
+    this.closing = this.gate.stopping; // a client that left has nothing to be told
     if (this.ending === null) this.#endCalls(why);
     await this.upstream?.stop();
     this.#finish(why);

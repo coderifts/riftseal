@@ -3,8 +3,8 @@
 The tool gate puts a RiftSeal decision in front of a `tools/call` of an MCP client to a stdio MCP server.
 The client starts the gate's shim in the place of the server; the gate starts the real server and sends
 it a call only after the approvers decided on it and the gate consumed the Permit. The receipt proves the
-decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2bf, section 6.3), with the
-decisions U-233 to U-239.
+decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2bg, section 6.3), with the
+decisions U-233 to U-240.
 
 The gate's runner, `riftseal-tool serve`, runs its own issuer, store and consumption point (`cp-tool-1`)
 without GitHub. Its approver is an instance of `riftseal-approver serve` with its own ports, as for the
@@ -45,8 +45,9 @@ hook gate ([The Claude Code hook gate](hook-gate.md)).
   A response that has no JCS form (RFC 8785), for example one with a lone surrogate or a number beyond
   the double range, has no digest: `response_digest` is null, `response_digest_reason` stands beside it
   in `tool.json` and on the record, and the log names it.
-- A receipt is made when the response is there. When that is more than 330 s after the Permit was issued
-  (its 300 s and the 30 s leeway of MIP-OBJ-4), the verifier does not accept the receipt: the record
+- A receipt is made when the response is there. The gate's Permit lives for the response window below and
+  60 s, so a response within that window has a receipt the verifier accepts (U-240). When the receipt
+  cannot be written until the Permit has ended (a full disk), the verifier does not accept it: the record
   stays `receipt_pending` with one `tool_receipt_failed` alert. The call itself is COMMITTED.
 - The server is named by its command line: `server_identity_hash` covers the realpath of the command, the
   arguments and the working directory, not the code (U-234). The SHA-256 of the command's file is in
@@ -68,18 +69,20 @@ to:
 5. the response's outcome and digest on the record, then COMMITTED in the store;
 6. the response to the client, then the receipt under `receipts/`.
 
-When the COMMITTED of step 5 cannot be written, the client waits and the tick writes it. At the end of
-the response window, or when the connection ends, the client reads "dispatched, result unknown" instead,
-and the record still goes on to COMMITTED and its receipt. When a record's own write fails, the record
-stays as it was: the client gets its answer and the one alert goes out, no later Permit is consumed for a
-refused call, and the next tick writes the record and does what is left (MIP-TOOL-5).
+When the outcome or the COMMITTED of step 5 cannot be written, the client waits and the tick writes it.
+At the end of the response window, or when the connection ends, the client reads "dispatched, result
+unknown" instead, and the record still goes on to COMMITTED and its receipt. When the write of a refusal
+or of an unknown result fails, the client gets that answer all the same, no later Permit is consumed for
+a refused call, and the next tick writes the record; its one alert goes out after that write
+(MIP-TOOL-5). A Permit whose consumption cannot be written to the record is not consumed.
 
 A refused call is a tool result with `isError` true whose text names the gate. It carries the denial key
 `io.modelcontextprotocol/authorization` of SEP-2643, which is a draft (U-236). A call that was sent and
 whose response the gate did not see is RECONCILING with one `tool_unobserved` alert: the client, unless
 it cancelled, reads "dispatched, result unknown", and the gate does not send the call again. After a stop
 the same rules hold for the records the stop left behind (MIP-TOOL-4). A serve that is stopping takes no
-new connection and no new call.
+new connection and no new call: a `tools/call` that comes then gets a tool result that says the gate is
+stopping, and a cancel is still heard.
 
 When one side has more than 8 MiB it has not read, the gate stops reading the other side until that is
 drained: the unsent bytes stay within that limit and the lines of the chunk being read. The gate's own
@@ -105,8 +108,9 @@ The atomicity domain has one of two forms:
   than 256 characters: such an id is not kept, and the log names its length.
 
 So the value of `CLAUDE_CODE_SESSION_ID` stands in the record, in `tool.json` and in the log. It is the
-one value of an environment variable the gate writes down (MIP-TOOL-7, U-239); the log also states the
-seconds of the two windows below.
+one value of an environment variable the gate writes down (MIP-TOOL-7, U-239); the
+seconds of the two windows below are settings: they stand in the log, on the record, in an alert, in a
+refusal and in the result that says the outcome is unknown.
 
 Of the request's `_meta` only `progressToken`, the `io.modelcontextprotocol/` keys and
 `claudecode/toolUseId` go on to the server. Another key is dropped and the log names it (U-235).
@@ -116,11 +120,13 @@ Of the request's `_meta` only `progressToken`, the `io.modelcontextprotocol/` ke
 | variable of the serve | meaning | default | range |
 |---|---|---|---|
 | `RIFTSEAL_TOOL_WAIT_S` | the time for a decision | 300 | 1 to 900 |
-| `RIFTSEAL_TOOL_RESPONSE_WAIT_S` | the time for the server's response | 1800 | 1 to 86400 |
+| `RIFTSEAL_TOOL_RESPONSE_WAIT_S` | the time for the server's response | 1800 | 1 to 3540 |
 
-The tick that ends them runs every 15 s. While the approvers decide, a request with a `progressToken`
-gets a `notifications/progress` every 30 s; whether it restarts the client's own timeout is the client's
-choice (U-237).
+The Permit's time to live is `RIFTSEAL_TOOL_RESPONSE_WAIT_S` + 60 s, at most 3600 s: until then a Permit
+that is not used can be consumed, and the revocation snapshot may be that old (U-240). The wait for a
+response ends with the Permit at the latest. The tick that ends the windows runs every 15 s. While the
+approvers decide, a request with a `progressToken` gets a `notifications/progress` every 30 s; whether
+it restarts the client's own timeout is the client's choice (U-237).
 
 - A cancel, or the client's end of input, before the consumption: refused, nothing is consumed, and a
   Permit that comes later is dropped.
@@ -227,8 +233,9 @@ check does not look at:
 - a `tool.sock` that cannot be made, and a directory that is not writable or a full disk.
 
 The other way round, the serve starts all the same with a FAIL of (d), of (e), of (g), of (c) when only
-the file's owner is another uid, and of (h) when only `mandate-history.cose` is missing. With (e) or (g)
-failing every call is refused; without `mandate-history.cose` the receipts stay `receipt_pending`.
+the file's owner is another uid or its mode is narrower than 0600 and the serve can read it (0400), and
+of (h) when only `mandate-history.cose` is missing. With (e) or (g) failing every call is refused;
+without `mandate-history.cose` the receipts stay `receipt_pending`.
 
 ## Beside the hook gate
 

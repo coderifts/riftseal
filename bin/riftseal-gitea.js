@@ -4,7 +4,8 @@
 //                         --listen 127.0.0.1:<port> [--branch <name>]     a new gate directory (src/forge/gitea/setup.js)
 //   riftseal-gitea.js serve --gitea-dir <dir>                              the gate (src/forge/gitea/runner.js)
 //   riftseal-gitea.js check --gitea-dir <dir> [--live]                     the PASS / FAIL / SKIP lines
-// The window is RIFTSEAL_GITEA_WAIT_S (default 3600, 1 to 86400). No subcommand prints the token or the webhook secret.
+// The window is RIFTSEAL_GITEA_WAIT_S (default 3600, 1 to 86400); a merge
+// gets a receipt for RIFTSEAL_GITEA_OBSERVE_WINDOW_S after its Permit (default 3540, 1 to 3540). No subcommand prints the token or the webhook secret.
 import { GiteaRunnerError, startGiteaRunner } from '../src/forge/gitea/runner.js';
 import { GiteaInitError, initGiteaDir, runGiteaCheck } from '../src/forge/gitea/setup.js';
 

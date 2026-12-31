@@ -97,11 +97,12 @@ export function answerOf(msg) {
   return plainObject(msg.result) ? { isError: msg.result.isError === true, value: msg.result } : null;
 }
 
-/** Whether a server line is a request or a notification (a method, no result and no error), or a response (an id, or an error that knows none). */
+/** Whether a server line is a request or a notification (a method, no result and no error), or a response (an id with a result or an error, null
+ *  included, or an error that knows none). */
 export function isServerMessage(msg) {
   if (!plainObject(msg)) return false;
   if (msg.method !== undefined) return typeof msg.method === 'string' && msg.result === undefined && msg.error === undefined;
-  return validId(msg.id) || (msg.id == null && plainObject(msg.error));
+  return (validId(msg.id) && ('result' in msg || 'error' in msg)) || (msg.id == null && plainObject(msg.error));
 }
 
 /** An id the gate keeps as text (a session's, a tool use's): at most 256 characters, never a cut one; else null. */

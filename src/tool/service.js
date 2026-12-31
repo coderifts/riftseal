@@ -13,14 +13,17 @@
 //   digest put on the record; the store does not step back.
 // The response is the server's text, not an observed transition: the receipt is enforcement observe, proves at most decision (MIP-TOOL-6).
 // Every step after a stop goes by the record and the store's record of its jti: tick().
-// fix-080 (review-080): a record changes when its write is durable. The end of a call (refused, RECONCILING, the receipt's marks) whose
-// write fails is owed: the client's answer and the one alert go out all the same, the gate goes by the owed state (no later Permit is
-// consumed for it), and the tick writes it first and then does what is left. A stop before that tick loses what is owed: the record then
-// ends by the rules for a stop, with their alert.
+// fix-080, fix-081 (review-080, review-081): the gate goes by its records' intent (src/owed-records.js): a write that fails is owed to the
+// tick, which writes first and then does what is left. The client's answer to a refusal and to an unknown result goes out all the same;
+// the consumption, the call to the server and the store's COMMITTED wait for their record on the disk, and an alert for the write that
+// marks it. A stop before that write loses what is owed: the record then ends by the rules for a stop, and its alert is the one.
+// U-240: the Permit's TTL is the response window and 60 s, and a response is waited for until the Permit's end at the latest, so the
+// receipt of a response the gate took is not an expired one.
 import { randomBytes } from 'node:crypto';
-import { decode, encode } from '../cbor.js';
+import { encode } from '../cbor.js';
 import { jsonDigest, sealPackage, toolActionDigest, toolBinding } from '../executor/package.js';
-import { consumeForge, decide, PendingRecords, storeStateOf, writeForgeReceipt } from '../forge/core.js';
+import { consumeForge, decide, PendingRecords, permitOf, storeStateOf, writeForgeReceipt } from '../forge/core.js';
+import { GATE_WINDOW_MAX_S } from '../issuer/constants.js';
 import { keyClassOf, responseDigest } from '../hook/receipt.js';
 import { descriptorOf, newestBuiltin, translatorDigest } from '../xlt/registry.js';
 import { pinnedRegistry } from '../xlt/pinned.js';
@@ -36,7 +39,7 @@ export const TOOL_WAIT_DEFAULT_S = 300;
 export const TOOL_WAIT_MAX_S = 900;
 export const TOOL_RESPONSE_WAIT_VAR = 'RIFTSEAL_TOOL_RESPONSE_WAIT_S';
 export const TOOL_RESPONSE_WAIT_DEFAULT_S = 1800;
-export const TOOL_RESPONSE_WAIT_MAX_S = 86400;
+export const TOOL_RESPONSE_WAIT_MAX_S = GATE_WINDOW_MAX_S;
 export const TOOL_TICK_S = 15;
 export const TOOL_PROGRESS_S = 30;
 const GATE = 'RiftSeal tool gate';
@@ -72,10 +75,9 @@ export class ToolGate {
     this.progressS ??= TOOL_PROGRESS_S;
     this.pollS ??= 1;
     this.sleep ??= (ms) => new Promise((r) => setTimeout(r, ms));
-    this.store = new PendingRecords(o.file);
+    this.store = new PendingRecords(o.file, (t) => this.log?.(`tool: ${t}`));
     this.alerts = [];
     this.live = new Map(); // domain → the call this process works on
-    this.owed = new Map(); // domain → the fields of an end whose write failed
     this.held = new Map(); // domain → { call, line }: a response that waits for the store's COMMITTED
     this.unwritten = new Set(); // the domains whose COMMITTED or RECONCILING may be in the store's memory alone
     this.stopping = false;
@@ -86,33 +88,20 @@ export class ToolGate {
   }
 
   /** The record as the gate goes by it: what is owed counts. */
-  record(domain) {
-    const rec = this.store.get(domain);
-    return rec && this.owed.has(domain) ? { ...rec, ...this.owed.get(domain) } : rec;
-  }
+  record(domain) { return this.store.get(domain); }
 
-  /** An end of a call onto the record; a write that fails is owed to the tick. @returns the record as the gate goes by it */
-  #settle(domain, fields) {
-    const all = { ...this.owed.get(domain), ...fields };
-    try {
-      this.store.patch(domain, all);
-      this.owed.delete(domain);
-    } catch (e) {
-      this.owed.set(domain, all);
-      this.log?.(`tool: ${domain}: the record was not written (${e.message}); written at the tick`);
-    }
-    return this.record(domain);
-  }
-
+  /** One alert of a record (detail.domain), once the write that marks it is durable. */
   #alert(kind, detail) {
-    this.alerts = [...this.alerts, { kind, detail, at: this.now() }];
-    this.alert?.(kind, detail);
+    this.store.whenWritten(detail.domain, () => {
+      this.alerts = [...this.alerts, { kind, detail, at: this.now() }];
+      this.alert?.(kind, detail);
+    });
   }
 
   /** MIP-XLT-10: the binding's material from the pending record whose sealed package this is. */
   materialSource() {
     const registry = pinnedRegistry({ policy: this.iss.policy.payload, mandate: this.iss.mandate.payload });
-    const find = (pd) => this.store.all().find((r) => r.package_digest === hex(pd) && this.record(r.domain).state === 'pending') ?? null;
+    const find = (pd) => this.store.all().find((r) => r.package_digest === hex(pd) && r.state === 'pending') ?? null;
     return {
       registry, schemas: {},
       material: (pd, bi) => (bi === 0 ? find(pd)?.material ?? null : null),
@@ -161,7 +150,7 @@ export class ToolGate {
       inputResponsesDigest: call.inputResponses === undefined ? null : jsonDigest(call.inputResponses), requestStateDigest: call.requestState === undefined ? null : jsonDigest(call.requestState),
     };
     const action = hex(toolActionDigest(parts));
-    const before = this.store.all().map((r) => this.record(r.domain)).filter((r) => r.action_digest === action);
+    const before = this.store.all().filter((r) => r.action_digest === action);
     const last = before.reduce((a, r) => (a === null || r.created_at >= a.created_at ? r : a), null);
     const now = this.now();
     return this.store.put({
@@ -185,6 +174,7 @@ export class ToolGate {
       const rec = this.#open(call);
       Object.assign(call, { domain: rec.domain, progressAt: rec.created_at, token: progressTokenOf(call.meta) });
       this.live.set(rec.domain, call);
+      this.store.assertWritten(rec.domain); // MIP-TOOL-4: the record is durable before any other step
       await this.#decide(call);
     } catch (e) { this.#broken(call, e); }
   }
@@ -194,7 +184,7 @@ export class ToolGate {
     this.log?.(`tool: ${call.name}: ${e.message}`);
     const rec = call.domain ? this.record(call.domain) : null;
     if (!rec) {
-      call.session.reply(call, this.#denied(call, `the gate failed before the call was sent: ${e.message}`));
+      call.session.reply(call, this.refusal(call, `the gate failed before the call was sent: ${e.message}`));
       call.session.idle();
       return;
     }
@@ -203,7 +193,8 @@ export class ToolGate {
     else this.refuse(rec.domain, call.cancelled ? 'cancelled' : 'gate', call.cancelled ?? `the gate failed before the call was sent: ${e.message}`);
   }
 
-  #denied(call, why) { return gateResult({ id: call.id, era: call.era, denied: true, text: `${GATE}: the call of ${call.name} was refused and not sent to the server: ${why}` }); }
+  /** The gate's own result for a call it does not send. */
+  refusal(call, why) { return gateResult({ id: call.id, era: call.era, denied: true, text: `${GATE}: the call of ${call.name} was refused and not sent to the server: ${why}` }); }
 
   #unknown(call, why) { return gateResult({ id: call.id, era: call.era, denied: false, text: `${GATE}: dispatched, result unknown: ${why}. The tool ${call.name} may have run; the gate does not send the call again` }); }
 
@@ -263,11 +254,13 @@ export class ToolGate {
     const { domain, session } = call;
     const line = forwardedCall(call); // before the consumption: a line that cannot be written consumes nothing
     this.store.patch(domain, { state: 'consuming', jti: hex(permit.payload.get(7)), permit: hex(permit.bytes), display_digest: permit.display ? hex(permit.display) : null });
+    this.store.assertWritten(domain);
     const r = await consumeForge({ cp: this.cp, permit, executorKey: this.executorKey, pointId: TOOL_POINT_ID, ownTargetScope: targetScope, now: this.now, targetKind: 'tool', effect: async () => ({ deferred: true }) });
     if (!r.activated || r.state !== 'ATTEMPTED') { this.refuse(domain, call.cancelled ? 'cancelled' : 'activation', call.cancelled ?? `the consumption was refused (${r.reason ?? r.state ?? 'activation_denied'})`); return; }
     if (call.cancelled) { this.unobserved(domain, 'cancelled', `${call.cancelled}, after the consumption and before the call was sent`); return; }
     if (!session.upstream.alive()) { this.unobserved(domain, 'unobserved', 'the server ended after the consumption'); return; }
     this.store.patch(domain, { state: 'forwarding', forwarded_at: this.now() });
+    this.store.assertWritten(domain);
     this.log?.(`tool: ${call.name}: Permit ${this.record(domain).jti} consumed (ATTEMPTED); the call is sent to the server`);
     const e = await session.upstream.send(line);
     if (e) this.unobserved(domain, 'unobserved', `the write to the server failed (${e.code ?? e.message})`);
@@ -277,11 +270,11 @@ export class ToolGate {
   refuse(domain, cause, message) {
     if (!['pending', 'consuming'].includes(this.record(domain).state)) return;
     const call = this.live.get(domain) ?? null;
-    const rec = this.#settle(domain, { state: 'refused', reason: cause, message, refused_at: this.now(), material: null });
+    const rec = this.store.patch(domain, { state: 'refused', reason: cause, message, refused_at: this.now(), material: null });
     this.live.delete(domain);
     this.log?.(`tool: ${rec.tool_name} (${domain}) refused (${cause}): ${message}`);
     if (cause !== 'cancelled') {
-      call?.session.reply(call, this.#denied(call, message));
+      call?.session.reply(call, this.refusal(call, message));
       this.#alert('tool_rejected', { domain, tool_name: rec.tool_name, cause, message });
     } else call?.session.forget(call);
     call?.session.idle();
@@ -297,11 +290,11 @@ export class ToolGate {
     if (!['consuming', 'forwarding'].includes(before.state)) return;
     if (before.outcome) { this.#stopHolding(domain, outcome === 'cancelled' ? null : why); return; }
     const call = this.live.get(domain) ?? null;
-    const rec = this.#settle(domain, { state: 'reconciling', outcome, reason: why, reconciling_at: this.now(), material: null });
+    const rec = this.store.patch(domain, { state: 'reconciling', outcome, reason: why, reconciling_at: this.now(), material: null });
     this.live.delete(domain);
     this.#alert('tool_unobserved', { domain, tool_name: rec.tool_name, jti: rec.jti, outcome, message: `${why}: RECONCILING` });
     this.log?.(`tool: ${rec.tool_name} (${domain}): ${why}: RECONCILING, not sent again`);
-    if (!this.owed.has(domain)) this.#reconcileStore(rec);
+    if (!this.store.owes(domain)) this.#reconcileStore(rec);
     if (!call) return;
     call.session.late.set(call.key, domain);
     if (outcome === 'cancelled') call.session.forget(call);
@@ -325,18 +318,12 @@ export class ToolGate {
 
   /** The server's response to a call that was sent: durable, then COMMITTED, then the client, then the receipt. */
   response(call, msg, line) {
-    const { domain, session } = call;
+    const { domain } = call;
     const { isError, value } = answerOf(msg);
-    try {
-      this.store.patch(domain, {
-        outcome: isError ? 'error' : 'ok', is_error: isError, ...this.#digestOf(domain, value, 'response_digest'),
-        result_type: typeof msg.result?.resultType === 'string' ? msg.result.resultType.slice(0, 64) : null, observed_at: this.now(),
-      });
-    } catch (e) {
-      this.#broken(call, e);
-      session.late.delete(call.key); // the response is here: its id is free again
-      return;
-    }
+    this.store.patch(domain, {
+      outcome: isError ? 'error' : 'ok', is_error: isError, ...this.#digestOf(domain, value, 'response_digest'),
+      result_type: typeof msg.result?.resultType === 'string' ? msg.result.resultType.slice(0, 64) : null, observed_at: this.now(),
+    });
     this.live.delete(domain);
     this.held.set(domain, { call, line });
     this.#complete(domain);
@@ -350,8 +337,9 @@ export class ToolGate {
     return { [name]: null, [`${name}_reason`]: NO_RESPONSE_DIGEST };
   }
 
-  /** A record with a durable outcome: COMMITTED, then the response to the client that waits for it, then the receipt (MIP-TOOL-4). */
+  /** A record with its outcome, once that is durable: COMMITTED, then the response to the client that waits for it, then the receipt (MIP-TOOL-4). */
   #complete(domain) {
+    if (this.store.owes(domain)) return; // the tick writes the outcome first
     try { this.#commit(domain); } catch (e) {
       this.unwritten.add(domain);
       this.log?.(`tool: ${domain}: the commit failed (${e.message}); done again at the tick`);
@@ -370,7 +358,7 @@ export class ToolGate {
     if (!call) return;
     this.held.delete(domain);
     if (why === null) call.session.forget(call);
-    else call.session.reply(call, this.#unknown(call, `the server answered, and the store's COMMITTED could not be written: ${why}`));
+    else call.session.reply(call, this.#unknown(call, `the server answered, and ${this.store.owes(domain) ? 'the gate\'s record of the answer' : 'the store\'s COMMITTED'} could not be written: ${why}`));
     call.session.idle();
   }
 
@@ -378,7 +366,7 @@ export class ToolGate {
   lateResponse(domain, msg) {
     const rec = this.record(domain);
     if (!rec || rec.late_response_at) return;
-    this.#settle(domain, { ...this.#digestOf(domain, answerOf(msg)?.value ?? msg.result ?? null, 'late_response_digest'), late_response_at: this.now() });
+    this.store.patch(domain, { ...this.#digestOf(domain, answerOf(msg)?.value ?? msg.result ?? null, 'late_response_digest'), late_response_at: this.now() });
     this.log?.(`tool: ${rec.tool_name} (${domain}): the server's response came after RECONCILING: its digest is on the record, the store stays`);
   }
 
@@ -397,8 +385,7 @@ export class ToolGate {
     const rec = this.record(domain);
     let receipt;
     try {
-      const bytes = raw(rec.permit);
-      const permit = { bytes, payload: decode(decode(bytes)[2]) };
+      const permit = permitOf(rec);
       receipt = writeForgeReceipt({
         iss: this.iss, cp: this.cp, executorKey: this.executorKey, workloadId: this.workloadId, owner: this.ownerPin, issuerKey: this.issuerKey, policyBytes: this.policyBytes,
         mandateBytes: this.mandateBytes, mandateHistory: this.mandateHistory, receiptDir: this.receiptDir, now: this.now, rec, permit, outcome: 'REQUEST_DISPATCHED',
@@ -407,20 +394,21 @@ export class ToolGate {
       });
     } catch (e) { this.#receiptFailed(domain, `the receipt was not written: ${e.message}`); return; }
     if (receipt.verifier.exitCode !== 0) { this.#receiptFailed(domain, `the verifier reads the receipt ${receipt.path} with exit ${receipt.verifier.exitCode}`, receipt.path); return; }
-    this.#settle(domain, { state: 'receipted', receipt_path: receipt.path, receipt_error: null, material: null });
+    this.store.patch(domain, { state: 'receipted', receipt_path: receipt.path, receipt_error: null, material: null });
     this.log?.(`tool: ${rec.tool_name} (${domain}): the receipt ${receipt.path} (${rec.outcome})`);
   }
 
   #receiptFailed(domain, message, path = null) {
     const alerted = this.record(domain).receipt_alerted === true;
-    const rec = this.#settle(domain, { state: 'receipt_pending', receipt_error: message, receipt_path: path, receipt_alerted: true });
+    const rec = this.store.patch(domain, { state: 'receipt_pending', receipt_error: message, receipt_path: path, receipt_alerted: true });
     this.log?.(`tool: ${message}; retried at the next tick`);
     if (!alerted) this.#alert('tool_receipt_failed', { domain, tool_name: rec.tool_name, jti: rec.jti, message });
   }
 
-  /** The windows' ends, the retries, and the records a stop left behind. */
+  /** First the writes that are owed; then the windows' ends, the retries, and the records a stop left behind. */
   async tick() {
     const out = [];
+    this.store.write();
     for (const domain of Object.keys(this.store.records)) {
       const before = this.store.get(domain).state;
       try { this.#tickOne(domain); } catch (e) { this.log?.(`tool: ${domain}: ${e.message}`); }
@@ -431,10 +419,6 @@ export class ToolGate {
   }
 
   #tickOne(domain) {
-    if (this.owed.has(domain)) {
-      this.store.patch(domain, this.owed.get(domain));
-      this.owed.delete(domain);
-    }
     const rec = this.record(domain);
     const live = this.live.has(domain);
     if (rec.state === 'pending') {
@@ -445,12 +429,15 @@ export class ToolGate {
       // the outcome is durable: only the store's COMMITTED is missing
       if (rec.outcome) {
         this.#complete(domain);
-        if (this.now() >= rec.forwarded_at + this.responseWaitS) this.#stopHolding(domain, `it was tried for ${this.responseWaitS} s`);
+        if (this.now() >= this.#responseEnd(rec)) this.#stopHolding(domain, `it was tried until the end of the response window (${this.#responseEnd(rec) - rec.forwarded_at} s)`);
       } else if (!live) this.unobserved(domain, 'unobserved', 'the gate stopped before the response was durable');
-      else if (this.now() >= rec.forwarded_at + this.responseWaitS) this.unobserved(domain, 'unobserved', `no response within ${this.responseWaitS} s`);
-    } else if (rec.state === 'reconciling') this.#reconcileStore(rec);
+      else if (this.now() >= this.#responseEnd(rec)) this.unobserved(domain, 'unobserved', `no response within ${this.#responseEnd(rec) - rec.forwarded_at} s`);
+    } else if (rec.state === 'reconciling') { if (!this.store.owes(domain)) this.#reconcileStore(rec); }
     else if (rec.state === 'committed' || rec.state === 'receipt_pending') this.#receipt(domain);
   }
+
+  /** The end of the wait for a response: the window, and not after the Permit (one that waited for the client's lines has less left). */
+  #responseEnd(rec) { return Math.min(rec.forwarded_at + this.responseWaitS, permitOf(rec).payload.get(4)); }
 
   /** A consuming record after a stop, by the store's record of its jti. */
   #resume(rec) {
@@ -470,5 +457,6 @@ export class ToolGate {
     this.timer = null;
     await Promise.all([...this.sessions].map((s) => s.close('the gate stops')));
     await this.settled();
+    this.store.write();
   }
 }

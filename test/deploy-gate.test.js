@@ -325,3 +325,34 @@ test('MIP-CONF-956 the decision on a deployment is human: a deploy Permit reques
     assert.match(p.body.get('hint'), /a deploy target takes no automatic Permit \(MIP-GIT-33\)/);
   });
 });
+
+test('MIP-CONF-1082 the deployment gate\'s Permit and its callback (fix-081, U-240): the TTL is 3600 s; a callback GitHub takes 1 s before the last send (60 s before the Permit\'s end) has a receipt the verifier reads with exit 0, published; 1 s after it the approved callback is not sent again: the callback is rejected, with one deploy_rejected alert (callback_window), the Permit stays consumed and no receipt is written', async () => {
+  for (const at of [3539, 3541]) {
+    await served(async ({ gw, d, svc }) => {
+      const { runId } = await deliverDeploy(gw);
+      const p = await requestDeployPermit(gw, d, svc, runId);
+      const permit = decode(decode(p.body.get('permit'))[2]);
+      assert.equal(permit.get(4) - permit.get(6), 3600);
+      const issued = gw.clock.t;
+      let down = true;
+      gw.mock.faults = { ...(gw.mock.faults ?? {}), refuse: (entry) => (down && entry.method === 'POST' && entry.path.endsWith('/deployment_protection_rule') ? 502 : null) };
+      assert.equal((await hand(d, runId, p.body.get('permit'), p.sealed.pkg)).body.get('state'), 'ATTEMPTED');
+      down = false;
+      gw.clock.t = issued + at;
+      await svc.deploy.tick();
+      const rec = svc.deploy.record(runId, ENV);
+      assert.equal(rec.state, at < 3540 ? 'consumed' : 'rejected');
+      assert.equal(rule(gw, runId).state, at < 3540 ? 'approved' : 'rejected');
+      assert.deepEqual(alertsOf(d, 'deploy_rejected').map((a) => a.detail.cause), at < 3540 ? [] : ['callback_window']);
+      assert.equal(receiptDirs(d).length, at < 3540 ? 1 : 0);
+      if (at < 3540) {
+        assert.ok(rec.published.bundle);
+        assert.equal(verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, receiptDirs(d)[0], 'bundle.cbor'))))).exitCode, 0);
+      } else {
+        await svc.deploy.tick();
+        assert.equal(rule(gw, runId).posts.filter((x) => x.state !== undefined).length, 1, 'nothing sent again');
+        assert.equal(svc.integ.iss.permits.get(rec.jti)?.activated, true, 'the Permit stays consumed');
+      }
+    });
+  }
+});

@@ -6,6 +6,9 @@ export const ISSUER_NAME = 'issuer.riftseal.test';
 export const CONTENT_TYPE = 'application/cbor';
 export const LEEWAY = 30; // MIP-OBJ-4
 export const PERMIT_MAX_TTL = 3600; // MIP-OBJ-4
+/** fix-081 (U-240): what a gate's Permit lives beyond the gate's own window, and the longest window a gate can have with it. */
+export const WINDOW_MARGIN_S = 60;
+export const GATE_WINDOW_MAX_S = PERMIT_MAX_TTL - WINDOW_MARGIN_S;
 export const BREAK_GLASS_MAX_SECONDS = 15 * 60; // MIP-PROTO-35
 export const MIN_NONCE = 16; // MIP-DEF-20, MIP-PROTO-42: at least 128 bits
 /** MIP-PROTO-35 (MIP 1.2an): the closed list of break-glass reason codes. */

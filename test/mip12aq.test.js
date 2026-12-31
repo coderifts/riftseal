@@ -23,7 +23,7 @@ import { writeReceipt } from '../src/executor/stub.js';
 import { decode } from '../src/cbor.js';
 import { validate } from './p11/json-subset.js';
 import { projectCddl } from './p11/cddl-projection.js';
-import { MIP_AQ_FILE, MIP_BF_FILE as MIP_AZ_FILE } from '../src/fixtures/mip-pin.js'; // fix-080: the current edition 1.2bf; tool-gate-1: the current edition 1.2be; gitea-gate-1: the current edition 1.2bd; fix-060: 1.2bc; hook-gate-1: 1.2bb; fix-050: 1.2ba
+import { MIP_AQ_FILE, MIP_BG_FILE as MIP_AZ_FILE } from '../src/fixtures/mip-pin.js'; // fix-081: the current edition 1.2bg; fix-080: the current edition 1.2bf; tool-gate-1: the current edition 1.2be; gitea-gate-1: the current edition 1.2bd; fix-060: 1.2bc; hook-gate-1: 1.2bb; fix-050: 1.2ba
 import { verifyBundle } from '../src/verifier/index.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
 import { T0 } from '../src/fixtures/build.js';
@@ -172,8 +172,8 @@ test('MIP-CONF-854: Adapter passport whose every field references an existing CO
   // MIP-CONF-871…889 too, path-scope-1's MIP-CONF-890, recovery-pin-1b's MIP-CONF-891, verifier-sweep-1's MIP-CONF-892 and mip-window-1's MIP-CONF-893 and MIP-CONF-894, render-hardening-1's MIP-CONF-895, semakor-1's MIP-CONF-896 to 898; 1.2av: semakor-a-2's MIP-CONF-899 to 903, semakor-a-3b's MIP-CONF-904 to 909, semakor-a-4's MIP-CONF-910 to 914); the type check below stays on the Hungarian 1.2aq
   const text = read(MIP_AQ_FILE).toString('utf8');
   assert.deepEqual([...KNOWN_PASSPORT_TESTS].sort(), [...componentsOf(read(MIP_AZ_FILE).toString('utf8')).keys()].sort());
-  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866', 'MIP-CONF-867', 'MIP-CONF-868', 'MIP-CONF-869', 'MIP-CONF-870', ...Array.from({ length: 196 }, (_, i) => `MIP-CONF-${871 + i}`)].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
-  assert.equal(KNOWN_PASSPORT_TESTS.size, 960); // fix-080 (1.2bf) MIP-CONF-1055…1066; tool-gate-1, tool-gate-2 and release-080-prep (1.2be) MIP-CONF-1027…1054; gitea-gate-1 (1.2bd) MIP-CONF-1007…1026; fix-060 (1.2bc) MIP-CONF-995…1006; hook-gate-1 and hook-gate-2 (1.2bb) MIP-CONF-968…994; fix-050 (1.2ba) MIP-CONF-957…967; release-030-prep: 1.2aw adds MIP-CONF-915…926; t6b-sidecar (1.2ax) MIP-CONF-927…931, t6d-sidecar-verify MIP-CONF-932…941; fix-041 (1.2ay) MIP-CONF-942…946; deploy-gate-1 (1.2az) MIP-CONF-947…956
+  assert.deepEqual([...KNOWN_PASSPORT_TESTS].filter((id) => !['MIP-CONF-857', 'MIP-CONF-858', 'MIP-CONF-859', 'MIP-CONF-860', 'MIP-CONF-861', 'MIP-CONF-862', 'MIP-CONF-863', 'MIP-CONF-864', 'MIP-CONF-865', 'MIP-CONF-866', 'MIP-CONF-867', 'MIP-CONF-868', 'MIP-CONF-869', 'MIP-CONF-870', ...Array.from({ length: 215 }, (_, i) => `MIP-CONF-${871 + i}`)].includes(id)).sort(), [...componentsOf(text).keys()].filter((id) => id !== 'MIP-CONF-212').sort());
+  assert.equal(KNOWN_PASSPORT_TESTS.size, 979); // fix-081 (1.2bg) MIP-CONF-1067…1085; fix-080 (1.2bf) MIP-CONF-1055…1066; tool-gate-1, tool-gate-2 and release-080-prep (1.2be) MIP-CONF-1027…1054; gitea-gate-1 (1.2bd) MIP-CONF-1007…1026; fix-060 (1.2bc) MIP-CONF-995…1006; hook-gate-1 and hook-gate-2 (1.2bb) MIP-CONF-968…994; fix-050 (1.2ba) MIP-CONF-957…967; release-030-prep: 1.2aw adds MIP-CONF-915…926; t6b-sidecar (1.2ax) MIP-CONF-927…931, t6d-sidecar-verify MIP-CONF-932…941; fix-041 (1.2ay) MIP-CONF-942…946; deploy-gate-1 (1.2az) MIP-CONF-947…956
   // the 9 references of the built-in passports (7 distinct ids) are part of it, and each is named by a test
   const refs = Object.values(BUILTIN_PASSPORTS).flatMap((p) => p.get('fields').map((f) => f.get('test')));
   assert.deepEqual([refs.length, new Set(refs).size], [9, 7]);

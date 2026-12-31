@@ -94,9 +94,16 @@ export const MIP_BD_SHA256 = '0e054701bb9937876739bbeae6938dcbdba860771fe193c349
 export const MIP_BE_FILE = 'spec/mip/riftseal-mip-v1.2be.md';
 export const MIP_BE_SHA256 = '81f289f5dbc9006d66537a032bde11d9e80bd461f0afad2ee98700b537eec96d';
 // MIP 1.2bf (fix-080): the wording of the tool gate's rules after the review of 0.8.0 (changes12bf.py over 1.2be, the 1.2be annex frozen
-// from the v0.8.0 tag), the default layer of the generator: MIP-TOOL-4, MIP-TOOL-5, MIP-TOOL-7, MIP-TOOL-8, U-239 and
+// from the v0.8.0 tag), the default layer of the generator until fix-081: MIP-TOOL-4, MIP-TOOL-5, MIP-TOOL-7, MIP-TOOL-8, U-239 and
 // MIP-CONF-1055…1066, no new rule. The P11 meta test, the CONF coverage, the known CONF id module, the README numbers and the 5.1 table
 // reader read it; the 1.2be pin above is the reproduction target of MIP_LAYER=12be. The README "Implements MIP" line and the package
-// description name 1.2bf.
+// description named 1.2bf in 0.8.1.
 export const MIP_BF_FILE = 'spec/mip/riftseal-mip-v1.2bf.md';
 export const MIP_BF_SHA256 = 'b8c2651c44e4bbea3ba410b9c5b67ed973155dec63aced1ad5f98af5cc2f3615';
+// MIP 1.2bg (fix-081): the window of a gate's Permit and what a failed record write leaves (changes12bg.py over 1.2bf, the 1.2bf annex
+// frozen from the v0.8.1 tag), the default layer of the generator: MIP-GIT-34, MIP-GIT-35, MIP-HOOK-4, MIP-HOOK-5, MIP-FORGE-4,
+// MIP-TOOL-4, MIP-TOOL-5, MIP-TOOL-7, U-239, U-240 and MIP-CONF-1067…1085, no new rule. The P11 meta test, the CONF coverage, the known
+// CONF id module, the README numbers and the 5.1 table reader read it; the 1.2bf pin above is the reproduction target of MIP_LAYER=12bf.
+// The README "Implements MIP" line and the package description name 1.2bg.
+export const MIP_BG_FILE = 'spec/mip/riftseal-mip-v1.2bg.md';
+export const MIP_BG_SHA256 = '7ddc23b05d462e58a1046baa71583f615696ae05085029b2a8ab80624ea19ae4';

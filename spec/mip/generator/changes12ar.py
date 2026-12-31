@@ -23,6 +23,7 @@ def annex_lines(main_text, codes=None):
     """Annex 18 in English: the error codes of src/ (without src/fixtures/) by area, the same grep and order as the 1.2aq annex.
     Without `codes` the frozen snapshot of 1.2ar (changes12aq.frozen_error_codes); changes12as passes the live grep."""
     codes = AQ.frozen_error_codes() if codes is None else codes
+    words = set(re.findall(r"\w+", main_text))  # fix-081: the text read once, not once per code (65 s of a layer's run)
     groups = {}
     for c, (first, n) in codes.items():
         groups.setdefault(AQ.area_of(first), []).append((c, first, n))
@@ -38,7 +39,7 @@ def annex_lines(main_text, codes=None):
     for g in sorted(groups):
         L += [f"**{g}** ({len(groups[g])})", "", "| Code | First file | Occurrences | MIP |", "|---|---|---|---|"]
         for c, first, n in sorted(groups[g]):
-            normative = "normative" if re.search(r"\b" + c + r"\b", main_text) else "—"
+            normative = "normative" if c in words else "—"
             L.append(f"| `{c}` | `{first}` | {n} | {normative} |")
         L.append("")
     return L

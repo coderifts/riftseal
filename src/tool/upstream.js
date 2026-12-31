@@ -41,7 +41,8 @@ export function resolveServer({ command, args, cwd }) {
 /** The upstream's environment: the four names of the serve's, then the environment file's variables. fix-080: a file others may read, or
  *  with any other mode bit than its owner's read and write, is refused (E_ENV). */
 export function upstreamEnv({ envFile = null, env = process.env }) {
-  const mode = envFile ? (statSync(envFile, { throwIfNoEntry: false })?.mode ?? 0) & 0o777 : 0;
+  let mode = 0;
+  if (envFile) try { mode = statSync(envFile).mode & 0o777; } catch (e) { throw new EnvFileError(`the environment file ${envFile} cannot be read (${e.code ?? e.message})`); }
   if (mode & ~0o600) throw new EnvFileError(`the environment file ${envFile} is 0${mode.toString(8)}, wider than 0600 (chmod 600 ${envFile})`);
   return { ...Object.fromEntries(BASE_ENV.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])), ...(envFile ? readEnvPath(envFile) : {}) };
 }

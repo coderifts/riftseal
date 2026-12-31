@@ -15,18 +15,22 @@
 //   receipted only with the verifier's exit 0; else it stays receipt_pending with one hook_receipt_failed alert. A pending record past
 //   its window at the tick gets the hook_rejected alert of a refusal. A pending file that cannot be read stops the service
 //   (E_STORE_FILE): the store's ATTEMPTED records would not go on. The tick leaves alone the records a call is working on.
+// fix-081 (review-081, MIP 1.2bg): the gate goes by its records' intent (src/owed-records.js): a write that fails is owed to the tick,
+//   which writes first. The consumption, and the store's COMMITTED of an observed Post, wait for the record on the disk; an alert waits
+//   for the write that marks it. The Permit's TTL is the window and 60 s (U-240), so a Post within the window has a valid receipt.
 // The hook runs with the developer's rights from the developer's settings file; the developer can turn it off (disableAllHooks, the
 // entry removed), and the gate does not measure that (MIP-HOOK-6): the receipt is `enforcement: observe`, `proves: decision`.
 import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { decode, encode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
-import { writeDurable } from '../durable-file.js';
 import { hookBinding, sealPackage } from '../executor/package.js';
 import { activationEvidence } from '../executor/receipt.js';
 import { permitRequest } from '../executor/stub.js';
 import { targetScopeHash } from '../issuer/activation.js';
+import { GATE_WINDOW_MAX_S } from '../issuer/constants.js';
 import { Rejection } from '../issuer/rejection.js';
+import { OwedRecords } from '../owed-records.js';
 import { descriptorOf, newestBuiltin, translatorDigest } from '../xlt/registry.js';
 import { pinnedRegistry } from '../xlt/pinned.js';
 import { canonicalPath, hookCall, hookTargetScope, HookInputError, readHookInput } from './input.js';
@@ -34,10 +38,10 @@ import { hookRecord, keyClassOf, responseDigest, writeHookReceipt } from './rece
 
 export const HOOK_PENDING_FILE = 'hook-pending.json';
 export const HOOK_POINT_ID = 'cp-hook-1';
-/** MIP-HOOK-5: the service's window for a decision, RIFTSEAL_HOOK_WAIT_S, default 300 s, 1 to 3600 (the Permit TTL's ceiling). */
+/** MIP-HOOK-5: the service's window for a decision, RIFTSEAL_HOOK_WAIT_S, default 300 s, 1 to 3540 (the Permit TTL's ceiling less 60 s). */
 export const HOOK_WAIT_VAR = 'RIFTSEAL_HOOK_WAIT_S';
 export const HOOK_WAIT_DEFAULT_S = 300;
-export const HOOK_WAIT_MAX_S = 3600;
+export const HOOK_WAIT_MAX_S = GATE_WINDOW_MAX_S;
 /** MIP-HOOK-5: the settings entry's timeout is at least the window and this margin. */
 export const HOOK_TIMEOUT_MARGIN_S = 30;
 const HOOK = newestBuiltin('hook');
@@ -97,7 +101,7 @@ export class HookService {
     this.pollS ??= 1;
     this.sleep ??= (ms) => new Promise((r) => setTimeout(r, ms));
     this.workspace = canonicalPath(o.workspace, 'the workspace');
-    this.records = this.#load();
+    this.pending = new OwedRecords({ file: o.file, records: this.#load(), log: (t) => this.log?.(`hook: ${t}`) });
     this.alerts = [];
     // fix-060: the records a call (a PreToolUse) or a tick's step is working on; the tick leaves them alone until it ends
     this.held = new Set();
@@ -127,16 +131,18 @@ export class HookService {
     return v;
   }
 
-  #save() { if (this.file) writeDurable(this.file, `${JSON.stringify(this.records)}\n`); }
+  get records() { return this.pending.records; }
 
-  #put(rec) { this.records = { ...this.records, [rec.domain]: rec }; this.#save(); return rec; }
+  #put(rec) { return this.pending.put(rec); }
 
-  #patch(domain, fields) { return this.#put({ ...this.records[domain], ...fields }); }
+  #patch(domain, fields) { return this.pending.patch(domain, fields); }
 
-  #alert(kind, detail) {
-    const entry = { kind, detail, at: this.now() };
-    this.alerts = [...this.alerts, entry];
-    this.alert?.(kind, detail);
+  /** One alert of a record, once the write that marks it is durable. */
+  #alert(domain, kind, detail) {
+    this.pending.whenWritten(domain, () => {
+      this.alerts = [...this.alerts, { kind, detail, at: this.now() }];
+      this.alert?.(kind, detail);
+    });
   }
 
   record(sessionId, toolUseId) { return Object.values(this.records).find((r) => r.session_id === sessionId && r.tool_use_id === toolUseId) ?? null; }
@@ -228,7 +234,7 @@ export class HookService {
   /** A refusal: the record refused, one hook_rejected alert, exit 2 with permissionDecision deny. */
   #refuse(domain, cause, reason) {
     const rec = this.#patch(domain, { state: 'refused', reason: cause, refused_at: this.now() });
-    this.#alert('hook_rejected', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, cause, message: reason });
+    this.#alert(domain, 'hook_rejected', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, cause, message: reason });
     this.log?.(`hook: ${rec.tool_name} ${rec.tool_use_id} refused: ${reason}`);
     return denial(reason);
   }
@@ -241,6 +247,7 @@ export class HookService {
     const evidence = activationEvidence({ jti: permit.payload.get(7), aud: permit.payload.get(3), iat: this.now(), packageDigest: permit.payload.get('package_digest'), consumptionPointId: HOOK_POINT_ID, targetScopeHash: tsh, nonce: new Uint8Array(randomBytes(32)) }, this.executorKey);
     // the record names the jti before the store's write, so that after a stop the tick finds the store's record (fix-060)
     this.#patch(domain, { state: 'consuming', jti, permit: hex(permit.bytes) });
+    if (this.pending.owes(domain)) return this.#refuse(domain, 'gate', `the gate cannot write its record (${this.pending.failure?.message}): the Permit is not consumed`);
     const r = await this.cp.consume({
       permitBytes: permit.bytes, permit: permit.payload, evidence, targetScopeHash: tsh, ownTargetScope: own, check: 'consume', runId: null, git: null, targetKind: 'hook',
       effect: async () => ({ deferred: true }),
@@ -277,10 +284,15 @@ export class HookService {
   /** An attempted record with its observed outcome: the store's COMMITTED (unless it is there), the record committed, the receipt. */
   async #commitObserved(domain) {
     const rec = this.records[domain];
+    if (this.pending.owes(domain)) {
+      this.log?.(`hook: ${rec.tool_use_id}: the observed outcome is not on the disk yet; the tick writes it and then commits`);
+      return { exit: 0, stdout: '', stderr: '' };
+    }
     const jti = raw(rec.jti);
     const stored = this.cp.store.lastStateOf(jti);
     if (stored === 'ATTEMPTED') this.cp.store.commit(jti, { outcome: 'REQUEST_DISPATCHED' }, this.cp.lease());
-    else if (stored !== 'COMMITTED') {
+    else if (stored === 'COMMITTED') this.cp.store.check(this.cp.lease()); // one whose write failed is in the store's memory alone: written again
+    else {
       this.log?.(`hook: ${rec.tool_use_id}: the store's record of jti ${rec.jti} is ${stored}; left for the operator`);
       return { exit: 0, stdout: '', stderr: '' };
     }
@@ -321,24 +333,25 @@ export class HookService {
     this.log?.(`hook: ${message}; retried at the next tick`);
     if (rec.receipt_alerted) return;
     this.#patch(domain, { receipt_alerted: true });
-    this.#alert('hook_receipt_failed', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, path: rec.receipt_path ?? null, message });
+    this.#alert(domain, 'hook_receipt_failed', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, path: rec.receipt_path ?? null, message });
   }
 
   /**
-   * The window's end and the retries: a consumed call without its Post within the window after the consumption is RECONCILING with
+   * First the writes that are owed; then the window's end and the retries: a consumed call without its Post within the window after the consumption is RECONCILING with
    * one hook_unobserved alert; a receipt not written is written again. fix-060: a record goes on by the store's record of its jti
    * (a consuming record, an attempted one whose Post was observed, a committed one without its receipt), a pending record past its
    * window is refused with one hook_rejected alert, and the records a call is working on are left alone.
    */
   async tick() {
     const out = [];
+    this.pending.write();
     for (const domain of Object.keys(this.records)) {
       if (this.held.has(domain)) continue;
       this.held.add(domain);
       try {
         const r = await this.#tickOne(domain);
         if (r) out.push({ domain, state: r });
-      } finally { this.held.delete(domain); }
+      } catch (e) { this.log?.(`hook: ${domain}: ${e.message}`); } finally { this.held.delete(domain); }
     }
     return out;
   }
@@ -359,7 +372,7 @@ export class HookService {
       if (this.now() < rec.attempted_at + this.waitS) return null;
       if (stored === 'ATTEMPTED') this.cp.store.reconcile(jti, this.cp.lease());
       this.#patch(domain, { state: 'reconciling', outcome: 'unobserved' });
-      this.#alert('hook_unobserved', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, message: `no PostToolUse or PostToolUseFailure within ${this.waitS} s after the consumption: RECONCILING` });
+      this.#alert(domain, 'hook_unobserved', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, message: `no PostToolUse or PostToolUseFailure within ${this.waitS} s after the consumption: RECONCILING` });
       return 'RECONCILING';
     }
     if (rec.state === 'pending' && this.now() >= rec.deadline) {
@@ -384,6 +397,7 @@ export class HookService {
       return 'REFUSED';
     }
     if (state === 'ATTEMPTED') {
+      this.cp.store.check(this.cp.lease()); // one whose write failed is in the store's memory alone: written again first
       const at = stored.get('attempted_at');
       this.#patch(rec.domain, { state: 'attempted', attempted_at: Number.isSafeInteger(at) ? at : this.now() });
       this.log?.(`hook: ${rec.tool_name} ${rec.tool_use_id}: the consumption of jti ${rec.jti} is ATTEMPTED in the store; the record is attempted`);
@@ -397,5 +411,6 @@ export class HookService {
 
   start(intervalS = 15) { this.timer = setInterval(() => { this.tick().catch((e) => this.log?.(`hook: ${e.message}`)); }, intervalS * 1000); this.timer.unref?.(); }
 
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  /** The ticks end; what is owed is tried once more. */
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; this.pending.write(); }
 }

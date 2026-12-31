@@ -338,7 +338,9 @@ function packageState(iss, req, d) {
 function buildPermit(iss, req, d, decision) {
   const now = iss.now();
   // MIP-PROTO-35: a break-glass Permit is valid at most for the approved duration (and 15 minutes), regardless of profile
-  const ttl = decision.breakGlassDuration ? Math.min(iss.config.permitTtl, decision.breakGlassDuration, BREAK_GLASS_MAX_SECONDS) : iss.config.permitTtl;
+  // fix-081 (U-240): the deployment gate and the merge queue share the hosted issuer and have windows of their own
+  const own = (isDeployTarget(req.get('target_scope')) ? iss.config.deployPermitTtl : null) ?? iss.config.permitTtl;
+  const ttl = decision.breakGlassDuration ? Math.min(own, decision.breakGlassDuration, BREAK_GLASS_MAX_SECONDS) : own;
   const jti = iss.config.newJti ? iss.config.newJti() : new Uint8Array(randomBytes(16)); // the deterministic vector generator may inject it
   const payload = new Map([
     [1, ISSUER_NAME], [3, req.get('aud')], [7, jti], [6, now], [5, now], [4, now + ttl], [8, req.get('cnf')],

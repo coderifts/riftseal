@@ -122,11 +122,11 @@ test('MIP-CONF-1029 a declined call: a tool result with isError whose text names
   });
 });
 
-test('MIP-CONF-1030 the window (RIFTSEAL_TOOL_WAIT_S, default 300, 1 to 900): no decision within it is the refusal with the envelope and nothing is consumed; every 30 s of the wait a notifications/progress goes out on the call\'s token with an increasing value below 0, and none without a token; the tick ends the window of a call whose approver never answers; the response window takes 1 to 86400, default 1800 (MIP-TOOL-4, MIP-TOOL-5)', async () => {
+test('MIP-CONF-1030 the window (RIFTSEAL_TOOL_WAIT_S, default 300, 1 to 900): no decision within it is the refusal with the envelope and nothing is consumed; every 30 s of the wait a notifications/progress goes out on the call\'s token with an increasing value below 0, and none without a token; the tick ends the window of a call whose approver never answers; the response window takes 1 to 3540 (fix-081), default 1800 (MIP-TOOL-4, MIP-TOOL-5)', async () => {
   const { toolWaitOf, toolResponseWaitOf } = await import('../src/tool/service.js');
-  assert.deepEqual([toolWaitOf(undefined), toolWaitOf('900'), toolResponseWaitOf(''), toolResponseWaitOf('86400')], [300, 900, 1800, 86400]);
+  assert.deepEqual([toolWaitOf(undefined), toolWaitOf('900'), toolResponseWaitOf(''), toolResponseWaitOf('3540')], [300, 900, 1800, 3540]);
   for (const bad of ['0', '901', '1.5', 'x']) assert.throws(() => toolWaitOf(bad), /RIFTSEAL_TOOL_WAIT_S must be a whole number of seconds from 1 to 900/);
-  assert.throws(() => toolResponseWaitOf('86401'), /RIFTSEAL_TOOL_RESPONSE_WAIT_S must be a whole number of seconds from 1 to 86400/);
+  assert.throws(() => toolResponseWaitOf('3541'), /RIFTSEAL_TOOL_RESPONSE_WAIT_S must be a whole number of seconds from 1 to 3540/);
   await withWorld({ waitS: 100, approver: { mode: 'never' } }, async (tw, c) => {
     denied(await c.call(toolCall(7, 'echo', {}, { token: 'tok-7' })), /no decision within 100 s/);
     const progress = c.got.filter((m) => m.method === 'notifications/progress').map((m) => m.params);
@@ -281,7 +281,7 @@ test('MIP-CONF-1034 the server\'s end and a failed write: a sent call is RECONCI
   await withWorld({}, async (tw, c) => {
     c.send(toolCall(42, 'hold'));
     await c.until(() => c.up.held.length);
-    c.up.write({ jsonrpc: '2.0', id: 42 });
+    c.up.write({ jsonrpc: '2.0', id: 42, result: null });
     assert.match(c.answer(42).result.content[0].text, /result unknown: the server's answer has neither a result nor an error/);
     assert.equal(tw.stateOf(tw.records()[0]), 'RECONCILING');
     assert.equal(tw.records()[0].material, null, 'an ended record does not keep the content');

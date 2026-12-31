@@ -1,8 +1,8 @@
 // gitea-gate-1 (MIP 1.2bd, MIP-FORGE-1…MIP-FORGE-8): the platform-independent core of a forge gate, an internal interface (not a
 // public API): what a gate on a forge's required status check needs whatever the forge is, taken out of the patterns of the
 // deployment gate (src/executor/github-hook/deploy-gate.js) and the hook gate (src/hook/service.js), which stay as they are:
-//   PendingRecords      the gate's records in one JSON file next to the store, written durably (writeDurable) before the step they
-//                       lead; a file that cannot be read stops the gate (E_STORE_FILE); a held set keeps a tick off a record a call
+//   PendingRecords      the gate's records in one JSON file next to the store (src/owed-records.js: a write that fails is owed to the
+//                       tick); a file that cannot be read stops the gate (E_STORE_FILE); a held set keeps a tick off a record a call
 //                       is working on
 //   sealForge           the package over the git binding (MIP-GIT-9: ['git', repository_id, ref, parent_oid, tree_sha256]) with the
 //                       git/3 translator's descriptor and the record's atomicity domain
@@ -20,13 +20,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs
 import { join } from 'node:path';
 import { decode, encode } from '../cbor.js';
 import { verify as coseVerify } from '../cose.js';
-import { syncDir, writeDurable, writeSynced } from '../durable-file.js';
+import { syncDir, writeSynced } from '../durable-file.js';
 import { gitBinding, sealPackage } from '../executor/package.js';
 import { activationEvidence, observeReceiptPayload, signReceipt } from '../executor/receipt.js';
 import { assembleBundle, permitRequest } from '../executor/stub.js';
 import { signSidecar, SIDECAR_FILE } from '../executor/github-hook/sidecar.js';
 import { targetScopeHash } from '../issuer/activation.js';
 import { Rejection } from '../issuer/rejection.js';
+import { OwedRecords } from '../owed-records.js';
 import { verifyBundle } from '../verifier/index.js';
 import { bundleFileBytes, bundleFiles, loadBundleFile, BUNDLE_FILE_NAME } from '../verifier/bundle-file.js';
 import { descriptorOf, newestBuiltin, translatorDigest } from '../xlt/registry.js';
@@ -42,10 +43,9 @@ export class ForgeStateError extends Error {
 }
 
 /** The gate's records, keyed by their atomicity domain, in one JSON file written durably. */
-export class PendingRecords {
-  constructor(file) {
-    this.file = file;
-    this.records = PendingRecords.#load(file);
+export class PendingRecords extends OwedRecords {
+  constructor(file, log = null) {
+    super({ file, records: PendingRecords.#load(file), log });
     this.held = new Set();
   }
 
@@ -58,21 +58,6 @@ export class PendingRecords {
     }
     return v;
   }
-
-  get(key) { return this.records[key] ?? null; }
-
-  all() { return Object.values(this.records); }
-
-  /** fix-080 (review-080): the memory changes after the durable write; a write that throws leaves the record as it was. */
-  put(rec) {
-    const next = { ...this.records, [rec.domain]: rec };
-    if (this.file) writeDurable(this.file, `${JSON.stringify(next)}\n`);
-    this.records = next;
-    return rec;
-  }
-
-  /** The record as it is now with `fields` over it. */
-  patch(key, fields) { return this.put({ ...this.records[key], ...fields }); }
 
   /** `fn` with the record held; a record another call holds is not touched (null). */
   async hold(key, fn) {
@@ -151,8 +136,14 @@ export async function consumeForge({ cp, permit, executorKey, pointId, ownTarget
   return cp.consume({ permitBytes: permit.bytes, permit: permit.payload, evidence, targetScopeHash: tsh, ownTargetScope, check: 'consume', runId: null, git: null, targetKind, effect });
 }
 
+/** A record's Permit (`permit`, hex): { bytes, payload }. */
+export const permitOf = (rec) => { const bytes = raw(rec.permit); return { bytes, payload: decode(decode(bytes)[2]) }; };
+
 /** The store's state of a jti (hex), or null without a record. */
 export const storeStateOf = (cp, jtiHex) => (jtiHex ? cp.store.recordOf(raw(jtiHex))?.get?.('state') ?? null : null);
+
+/** Whether the Permit has a receipt directory already (written before a stop, or before its mark on the record). */
+export const receiptWritten = (receiptDir, permitBytes) => existsSync(receiptDir) && Boolean(receiptOfPermit(receiptDir, receiptDirsOf(receiptDir), permitBytes));
 
 /**
  * One receipt directory receipts/<seq>-<sha256> under `receiptDir`: receipt.cose, permit.cose, countersignature.cose,

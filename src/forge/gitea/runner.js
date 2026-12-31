@@ -20,6 +20,7 @@ import { join, isAbsolute } from 'node:path';
 import { Issuer } from '../../issuer/issuer.js';
 import { activateInProcess } from '../../issuer/activation.js';
 import { createIssuerServer } from '../../issuer/server.js';
+import { PERMIT_MAX_TTL } from '../../issuer/constants.js';
 import { signerOf } from '../../issuer/github/runtime.js';
 import { LIVE_KEY_DIR } from '../../issuer/github/config.js';
 import { originIssue } from '../../approver/config.js';
@@ -34,7 +35,7 @@ import { canonicalRepoUrl, selfHostedScope } from '../../git-hook/scope.js';
 import { HOOK_FILES } from '../../hook/runner.js';
 import { ForgeStateError } from '../core.js';
 import { GiteaClient, spkiOf } from './client.js';
-import { GiteaGate, GITEA_CONTEXT, GITEA_PENDING_FILE, GITEA_POINT_ID, GITEA_WAIT_VAR, giteaWaitOf } from './service.js';
+import { GiteaGate, GITEA_CONTEXT, GITEA_OBSERVE_VAR, GITEA_PENDING_FILE, GITEA_POINT_ID, GITEA_WAIT_VAR, giteaObserveOf, giteaWaitOf } from './service.js';
 import { serveWebhook } from './webhook.js';
 
 export const GITEA_CONFIG_FILE = 'gitea-config.json';
@@ -85,7 +86,7 @@ export function protectionIssue(p, branch) {
 }
 
 /**
- * @param o { giteaDir, env (RIFTSEAL_GITEA_WAIT_S), now, log, approver (a test's agent API), transport (a test's Gitea transport),
+ * @param o { giteaDir, env (RIFTSEAL_GITEA_WAIT_S, RIFTSEAL_GITEA_OBSERVE_WINDOW_S), now, log, approver (a test's agent API), transport (a test's Gitea transport),
  *   sleep, listen (a test's listener override "127.0.0.1:0") } @returns { gate, server, issuerServer, address, close }
  */
 export async function startGiteaRunner(o) {
@@ -103,8 +104,8 @@ async function startHeld(o, config) {
   const dir = o.giteaDir;
   const log = o.log ?? (() => {});
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
-  let waitS;
-  try { waitS = giteaWaitOf(o.env?.[GITEA_WAIT_VAR]); } catch (e) { throw new GiteaRunnerError(e.message); }
+  let waitS; let observeWindowS;
+  try { waitS = giteaWaitOf(o.env?.[GITEA_WAIT_VAR]); observeWindowS = giteaObserveOf(o.env?.[GITEA_OBSERVE_VAR]); } catch (e) { throw new GiteaRunnerError(e.message); }
   const read = (f) => { try { return new Uint8Array(readFileSync(isAbsolute(f) ? f : join(dir, f))); } catch { throw new GiteaRunnerError(`${isAbsolute(f) ? f : join(dir, f)} cannot be read`); } };
   const key = (f) => { try { return createPrivateKey(readFileSync(join(dir, f))); } catch { throw new GiteaRunnerError(`the key ${f} cannot be read`); } };
   let ownerKey;
@@ -122,7 +123,7 @@ async function startHeld(o, config) {
   const iss = new Issuer({
     signer: issuerSigner, ownerKey, executorKeys: [executorSigner.coseKey], now,
     config: {
-      aud: config.aud, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [GITEA_POINT_ID]: { kind: 'gitea_gate', storeId: GITEA_STORE_ID } },
+      aud: config.aud, permitTtl: PERMIT_MAX_TTL, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [GITEA_POINT_ID]: { kind: 'gitea_gate', storeId: GITEA_STORE_ID } },
       rpId: config.approver.rp_id, profile: config.profile ?? 'team', ...(config.approver.origin ? { approvalOrigin: config.approver.origin } : {}),
     },
   });
@@ -173,7 +174,7 @@ async function startHeld(o, config) {
     gate = new GiteaGate({
       client, host, owner: config.owner, repo: config.repo, branch: config.branch, repositoryId, botLogin, targetScope, iss, cp, executorKey,
       executorKid: executorSigner.kid, workloadId: config.workload_id, approver, file: join(storeDir, GITEA_PENDING_FILE), receiptDir: join(dir, 'receipts'),
-      waitS, now, sleep: o.sleep, ownerPin: { coseKey: ownerCose, kid: thumbprint(ownerCose) }, issuerKey: issuerSigner, policyBytes, mandateBytes,
+      waitS, observeWindowS, now, sleep: o.sleep, ownerPin: { coseKey: ownerCose, kid: thumbprint(ownerCose) }, issuerKey: issuerSigner, policyBytes, mandateBytes,
       mandateHistory: existsSync(join(dir, GITEA_FILES.mandateHistory)) ? [read(GITEA_FILES.mandateHistory)] : [], htmlBase: repoUrl, receiptUrl: config.receipt_url ?? null, log,
     });
   } catch (e) {
@@ -190,7 +191,7 @@ async function startHeld(o, config) {
   const server = await serveWebhook(gate, { host: lh, port: Number(lp), secret });
   const address = `${lh}:${server.address().port}`;
   gate.start();
-  log(`gitea: serving ${config.owner}/${config.repo} ${config.branch} on ${config.server} (bot ${botLogin}, Repository.id ${repositoryId}); webhook on http://${address}; window ${waitS} s; store ${GITEA_STORE_ID}, writer epoch ${lease.epoch}, enforcement observe`);
+  log(`gitea: serving ${config.owner}/${config.repo} ${config.branch} on ${config.server} (bot ${botLogin}, Repository.id ${repositoryId}); webhook on http://${address}; window ${waitS} s, receipt window ${observeWindowS} s; store ${GITEA_STORE_ID}, writer epoch ${lease.epoch}, enforcement observe`);
   return {
     gate, server, issuerServer, address, client, config,
     close: async () => {

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RP_ID } from '../src/fixtures/build.js';
 import { TOOL_FILE } from '../src/tool/receipt.js';
+import { fullDisk } from './p9/full-disk.js';
 import { ownerParts, toolCall, toolWorld, turn } from './p9/tool-world.js';
 
 const BIN = fileURLToPath(new URL('../bin/riftseal-tool.js', import.meta.url));
@@ -92,9 +93,10 @@ test('MIP-CONF-1042 a stop from the consumption on (S7, S8, S9, S10, S13 to S16)
     // S10: sent, no response
     lost(await run(() => {}, { tool: 'lost', until: (_tw, c) => c.up.received.length }), 'forwarding');
     // S13: the response came, its outcome is not durable: the client does not get it as a result
-    const s13 = await run((tw) => { const patch = tw.gate.store.patch.bind(tw.gate.store); tw.gate.store.patch = (d, f) => { if (f.outcome) throw new Error('ENOSPC'); return patch(d, f); }; }, { until: (_tw, c) => c.answer(1) });
+    let disk = null;
+    const s13 = await run((tw) => { disk = fullDisk(tw.file, { when: (records) => records.some((r) => r.outcome) }); }, { until: (tw) => tw.records()[0]?.outcome, between: () => disk.close() });
     lost(s13, 'forwarding');
-    assert.match(s13.c.answer(1).result.content[0].text, /dispatched, result unknown: the gate failed: ENOSPC/);
+    assert.equal(s13.c.answer(1), null, 'fix-081: the client waits for the durable outcome');
     // a stop between the record's reconciling and the store's RECONCILING
     const half = await run((tw) => overCp(tw, { store: over(tw.cp.store, { reconcile: () => { throw new Error('stopped'); } }) }), { tool: 'epipe', until: (tw) => tw.records()[0]?.state === 'reconciling' });
     assert.equal(storeOf(half.tw, half.rec), 'RECONCILING');

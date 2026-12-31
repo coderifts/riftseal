@@ -12,7 +12,8 @@ import { decode, encode } from '../../src/cbor.js';
 import { approverRequest } from '../../src/approver/approval.js';
 import { assertionRecord } from '../../src/fixtures/build.js';
 import { signObject } from '../../src/fixtures/bundle-build.js';
-import { HookService, HOOK_PENDING_FILE, HOOK_POINT_ID } from '../../src/hook/service.js';
+import { HookService, HOOK_PENDING_FILE, HOOK_POINT_ID, HOOK_WAIT_DEFAULT_S } from '../../src/hook/service.js';
+import { gatePermitTtl } from '../../src/issuer/issuer.js';
 import { hookTargetScope } from '../../src/hook/input.js';
 import { serveHookGate } from '../../src/hook/ipc.js';
 import { BUILTINS, translatorDigest } from '../../src/xlt/registry.js';
@@ -73,7 +74,7 @@ export function hookWorld(o = {}) {
   mkdirSync(join(hookDir, 'store'), { recursive: true });
   const w = makeWorld({
     policy: (p) => (o.policy ?? ((x) => x))(HOOK_POLICY(p)), mandate: o.mandate,
-    config: { consumptionPoints: { [HOOK_POINT_ID]: { kind: 'hook_gate', storeId: 'exec-store-1' } }, ...(o.config ?? {}) },
+    config: { consumptionPoints: { [HOOK_POINT_ID]: { kind: 'hook_gate', storeId: 'exec-store-1' } }, permitTtl: gatePermitTtl(o.waitS ?? HOOK_WAIT_DEFAULT_S), ...(o.config ?? {}) },
   });
   const cp = consumptionPoint(w, w.store, () => w.lease, { id: HOOK_POINT_ID, targetScope: hookTargetScope({ workspace, toolName: '' }) });
   const hw = { ...w, w, home, workspace, hookDir, cp };

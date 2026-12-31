@@ -83,18 +83,18 @@ test('MIP-CONF-984 bin/riftseal-hook.js over a real unix socket: pre and post as
   } finally { await hw.close(); }
 });
 
-test('MIP-CONF-985 the settings entry and the window (MIP-HOOK-5): type command, onFailure "block" and a timeout of at least the window + 30 s, else the reason; RIFTSEAL_HOOK_WAIT_S is 1 to 3600, default 300', () => {
+test('MIP-CONF-985 the settings entry and the window (MIP-HOOK-5): type command, onFailure "block" and a timeout of at least the window + 30 s, else the reason; RIFTSEAL_HOOK_WAIT_S is 1 to 3540 (fix-081), default 300', () => {
   const ok = { type: 'command', command: 'node riftseal-hook.js pre --hook-dir /h', onFailure: 'block', timeout: 330 };
   assert.equal(hookSettingsIssue(ok), null);
-  assert.equal(hookSettingsIssue({ ...ok, timeout: 3630 }, 3600), null);
+  assert.equal(hookSettingsIssue({ ...ok, timeout: 3570 }, 3540), null);
   assert.equal(hookSettingsIssue({ ...ok, onFailure: undefined }), 'onFailure is undefined, not "block": a hook that times out or fails would not block the call');
   assert.equal(hookSettingsIssue({ ...ok, onFailure: 'continue' }), 'onFailure is "continue", not "block": a hook that times out or fails would not block the call');
   assert.equal(hookSettingsIssue({ ...ok, timeout: 329 }), 'timeout is 329, not at least the window 300 s + 30 s');
   assert.equal(hookSettingsIssue({ ...ok, timeout: undefined }), 'timeout is undefined, not at least the window 300 s + 30 s');
   assert.equal(hookSettingsIssue({ ...ok, type: 'http' }), 'type is "http", not "command"');
   assert.equal(hookSettingsIssue({ ...ok, async: true }), 'an async hook cannot block the call');
-  assert.deepEqual([hookWaitOf(undefined), hookWaitOf(''), hookWaitOf('1'), hookWaitOf('3600')], [HOOK_WAIT_DEFAULT_S, 300, 1, HOOK_WAIT_MAX_S]);
-  for (const bad of ['0', '3601', '-5', '1.5', 'x', '060']) assert.throws(() => hookWaitOf(bad), /RIFTSEAL_HOOK_WAIT_S must be a whole number of seconds from 1 to 3600/, bad);
+  assert.deepEqual([hookWaitOf(undefined), hookWaitOf(''), hookWaitOf('1'), hookWaitOf('3540')], [HOOK_WAIT_DEFAULT_S, 300, 1, HOOK_WAIT_MAX_S]);
+  for (const bad of ['0', '3541', '-5', '1.5', 'x', '060']) assert.throws(() => hookWaitOf(bad), /RIFTSEAL_HOOK_WAIT_S must be a whole number of seconds from 1 to 3540/, bad);
 });
 
 test('MIP-CONF-986 the receipt\'s ceiling (MIP-HOOK-6): with a clean inventory at issuance and at consumption the receipt still has writers_outside_executor_at_consumption null, no INVENTORY_CLEAN, OBSERVE_ONLY, assurance observe, enforcement observe and proves decision', async () => {
@@ -152,7 +152,7 @@ test('MIP-CONF-988 the runner from a hook directory (riftseal-hook serve): an in
     writeFileSync(join(dir, HOOK_FILES.executorKey), K.executor.privateKey.export({ type: 'pkcs8', format: 'pem' }));
     writeFileSync(join(dir, HOOK_FILES.policy), hw.policyBytes);
     writeFileSync(join(dir, HOOK_FILES.mandate), hw.mandateBytes);
-    await assert.rejects(start({ RIFTSEAL_HOOK_WAIT_S: '4000' }), /RIFTSEAL_HOOK_WAIT_S must be a whole number of seconds from 1 to 3600/);
+    await assert.rejects(start({ RIFTSEAL_HOOK_WAIT_S: '4000' }), /RIFTSEAL_HOOK_WAIT_S must be a whole number of seconds from 1 to 3540/);
     let ids = null;
     await assert.rejects(start(), (e) => { ids = /counter_id ([0-9a-f]+) and chain_id ([0-9a-f]+)/.exec(e.message); return /^E_REATTESTATION_REQUIRED: the store was provisioned now/.test(e.message); });
     writeFileSync(join(dir, HOOK_FILES.reattestation), reattestation(K.owner, { counterId: Buffer.from(ids[1], 'hex'), chainId: Buffer.from(ids[2], 'hex') }));
