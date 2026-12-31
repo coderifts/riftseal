@@ -78,6 +78,8 @@ export const receiptRetryWait = (n) => (n <= 1 ? 0 : Math.min(RECEIPT_RETRY_BASE
 /** A failure that does not change on its own: a named refusal (an E_ code) or a publication refusal marked final. */
 export const determinateFailure = (err) => err?.final === true || (typeof err?.code === 'string' && /^E_[A-Z0-9_]+$/.test(err.code));
 
+const NO_INGREDIENTS = 'the receipt was not written: its ingredients are missing (no entry in the observations file)';
+
 /**
  * audit-2 (H6), audit-3 F1 (H6b): why a push payload is not of the work repository (null: it is): its full name and its id must be
  * the scope's. A scope without an id matches no push (no check by the name alone; the hosted service reads the id at its start).
@@ -102,10 +104,11 @@ export class TransitionObserver {
    *   evidence (t6a-collect: { report ({ degraded, answered }) } to collect the evidence beside each receipt, evidence.js; null:
    *   none is collected and writeReceipt gets none; t6b-sidecar: sidecarUnpublished ({ jti, cause, message }), the alert),
    *   publishSidecar (t6b-sidecar: async { jti, bytes } → { url, commit, differs }, the sidecar beside the bundle; null: none),
+   *   alert (kind, detail) (fix-082: one merge_receipt_failed alert per record whose receipt is not written),
    *   faults { at (point) }: only for fault injection in tests (a crash between the steps of a transition) }
    */
-  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, publishSidecar = null, receiptJtis = null, evidence = null, faults = null }) {
-    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, publishSidecar, receiptJtis, evidence, faults });
+  constructor({ app, scope, cp, writeReceipt, now, pollS = OBSERVE_DEFAULTS.pollS, windowS = OBSERVE_DEFAULTS.windowS, file = null, enforceFor = () => false, log = () => {}, step = () => {}, publishReceipt = null, publishSidecar = null, receiptJtis = null, evidence = null, faults = null, alert = null }) {
+    Object.assign(this, { app, scope, cp, writeReceipt, now, pollS, windowS, file, enforceFor, log, step, publishReceipt, publishSidecar, receiptJtis, evidence, faults, alert });
     this.pending = new Map(); // jti hex → entry
     this.results = new Map(); // jti hex → the result (COMMITTED is replaced once its receipt is written)
     this.headResults = new Map(); // group head → the result
@@ -171,7 +174,11 @@ export class TransitionObserver {
       }
     }
     if (unknown.length) this.log(`transition: ${unknown.length} COMMITTED record(s) without an entry in ${this.file ?? 'the observations file'} (${unknown.join(', ')}): no receipt directory is known to this observer, so they are not resumed`);
+    // fix-082: no attempt is made for a record without its ingredients, so its one alert goes out here
+    const lacking = [...this.pending.values()].filter((e) => e.phase === RECEIPT_PENDING && !e.permit && !e.receipt_alerted);
+    for (const e of lacking) this.pending.set(e.jti, { ...e, receipt_alerted: true });
     this.#save();
+    for (const e of lacking) this.#receiptAlert(e, NO_INGREDIENTS);
     const resumed = [...this.pending.values()].filter((e) => e.phase === OBSERVING).length;
     if (resumed) this.log(`transition observation: ${resumed} pending activation(s) resumed with the rest of the ${this.windowS} s window`);
     if (missing) this.log(`transition observation: ${missing} ATTEMPTED record(s) without an entry in ${this.file ?? 'the observations file'} (${f.state}): observed through the ref; a COMMITTED stays receipt_pending, the receipt ingredients are missing`);
@@ -322,6 +329,20 @@ export class TransitionObserver {
     };
   }
 
+  /**
+   * fix-082 (review-082): the entry with the one alert of a receipt that is not written. The alert goes out after the write that marks
+   * it; when that write fails the entry stays without the mark, and the next attempt's write has the alert.
+   */
+  #putReceiptFailed(e, message) {
+    if (e.receipt_alerted) return this.#put(e);
+    let p;
+    try { p = this.#put({ ...e, receipt_alerted: true }); } catch (err) { this.pending.set(e.jti, e); throw err; }
+    this.#receiptAlert(p, message);
+    return p;
+  }
+
+  #receiptAlert(e, message) { this.alert?.('merge_receipt_failed', { jti: e.jti, head: e.head, message }); }
+
   /** One receipt attempt of a COMMITTED entry; a failure keeps it receipt_pending (retried on the next poll and after a restart). */
   async #receipt(e) {
     // hosted-sweep-1 (1): a receipt only for a COMMITTED store record (an entry receipt_pending over ATTEMPTED is a crash between the
@@ -335,18 +356,20 @@ export class TransitionObserver {
     if (!e.permit) {
       this.step('transition.receipt_pending');
       this.log(`transition: ${e.jti} (${e.head}) COMMITTED; the receipt ingredients are missing (no entry in the observations file), the receipt is not written`);
+      if (!e.receipt_alerted) this.#putReceiptFailed(e, NO_INGREDIENTS);
       return this.results.get(e.jti);
     }
     const attempt = (e.receipt_attempts ?? 0) + 1;
     const enforce = this.enforceFor(e);
     // t6a-collect: the evidence beside the receipt (not in it); the entry from here on carries it
-    let evidence;
+    let evidence; let written = false;
     if (this.evidence) ({ entry: e, evidence } = await this.#evidence(e));
     try {
       const permit = { bytes: raw(e.permit), payload: decode(decode(raw(e.permit))[2]) };
       const tip = oidBytes(e.head);
       if (!tip) throw newTipError(`the observed head of ${e.jti}: ${OID_REASON}`);
       const receipt = await this.writeReceipt({ permit, outcome: 'TRANSITION_OBSERVED', newTipOid: tip, observedVia: OBSERVED_VIA[e.observed_by] ?? null, enforcement: enforce ? 'required_check_post' : 'observe', prCount: e.pr_count, inventory: e.inventory, writers: e.writers ?? null, observation: { jti: e.jti, observed_by: e.observed_by, observed_at: e.observed_at, committed_at: e.committed_at }, ...(evidence ? { evidence } : {}) });
+      written = true;
       // t6a-collect: the evidence as written beside the receipt (with the trusted reading's observed_at_ms and time_error_bound)
       if (receipt.evidence) e = { ...e, evidence: receipt.evidence };
       const receiptDigest = createHash('sha256').update(receipt.bytes).digest('hex');
@@ -375,15 +398,16 @@ export class TransitionObserver {
       // hygiene-2 (1): a determinate failure stops at once; a transient one waits longer each time and stops after the maximum (and an
       // entry resumed once after a restart stops at its next failure)
       const named = determinateFailure(err);
+      const failed = `${written ? 'the receipt is written, what follows it is not' : 'the receipt was not written'}: ${err.message}`;
       if (named || attempt >= RECEIPT_MAX_ATTEMPTS || e.resumed_once) {
         const why = named ? 'a named refusal does not change on its own' : e.resumed_once ? 'the one attempt after the restart' : `${RECEIPT_MAX_ATTEMPTS} attempts`;
-        this.#put({ ...e, phase: RECEIPT_STOPPED, receipt_attempts: attempt, receipt_error: err.message, retry_at: undefined, resumed_once: undefined });
+        this.#putReceiptFailed({ ...e, phase: RECEIPT_STOPPED, receipt_attempts: attempt, receipt_error: err.message, retry_at: undefined, resumed_once: undefined }, failed);
         this.step('transition.receipt_stopped');
         this.log(`transition: the receipt of ${e.jti} (${e.head}) not written (attempt ${attempt}): ${err.message}; stopped as receipt_stopped (${why}); COMMITTED stands, a restart of the runtime tries it once more`);
         return this.#record(e, this.#committedResult(e, { receipt: null, enforce, receiptPending: true, receiptStopped: true, receiptError: err.message }), { done: false });
       }
       const wait = receiptRetryWait(attempt);
-      this.#put({ ...e, receipt_attempts: attempt, receipt_error: err.message, retry_at: wait ? this.now() + wait : undefined });
+      this.#putReceiptFailed({ ...e, receipt_attempts: attempt, receipt_error: err.message, retry_at: wait ? this.now() + wait : undefined }, failed);
       this.step('transition.receipt_pending');
       this.log(`transition: the receipt of ${e.jti} (${e.head}) not written (attempt ${attempt}): ${err.message}; COMMITTED stands, retried ${wait ? `in ${wait} s (attempt ${attempt + 1} of ${RECEIPT_MAX_ATTEMPTS})` : 'on the next poll'}`);
       return this.#record(e, this.#committedResult(e, { receipt: null, enforce, receiptPending: true, receiptError: err.message }), { done: false });

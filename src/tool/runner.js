@@ -9,7 +9,7 @@
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { gatePermitTtl, Issuer } from '../issuer/issuer.js';
+import { Issuer } from '../issuer/issuer.js';
 import { activateInProcess } from '../issuer/activation.js';
 import { createIssuerServer } from '../issuer/server.js';
 import { signerOf } from '../issuer/github/runtime.js';
@@ -125,7 +125,7 @@ export function toolIssuer({ dir, config, now, read, keys, responseWaitS = TOOL_
   const iss = new Issuer({
     signer: keys.issuerSigner, ownerKey, executorKeys: [keys.executorSigner.coseKey], now,
     config: {
-      aud: config.aud, permitTtl: gatePermitTtl(responseWaitS), enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: TOOL_STORE_ID } },
+      aud: config.aud, gateWindowS: responseWaitS, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: TOOL_STORE_ID } },
       rpId: config.approver.rp_id, profile: config.profile ?? 'team', ...(config.approver.origin ? { approvalOrigin: config.approver.origin } : {}),
     },
   });

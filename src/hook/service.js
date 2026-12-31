@@ -105,6 +105,7 @@ export class HookService {
     this.alerts = [];
     // fix-060: the records a call (a PreToolUse) or a tick's step is working on; the tick leaves them alone until it ends
     this.held = new Set();
+    this.unwritten = new Set(); // fix-082: the domains whose store RECONCILING may be in the store's memory alone
     // MIP-HOOK-9 (U-226): the issuer's material source is this service's pending record, written from the PreToolUse stdin
     this.iss.config = { ...this.iss.config, xlt: this.materialSource() };
   }
@@ -370,11 +371,12 @@ export class HookService {
         return null;
       }
       if (this.now() < rec.attempted_at + this.waitS) return null;
-      if (stored === 'ATTEMPTED') this.cp.store.reconcile(jti, this.cp.lease());
       this.#patch(domain, { state: 'reconciling', outcome: 'unobserved' });
+      this.#reconcileStore(domain);
       this.#alert(domain, 'hook_unobserved', { session_id: rec.session_id, tool_use_id: rec.tool_use_id, tool_name: rec.tool_name, jti: rec.jti, message: `no PostToolUse or PostToolUseFailure within ${this.waitS} s after the consumption: RECONCILING` });
       return 'RECONCILING';
     }
+    if (rec.state === 'reconciling') { this.#reconcileStore(domain); return null; }
     if (rec.state === 'pending' && this.now() >= rec.deadline) {
       // fix-060 (review-060 Note 4): the refusal of the window, with its hook_rejected alert, as a PreToolUse that is still waiting gives
       this.#refuse(domain, 'window', `no decision within ${this.waitS} s`);
@@ -386,6 +388,22 @@ export class HookService {
       return this.records[domain].state.toUpperCase();
     }
     return null;
+  }
+
+  /** fix-082 (the tool gate's pattern): the store's RECONCILING once the record is durable; one whose write failed is written again. */
+  #reconcileStore(domain) {
+    if (this.pending.owes(domain)) return;
+    const jti = raw(this.records[domain].jti);
+    const { store } = this.cp;
+    try {
+      const stored = store.lastStateOf(jti);
+      if (stored === 'ATTEMPTED') store.reconcile(jti, this.cp.lease());
+      else if (stored === 'RECONCILING' && this.unwritten.has(domain)) store.check(this.cp.lease());
+      this.unwritten.delete(domain);
+    } catch (e) {
+      this.unwritten.add(domain);
+      this.log?.(`hook: ${domain}: the store's RECONCILING failed (${e.message}); done again at the tick`);
+    }
   }
 
   /** fix-060 (review-060 Low 1, the pattern of the deployment gate's #resume): a consuming record by the store's record of its jti. */

@@ -124,7 +124,7 @@ export function writeHookReceipt(o) {
     return { path: at, payload: decode(decode(bytes)[2]), bytes, verifier: { exitCode: v.exitCode, output: v.output }, hook: JSON.parse(readFileSync(join(at, HOOK_FILE), 'utf8')), existing: true };
   }
   const chain = chainOf(o.receiptDir, dirs);
-  const kss = iss.latestKeyStatus();
+  const kss = iss.latestKeyStatus(permit.payload.get(4) - permit.payload.get(6));
   const kssId = decode(coseVerify(kss, o.issuerKey.publicKey).payload).get('snapshot_id');
   const payload = observeReceiptPayload({
     permit: permit.payload, outcome: 'REQUEST_DISPATCHED', iat: o.now(), displayDigest: new Uint8Array(Buffer.from(rec.display_digest, 'hex')),
@@ -137,7 +137,7 @@ export function writeHookReceipt(o) {
   const cs = iss.countersign(new Map([['mip_version', payload.get('mip_version')], ['receipt', bytes]]), { issuerVerified: [] });
   const bundle = assembleBundle({
     receipt: bytes, permit: permit.bytes, mandateBytes: o.mandateBytes, policyBytes: o.policyBytes, register: iss.keyRegisterObject(),
-    revocation: iss.revocationSnapshot(), keyStatus: [kss], countersignature: cs, owner: o.owner, issuer: o.issuerKey,
+    revocation: iss.revocationSnapshot(), keyStatus: iss.keyStatusSince(kss), countersignature: cs, owner: o.owner, issuer: o.issuerKey,
     mandateHistory: o.mandateHistory, asOf: { value: o.now(), source: 'nts' },
   });
   const v = verifyBundle(bundle);

@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { signObject } from '../../src/fixtures/bundle-build.js';
 import { serverIdentityOf } from '../../src/executor/package.js';
 import { ToolGate, TOOL_PENDING_FILE, TOOL_POINT_ID, TOOL_RESPONSE_WAIT_DEFAULT_S, toolTargetScope } from '../../src/tool/service.js';
-import { gatePermitTtl } from '../../src/issuer/issuer.js';
 import { BUILTINS, translatorDigest } from '../../src/xlt/registry.js';
 import { EMPTY_ROOT } from '../../src/store/soft/merkle.js';
 import { openFileStore } from '../../src/store/soft/file-store.js';
@@ -44,7 +43,7 @@ export function storeInFiles(w, dir, storeId) {
 export function toolWorld(o = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'rstl-')));
   mkdirSync(join(home, 'store'));
-  const w = makeWorld({ policy: (p) => (o.policy ?? ((x) => x))(TOOL_POLICY(p)), mandate: o.mandate, config: { consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: o.files ? 'tool-store-1' : 'exec-store-1' } }, permitTtl: gatePermitTtl(o.responseWaitS ?? TOOL_RESPONSE_WAIT_DEFAULT_S), ...(o.config ?? {}) } });
+  const w = makeWorld({ policy: (p) => (o.policy ?? ((x) => x))(TOOL_POLICY(p)), mandate: o.mandate, config: { consumptionPoints: { [TOOL_POINT_ID]: { kind: 'tool_gate', storeId: o.files ? 'tool-store-1' : 'exec-store-1' } }, gateWindowS: o.responseWaitS ?? TOOL_RESPONSE_WAIT_DEFAULT_S, ...(o.config ?? {}) } });
   const server = o.server ?? SERVER;
   if (o.files) Object.assign(w, storeInFiles(w, join(home, 'store'), 'tool-store-1'));
   const cp = consumptionPoint(w, w.store, () => w.lease, { id: TOOL_POINT_ID, targetScope: toolTargetScope({ identityHash: server.identityHash, toolName: '' }) });

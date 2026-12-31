@@ -1436,6 +1436,79 @@ test('MIP-CONF-1081 the merge queue\'s Permit stays 300 s (fix-081, U-240, live-
   }
 });
 
+test('MIP-CONF-1089 the merge queue: two receipts of one serve whose times are the Permit\'s TTL + 1 s apart are both read with exit 0 and published (fix-082, U-241)', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const got = [];
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => {
+      for (const n of [91, 92]) {
+        assert.equal((await prToCommit(gw, d, svc, n)).state, 'COMMITTED');
+        const r = [...svc.hook.observer.headResults.values()].at(-1);
+        const v = verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, receiptDirs(d).at(-1), 'bundle.cbor')))));
+        got.push([r.receiptInvalid ?? false, Boolean(r.receiptRef), v.exitCode, v.detail.reasons.map((x) => x.code)]);
+        gw.clock.t += 301;
+      }
+    });
+    assert.equal(run.code, 0, run.err);
+    assert.equal(receiptDirs(d).length, 2);
+    assert.deepEqual(got, [[false, true, 0, []], [false, true, 0, []]]);
+  });
+});
+
+test('MIP-CONF-1102 a receipt the merge queue cannot write (fix-082): one merge_receipt_failed alert for the record, also after further attempts and a restart; a receipt without its ingredients has one too (MIP-GIT-3)', async () => {
+  await runtimeWorld(async (gw, d) => {
+    const { head, jti } = await pendingActivation(gw, d, 93);
+    const failed = () => readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'merge_receipt_failed').map((a) => [a.detail.jti, a.detail.head]);
+    let on = true;
+    const faults = { at: (point) => { if (on && point === 'receipt:in-write') throw new Error('ENOSPC'); } };
+    const first = await commitRun(gw, d, head, { faults });
+    assert.deepEqual([first.result.receiptPending, failed()], [true, [[jti, head]]]);
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => { await svc.hook.observer.poll(); gw.clock.t += 3600; await svc.hook.observer.poll(); }, faults);
+    assert.equal(run.code, 0, run.err);
+    assert.equal(failed().length, 1);
+    on = false;
+  });
+  await runtimeWorld(async (gw, d) => {
+    const { head } = await pendingActivation(gw, d, 94);
+    writeFileSync(join(d.storeDir, 'observations.json'), 'garbage');
+    await commitRun(gw, d, head);
+    await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => { await svc.hook.observer.poll(); });
+    assert.equal(readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'merge_receipt_failed').length, 1);
+  });
+  // a COMMITTED record resumed without its entry: no attempt is made, the start has the one alert, a second start none
+  await runtimeWorld(async (gw, d) => {
+    const { head, jti } = await pendingActivation(gw, d, 97);
+    await commitRun(gw, d, head, { faults: { at: (point) => { if (point === 'receipt:in-write') throw new Error('ENOSPC'); } } });
+    rmSync(join(d.storeDir, 'observations.json'));
+    rmSync(join(d.storeDir, ALERTS_FILE));
+    for (let i = 0; i < 2; i += 1) assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async (svc) => { await svc.hook.observer.poll(); })).code, 0);
+    assert.deepEqual(readJsonl(join(d.storeDir, ALERTS_FILE)).filter((a) => a.kind === 'merge_receipt_failed').map((a) => [a.detail.jti, a.detail.message]), [[jti, 'the receipt was not written: its ingredients are missing (no entry in the observations file)']]);
+  });
+});
+
+test('MIP-CONF-1103 the merge queue\'s receipt at the Permit\'s end (fix-082): a merge seen 1 s before and 1 s after the end of the 300 s Permit has a published receipt read with exit 0 (the verifier\'s 30 s leeway; the end of it: MIP-CONF-1081); GET /v1/snapshots/key-status gives a new snapshot once the last is older than half of the TTL (MIP-GIT-3, U-240, U-241)', async () => {
+  for (const [at, number] of [[299, 95], [301, 96]]) {
+    await runtimeWorld(async (gw, d) => {
+      const { head } = await pendingActivation(gw, d, number);
+      gw.clock.t += at;
+      const { result } = await commitRun(gw, d, head);
+      const read = verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, receiptDirs(d)[0], 'bundle.cbor')))));
+      assert.deepEqual([result.state, read.exitCode, result.receiptInvalid ?? false, Boolean(result.receiptRef)], ['COMMITTED', 0, false, true], `${at} s`);
+    });
+  }
+  await runtimeWorld(async (gw, d) => {
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], async () => {
+      const get = async () => { const r = await agent(d, 'client-in-scope').call('GET', '/v1/snapshots/key-status'); assert.equal(r.status, 200); return decode(decode(r.body.get('object'))[2]); };
+      const a = await get();
+      gw.clock.t += 150;
+      const b = await get();
+      gw.clock.t += 1;
+      const c = await get();
+      assert.deepEqual([b.get('snapshot_id'), c.get('previous_snapshot_id'), c.get(6) - a.get(6)], [a.get('snapshot_id'), a.get('snapshot_id'), 151]);
+    });
+    assert.equal(run.code, 0, run.err);
+  });
+});
+
 /** audit-6 follow-up 1: `riftseal-provision book sign --runtime runtime` on the deployment (the owner's step), in this process. */
 async function bookSign(gw, d, faults = null) {
   let out = ''; let err = '';

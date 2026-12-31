@@ -298,14 +298,17 @@ directory, 130 / 143 on SIGINT / SIGTERM.
 - The approved callback is sent again until 60 s before the end of its Permit. After that the callback is `rejected` with "RiftSeal:
   the approval was not delivered before the end of its Permit" and one `deploy_rejected` alert (`callback_window`); the Permit stays
   consumed and there is no receipt (MIP-GIT-35, U-240).
-- Three alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`,
+- Four alerts in `runtime/store/alerts.jsonl`: `deploy_rejected` (the run, the environment and the cause: `declined`, `window`,
   `commit_unread` when the event's commit could not be read, `ref_unread` or `not_branch_head` for the head of the protected branch,
   `run_completed` or `run_missing` below, `callback_window` above), `deploy_receipt_invalid` (the verifier does not read the receipt with
-  exit 0: it is not published and the record is `receipt_invalid`) and `deploy_callback_failed` (a callback GitHub did not take, once per run; the callback is
+  exit 0: it is not published and the record is `receipt_invalid`), `deploy_receipt_failed` (the receipt was not written, once per
+  record: it is tried again at every tick) and `deploy_callback_failed` (a callback GitHub did not take, once per run; the callback is
   sent again with the same body until GitHub takes it or the end above, and the Permit stays consumed, MIP-GIT-35).
 - A callback GitHub does not take for a run that is gone (the GET of the run says `completed`, or answers 404) makes the record
   `rejected` and terminal: one `deploy_rejected` alert (`run_completed` or `run_missing`), and nothing is sent again. A Permit
   consumed for it stays consumed, and no `REQUEST_DISPATCHED` receipt is written.
+- A `deploy-pending.json` that cannot be read stops `serve` with `E_STORE_FILE` naming the file (exit 2), because its pending and
+  consumed deployments would not go on: restore the file, or move it away to start without them.
 - Two status reports per run and environment (a callback without `state`, MIP-GIT-37): "RiftSeal: awaiting an operator decision"
   when the pending record is made, and "RiftSeal: receipt bundle <url>" after the receipt; each at most 1024 characters.
 
@@ -760,9 +763,40 @@ again, there is no new App permission and no new event.
   be short, and a late merge is handled there: one seen more than 330 s after the issuance is COMMITTED, and
   its receipt is `receipt_invalid` and not published, as in 0.8.1.
 - Records of 0.8.1 keep their Permit of 300 s. A deployment whose approved callback GitHub had not taken
-  reads as late at the first tick: its callback is `rejected` with one alert. A dispatched pull request
+  reads as late at the first tick that comes more than 240 s after the Permit's issuance: its callback is
+  `rejected` with one alert. A tick before that sends it again. A dispatched pull request
   whose Permit has ended goes to `receipt_window_passed`. A `receipt_pending` record whose receipt was
   written after its Permit's end stays `receipt_pending`.
 - Stop and start `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's
   `serve` on the 0.8.2 code, and let the MCP client start its shim again. `riftseal-approver serve` has no
   change of its own.
+
+## Upgrading a deployment to 0.8.3
+
+0.8.3 implements MIP 1.2bh: the issuer makes a new key status snapshot before the last one is too old for
+the verifier (U-241), and the findings of the review of 0.8.2 are fixed. The policy and the mandate are not
+signed again, there is no new App permission, no new event and no new setting. The verifier does not change.
+
+- Every gate is affected, so upgrade all of them. Until 0.8.2 a serve made one key status snapshot, at its
+  first receipt or its first `GET /v1/snapshots/key-status`, and used it until it was stopped. A receipt
+  made later than that by more than its Permit's TTL (360 s and 1860 s at the hook and the tool gate with
+  the default windows, 3600 s at the Gitea and the deployment gate, 300 s at the merge queue) was read with
+  exit 1 and `E_SNAPSHOT_STALE`.
+- Stop and start `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's
+  `serve` on the 0.8.3 code, and let the MCP client start its shim again. `riftseal-approver serve` has no
+  change of its own.
+- The receipts that were already written with a stale snapshot stay as they are: their bundle carries it,
+  and a Permit has one receipt. At the hook, tool and Gitea gates their records stay `receipt_pending`; at
+  the deployment gate and the merge queue they are `receipt_invalid` and not published.
+  `verifier-output.json` in the receipt's directory names the verdict. The store's record of the
+  consumption is COMMITTED and is not affected.
+- A client of the issuer's API that builds its own bundle reads `GET /v1/snapshots/key-status` after its
+  `POST /v1/countersign`, not before: the countersignature may name a newer snapshot than one read earlier.
+- New alerts: `deploy_receipt_failed` and `merge_receipt_failed`, one per record whose receipt could not be
+  written.
+- A `deploy-pending.json` that cannot be read stops the issuer's `serve` with `E_STORE_FILE`. Until 0.8.2
+  the gate started without its records.
+- At the hook and the tool gate a policy whose `lease_queue_max` + `margin` is longer than the window + 60 s
+  no longer stops the start with `E_TIMING`: the Permit's TTL follows the policy.
+- At the tool gate a call whose record cannot be written after the consumption and before the call is sent
+  is refused, not reported as dispatched: the store's record is REJECTED.

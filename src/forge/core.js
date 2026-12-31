@@ -167,7 +167,7 @@ export function writeForgeReceipt(o) {
     return { path: at, payload: decode(decode(bytes)[2]), bytes, verifier: { exitCode: v.exitCode, output: v.output }, existing: true };
   }
   const chain = chainOf(o.receiptDir, dirs);
-  const kss = iss.latestKeyStatus();
+  const kss = iss.latestKeyStatus(permit.payload.get(4) - permit.payload.get(6));
   const kssId = decode(coseVerify(kss, o.issuerKey.publicKey).payload).get('snapshot_id');
   const payload = observeReceiptPayload({
     permit: permit.payload, outcome: o.outcome, iat: o.now(), displayDigest: raw(rec.display_digest), workloadId: o.workloadId,
@@ -180,7 +180,7 @@ export function writeForgeReceipt(o) {
   const cs = iss.countersign(new Map([['mip_version', payload.get('mip_version')], ['receipt', bytes]]), { issuerVerified: [] });
   const bundle = assembleBundle({
     receipt: bytes, permit: permit.bytes, mandateBytes: o.mandateBytes, policyBytes: o.policyBytes, register: iss.keyRegisterObject(),
-    revocation: iss.revocationSnapshot(), keyStatus: [kss], countersignature: cs, owner: o.owner, issuer: o.issuerKey,
+    revocation: iss.revocationSnapshot(), keyStatus: iss.keyStatusSince(kss), countersignature: cs, owner: o.owner, issuer: o.issuerKey,
     mandateHistory: o.mandateHistory, asOf: { value: o.now(), source: 'nts' },
   });
   const v = verifyBundle(bundle);

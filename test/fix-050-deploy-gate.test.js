@@ -1,12 +1,12 @@
 // Covers: MIP-CONF-957…MIP-CONF-963 (fix-050, MIP 1.2ba, MIP-GIT-32, MIP-GIT-34, MIP-GIT-35, MIP-GIT-37), MIP-CONF-980 and MIP-CONF-982
-// (hook-gate-1, MIP 1.2bb, review-051: a dispatched record by the store's record; the event's ref), MIP-CONF-1075 and MIP-CONF-1077 (fix-081, MIP 1.2bg): the deployment gate's state
+// (hook-gate-1, MIP 1.2bb, review-051: a dispatched record by the store's record; the event's ref), MIP-CONF-1075 and MIP-CONF-1077 (fix-081, MIP 1.2bg), MIP-CONF-1099 (fix-082, MIP 1.2bh): the deployment gate's state
 // machine (src/executor/github-hook/deploy-gate.js) against the P3 mock GitHub, with a recording consumption point: a restart with a
 // consuming record before and after the consumption, overlapping ticks and a tick beside an offer (a slow callback), a Permit after
 // the gate's window, the commit that is not the protected branch's head, a callback URL of another host, a run that is gone, and the
 // status reports counted only once GitHub took them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fullDisk, onDisk } from './p9/full-disk.js';
@@ -360,5 +360,19 @@ test('MIP-CONF-1077 the deployment gate reads its receipt\'s verifier (fix-081):
     await g.tick();
     assert.deepEqual([w.published, w.receipts.length, w.alerts.map((x) => [x.kind, x.detail.jti])], [[], 1, [['deploy_receipt_invalid', rec.jti]]]);
     assert.deepEqual([posts(w.gw, a.runId).filter((x) => x.state === undefined).length, decided(w.gw, a.runId).map((x) => x.state)], [1, ['approved']]);
+  } finally { await w.close(); }
+});
+
+test('MIP-CONF-1099 a deploy-pending.json that cannot be read (fix-082): the deployment gate does not start empty, it stops by E_STORE_FILE naming the file, and the file stays (MIP-GIT-35)', async () => {
+  const w = await world();
+  const file = join(w.dir, 'deploy-pending.json');
+  try {
+    for (const text of ['garbage', '[]', 'null', '{"a":']) {
+      writeFileSync(file, text);
+      assert.throws(() => w.gate(), (e) => e.name === 'StoreError' && e.code === 'E_STORE_FILE' && e.message.includes(file), text);
+      assert.equal(readFileSync(file, 'utf8'), text);
+    }
+    writeFileSync(file, '{}');
+    assert.deepEqual(w.gate().pending(), []);
   } finally { await w.close(); }
 });

@@ -3,6 +3,67 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
+## 0.8.3
+
+RiftSeal 0.8.3 fixes a defect of every release so far: a gate that ran longer than its Permit's TTL wrote receipts that do not verify. It also fixes the findings of the review of 0.8.2 (review-082). There is no new command, no new setting and no new rule. The verifier does not change. MIP 1.2bh records the wording; 1.2bg is frozen.
+
+### Fixed
+
+The defect and the findings of review-082, by name:
+
+- key-status-snapshot-never-refreshed: The issuer made one key status snapshot, at the first receipt or the first `GET /v1/snapshots/key-status` of its process, and named it in every later receipt until the process was stopped. The verifier takes a snapshot at most as old as the Permit's TTL. So a receipt made later than that after the first use was read with exit 1, `E_SNAPSHOT_STALE` and `E_COUNTERSIGN_SIGNER`. Measured on the 0.8.2 code at all five gates, with two receipts of one process whose times are the TTL and 1 s apart: the first is read with exit 0, the second with exit 1. Since when: the snapshot and the verifier's bound are those of 0.1.0, so the defect stands at each gate since it exists: the merge queue since 0.1.0, the deployment gate since 0.5.0, the hook gate since 0.6.0, the Gitea gate since 0.7.0 and the tool gate since 0.8.0. The time after which it shows is the TTL: 300 s at every gate until 0.8.1; in 0.8.2 360 s at the hook gate and 1860 s at the tool gate with the default windows, 3600 s at the Gitea and the deployment gate, 300 s at the merge queue. Effect: the decision, the consumption and the call or merge itself were not affected, and no bad receipt was read as good. The proof is what is missing: at the hook, tool and Gitea gates the record stays `receipt_pending`; at the merge queue and, since 0.8.2, at the deployment gate the receipt is not published (`receipt_invalid`). A receipt already written that way stays as it is. Fix: the issuer appends a new, signed snapshot to its chain when the latest one is older than half of the Permit's TTL, before the receipt and before the countersignature; the hosted endpoint does the same, and the earlier snapshots stay in the chain (U-241). (MIP-CONF-1086 to MIP-CONF-1091, MIP-CONF-1103).
+- full-disk-receipt-alert-waits-for-the-disk: the documentation says that the alert of a receipt that is not written goes out once the disk takes writes again; until then the log names the failure (MIP-CONF-1097).
+- gitea-merge-inside-the-window-gets-no-receipt: the Gitea gate reads the pull request once more at the window's end, so a merge from inside the window that no event told gets its receipt. The documentation speaks of the observation, not of the merge (MIP-CONF-1092).
+- gitea-context-foreign-alert-lost-after-truncated-write: the two marks of a combined status that is not whole are one write (MIP-CONF-1093).
+- unsent-call-told-dispatched-when-the-forwarding-mark-fails: the client reads that the call was refused and not sent, the record is refused and the store's record is REJECTED, not RECONCILING (MIP-CONF-1094).
+- short-window-refuses-a-policy-with-a-longer-lease-queue: the lower bound of a gate's Permit TTL comes from the loaded policy, not from the defaults (MIP-CONF-1095).
+- upgrade-note-overstates-the-first-tick-rejection: the note of 0.8.2 names its condition, a first tick more than 240 s after the issuance.
+- deploy-and-merge-queue-unwritten-receipt-without-alert: one `deploy_receipt_failed` and one `merge_receipt_failed` alert per record (MIP-CONF-1100, MIP-CONF-1102).
+- gitea-window-alert-speaks-of-a-merge-to-come: the alert says how the pull request ended when the gate knows it (MIP-CONF-1098).
+- hook-store-reconciling-may-stay-in-memory: a store RECONCILING whose write failed is written again at the tick (MIP-CONF-1096).
+- deploy-pending-file-unreadable-starts-empty: the issuer's `serve` stops with `E_STORE_FILE` naming the file (MIP-CONF-1099).
+- boundary-tests-miss-the-permit-end: the two sides of the Permit's end are measured at the five gates (MIP-CONF-1098, MIP-CONF-1101, MIP-CONF-1103).
+
+### Spec
+
+- MIP 1.2bg is frozen: `spec/mip/riftseal-mip-v1.2bg.md`, sha256 `7ddc23b05d462e58a1046baa71583f615696ae05085029b2a8ab80624ea19ae4`; its error code annex is `spec/mip/generator/frozen/error-codes-1.2bg.json`, sha256 `734c95703c452f41115d9795068880fcf5e256e570b0a26ad7492c62bdf340f0`.
+- MIP 1.2bh is the edition this release implements: `spec/mip/riftseal-mip-v1.2bh.md`, sha256 `5dfd12ff389703be4e48fa1d42acef007fc286d60fc655e30fc49bf91ec2ecc5`, 357 rules (357 in 1.2bg) and 997 conformance tests (979 in 1.2bg). Changed: the wording of MIP-PROTO-21, MIP-GIT-3, MIP-GIT-35, MIP-HOOK-4, MIP-FORGE-4, MIP-TOOL-5 and U-240. New: the decision U-241 and the tests MIP-CONF-1086 to MIP-CONF-1103. The 2.1 field table stays 1.2av and the wire identifier stays `riftseal-mip/1.0`.
+
+### Boundaries
+
+- What stays: the gates' bundles carry no consume leaf, so the verifier measures the Permit's window on the receipt's `iat` (U-205). A Permit of the hook, tool, Gitea or deployment gate that is not used can therefore be consumed until its longer TTL ends, and a revocation snapshot may be as old as that TTL. A signed `attempted_at`, which would let the Permit be short again, is left to a later release (U-240).
+- A receipt that cannot be written until its Permit has ended, for example on a disk that stays full, still reads as expired: at the hook and tool gates the record stays `receipt_pending` with one alert.
+- What is owed after a failed record write is in the serve's memory. A stop while the disk is still full loses it: the record then goes on by what is on the disk.
+- Finding of review-082 that stays: concurrent-evaluate-can-overwrite-a-head-record.
+- The chain of key status snapshots begins again with each start of the issuer's process, as before; each bundle carries the snapshots it names.
+- A client of the issuer's API that builds its own bundle reads the key status snapshot after its countersignature, since the countersignature may name a newer one.
+- On the 224 conformance bundles, the JS verifier of 0.8.2 (the v0.8.2 tag) and of 0.8.3 give the same exit code and the same output on every bundle: 0 differences of 224. The files of the JS and of the Python verifier are byte for byte those of 0.8.2.
+- The policy and the mandate are not signed again: the translators are those of 0.8.2.
+- The interop profile src/anchor/interop-tsa.js is still not shipped in the npm package.
+
+### Not measured in this release
+
+- A full disk itself. The tests make the rename of the durable write fail.
+- A run of the tool gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and a real child process.
+- Another MCP client.
+- A shim under another uid than the serve's.
+- The MCP tasks extension: what gating it would take is not known here.
+- The HTTP transport.
+- How the approver page looks in a browser.
+- A run of the Gitea gate against a real Gitea.
+
+### Upgrading from 0.8.2
+
+Upgrade every gate. No signed object has to be made again, and there is no new App permission, no new event and no new setting. `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's `serve` are stopped and started again on the 0.8.3 code, and the MCP client starts its shim again. A receipt that was already written with a stale snapshot stays as it is. The steps are in the section "Upgrading a deployment to 0.8.3" of `docs/operations.md`.
+
+### Numbers
+
+- JS tests: 2087 (`npm test`, Node 24.12.0 and Node 22.23.2, the run of 2026-12-31), 2068 in 0.8.2.
+- Python tests: 993 (`pytest python/tests`, Python 3.12, the run of 2026-12-31), 993 in 0.8.2.
+- Verifier bundles: 224 (`conformance/bundles/`), bundle files: 4 (`conformance/bundle-files/`), sidecar vectors: 8 files (`conformance/sidecar/`), all unchanged.
+- MIP rules: 357 (357 in 0.8.2). MIP conformance tests: 997, 993 of them measured by this repository (979 and 975 in 0.8.2).
+- npm package: 398 files (`npm pack --dry-run`); 396 files in 0.8.2. The new files are `spec/mip/generator/frozen/error-codes-1.2bg.json` and `spec/mip/riftseal-mip-v1.2bh.md`.
+
 ## 0.8.2
 
 RiftSeal 0.8.2 fixes the findings of the review of 0.8.1 (review-081): what a failed record write leaves at each gate, and the 330 s limit on the receipt of four of the five gates. There is no new command and no new rule. The verifier does not change. MIP 1.2bg records the wording; 1.2bf is frozen.
@@ -58,7 +119,7 @@ The findings of review-081, by name, and the window:
 
 ### Upgrading from 0.8.1
 
-No signed object has to be made again, and there is no new App permission and no new event. `RIFTSEAL_HOOK_WAIT_S` and `RIFTSEAL_TOOL_RESPONSE_WAIT_S` are at most 3540: a serve with a larger value does not start. `RIFTSEAL_GITEA_OBSERVE_WINDOW_S` is new and optional. `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's `serve` are stopped and started again on the 0.8.2 code, and the MCP client starts its shim again. A deployment whose approved callback was not taken before the upgrade is `rejected` at the first tick, since its Permit is one of 300 s. The steps are in the section "Upgrading a deployment to 0.8.2" of `docs/operations.md`.
+No signed object has to be made again, and there is no new App permission and no new event. `RIFTSEAL_HOOK_WAIT_S` and `RIFTSEAL_TOOL_RESPONSE_WAIT_S` are at most 3540: a serve with a larger value does not start. `RIFTSEAL_GITEA_OBSERVE_WINDOW_S` is new and optional. `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's `serve` are stopped and started again on the 0.8.2 code, and the MCP client starts its shim again. A deployment whose approved callback was not taken before the upgrade is `rejected` at the first tick that comes more than 240 s after its Permit was issued, since that Permit is one of 300 s. The steps are in the section "Upgrading a deployment to 0.8.2" of `docs/operations.md`.
 
 ### Numbers
 

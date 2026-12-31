@@ -120,7 +120,9 @@ written once per call, and the next receipt's `receipt_seq` follows the highest 
 When a record cannot be written (a full disk), the gate goes on by the record in its memory, and the tick
 writes it first. A Permit is not consumed before its record is on the disk: that call is denied. An
 observed outcome is on the disk before the store's COMMITTED, and an alert goes out after the write that
-marks it. What is still owed at a stop is lost with the process, and the rules above hold for the record
+marks it: on a disk that is full for the receipt too, the log alone names the failure until the disk
+takes writes again, and then the one `hook_receipt_failed` alert goes out. What is still owed at a
+stop is lost with the process, and the rules above hold for the record
 on the disk. A `hook-pending.json` that cannot be read stops `riftseal-hook serve` with `E_STORE_FILE`
 naming the file, because the consumed calls of the store would not go on.
 

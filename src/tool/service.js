@@ -19,6 +19,7 @@
 // marks it. A stop before that write loses what is owed: the record then ends by the rules for a stop, and its alert is the one.
 // U-240: the Permit's TTL is the response window and 60 s, and a response is waited for until the Permit's end at the latest, so the
 // receipt of a response the gate took is not an expired one.
+// fix-082 (review-082): a write that fails before the call is sent refuses the call, also after the consumption (the store REJECTED).
 import { randomBytes } from 'node:crypto';
 import { encode } from '../cbor.js';
 import { jsonDigest, sealPackage, toolActionDigest, toolBinding } from '../executor/package.js';
@@ -79,7 +80,7 @@ export class ToolGate {
     this.alerts = [];
     this.live = new Map(); // domain → the call this process works on
     this.held = new Map(); // domain → { call, line }: a response that waits for the store's COMMITTED
-    this.unwritten = new Set(); // the domains whose COMMITTED or RECONCILING may be in the store's memory alone
+    this.unwritten = new Set(); // the domains whose COMMITTED, RECONCILING or REJECTED may be in the store's memory alone
     this.stopping = false;
     this.sessions = new Set();
     this.running = new Set();
@@ -188,9 +189,8 @@ export class ToolGate {
       call.session.idle();
       return;
     }
-    const sent = rec.state === 'forwarding' || Boolean(rec.jti && storeStateOf(this.cp, rec.jti));
-    if (sent) this.unobserved(rec.domain, call.cancelled ? 'cancelled' : 'unobserved', call.cancelled ?? `the gate failed: ${e.message}`);
-    else this.refuse(rec.domain, call.cancelled ? 'cancelled' : 'gate', call.cancelled ?? `the gate failed before the call was sent: ${e.message}`);
+    if (call.sent) this.unobserved(rec.domain, call.cancelled ? 'cancelled' : 'unobserved', call.cancelled ?? `the gate failed: ${e.message}`);
+    else this.#unsent(rec.domain, call.cancelled ? 'cancelled' : 'gate', call.cancelled ?? `the gate failed before the call was sent: ${e.message}`);
   }
 
   /** The gate's own result for a call it does not send. */
@@ -262,6 +262,7 @@ export class ToolGate {
     this.store.patch(domain, { state: 'forwarding', forwarded_at: this.now() });
     this.store.assertWritten(domain);
     this.log?.(`tool: ${call.name}: Permit ${this.record(domain).jti} consumed (ATTEMPTED); the call is sent to the server`);
+    call.sent = true;
     const e = await session.upstream.send(line);
     if (e) this.unobserved(domain, 'unobserved', `the write to the server failed (${e.code ?? e.message})`);
   }
@@ -278,6 +279,35 @@ export class ToolGate {
       this.#alert('tool_rejected', { domain, tool_name: rec.tool_name, cause, message });
     } else call?.session.forget(call);
     call?.session.idle();
+  }
+
+  /**
+   * fix-082 (review-082): a step failed in this process before the call went to the server, so it is refused, also when its Permit is
+   * consumed already: the store's ATTEMPTED then ends REJECTED (other), and the Permit is not used again.
+   */
+  #unsent(domain, cause, message) {
+    const rec = this.record(domain);
+    const consumed = Boolean(rec.jti && storeStateOf(this.cp, rec.jti));
+    if (rec.state === 'forwarding' && !rec.outcome) this.store.patch(domain, { state: 'consuming' });
+    this.refuse(domain, cause, message);
+    if (consumed && this.record(domain).state === 'refused') { this.store.patch(domain, { store_open: true }); this.#rejectStore(domain); }
+  }
+
+  /** The store's REJECTED of a consumed call that was not sent, once its record is durable; one whose write failed is written again. */
+  #rejectStore(domain) {
+    if (this.store.owes(domain)) return;
+    const { jti } = this.record(domain);
+    const { store } = this.cp;
+    try {
+      const stored = storeStateOf(this.cp, jti);
+      if (stored === 'ATTEMPTED') store.reject(raw(jti), { reason: 'other' }, this.cp.lease());
+      else if (stored === 'REJECTED' && this.unwritten.has(domain)) store.check(this.cp.lease());
+      this.unwritten.delete(domain);
+      this.store.patch(domain, { store_open: false });
+    } catch (e) {
+      this.unwritten.add(domain);
+      this.log?.(`tool: ${domain}: the store's REJECTED failed (${e.message}); done again at the tick`);
+    }
   }
 
   /**
@@ -433,6 +463,7 @@ export class ToolGate {
       } else if (!live) this.unobserved(domain, 'unobserved', 'the gate stopped before the response was durable');
       else if (this.now() >= this.#responseEnd(rec)) this.unobserved(domain, 'unobserved', `no response within ${this.#responseEnd(rec) - rec.forwarded_at} s`);
     } else if (rec.state === 'reconciling') { if (!this.store.owes(domain)) this.#reconcileStore(rec); }
+    else if (rec.state === 'refused' && rec.store_open) this.#rejectStore(domain);
     else if (rec.state === 'committed' || rec.state === 'receipt_pending') this.#receipt(domain);
   }
 

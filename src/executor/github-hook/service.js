@@ -104,7 +104,7 @@ export async function startHostedService({ config, clients, runtime, tls, secret
       // t6b-sidecar (MIP-GIT-31): the evidence sidecar beside the bundle on the receipt ref (none: not published)
       publishSidecar: runtime.publishSidecar ?? null,
       // hosted-sweep-1 (1): the receipt directory's jtis, for the resume of a COMMITTED record without an observer entry
-      receiptJtis: runtime.receiptJtis ?? null },
+      receiptJtis: runtime.receiptJtis ?? null, alert: runtime.alert ?? null },
   });
   // deploy-gate-1 (MIP 1.2az, MIP-GIT-32): the custom deployment protection rule, a second consumption point on the runtime's store
   const deploy = new DeployGate({

@@ -982,7 +982,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     // fixed value then, and the log names it
     const rendered = iss.packages.get(hex(permit.payload.get('package_digest')))?.render?.translator?.digest ?? null;
     if (!rendered) log(`receipt for jti ${hex(permit.payload.get(7))}: this process holds no render of the package (issued before the start), so translator_digests keeps the fixed value`);
-    const kss = iss.latestKeyStatus();
+    const kss = iss.latestKeyStatus(permit.payload.get(4) - permit.payload.get(6));
     const kssId = decode(coseVerify(kss, issuerSigner.publicKey).payload).get('snapshot_id');
     const chain = receiptChain(rc.receiptDir, chainFile);
     // hosted-sweep-1 (7, MIP-OBJ-23): the receipt's store_id and writer_epoch are those of the consume record (its COMMITTED, written
@@ -1006,7 +1006,7 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     const bytes = await anchorWithTsa(signReceipt(payload, executorKey));
     const cs = integ ? await integ.countersignVerified(bytes) : { countersignature: null, issuerVerified: false, paired: false };
     const bundle = assembleBundle({
-      receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: [kss],
+      receipt: bytes, permit: permit.bytes, mandateBytes, policyBytes, register: iss.keyRegisterObject(), revocation: iss.revocationSnapshot(), keyStatus: iss.keyStatusSince(kss),
       countersignature: cs.countersignature, owner: ownerPin, issuer: issuerSigner, mandateHistory: [...historyArchive, historyBytes], asOf: { value: t.now, source: 'nts' }, ...ownerChain,
       // receipt-evidence-1-f1 (MIP-GIT-18): the writer baseline this runtime loaded, so the verifier checks the receipt's
       // writer_baseline_digest against the owner's signature and the payload digest; a deployment without a baseline adds nothing

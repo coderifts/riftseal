@@ -95,13 +95,17 @@ The window is `RIFTSEAL_GITEA_WAIT_S`: default 3600 s, from 1 to 86400. A record
 it gets the status `failure` "RiftSeal: no decision within N s", and a Permit that comes after it is not
 consumed; the tick runs every 15 s.
 
-The receipt has a window of its own, `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`: default 3540 s, from 1 to 3540,
-counted from the Permit's issuance. The Permit's time to live is 3600 s, the most MIP-OBJ-4 allows, and a
-receipt made after it reads as expired. So a pull request that is merged, closed or superseded within the
-window has a receipt. After the window the record is `receipt_window_passed` with one
-`gitea_receipt_window` alert, and no receipt is written: a pull request merged after the window has no
-valid receipt. The status `success` is out by then and the gate does not hold the merge; it goes on
-observing it and keeps the merge commit on the record (MIP-FORGE-4, U-240).
+The receipt has a window of its own, `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`: default 3540 s, from 1 to
+3540, counted from the Permit's issuance. The Permit's time to live is 3600 s, the most MIP-OBJ-4
+allows, and a receipt made after it reads as expired. The window is that of the gate's observation,
+not of the merge: a pull request that the gate reads as merged, closed or superseded has a receipt.
+The first reading after the window's end (the tick, every 15 s, or an event) is the last one: a
+merge from before it that no event told still gets its receipt, and a pull request it finds open
+makes the record `receipt_window_passed` with one `gitea_receipt_window` alert. When Gitea cannot be
+read then, the reading is repeated until the Permit's end. A pull request whose merge is observed
+after that last reading has no receipt. The status `success` is out by then and the gate does not
+hold the merge; it goes on observing it and keeps the merge commit on the record (MIP-FORGE-4,
+U-240).
 
 ### 3. The receipts
 

@@ -356,3 +356,71 @@ test('MIP-CONF-1082 the deployment gate\'s Permit and its callback (fix-081, U-2
     });
   }
 });
+
+test('MIP-CONF-1090 the deployment gate: two receipts of one serve whose times are the Permit\'s TTL + 1 s apart are both read with exit 0 and published (fix-082, U-241)', async () => {
+  await served(async ({ gw, d, svc }) => {
+    const got = [];
+    for (let i = 0; i < 2; i += 1) {
+      const { runId } = await deliverDeploy(gw);
+      const p = await requestDeployPermit(gw, d, svc, runId);
+      assert.equal(p.status, 200, p.body.get('hint'));
+      const permit = decode(decode(p.body.get('permit'))[2]);
+      assert.equal(permit.get(4) - permit.get(6), 3600);
+      await hand(d, runId, p.body.get('permit'), p.sealed.pkg);
+      const v = verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, receiptDirs(d).at(-1), 'bundle.cbor')))));
+      got.push([svc.deploy.record(runId, ENV).state, Boolean(svc.deploy.record(runId, ENV).published?.bundle), v.exitCode, v.detail.reasons.map((x) => x.code)]);
+      gw.clock.t += 3601;
+    }
+    assert.equal(receiptDirs(d).length, 2);
+    assert.deepEqual(got, [['consumed', true, 0, []], ['consumed', true, 0, []]]);
+  });
+});
+
+test('MIP-CONF-1100 a receipt the deployment gate cannot write (fix-082): one deploy_receipt_failed alert for the record, also after further ticks, and the receipt is written and published once it can be (MIP-GIT-35)', async () => {
+  await served(async ({ gw, d, svc }) => {
+    const { runId } = await deliverDeploy(gw);
+    const p = await requestDeployPermit(gw, d, svc, runId);
+    const { writeReceipt } = svc.deploy;
+    svc.deploy.writeReceipt = async () => { throw new Error('ENOSPC: no space left on device'); };
+    await hand(d, runId, p.body.get('permit'), p.sealed.pkg);
+    await svc.deploy.tick();
+    const failed = () => alertsOf(d, 'deploy_receipt_failed').map((a) => [a.detail.run_id, a.detail.message]);
+    assert.deepEqual([svc.deploy.record(runId, ENV).state, failed()], ['receipt_pending', [[runId, 'the receipt was not written: ENOSPC: no space left on device']]]);
+    svc.deploy.writeReceipt = writeReceipt;
+    await svc.deploy.tick();
+    assert.deepEqual([svc.deploy.record(runId, ENV).state, failed().length, receiptDirs(d).length], ['consumed', 1, 1]);
+  });
+});
+
+test('MIP-CONF-1101 a deployment\'s receipt at the Permit\'s end (fix-082): written late, it is read with exit 0 and published 1 s before the end and 1 s after it (the verifier\'s 30 s leeway); 31 s after it the record is receipt_invalid and nothing is published (MIP-GIT-35, U-240)', async () => {
+  for (const at of [-1, 1, 31]) {
+    await served(async ({ gw, d, svc }) => {
+      const { runId } = await deliverDeploy(gw);
+      const p = await requestDeployPermit(gw, d, svc, runId);
+      const { writeReceipt } = svc.deploy;
+      svc.deploy.writeReceipt = async () => { throw new Error('ENOSPC'); };
+      await hand(d, runId, p.body.get('permit'), p.sealed.pkg);
+      svc.deploy.writeReceipt = writeReceipt;
+      gw.clock.t = decode(decode(p.body.get('permit'))[2]).get(4) + at;
+      await svc.deploy.tick();
+      const rec = svc.deploy.record(runId, ENV);
+      const v = verifyBundle(loadBundleFile(new Uint8Array(readFileSync(join(d.receiptDir, receiptDirs(d)[0], 'bundle.cbor')))));
+      assert.deepEqual([rec.state, v.exitCode, Boolean(rec.published?.bundle)], at < 31 ? ['consumed', 0, true] : ['receipt_invalid', 1, false], `${at} s`);
+    });
+  }
+});
+
+test('fix-082 serve with a deploy-pending.json that cannot be read: exit 2 with E_STORE_FILE naming the file, and it starts again once the file is moved away (MIP-GIT-35, MIP-CONF-1099)', async () => {
+  const gw = await githubWorld({ policy: DEPLOY_POLICY });
+  let d = null;
+  try {
+    d = await ready(gw);
+    const file = join(d.storeDir, 'deploy-pending.json');
+    writeFileSync(file, 'garbage');
+    const run = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+    assert.equal(run.code, 2, run.err);
+    assert.match(run.err, /runtime: .*deploy-pending\.json cannot be read as the deployment gate's pending records/);
+    writeFileSync(file, '{}');
+    assert.equal((await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE])).code, 0);
+  } finally { d?.cleanup(); await gw.close(); }
+});

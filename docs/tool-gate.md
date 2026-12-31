@@ -48,7 +48,9 @@ hook gate ([The Claude Code hook gate](hook-gate.md)).
 - A receipt is made when the response is there. The gate's Permit lives for the response window below and
   60 s, so a response within that window has a receipt the verifier accepts (U-240). When the receipt
   cannot be written until the Permit has ended (a full disk), the verifier does not accept it: the record
-  stays `receipt_pending` with one `tool_receipt_failed` alert. The call itself is COMMITTED.
+  stays `receipt_pending` with one `tool_receipt_failed` alert. That alert waits for the record's own
+  write: while the disk is full the gate's log alone names the failure, and the alert goes out once
+  the disk takes writes again. The call itself is COMMITTED.
 - The server is named by its command line: `server_identity_hash` covers the realpath of the command, the
   arguments and the working directory, not the code (U-234). The SHA-256 of the command's file is in
   `tool.json` as information.
@@ -74,7 +76,9 @@ At the end of the response window, or when the connection ends, the client reads
 unknown" instead, and the record still goes on to COMMITTED and its receipt. When the write of a refusal
 or of an unknown result fails, the client gets that answer all the same, no later Permit is consumed for
 a refused call, and the next tick writes the record; its one alert goes out after that write
-(MIP-TOOL-5). A Permit whose consumption cannot be written to the record is not consumed.
+(MIP-TOOL-5). A Permit whose consumption cannot be written to the record is not consumed. When the
+forwarding mark of step 4 cannot be written, the call is not sent: the client reads that it was refused,
+and the store's record of the consumed Permit is REJECTED.
 
 A refused call is a tool result with `isError` true whose text names the gate. It carries the denial key
 `io.modelcontextprotocol/authorization` of SEP-2643, which is a draft (U-236). A call that was sent and

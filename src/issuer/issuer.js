@@ -51,8 +51,11 @@ export const DEFAULT_CONFIG = Object.freeze({
   targetBlocker: () => null,
 });
 
-/** fix-081 (U-240): the Permit TTL of the hook and the tool gate, whose window after the issuance is `windowS`; not below what MIP-PROTO-2 asks for. */
-export const gatePermitTtl = (windowS) => Math.min(PERMIT_MAX_TTL, Math.max(DEFAULT_CONFIG.leaseQueueMax + DEFAULT_CONFIG.margin + 1, Math.ceil(windowS) + WINDOW_MARGIN_S));
+/**
+ * fix-081 (U-240): the Permit TTL of the hook and the tool gate, whose window after the issuance is `windowS`; not below what MIP-PROTO-2
+ * asks for with the timing in force. fix-082: that timing is the loaded policy's (Issuer.loadPolicy, config.gateWindowS).
+ */
+export const gatePermitTtl = (windowS, { leaseQueueMax, margin } = DEFAULT_CONFIG) => Math.min(PERMIT_MAX_TTL, Math.max(leaseQueueMax + margin + 1, Math.ceil(windowS) + WINDOW_MARGIN_S));
 
 /**
  * MIP 1.2aq-c (MIP-SOLO-9): the deployment origin of the approver app (`approvalOrigin`, the reference point for
@@ -95,6 +98,8 @@ export class Issuer {
   constructor({ signer, ownerKey, executorKeys, now, config = {}, canaryCheck, def17Log = null, sink = new AnchorSink(), tsa = null }) {
     Object.assign(this, { signer, ownerKey, now, def17Log, sink, tsa });
     this.config = { ...DEFAULT_CONFIG, ...config };
+    // fix-082 (U-240): a gate that names its window (gateWindowS) gets its Permit TTL from it, here and again with the policy's timing
+    this.config = { ...this.config, ...this.#gateTtl(this.config) };
     checkTiming(this.config);
     if (this.config.deployPermitTtl !== undefined) checkTiming({ ...this.config, permitTtl: this.config.deployPermitTtl });
     checkApprovalOrigin(this.config);
@@ -134,6 +139,8 @@ export class Issuer {
 
   // ---- policy, mandate, keys ----
 
+  #gateTtl(timing) { return this.config.gateWindowS === undefined ? {} : { permitTtl: gatePermitTtl(this.config.gateWindowS, timing) }; }
+
   loadPolicy(bytes) {
     const opened = coseVerify(bytes, this.ownerKey, { expectedTyp: TYP.policy });
     const payload = decode(opened.payload);
@@ -143,9 +150,10 @@ export class Issuer {
     if (tables.length) throw new PolicyLoadError('E_POLICY_TABLES', `${tables.map((x) => x.detail).join('; ')} (MIP-SEAL-18)`);
     // MIP-PROTO-1–3 (MIP 1.2an): the three timing parameters are fields of the owner-signed policy; the loader rejects
     const timing = { vetoWindow: payload.get('veto_window'), leaseQueueMax: payload.get('lease_queue_max'), margin: payload.get('margin') };
-    checkTiming({ ...this.config, ...timing });
+    const gateTtl = this.#gateTtl(timing);
+    checkTiming({ ...this.config, ...timing, ...gateTtl });
     const set = loadPolicySet(payload.get('cedar_policy'));
-    this.config = { ...this.config, ...timing };
+    this.config = { ...this.config, ...timing, ...gateTtl };
     const policyDigest = digest('policy-digest', opened.payload);
     // issuer-sweep-1 (9): the policy_epoch is the revocation epoch of the policy (MIP-OBJ-5): a policy with another digest
     // revokes the Permits issued under the one before (their policy_epoch is no longer the current one at activation); the
@@ -411,14 +419,27 @@ export class Issuer {
 
   /** The chained sequence of key status snapshots (MIP-VER-19): each points to the previous one's ID. */
   keyStatusSnapshot() {
+    const iat = this.now();
     const id = `kss-${this.kssChain.length + 1}`;
     const prev = this.kssChain.at(-1)?.id ?? null;
-    const bytes = this.#sign('key-status-snapshot', new Map([[1, ISSUER_NAME], [6, this.now()], ['snapshot_id', id], ['previous_snapshot_id', prev], ['key_states', this.keyRegister.states()]]));
-    this.kssChain.push({ id, bytes });
+    const bytes = this.#sign('key-status-snapshot', new Map([[1, ISSUER_NAME], [6, iat], ['snapshot_id', id], ['previous_snapshot_id', prev], ['key_states', this.keyRegister.states()]]));
+    this.kssChain = [...this.kssChain, { id, iat, bytes }];
     return bytes;
   }
 
-  latestKeyStatus() { return this.kssChain.at(-1)?.bytes ?? this.keyStatusSnapshot(); }
+  /**
+   * The chain's newest snapshot for a receipt, a countersignature or GET /v1/snapshots/key-status. fix-082 (U-241, MIP-PROTO-21): one
+   * older than half of the Permit's TTL is followed by a new one at the chain's end, so what is written with it stays within the TTL
+   * the verifier allows; the earlier ones stay in the chain. @param permitTtl the TTL of the receipt's own Permit, when it is known
+   */
+  latestKeyStatus(permitTtl = Infinity) {
+    const last = this.kssChain.at(-1);
+    const ttl = Math.min(this.config.permitTtl, this.config.deployPermitTtl ?? Infinity, permitTtl);
+    return last && this.now() - last.iat <= ttl / 2 ? last.bytes : this.keyStatusSnapshot();
+  }
+
+  /** The chain from the snapshot `bytes` on: what a bundle carries, so that one the countersignature named after it is in it too. */
+  keyStatusSince(bytes) { return this.kssChain.slice(this.kssChain.findIndex((k) => k.bytes === bytes)).map((k) => k.bytes); }
 
   snapshot(kind) {
     if (kind === 'key-status') return this.latestKeyStatus();

@@ -19,7 +19,7 @@
 import { createPublicKey, createPrivateKey } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { gatePermitTtl, Issuer } from '../issuer/issuer.js';
+import { Issuer } from '../issuer/issuer.js';
 import { activateInProcess } from '../issuer/activation.js';
 import { createIssuerServer } from '../issuer/server.js';
 import { ISSUER_TLS_PUBLIC, RUNTIME_FILES, RUNTIME_KEYS, signerOf } from '../issuer/github/runtime.js';
@@ -113,7 +113,7 @@ async function startHeld(o, config) {
     // MIP-HOOK-6: the soft store is observe only, and the inventory of the developer's machine is not read (never clean)
     // hook-gate-2: the approvals are measured against the approver's RP ID and page origin (MIP-SOLO-9), the profile the operator names
     config: {
-      aud: config.aud, permitTtl: gatePermitTtl(waitS), enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [HOOK_POINT_ID]: { kind: 'hook_gate', storeId: HOOK_STORE_ID } },
+      aud: config.aud, gateWindowS: waitS, enforcement: 'observe', inventory: () => 'unknown', consumptionPoints: { [HOOK_POINT_ID]: { kind: 'hook_gate', storeId: HOOK_STORE_ID } },
       rpId: config.approver.rp_id, profile: config.profile ?? 'team', ...(config.approver.origin ? { approvalOrigin: config.approver.origin } : {}),
     },
   });

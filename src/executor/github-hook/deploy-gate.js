@@ -29,6 +29,7 @@ import { fetchTree, treeSha256 } from './tree.js';
 import { httpOf } from '../../issuer/github/rest.js';
 import { WINDOW_MARGIN_S } from '../../issuer/constants.js';
 import { OwedRecords } from '../../owed-records.js';
+import { StoreError } from '../../store/soft/store.js';
 import { isDeployTarget } from '../../issuer/permit.js';
 
 export const DEPLOY_EVENT = 'deployment_protection_rule';
@@ -97,10 +98,13 @@ export class DeployGate {
 
   #load() {
     if (!this.file || !existsSync(this.file)) return {};
-    try { return JSON.parse(readFileSync(this.file, 'utf8')); } catch (e) {
-      this.log?.(`deploy: ${this.file} cannot be read (${e.message}); no pending deployment is resumed`);
-      return {};
+    // fix-082 (review-082): as at the other gates, a file that cannot be read stops the start by name instead of an empty start
+    let v;
+    try { v = JSON.parse(readFileSync(this.file, 'utf8')); } catch (e) { v = new Error(e.message); }
+    if (v instanceof Error || !v || typeof v !== 'object' || Array.isArray(v)) {
+      throw new StoreError('E_STORE_FILE', `${this.file} cannot be read as the deployment gate's pending records (${v instanceof Error ? v.message : 'not a JSON object'}): the pending and the consumed deployments would not go on; the service does not start`);
     }
+    return v;
   }
 
   get records() { return this.pendings.records; }
@@ -383,7 +387,9 @@ export class DeployGate {
       receipt = await this.writeReceipt({ permit, outcome: 'REQUEST_DISPATCHED', newTipOid: null, enforcement: 'observe', prCount: null,
         inventory: this.inventory?.() ?? 'unknown', writers: this.writers?.()?.count ?? null, evidence: this.evidenceOf(rec), deploy });
     } catch (e) {
-      this.#patch(rec.run_id, rec.environment, { state: 'receipt_pending', receipt_error: e.message });
+      const alerted = this.record(rec.run_id, rec.environment).receipt_alerted === true;
+      this.#patch(rec.run_id, rec.environment, { state: 'receipt_pending', receipt_error: e.message, receipt_alerted: true });
+      if (!alerted) this.#alert('deploy_receipt_failed', { run_id: rec.run_id, environment: rec.environment, jti: rec.jti, message: `the receipt was not written: ${e.message}` });
       this.log?.(`deploy: the receipt of run ${rec.run_id} (${rec.environment}, jti ${rec.jti}) was not written: ${e.message}; retried`);
       return { ok: true, state: 'COMMITTED', jti: rec.jti, receipt: null };
     }

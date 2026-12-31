@@ -385,7 +385,7 @@ test('MIP-CONF-1080 the Gitea gate\'s receipt window (fix-081, U-240): the TTL i
   await gitea({}, async (gw) => {
     const head = gw.mock.openPull(7, FILES);
     await gw.event('pull_request', gw.mock.pullEvent(7, 'opened'));
-    gw.clock.t += 3600;
+    gw.clock.t += 3601; // fix-082: past the Permit's end, until which an end that is read gets its receipt
     gw.mock.pushHead(7, { ...FILES, 'b.txt': 'b\n' });
     await gw.gate.tick();
     await gw.gate.settled();
@@ -446,6 +446,6 @@ test('MIP-CONF-1085 an environment file whose mode cannot be read is E_ENV by na
 });
 
 test('fix-081 the Permit TTL of a gate: the window and 60 s, at most 3600 s (MIP-OBJ-4), and not below what the issuer\'s timing asks for (MIP-PROTO-2), so a window of 1 s starts too', () => {
-  assert.deepEqual([1, 30, 31, 300, 600.5, 1800, 3540].map(gatePermitTtl), [91, 91, 91, 360, 661, 1860, 3600]);
+  assert.deepEqual([1, 30, 31, 300, 600.5, 1800, 3540].map((s) => gatePermitTtl(s)), [91, 91, 91, 360, 661, 1860, 3600]);
   for (const w of [1, 31, 3540]) assert.equal(checkTiming({ ...DEFAULT_CONFIG, permitTtl: gatePermitTtl(w) }), true);
 });
