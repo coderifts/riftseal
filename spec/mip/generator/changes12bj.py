@@ -1,11 +1,11 @@
-# MIP 1.2bj (gate-provision-1): what it takes to set the hook gate and the tool gate up with the released commands, and an anchor that is
+# MIP 1.2bj (gate-provision-1, release-085-prep): what it takes to set the hook gate and the tool gate up with the released commands, and an anchor that is
 # seen, on top of 1.2bi (changes12bi.py).
 #
 # apply() takes the 1.2bi text that gen.py composes in memory (changes12bi.apply, with the frozen 1.2bi annex,
 # frozen/error-codes-1.2bi.json, the src/ error codes of the v0.8.4 tag) and changes the version label (the header line, the release
 # sentence and the Version item of section 0), the text of MIP-HOOK-4, MIP-HOOK-5, MIP-HOOK-7, MIP-TOOL-1, MIP-TOOL-7, MIP-DIV-21,
 # MIP-PROTO-43, MIP-PROTO-50 and MIP-VER-29, the 5.1 table (two fields, `countersign_time` and `anchor`) and the output for input that
-# is not assessable, adds the decision U-245, section 17.20 and the tests MIP-CONF-1130…MIP-CONF-1139, and regenerates annex 18 from
+# is not assessable, adds the decisions U-245 and U-246, section 17.20 and the tests MIP-CONF-1130…MIP-CONF-1141, and regenerates annex 18 from
 # the live grep of src/. No new rule, no 2.1 field row, no 2.2 label: spec_version stays 1.2av. Two new error codes, E_STORE_IDS and
 # E_SIGN_SCOPE, both of riftseal-provision. MIP_LAYER=12bi keeps reproducing 1.2bi byte for byte.
 import changes12aq as AQ
@@ -22,8 +22,8 @@ HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bj — wire 
 
 RELEASE = ("the items of section 17.20: the setting up of the hook gate and of the tool gate without a GitHub deployment (the decision U-245), in "
            "the wording of MIP-HOOK-4, MIP-HOOK-5, MIP-HOOK-7, MIP-TOOL-1, MIP-TOOL-7, MIP-DIV-21 and MIP-PROTO-43, the log of an anchoring in that of "
-           "MIP-PROTO-50, the fields `countersign_time` and `anchor` of the verifier output in MIP-VER-29 and the 5.1 table, and the new tests "
-           "MIP-CONF-1130…MIP-CONF-1139; no new rule; outside the 2.1 table")
+           "MIP-PROTO-50, the fields `countersign_time` and `anchor` of the verifier output in MIP-VER-29 and the 5.1 table, what the loss of a gate's "
+           "store leaves (the decision U-246), and the new tests MIP-CONF-1130…MIP-CONF-1141; no new rule; outside the 2.1 table")
 
 FIELDS_OLD = "`log_completeness`, `countersign`, `proves`, `proves_ceiling`; and with the optional, non-verdict `failure_report` field"
 FIELDS_NEW = "`log_completeness`, `countersign`, (1.2bj) `countersign_time`, `anchor`, `proves`, `proves_ceiling`; and with the optional, non-verdict `failure_report` field"
@@ -74,6 +74,15 @@ U_ROWS = [
      "bundle says only that the bundle agrees with itself: `pin.json` in the gate's directory is the pin to publish. (4) The class of a credential and the machine it is on "
      "are two statements: a hardware key on the hook's machine is `A` with `same_machine` true. (5) The verifier's output names the anchor it used and the time basis of the "
      "countersignature, which a reader had to take from the objects; both are statements of the evaluation made before and change no verdict. |"),
+    ("| U-246 | decision (no change) | MIP-PROTO-9, MIP-PROTO-43, MIP-HOOK-4, MIP-FORGE-4, MIP-TOOL-5, MIP-GIT-35, MIP-DEF-21, MIP-DEF-23, MIP-OBJ-28 (release-085-prep): what was "
+     "measured before the release and stays. (1) The loss of a gate's store after a Permit was consumed: a start on an empty store directory gives the store new ids, and "
+     "the re-attestation of the lost one does not name them (E_REATTESTATION_REQUIRED). After the owner signed the new ids the Permit is refused by the issuer: the "
+     "issuer of the hook, tool and Gitea gates is in the gate's own process and keeps its Permits in memory, so a Permit from before the start is not one it issued; the "
+     "hosted issuer's book (U-208) is in the store directory and is lost with it, or says `activated` when it is left. The gates therefore need no book of issued Permits. "
+     "A store directory put back to an earlier copy is not this case. (2) A token in header 270 signed by a key that `anchor_sources` does not pin is E_ANCHOR_SOURCE "
+     "(MIP-CONF-918), and the receipt is read as an unanchored one: the `anchor` is null and the ceiling is that of the same receipt without the token. It is not an "
+     "error of the receipt, which is valid without an anchor. (3) The `m_of_n` of a mandate counts credentials and not persons: no field says whose a credential is. (4) "
+     "The binding of a tool call is over its input; a file that the input names is not in it. |"),
 ]
 
 CONF_ROWS = [
@@ -88,28 +97,34 @@ CONF_ROWS = [
     (1138, "positive", "T19", "A receipt anchored by the hosted runtime gives one `receipt.anchored` step and one log line with the source's name and the token's time, without the URL of the TSA; a receipt that is not anchored gives neither (MIP-PROTO-50)."),
     (1139, "positive", "T24", "The verifier output has `countersign_time` and `anchor` for every bundle: the time basis of a valid countersignature and the kind, the source and the time of the anchor used, null where there is none or the input is not assessable, byte for byte the same in the JS and the Python verifier, and no verdict differs by them (MIP-VER-29)."),
 ]
+CONF_ROWS += [
+    (1140, "fault injection", "T51", "The hook, tool and Gitea gates with the store directory deleted, moved away, or without its two store files after a Permit was consumed: the next serve stops with E_REATTESTATION_REQUIRED on other ids, and after the owner's signature the same Permit inside its TTL is not activated and has no effect (MIP-PROTO-43, U-246)."),
+    (1141, "fault injection", "T51", "The same for the deployment gate of the hosted runtime, also with the issued-Permit book left in the directory: the event and the same Permit again approve nothing a second time and write no second receipt (MIP-PROTO-43, MIP-GIT-35, U-246)."),
+]
 NEW_CONF = [n for n, _, _, _ in CONF_ROWS]
 CONF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | {VERSION} |" for n, kind, t, text in CONF_ROWS)
 TRACES = [
     ("| MIP-HOOK-4 | MUST | MIP-CONF-968", [1130, 1133, 1135, 1137]),
     ("| MIP-TOOL-1 | MUST | MIP-CONF-1027", [1133]),
     ("| MIP-TOOL-7 | MUST | MIP-CONF-1043", [1131, 1136]),
-    ("| MIP-PROTO-43 | MUST | MIP-CONF-462", [1130, 1131, 1132]),
+    ("| MIP-PROTO-43 | MUST | MIP-CONF-462", [1130, 1131, 1132, 1140, 1141]),
     ("| MIP-PROTO-50 | MUST | MIP-CONF-913", [1138]),
     ("| MIP-VER-29 | MUST | MIP-CONF-116", [1139]),
     ("| MIP-DIV-21 | MUST NOT | MIP-CONF-767", [1132, 1134]),
 ]
-T_PREFIX = {**BI.T_PREFIX, "T19": "| T19 | time manipulation (anchor) |", "T20": "| T20 | mandate widening without a signature |"}
+T_PREFIX = {**BI.T_PREFIX, "T19": "| T19 | time manipulation (anchor) |", "T20": "| T20 | mandate widening without a signature |",
+            "T51": "| T51 | restoring the consume store from an old backup |"}
 
 ITEMS_17_20 = [
     ("Decisions", "wording", "U-245: the setting up of a gate without a GitHub deployment, its pin, the class of a key on the same machine, the anchor in the output"),
+    ("Decisions", "wording", "U-246: a gate's store lost after a consumption, a token of an unpinned TSA, what `m_of_n` counts, what a tool call's binding covers; no change"),
     ("HOOK", "normative", "MIP-HOOK-4: `store-ids.json`, `pin.json` and the owner's side; MIP-HOOK-5: the matcher beside a tool gate; MIP-HOOK-7: a hardware key on the same machine"),
     ("TOOL", "normative", "MIP-TOOL-1: the scope of a mandate for the gates alone; MIP-TOOL-7: the same two files"),
     ("DIV", "normative", "MIP-DIV-21: the re-attestation of a gate's store"),
     ("PROTO", "normative", "MIP-PROTO-43: the format of `store-ids.json`; MIP-PROTO-50: the step and the log line of an anchoring"),
     ("VER", "normative", "MIP-VER-29 and 5.1: the fields `countersign_time` and `anchor`"),
     ("Codes", "normative", "E_STORE_IDS and E_SIGN_SCOPE, both of riftseal-provision"),
-    ("Tests", "normative", "MIP-CONF-1130…MIP-CONF-1139: the three commands on both gates, the alert output, the anchor"),
+    ("Tests", "normative", "MIP-CONF-1130…MIP-CONF-1141: the three commands on both gates, the alert output, the anchor, the loss of a gate's store"),
 ]
 
 EDITS = [
@@ -162,5 +177,5 @@ def apply(bi_text):
 
 
 def adjust_stats(stats):
-    """1.2bj adds 10 tests (gate-provision-1: MIP-CONF-1130…MIP-CONF-1139) and no rule."""
+    """1.2bj adds 12 tests (gate-provision-1: MIP-CONF-1130…MIP-CONF-1139, release-085-prep: MIP-CONF-1140, MIP-CONF-1141) and no rule."""
     return dict(stats, tests=stats["tests"] + len(NEW_CONF))

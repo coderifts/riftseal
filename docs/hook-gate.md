@@ -297,6 +297,9 @@ gate does not state the order of the calls inside a REPL (MIP-HOOK-8).
   its own records, store, Permit and receipt. Measured in the tests, in either order: both records have
   the domain `claude-code:<session_id>#<tool_use_id>`, and neither gate sees the other's record
   (MIP-CONF-1053).
+- The binding is over the call's `tool_input` and its `cwd`, not over what they refer to. An approval of
+  the Bash call `./deploy.sh` binds that command line; the content of the file is not in the binding, the
+  approvers do not see it, and the gate does not notice when it changes between the question and the run.
 - Other PreToolUse hooks, of the settings files or of a plugin, run beside this one. What Claude Code
   does when they disagree, and whether a plugin's hook changes the call this gate approved, is not
   measured.
@@ -328,6 +331,6 @@ the hook gate needs them signed again ([Upgrading a deployment to
 a 0.6.0 service left go on as [After a stop](#after-a-stop) says ([Upgrading a deployment to
 0.6.1](operations.md#upgrading-a-deployment-to-061)).
 
-A hook directory made before the release after 0.8.4 has no `store-ids.json` and no `pin.json`; the
+A hook directory made before 0.8.5 has no `store-ids.json` and no `pin.json`; the
 next `riftseal-hook serve` writes both, and `riftseal-provision sign --dir <dir>` completes the pin. It
 needs no new signature and no new re-attestation.

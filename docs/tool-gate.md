@@ -4,7 +4,7 @@ The tool gate puts a RiftSeal decision in front of a `tools/call` of an MCP clie
 The client starts the gate's shim in the place of the server; the gate starts the real server and sends
 it a call only after the approvers decided on it and the gate consumed the Permit. The receipt proves the
 decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2bj, section 6.3), with the
-decisions U-233 to U-240 and U-245.
+decisions U-233 to U-240, U-245 and U-246.
 
 The gate's runner, `riftseal-tool serve`, runs its own issuer, store and consumption point (`cp-tool-1`)
 without GitHub. Its approver is an instance of `riftseal-approver serve` with its own ports, as for the
@@ -299,6 +299,13 @@ set-up `riftseal-hook check --settings` passes: its step (b) wants the matcher `
 know which servers stand behind a tool gate. With the server left out of the hook gate's matchers there
 is one question, step (b) is a FAIL, and a server of that name started without the gate has no question
 at all.
+
+## Boundaries
+
+- The binding is over the tool's name, its `arguments` and the identity of the server, not over what the
+  arguments refer to. An approval of a call whose argument is `./deploy.sh` binds that text; the content
+  of the file is not in the binding, the approvers do not see it, and the gate does not notice when it
+  changes between the question and the call.
 
 ## Not measured
 

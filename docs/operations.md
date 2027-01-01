@@ -171,7 +171,7 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   receipt's time by a third party. A reading after the Permit's `not_after` is an anchored one: with an `as_of` of source
   `anchored` at the token's time the receipt is measured at that time. With an `nts` `as_of` later than the Permit's TTL after the
   last key status snapshot the key status is stale: `E_SNAPSHOT_STALE` and exit 1, with the token and without it.
-- A successful anchoring is seen in three places (MIP-PROTO-50, since the release after 0.8.4): the runtime's step
+- A successful anchoring is seen in three places (MIP-PROTO-50, since 0.8.5): the runtime's step
   `receipt.anchored`, its log line `receipt anchor: RFC 3161 token of "<source>", token time <time>`, and the output of
   `riftseal-verify`, whose `anchor` field has the `kind`, the `source` (the element's name in the policy) and the `time` of the
   anchor used, or is null, beside `countersign_time` (`anchored` or `self_asserted`; null without a valid countersignature).
@@ -909,3 +909,47 @@ What changes at the issuer and the gates:
 What does not change: the signed objects and their formats, the verdict of a receipt whose keys no
 snapshot gives as revoked or retired and whose pin has no snapshot of the old form, the settings and
 their defaults, and the receipts on the disk. There is still no command that closes an issuer key.
+
+## Upgrading a deployment to 0.8.5
+
+0.8.5 implements MIP 1.2bj: the hook gate and the tool gate are set up with the commands of
+`riftseal-provision` without GitHub (U-245), and the output of both verifiers names the anchor it used.
+The policy and the mandate are not signed again, and there is no new App permission, no new event and no
+new setting.
+
+What to do:
+
+- At the gates and the issuer: stop and start `riftseal-hook serve`, `riftseal-tool serve`,
+  `riftseal-gitea serve` and the issuer's `serve` on the 0.8.5 code, and let the MCP client start its
+  shim again. `riftseal-approver serve` has no change of its own.
+- At the verifiers: upgrade both, the JavaScript and the Python one. They change together and give the
+  same output.
+- A tool that reads the JSON of `riftseal-verify`: it has two new fields, `anchor` and
+  `countersign_time`. No other field changes, and the verdicts and exit codes are those of 0.8.4, so a
+  reader that takes fields by name can ignore them. A byte comparison with an output of 0.8.4 differs.
+  `schemas/verifier-output.v1.schema.json` and `schemas/verifier-output.v1.cddl` have the two fields;
+  the schema of 0.8.4 takes no field it does not name, so a check against it needs the new file.
+
+A gate directory that 0.8.4 made:
+
+- It has no `store-ids.json` and no `pin.json`. The next serve writes both: `store-ids.json` with the ids
+  of the store that is there, `pin.json` with the gate's issuer key. Since 0.8.5 `init` writes them.
+- `riftseal-provision sign --dir <dir>` completes the `pin.json` with the owner's key, the recovery key
+  and the mandate history. Until then that pin accepts no receipt. A pin the operator wrote by hand and
+  published stays as it is.
+- The store and its re-attestation stay as they are. `store-attest` is for a store that has none yet.
+
+What changes in the commands:
+
+- `riftseal-provision sign` without an option, in a base where no GitHub value is given, neither `apps`
+  nor `writers` was begun and an agent is approved, now signs a mandate for the gates after a typed
+  "yes". Until 0.8.4 it stopped there with `E_STEP_ORDER`. In a base of a hosted deployment it signs as
+  before. Who sets up a hosted deployment gives `sign --hosted`, which refuses such a base as 0.8.4 did.
+- `riftseal-tool check` step (i) is a FAIL between `init` and `store-attest`, because the store is there
+  from `init` on.
+
+What changes in the logs:
+
+- `riftseal-hook serve` prints each alert on its error output as `ALERT <kind>: <message>`.
+- The issuer's `serve` writes the step `receipt.anchored` and one log line for a receipt that got a time
+  stamp. A receipt without one gives neither.

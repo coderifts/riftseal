@@ -2,7 +2,7 @@
 // U-240): what the review of 0.8.1 (review-081) and the measurement of the Permit's window named. A gate goes by its records' intent: a
 // write that fails is owed to the tick (src/owed-records.js), at the Gitea, hook and tool gates (the deployment gate's: MIP-CONF-1075 and
 // MIP-CONF-1077 in test/fix-050-deploy-gate.test.js); the receipt of each gate at the two sides of its window (the merge queue's:
-// MIP-CONF-1081 in test/github-runtime.test.js, the deployment gate's: MIP-CONF-1082 in test/deploy-gate.test.js).
+// MIP-CONF-1081 in test/github-runtime-2.test.js, the deployment gate's: MIP-CONF-1082 in test/deploy-gate.test.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';

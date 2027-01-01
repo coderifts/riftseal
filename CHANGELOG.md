@@ -3,25 +3,78 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
-## Unreleased
+## 0.8.5
 
-The hook gate and the tool gate can be set up on a machine with the released commands, without a GitHub deployment, and an anchored receipt is seen in the log and in the verifier's output. MIP 1.2bj (U-245, MIP-CONF-1130 to MIP-CONF-1139). The hosted path signs, starts and decides as before. The output of `riftseal-verify` has two new fields on every receipt, so a byte comparison with an output of 0.8.4 differs.
+RiftSeal 0.8.5 makes the hook gate and the tool gate something an operator can set up with the repository's own commands and without GitHub, from `init` to a `serve` that starts. Measured in the tests, with child processes and the software authenticator; not with a real Claude Code and not with a hardware key. An anchored receipt is now seen in the log and in the verifier's output, and the items found after review-084 are closed. The output of `riftseal-verify` has two new fields on every receipt, `anchor` and `countersign_time`; the verdicts do not change. `riftseal-provision sign` without an option signs for the gates in a base without GitHub values. The hosted deployment signs, starts and decides as in 0.8.4. MIP 1.2bj records the wording; 1.2bi is that of 0.8.4.
 
 ### Added
 
 - gate-store-reattestation-command: `init` of both gates provisions the store and writes its ids into `store-ids.json`; `riftseal-provision store-attest --dir <gate directory>` signs them with the owner key (MIP-CONF-1130 to MIP-CONF-1132). A file that is missing or cannot be read is `E_STORE_IDS`.
-- github-free-sign-for-gates: `riftseal-provision sign --gates` signs the policy, the mandate and the history in a base without a GitHub App; `--dir` copies them into a gate's directory; `--hosted` names the hosted signature (MIP-CONF-1133, MIP-CONF-1134). A wrong scope is `E_SIGN_SCOPE`.
+- github-free-sign-for-gates: `riftseal-provision sign --gates` signs the policy, the mandate and the history in a base without a GitHub App; `--dir` copies them into a gate's directory; `--hosted` names the hosted signature (MIP-CONF-1133, MIP-CONF-1134). A wrong scope is `E_SIGN_SCOPE`. The mandate is valid for 30 days, and `sign` renews it in the last 7.
 - gate-pin-file: `pin.json` in the gate's directory, for `riftseal-verify --pin` (MIP-CONF-1135, MIP-CONF-1136). After an owner-key rotation the pin of the old key is kept beside it.
 - hook-serve-alert-output: `riftseal-hook serve` prints its alerts on the error output, as `riftseal-tool serve` does (MIP-CONF-1137).
 - anchor-observability: the step `receipt.anchored` and one log line for an anchored receipt (MIP-CONF-1138); `anchor` and `countersign_time` in the output of both verifiers (MIP-CONF-1139).
 - gate-approver-env-enroll: `approver.env` of a gate names the two files that `riftseal-approver enroll` reads and writes.
 
-### Changed
+### Fixed
 
-- `riftseal-tool init` prints `claude mcp add --scope project`.
-- `riftseal-tool check` step (i) is a FAIL between `init` and `store-attest`, because the store is there from `init` on.
-- The self-test's `Python not run` names `RIFTSEAL_PYTHON`.
-- docs/hook-gate.md and docs/tool-gate.md: the owner's commands, the authenticator the page asks for, the trust of the page's certificate and its way back, the class of a key on the same machine and the ceiling of that mode, the ports beside a hosted deployment, two questions for one call with both gates. docs/operations.md: a reading after the Permit's end is an anchored one; `anchor_mode` is not read.
+- tool-gate-add-command-without-scope: `riftseal-tool init` and docs/tool-gate.md give `claude mcp add --scope project`.
+- python-not-run-without-the-variable: the self-test's `Python not run` names `RIFTSEAL_PYTHON`, and docs/install.md says what it is.
+- key-class-sentence-of-the-same-machine-mode: docs/hook-gate.md says that a hardware key on the same machine is `key_class` `A` with `same_machine` true, and what the ceiling of that mode is.
+- gate-setup-documentation: docs/hook-gate.md and docs/tool-gate.md name the owner's commands, the authenticator the page asks for, the trust of the page's certificate and its way back, `--same-machine`, the ports beside a hosted deployment, and the two questions for one call with both gates.
+- anchored-reading-after-the-permit-end: docs/operations.md says that a reading after the Permit's end is an anchored one and that `anchor_mode` is not read; the README's sentence on the time stamp names the GitHub path.
+- two-approvals-are-not-two-persons: docs/approver.md says that `m_of_n` counts credentials, and that the mapping of a credential to a person is evidence of the deployment.
+- binding-covers-the-input-and-not-the-file: docs/hook-gate.md and docs/tool-gate.md say that the approval of `./deploy.sh` binds the command line and not the content of the file.
+- test-file-limit-on-node-22: Node 22 counts the 600 s of the test script for a whole file, and in one pass of `npm test` three files reached it: `test/github-runtime.test.js`, `test/agent-request.test.js` and `test/git-hook.test.js`. They are now three, two and three files, with the same tests and titles.
+
+### Measured while this release was prepared, without a change
+
+- permit-replay-after-gate-store-loss: a Permit is consumed, the gate's store is deleted, moved away or loses its two files, and the serve is started again inside the Permit's TTL. At the hook, tool, Gitea and deployment gates the serve stops with `E_REATTESTATION_REQUIRED`, and after the owner signed the new store the same Permit is not consumed again (MIP-CONF-1140, MIP-CONF-1141).
+- unpinned-tsa-token: a token signed by a key that the policy does not pin is `E_ANCHOR_SOURCE` (MIP-CONF-918). The receipt is read as one without a token: `anchor` is null, `proves` is the same, and the exit is 0 when the rest of the receipt is valid.
+
+### Spec
+
+- MIP 1.2bi is frozen: `spec/mip/riftseal-mip-v1.2bi.md`, sha256 `1f3bc29f02f1db6c06065d115744f86e89173f12db5316ce02c203054802046d`; its error code annex is `spec/mip/generator/frozen/error-codes-1.2bi.json`, sha256 `655fa0d4e6d99fd8f7b9fcdf3b7f0635b6234d08e1e10d87787bf9d8b42bedb5`.
+- MIP 1.2bj is the edition this release implements: `spec/mip/riftseal-mip-v1.2bj.md`, sha256 `752a9b90247d97dcda3e95e482f95de59d44f1a8970b033dd5c03234223c6cc9`, 357 rules (357 in 1.2bi) and 1035 conformance tests (1023 in 1.2bi). Changed: the wording of MIP-HOOK-4, MIP-HOOK-5, MIP-HOOK-7, MIP-TOOL-1, MIP-TOOL-7, MIP-DIV-21, MIP-PROTO-43, MIP-PROTO-50 and MIP-VER-29, and the 5.1 table. New: the decisions U-245 and U-246, the tests MIP-CONF-1130 to MIP-CONF-1141 and the error codes `E_STORE_IDS` and `E_SIGN_SCOPE`. The 2.1 field table stays 1.2av and the wire identifier stays `riftseal-mip/1.0`.
+
+### Boundaries
+
+- `enforcement` is `observe` at the hook, tool, Gitea and deployment gates, and their receipts prove at most `decision`.
+- A receipt whose approver's key is on the machine of the hook does not meet MIP-SOLO-2. The mode shows in the unsigned `hook.json` and `tool.json`, which the verifier does not read.
+- `riftseal-approver enroll` registers hardware security keys with an attestation. There is no command that enrolls a platform authenticator.
+- Two approvals are two credentials. Whether they are two persons is not in the mandate, the Permit or the receipt.
+- The binding of a tool call covers the tool's input. The content of a file that the input names is not in it.
+- After a signature no further agent is approved in the same base, so the workloads of both gates are approved before `sign`. After a new signature the gate's serve is started again.
+- After an owner-key rotation the earlier receipts of a gate verify under the kept pin and not under the new one.
+- A store directory put back to an earlier copy is not among the losses measured.
+- What stays from 0.8.4: no command closes an issuer key, and a Permit of a gate that is not used can be consumed until its TTL ends.
+- On the 224 conformance bundles, the JS verifier of 0.8.4 (the v0.8.4 tag) and of 0.8.5 give the same exit code on every bundle, and the output differs in the two new fields alone: 223 outputs, one bundle has no output. The JS and the Python verifier agree on each of them.
+- The translators are those of 0.8.4: the policy and the mandate of a hosted deployment are not signed again for them.
+- The interop profile src/anchor/interop-tsa.js is still not shipped in the npm package.
+
+### Not measured in this release
+
+- A run of the hook gate or the tool gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and real child processes.
+- A hardware key, a browser and the approver page together at a gate.
+- A hosted deployment, the hook gate and the tool gate running together on one machine.
+- Other PreToolUse hooks and plugins of Claude Code beside the gates.
+- Another MCP client, and the HTTP transport.
+- A shim under another uid than the serve's.
+- The MCP tasks extension: what gating it would take is not known here.
+- A run of the Gitea gate against a real Gitea.
+- A full disk itself. The tests make the rename of the durable write fail.
+
+### Upgrading from 0.8.4
+
+No signed object has to be made again, and there is no new App permission, no new event and no new setting. `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's `serve` are stopped and started again on the 0.8.5 code, and the MCP client starts its shim again. The JSON of `riftseal-verify` has two new fields, `anchor` and `countersign_time`; a tool that compares it byte for byte or checks it against `schemas/verifier-output.v1.schema.json` takes the new form. In a gate directory made by 0.8.4 the next serve writes `store-ids.json` and `pin.json`. The steps are in the section "Upgrading a deployment to 0.8.5" of `docs/operations.md`.
+
+### Numbers
+
+- JS tests: 2150 (`npm test`, Node 24.12.0 and Node 22.23.2, the run of 2027-01-01), 2124 in 0.8.4.
+- Python tests: 993 (`pytest python/tests`, Python 3.12, the run of 2027-01-01), 993 in 0.8.4.
+- Verifier bundles: 224 (`conformance/bundles/`), bundle files: 4 (`conformance/bundle-files/`), sidecar vectors: 8 files (`conformance/sidecar/`). The bundles are unchanged, the expected outputs have the two new fields.
+- MIP rules: 357 (357 in 0.8.4). MIP conformance tests: 1035, 1031 of them measured by this repository (1023 and 1019 in 0.8.4).
+- npm package: 405 files (`npm pack --dry-run`); 400 files in 0.8.4. The new files are `spec/mip/generator/frozen/error-codes-1.2bi.json`, `spec/mip/riftseal-mip-v1.2bj.md`, `src/gate-dir.js`, `src/provision/gate-sign.js` and `src/provision/store-attest.js`.
 
 ## 0.8.4
 

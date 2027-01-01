@@ -5,7 +5,7 @@
 // Permit, and hands the Permit to the gate through the executor surface.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubWorld, SCOPE } from './p3/github-world.js';
 import { SPIFFE } from './p2a/world.js';
@@ -15,6 +15,7 @@ import { approverRequest } from '../src/approver/approval.js';
 import { assertionRecord } from '../src/fixtures/build.js';
 import { BUILTINS, descriptorOf, translatorDigest } from '../src/xlt/registry.js';
 import { decode } from '../src/cbor.js';
+import { STORE_FILES } from '../src/store/soft/file-store.js';
 import { sealPackage, deployBinding } from '../src/executor/package.js';
 import { permitRequest } from '../src/executor/stub.js';
 import { ALERTS_FILE, readJsonl } from '../src/issuer/event-journal.js';
@@ -315,6 +316,52 @@ test('MIP-CONF-955 the pending record survives a restart: the event in one serve
     assert.deepEqual(rule(gw, runId).posts.map((x) => x.state ?? null), [null, 'approved', null]);
   } finally { d?.cleanup(); await gw.close(); }
 });
+
+/** The ways the hosted store directory is lost (release-085-prep). */
+const STORE_LOSSES = {
+  'the whole directory deleted': (d) => rmSync(d.storeDir, { recursive: true }),
+  'the whole directory moved away': (d) => renameSync(d.storeDir, `${d.storeDir}-old`),
+  'its two store files gone, the issued-Permit book left': (d) => { for (const f of [STORE_FILES.counter, STORE_FILES.disk]) rmSync(join(d.storeDir, f)); },
+};
+
+for (const [loss, lose] of Object.entries(STORE_LOSSES)) {
+  test(`MIP-CONF-1141 the deployment gate, its store lost after a Permit was consumed (${loss}): the next serve stops with E_REATTESTATION_REQUIRED, and after the owner's signature the event and the same Permit again, inside the Permit's TTL, approve nothing a second time`, async () => {
+    const gw = await githubWorld({ policy: DEPLOY_POLICY });
+    let d = null;
+    try {
+      d = await ready(gw);
+      let given = null; let failure = null;
+      const inServe = (fn) => async (svc) => { try { await fn(svc); } catch (e) { failure = e; } };
+      const first = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], inServe(async (svc) => {
+        const { runId } = await deliverDeploy(gw);
+        const p = await requestDeployPermit(gw, d, svc, runId);
+        assert.equal(p.status, 200);
+        given = { runId, permit: p.body.get('permit'), pkg: p.sealed.pkg };
+        assert.equal((await hand(d, runId, given.permit, given.pkg)).body.get('state'), 'COMMITTED');
+      }));
+      if (failure) throw failure;
+      assert.equal(first.code, 0, first.err);
+      lose(d);
+      const stopped = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE]);
+      assert.equal(stopped.code, 2, stopped.err);
+      assert.match(stopped.err, /E_REATTESTATION_REQUIRED/);
+      reattest(gw, d);
+      const permit = decode(decode(given.permit)[2]);
+      const second = await cli(gw, d, ['serve', '--runtime', RUNTIME_MODULE], inServe(async (svc) => {
+        assert.ok(gw.now() < permit.get(4), 'inside the Permit\'s TTL');
+        // the event again (a redelivery), then the Permit that was consumed
+        await deliverDeploy(gw, { runId: Number(given.runId) });
+        const r = await hand(d, given.runId, given.permit, given.pkg);
+        assert.notEqual(r.body?.get?.('state'), 'COMMITTED');
+        assert.equal(svc.integ.iss.permits.get(hex(permit.get(7)))?.activated ?? null, /book left/.test(loss) ? true : null);
+      }));
+      if (failure) throw failure;
+      assert.equal(second.code, 0, second.err);
+      assert.equal(rule(gw, given.runId).posts.filter((x) => x.state === 'approved').length, 1, 'one approval in all');
+      assert.equal(receiptDirs(d).length, 1, 'one receipt in all');
+    } finally { d?.cleanup(); await gw.close(); }
+  });
+}
 
 test('MIP-CONF-956 the decision on a deployment is human: a deploy Permit request without approvals is E_HUMAN_PENDING naming that a deploy target takes no automatic Permit (MIP-GIT-33)', async () => {
   await served(async ({ gw, d, svc }) => {

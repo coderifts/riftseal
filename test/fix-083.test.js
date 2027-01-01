@@ -1,6 +1,6 @@
 // Covers: MIP-CONF-1104…MIP-CONF-1107, MIP-CONF-1109, MIP-CONF-1110, MIP-CONF-1112…MIP-CONF-1116 (fix-083, MIP 1.2bi, U-242): what the
 // review of 0.8.3 (review-083) named, at the tool, the hook and the Gitea gate, the issuer and the verifier. The hosted runtime's are
-// MIP-CONF-1104 and MIP-CONF-1111 (test/github-runtime.test.js) and MIP-CONF-1108 (test/deploy-gate.test.js).
+// MIP-CONF-1104 and MIP-CONF-1111 (test/github-runtime-3.test.js) and MIP-CONF-1108 (test/deploy-gate.test.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

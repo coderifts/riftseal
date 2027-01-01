@@ -1,6 +1,6 @@
 // Covers: MIP-CONF-1130…MIP-CONF-1139 (gate-provision-1, MIP 1.2bj, U-245): a hook gate and a tool gate set up with the released commands
 // (the store's ids and store-attest, sign without GitHub, pin.json), the hook serve's alert output, and the verifier output's anchor and
-// countersign_time. MIP-CONF-1138 (the anchoring step and log line) is in test/github-runtime.test.js, beside the hosted TSA runs.
+// countersign_time. MIP-CONF-1138 (the anchoring step and log line) is in test/github-runtime-3.test.js, beside the hosted TSA runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';

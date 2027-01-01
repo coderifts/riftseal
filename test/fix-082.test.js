@@ -1,7 +1,7 @@
 // Covers: MIP-CONF-1086…MIP-CONF-1088, MIP-CONF-1091…MIP-CONF-1098 (fix-082, MIP 1.2bh, U-241): what the review of 0.8.2 (review-082)
 // named, at the hook, the tool and the Gitea gate (the hosted runtime's: MIP-CONF-1099…MIP-CONF-1103 beside the two below). Two receipts of one
 // issuer whose times are the Permit's TTL and 1 s apart, at the hook, the tool and the Gitea gate (the merge queue's: MIP-CONF-1089 in
-// test/github-runtime.test.js, the deployment gate's: MIP-CONF-1090 in test/deploy-gate.test.js).
+// test/github-runtime-2.test.js, the deployment gate's: MIP-CONF-1090 in test/deploy-gate.test.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

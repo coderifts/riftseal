@@ -119,14 +119,14 @@ export const MIP_BH_SHA256 = '5dfd12ff389703be4e48fa1d42acef007fc286d60fc655e30f
 // frozen from the v0.8.3 tag), the default layer of the generator until gate-provision-1: MIP-VER-19, MIP-PROTO-21, MIP-GIT-3, MIP-FORGE-3, MIP-FORGE-4,
 // MIP-TOOL-5, the 2.3 row of POST /v1/countersign, U-242, U-243, U-244 and MIP-CONF-1104…1129, no new rule. The P11 meta test, the CONF coverage, the
 // known CONF id module, the README numbers and the 5.1 table reader read it; the 1.2bh pin above is the reproduction target of
-// MIP_LAYER=12bh. The README "Implements MIP" line and the package description name 1.2bi.
+// MIP_LAYER=12bh. The README "Implements MIP" line and the package description named 1.2bi in 0.8.4.
 export const MIP_BI_FILE = 'spec/mip/riftseal-mip-v1.2bi.md';
 export const MIP_BI_SHA256 = '1f3bc29f02f1db6c06065d115744f86e89173f12db5316ce02c203054802046d';
-// MIP 1.2bj (gate-provision-1): the setting up of the hook gate and the tool gate with the released commands, the anchor in the verifier's
+// MIP 1.2bj (gate-provision-1, release-085-prep): the setting up of the hook gate and the tool gate with the released commands, the anchor in the verifier's
 // output and in the log (changes12bj.py over 1.2bi, the 1.2bi annex frozen from the v0.8.4 tag), the default layer of the generator:
-// MIP-HOOK-4, MIP-HOOK-5, MIP-HOOK-7, MIP-TOOL-1, MIP-TOOL-7, MIP-DIV-21, MIP-PROTO-43, MIP-PROTO-50, MIP-VER-29, the 5.1 table, U-245 and
-// MIP-CONF-1130…1139, no new rule. The P11 meta test, the CONF coverage, the known CONF id module, the README numbers and the 5.1 table
-// reader read it; the 1.2bi pin above is the reproduction target of MIP_LAYER=12bi. Not released: the README "Implements MIP" line and
-// the package description name 1.2bi.
+// MIP-HOOK-4, MIP-HOOK-5, MIP-HOOK-7, MIP-TOOL-1, MIP-TOOL-7, MIP-DIV-21, MIP-PROTO-43, MIP-PROTO-50, MIP-VER-29, the 5.1 table, U-245, U-246 and
+// MIP-CONF-1130…1141, no new rule. The P11 meta test, the CONF coverage, the known CONF id module, the README numbers and the 5.1 table
+// reader read it; the 1.2bi pin above is the reproduction target of MIP_LAYER=12bi. The README "Implements MIP" line and
+// the package description name 1.2bj.
 export const MIP_BJ_FILE = 'spec/mip/riftseal-mip-v1.2bj.md';
-export const MIP_BJ_SHA256 = 'f6796b787e5e124eeb91067ac1851fadbddd3fd77f391be9a18247ee6100ae8b';
+export const MIP_BJ_SHA256 = '752a9b90247d97dcda3e95e482f95de59d44f1a8970b033dd5c03234223c6cc9';

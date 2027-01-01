@@ -3,7 +3,7 @@
 // check against the receipt chain (a changed line stops it; a record one checkpoint behind or missing is continued); and the RFC 3161
 // client (src/issuer/github/tsa-client.js) against a loopback TSA: a token over the imprint with the request's nonce, checked with the
 // verifier's reader; an unreachable TSA, another signer, another nonce and a refused status give no token. The hosted runs are in
-// test/github-runtime.test.js.
+// test/github-runtime-3.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
