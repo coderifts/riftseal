@@ -15,7 +15,7 @@ from .constants import (
 )
 from ..spec_version import E_SPEC_VERSION_UNSUPPORTED, SPEC_VERSION_LABEL, SPEC_VERSIONS, unsupported_message
 from .objects import State, open_signed
-from .status import acceptable_snapshots, snapshot_chains, newest_snapshot, newest_from, revocation_in, state_across, verdict_row, accepting, countersign_status, log_completeness
+from .status import acceptable_snapshots, snapshot_chains, newest_snapshot, newest_from, revocation_in, retirement_in, state_across, verdict_row, accepting, countersign_status, log_completeness
 from .failure_report import failure_report_field
 from .sidecar import sidecar_field
 from .consume_leaf import consume_leaf_issues, consume_leaf_attempted_at
@@ -191,6 +191,14 @@ def _history(p):
     return {"id": p["mandate_digest"].hex(), "previous": prev.hex() if prev is not None else None, "valid_from": p["valid_from"]}
 
 
+def _unless_revoked(opened, in_use):
+    """release-084-prep (U-244): an object of the issuer (the key register, the revocation snapshot) whose signer a key status snapshot in
+    use gives as revoked or compromised is not used; what is lost with it fails closed by itself (the JS unlessRevoked)."""
+    if opened is not None and opened.ok and revocation_in(in_use, opened.kid) is not None:
+        opened.ok = False
+    return opened
+
+
 def _open_all(st, b, pin):
     o = {}
     # schema-4 (1.2at U-200, MIP-OBJ-46): the owner key change chain from the pinned owner key (the JS openAll)
@@ -200,6 +208,10 @@ def _open_all(st, b, pin):
     o["reg_keys"] = _register_keys(st, o["register"])
     o["snapshots"] = (_chain(st, pin["key_status_snapshots"], "key-status-snapshot", pin["issuers"], True, _kss)
                       + _chain(st, b.get("key_status_snapshots", []), "key-status-snapshot", pin["issuers"], False, _kss))
+    in_use, _ = acceptable_snapshots(o["snapshots"])
+    o["register"] = _unless_revoked(o["register"], in_use)
+    if o["register"] is None or not o["register"].ok:
+        o["reg_keys"] = []
     o["history"] = (_chain(st, pin["mandate_history"], "mandate-history", o["key_chain"]["all"], True, _history)
                     + _chain(st, b.get("mandate_history", []), "mandate-history", o["key_chain"]["all"], False, _history))
     bound_issues, keys_of = bind_history(o["history"], o["key_chain"]["eras"])
@@ -209,7 +221,7 @@ def _open_all(st, b, pin):
     o["key_chain_issues"] = (list(o["key_chain"]["issues"])
                              + ([{"object": "key-change", "code": "E_KEY_CHANGE_SUCCESSOR", "message": "a successor_public_key is a registered issuer-operator key (MIP-OBJ-44, MIP-OBJ-46)"}] if registered else [])
                              + list(bound_issues))
-    o["revocation"] = open_signed(st, "revocation-snapshot", b["revocation_snapshot"], pin["issuers"]) if b.get("revocation_snapshot") is not None else None
+    o["revocation"] = _unless_revoked(open_signed(st, "revocation-snapshot", b["revocation_snapshot"], pin["issuers"]), in_use) if b.get("revocation_snapshot") is not None else None
     o["receipt"] = open_signed(st, "receipt", b["receipt"], o["reg_keys"], unknown_code="E_EXECUTOR_UNKNOWN")
     o["permit"] = open_signed(st, "permit", b["permit"], pin["issuers"], unknown_code="E_ISSUER_UNKNOWN") if b.get("permit") is not None else None
     o["mandate"] = open_signed(st, "mandate", b["mandate"], o["key_chain"]["all"], unknown_code="E_MANDATE_SIGNER") if b.get("mandate") is not None else None
@@ -290,16 +302,16 @@ _CYCLE = "the chain is a cycle: the previous links of a snapshot lead back to it
 
 def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
     """(evaluation, status lookup kid → dict | None | 'not_evaluated'). fix-084 (U-243): not_evaluated is about the freshness and the
-    retirement; a revocation of a snapshot that is used counts whatever the as_of."""
+    retirement; a revocation of a snapshot that is used counts whatever the as_of. release-084-prep (U-244): with an anchored as_of a
+    retirement counts too when the named snapshot is missing; without a trusted time there is nothing to measure it against."""
     behind = lambda message: st.reason("key-status-snapshot", "E_SNAPSHOT_BEHIND", message)
     no_status = lambda kid: None
     kept, lost = acceptable_snapshots(snapshots)
     if lost:
         behind(_LOST)
         return "not_evaluated" if mode == "none" else "evaluated", no_status
-    revoked_only = lambda kid: revocation_in(kept, kid) or "not_evaluated"
     if mode == "none":
-        return "not_evaluated", revoked_only
+        return "not_evaluated", lambda kid: revocation_in(kept, kid) or "not_evaluated"
     by_id, fork, cycle = snapshot_chains(kept)
     # no order: none of them is taken silently, no key status is known (fail-closed)
     if fork or cycle:
@@ -307,11 +319,15 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
         return "evaluated", no_status
     newest = newest_snapshot(by_id) if mode == "nts" else newest_from(by_id, named)
 
+    def registered(kid):
+        reg = find_by_kid(reg_keys, kid)
+        return reg.extra.get("retired_at") if reg is not None else None
+
     # the newest one says which keys are active; the other ones, of its chain and of others, add their revocations and retirements
     def merge(kid):
         reg = find_by_kid(reg_keys, kid)
         r = reg.extra if reg is not None else {}
-        s = state_across(kept, newest, kid, r.get("retired_at"))
+        s = state_across(kept, newest, kid, registered(kid))
         if s is None:
             return None
         return {
@@ -325,7 +341,7 @@ def _key_status(st, snapshots, mode, T, ttl, named, reg_keys):
         return "evaluated", no_status
     if newest is None:
         behind("the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)")
-        return "not_evaluated", revoked_only
+        return "not_evaluated", lambda kid: revocation_in(kept, kid) or retirement_in(kept, kid, registered(kid)) or "not_evaluated"
     return "evaluated", merge
 
 

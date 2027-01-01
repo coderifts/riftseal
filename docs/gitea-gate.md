@@ -115,6 +115,9 @@ pull request that ended inside the window and is first read after the Permit's e
 
 When two events for one head are evaluated at the same time, the one that has read its material later
 finds the other's record and leaves it as it is: one head has one package and one Permit (MIP-FORGE-3).
+After the tree the gate reads the pull request again: a head that a new one has replaced meanwhile ends
+`superseded`, with no status and no Permit, whichever of the two trees is read sooner, and the gate goes
+on with the new one (U-244). When that second reading fails, the gate goes on with the head it has.
 
 ### 3. The receipts
 

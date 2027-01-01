@@ -384,9 +384,13 @@ name gives `E_SNAPSHOT_BEHIND`.
 
 A key that any signed snapshot, pinned or presented, gives as revoked or compromised is `REVOKED_KEY`,
 whatever the `as_of` and whatever a later snapshot says. A retirement counts from every one of them too,
-by the earliest time, where the key status is evaluated. A snapshot whose own signer another one gives as
-revoked is not used; if a revocation or an earlier retirement would be lost with it, no key status is
-known: `E_SNAPSHOT_BEHIND` and exit 1.
+by the earliest time, where the key status is evaluated, and with an anchored `as_of` also when the
+bundle has not the snapshot that the countersignature names. With a `self_asserted` `as_of` a retirement
+is not judged: there is no trusted time to measure it against, and the receipt proves at most `request`.
+A snapshot whose own signer another one gives as revoked is not used; if a revocation or an earlier
+retirement would be lost with it, no key status is known: `E_SNAPSHOT_BEHIND` and exit 1. A key register
+or a revocation snapshot with such a signer is not used either: `E_EXECUTOR_UNKNOWN` or
+`E_REVOCATION_MISSING`, and exit 1.
 
 That is the verifier's side. This release has no command that closes an issuer key: the issuer's key
 register is in the memory of its process, every key in it is active at each start, and no snapshot a
@@ -843,3 +847,56 @@ signed again, there is no new App permission, no new event and no new setting. T
   no longer stops the start with `E_TIMING`: the Permit's TTL follows the policy.
 - At the tool gate a call whose record cannot be written after the consumption and before the call is sent
   is refused, not reported as dispatched: the store's record is REJECTED.
+
+## Upgrading a deployment to 0.8.4
+
+0.8.4 implements MIP 1.2bi: both verifiers order the pinned and the presented key status snapshots in
+another way and look at their signers (U-242, U-243, U-244), and the findings of the reviews of 0.8.3 and
+of its fixes are closed. The policy and the mandate are not signed again, there is no new App permission,
+no new event, no new setting and no new command.
+
+What to do:
+
+- At the gates: nothing but the new code. Stop and start `riftseal-hook serve`, `riftseal-tool serve`,
+  `riftseal-gitea serve` and the issuer's `serve` on the 0.8.4 code, and let the MCP client start its
+  shim again. `riftseal-approver serve` has no change of its own.
+- At the verifiers: upgrade both, the JavaScript and the Python one. They change together and give the
+  same output.
+- A pin whose `key_status_snapshots` holds a snapshot with an identifier of the old form, `kss-<n>`:
+  until 0.8.3 every start of the issuer began again at `kss-1`, so a bundle of another start can carry
+  another snapshot under the same name, and the verifier now gives `E_SNAPSHOT_BEHIND` and exit 1. Write
+  the pin again with the answer of a fresh `GET /v1/snapshots/key-status`, or take the snapshot out of
+  the pin. Since 0.8.4 an identifier has a random part of its start.
+- A client of the issuer's API that builds its own bundle takes the snapshots from `key_status_snapshots`
+  in the answer of `POST /v1/countersign`; it needs no `GET /v1/snapshots/key-status` after it. None of
+  the four `serve` commands opens that route ("The key status snapshots" above).
+
+What changes in the reading of receipts that are already written:
+
+- A receipt whose executor or issuer key a pinned or a presented snapshot gives as revoked or
+  compromised is `REVOKED_KEY` and exit 1, also with a `self_asserted` `as_of` and when a later snapshot
+  gives the key as active again. Until 0.8.3 some of these were read with exit 0.
+- A snapshot, a key register or a revocation snapshot signed by a revoked issuer key is not used. An
+  issuer that replaced such a key signs the register and the revocation snapshot again with the new one;
+  a bundle that carries the old ones is exit 1.
+- A retirement counts from every snapshot that is used, by the earliest time, and with an anchored
+  `as_of` also when the named snapshot is missing: a receipt signed after it is
+  `KEY_RETIRED_AFTER_SIGNING`.
+- Two snapshots with one identifier and other bytes, and a chain that is a cycle, are
+  `E_SNAPSHOT_BEHIND`. With an `nts` `as_of` a snapshot dated more than 30 s after it is
+  `E_SNAPSHOT_STALE`.
+- In the other direction, a good receipt beside a pin with snapshots of another start of the issuer is
+  read with exit 0 where 0.8.3 gave `E_SNAPSHOT_STALE`.
+
+What changes at the issuer and the gates:
+
+- The countersignature of a receipt follows the TTL of the receipt's own Permit, read from its
+  `permit_ref` when the issuer does not hold the Permit any more.
+- At the Gitea gate two heads of one pull request that are read at the same time give one Permit, the new
+  head's; the record of the old one is `superseded`.
+- At the merge queue the `merge_receipt_failed` alert has its mark in a new file beside the store,
+  `receipt-alerts.json`.
+
+What does not change: the signed objects and their formats, the verdict of a receipt whose keys no
+snapshot gives as revoked or retired and whose pin has no snapshot of the old form, the settings and
+their defaults, and the receipts on the disk. There is still no command that closes an issuer key.

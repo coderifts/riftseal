@@ -77,6 +77,9 @@ export class GiteaGate {
     this.alerts = [];
     this.running = new Set();
     this.posting = new Map(); // domain → the last status POST of the record
+    this.readings = new Map(); // PR number → how many heads its evaluations have taken
+    this.working = new Map(); // PR number → the count of the head taken last that had no record yet
+    this.evaluating = new Set(); // { number, head_ref } of the evaluations under way
     this.inventory = { state: 'unknown', writers: null };
     this.iss.config = { ...this.iss.config, xlt: this.materialSource(), inventory: () => this.inventory.state };
   }
@@ -152,7 +155,8 @@ export class GiteaGate {
     if (event === 'push') {
       if (payload.ref === this.ref) return this.#observePush(payload.after);
       const head = typeof payload.ref === 'string' && payload.ref.startsWith('refs/heads/') ? payload.ref.slice('refs/heads/'.length) : null;
-      const prs = [...new Set(this.store.all().filter((r) => r.head_ref === head && r.state !== 'superseded').map((r) => r.pr_number))];
+      const live = this.store.all().filter((r) => r.state !== 'superseded').map((r) => ({ number: r.pr_number, head_ref: r.head_ref }));
+      const prs = [...new Set([...live, ...this.evaluating].filter((r) => r.head_ref === head).map((r) => r.number))];
       for (const n of prs) await this.evaluate(n);
       return { state: prs.length ? 'EVALUATED' : 'IGNORED' };
     }
@@ -160,32 +164,91 @@ export class GiteaGate {
     return { state: 'IGNORED' };
   }
 
-  /** MIP-FORGE-2, MIP-FORGE-3: a PR head read with GET pulls/{index}; a new head is a new record. */
-  async evaluate(number) {
+  /** A PR read with GET pulls/{index}: { pr } when the gate takes it (open, on the protected branch, a 40-hex head), else { pr: null }; the log names why. */
+  async #pull(number) {
     let pr;
-    try { pr = await this.client.pull(number); } catch (e) { this.log?.(`gitea: PR ${number} cannot be read (${e.message}); ignored until its next event`); return { state: 'IGNORED' }; }
-    if (pr?.state !== 'open') return { state: 'IGNORED' };
-    if (pr?.base?.ref !== this.branch) { this.log?.(`gitea: PR ${number}'s base is ${pr?.base?.ref}, not the protected branch ${this.branch}; ignored`); return { state: 'IGNORED' }; }
-    const head = pr?.head?.sha;
-    if (!oidBytes(head)) { this.log?.(`gitea: PR ${number}'s head sha is not a 40-hex OID; ignored`); return { state: 'IGNORED' }; }
-    const domain = giteaDomain(this, number, head);
-    if (this.record(domain)) return { state: this.record(domain).state.toUpperCase(), idempotent: true };
-    for (const old of this.store.all().filter((r) => r.pr_number === number && r.domain !== domain)) await this.#supersede(old);
-    const base = { domain, pr_number: number, head_sha: head, head_ref: pr.head?.ref ?? null, ref: this.ref, repository_id: this.repositoryId, created_at: this.now(), deadline: this.now() + this.waitS, translator_digest: gitTranslatorDigest() };
-    let material;
-    // fix-083 (review-083): another evaluation of this head may have made its record while this one read: that record stays as it is
-    const made = () => (this.record(domain) ? { state: this.record(domain).state.toUpperCase(), idempotent: true } : null);
-    try { material = await this.#material(head); } catch (e) {
-      if (made()) return made();
-      this.store.put({ ...base, state: 'refusing', reason: 'tree', message: e.message });
-      return this.#refuse(domain, 'tree', `RiftSeal: the tree of ${head} cannot be read`, e.message);
+    try { pr = await this.client.pull(number); } catch (e) { return { pr: null, error: e.message }; }
+    if (pr?.state !== 'open') return { pr: null };
+    if (pr?.base?.ref !== this.branch) { this.log?.(`gitea: PR ${number}'s base is ${pr?.base?.ref}, not the protected branch ${this.branch}; ignored`); return { pr: null }; }
+    if (!oidBytes(pr?.head?.sha)) { this.log?.(`gitea: PR ${number}'s head sha is not a 40-hex OID; ignored`); return { pr: null }; }
+    return { pr };
+  }
+
+  /** A head taken from an answer: counted, so that an evaluation with an older answer sees that it was overtaken. */
+  #taken(number) { const n = (this.readings.get(number) ?? 0) + 1; this.readings.set(number, n); return n; }
+
+  /**
+   * release-084-prep (U-244): the PR as it is now (null: no longer one the gate takes). An answer overtaken by another evaluation's may be
+   * the older one: the PR is read again. When it cannot be read, the evaluation that began its head's work last goes on with that head.
+   */
+  async #pullNow(pr, number, taken) {
+    for (;;) {
+      const before = this.readings.get(number);
+      const now = await this.#pull(number);
+      if (now.error) {
+        const last = this.working.get(number) === taken;
+        this.log?.(`gitea: PR ${number} cannot be read again (${now.error}); ${last ? `its head stays ${pr.head.sha}` : 'another evaluation of it goes on'}`);
+        return last ? pr : null;
+      }
+      if (this.readings.get(number) === before) return now.pr;
     }
-    if (made()) return made();
+  }
+
+  /** The state of a head's record, or null; one dropped before it was pending (`unread`) has no package and no Permit: it can be evaluated. */
+  #made(domain) {
+    const rec = this.record(domain);
+    return rec && !rec.unread ? { state: rec.state.toUpperCase(), idempotent: true } : null;
+  }
+
+  /** MIP-FORGE-2, MIP-FORGE-3: a PR head read with GET pulls/{index}; a new head is a new record. A head replaced meanwhile gives way to the new one. */
+  async evaluate(number) {
+    const first = await this.#pull(number);
+    if (first.error) this.log?.(`gitea: PR ${number} cannot be read (${first.error}); ignored until its next event`);
+    if (!first.pr) return { state: 'IGNORED' };
+    const reading = { number, head_ref: first.pr.head?.ref ?? null };
+    this.evaluating.add(reading); // a push to its branch is this PR's event before it has a record
+    try {
+      let step = { next: first.pr };
+      while (step.next) step = await this.#evaluateHead(number, step.next, this.#taken(number));
+      return step.done;
+    } finally { this.evaluating.delete(reading); }
+  }
+
+  /** One head: { done } the evaluation's answer, or { next } the PR with the head that replaced this one. */
+  async #evaluateHead(number, pr, taken) {
+    const head = pr.head.sha;
+    const domain = giteaDomain(this, number, head);
+    if (this.#made(domain)) return { done: this.#made(domain) };
+    this.working.set(number, taken);
+    const others = this.store.all().filter((r) => r.pr_number === number && r.domain !== domain && !r.ended && !['refused', 'superseded', 'receipted'].includes(r.state));
+    if (others.length) { // a late answer does not supersede the record of the PR's own head
+      const now = await this.#pullNow(pr, number, taken);
+      if (now?.head.sha !== head) return now ? { next: now } : { done: { state: 'IGNORED' } };
+      for (const old of others) await this.#supersede(this.record(old.domain));
+    }
+    const base = { domain, pr_number: number, head_sha: head, head_ref: pr.head?.ref ?? null, ref: this.ref, repository_id: this.repositoryId, created_at: this.now(), deadline: this.now() + this.waitS, translator_digest: gitTranslatorDigest() };
+    let material = null; let failed = null;
+    try { material = await this.#material(head); } catch (e) { failed = e; }
+    const now = await this.#pullNow(pr, number, taken);
+    // fix-083 (review-083): another evaluation of this head may have made its record while this one read: that record stays as it is
+    if (this.#made(domain)) return { done: this.#made(domain) };
+    if (!now) return { done: { state: 'IGNORED' } };
+    if (now.head.sha !== head) { this.#lateHead(base); return { next: now }; }
+    if (failed) {
+      this.store.put({ ...base, state: 'refusing', reason: 'tree', message: failed.message });
+      return { done: await this.#refuse(domain, 'tree', `RiftSeal: the tree of ${head} cannot be read`, failed.message) };
+    }
     this.store.put({ ...base, state: 'pending', parent_oid: material.body.parent_oid, tree_oid: material.tree_oid, tree_sha256: material.body.tree_sha256, material: { kind: 'git', body: material.body } });
     this.log?.(`gitea: PR ${number} head ${head} waits on ${this.ref}; pending until ${new Date((this.now() + this.waitS) * 1000).toISOString()}`);
     await this.#status(domain, 'pending', AWAITING);
     this.#run(domain, () => this.#decide(domain));
-    return { state: 'PENDING', domain };
+    return { done: { state: 'PENDING', domain } };
+  }
+
+  /** release-084-prep (U-244): the record of a head that is no longer the PR's when its tree was read: superseded, no status, no Permit. */
+  #lateHead(base) {
+    this.store.put({ ...base, state: 'superseded', superseded_at: this.now(), unread: true });
+    this.log?.(`gitea: PR ${base.pr_number}: the head ${base.head_sha} is superseded by a new head while it was read`);
   }
 
   /** The git material of a head: the base branch's head as parent, the head commit's canonical tree, the changed paths. */

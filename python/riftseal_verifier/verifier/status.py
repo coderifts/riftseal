@@ -208,10 +208,17 @@ def state_across(elements, newest, kid, registered):
     s = key_state(newest["payload"], kid)
     if s is None or s["status"] not in ("active", "retired"):
         return s
+    return retirement_in(elements, kid, registered) or s
+
+
+def retirement_in(elements, kid, registered):
+    """release-084-prep (U-244): the retired state with the earliest retirement that any of the elements gives the kid, or None without one;
+    registered as above. It needs no newest snapshot, only a time that can be trusted (the JS retirementIn)."""
     found = [x for x in (key_state(e["payload"], kid) for e in elements) if x is not None and _is_retirement(x)]
     if not found:
-        return s
-    return {**s, "status": "retired", "retired_at": min((x["retired_at"] if x["retired_at"] is not None else registered for x in found), key=_retired_at)}
+        return None
+    return {"status": "retired", "retired_at": min((x["retired_at"] if x["retired_at"] is not None else registered for x in found), key=_retired_at),
+            "compromised_at": None}
 
 
 def _state_of_entry(s):

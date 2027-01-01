@@ -1,11 +1,12 @@
-# MIP 1.2bi (fix-083, fix-084): the items of review-083 and of review-084 on top of 1.2bh (changes12bh.py).
+# MIP 1.2bi (fix-083, fix-084, release-084-prep): the items of review-083, of review-084 and what fix-084 left open, on top of 1.2bh
+# (changes12bh.py).
 #
 # apply() takes the 1.2bh text that gen.py composes in memory (changes12bh.apply, with the frozen 1.2bh annex,
 # frozen/error-codes-1.2bh.json, the src/ error codes of the v0.8.3 tag) and changes the version label (the header line, the release
 # sentence and the Version item of section 0), the text of MIP-VER-19 (the pinned and the presented chain of key status snapshots),
 # MIP-PROTO-21 (whose TTL and whose time bound a snapshot, its identifier), MIP-GIT-3 (the alert's own mark), MIP-FORGE-3, MIP-FORGE-4
-# and MIP-TOOL-5, the 2.3 row of POST /v1/countersign, adds the decisions U-242 and U-243, section 17.19 and the tests
-# MIP-CONF-1104…MIP-CONF-1126, and regenerates annex 18 from the live grep of src/. No new rule, no new error code, no 2.1 field row,
+# and MIP-TOOL-5, the 2.3 row of POST /v1/countersign, adds the decisions U-242, U-243 and U-244, section 17.19 and the tests
+# MIP-CONF-1104…MIP-CONF-1129, and regenerates annex 18 from the live grep of src/. No new rule, no new error code, no 2.1 field row,
 # no 2.2 label: spec_version stays 1.2av. MIP_LAYER=12bh keeps reproducing 1.2bh byte for byte.
 import changes12aq as AQ
 import changes12as as AS
@@ -20,8 +21,8 @@ HEADER_OLD = BH.HEADER
 HEADER = "RiftSeal Minimal Integration Profile (MIP) — version 1.2bi — wire identifier riftseal-mip/1.0 — supersedes 1.2bh"
 
 RELEASE = ("the items of section 17.19: the pinned and the presented chain of key status snapshots, their identifiers and their age (the "
-           "decisions U-242 and U-243), in the wording of MIP-VER-19 and MIP-PROTO-21 and in the 2.3 row of `POST /v1/countersign`, the other items of "
-           "review-083 in that of MIP-GIT-3, MIP-FORGE-3, MIP-FORGE-4 and MIP-TOOL-5, and the new tests MIP-CONF-1104…MIP-CONF-1126; no "
+           "decisions U-242, U-243 and U-244), in the wording of MIP-VER-19 and MIP-PROTO-21 and in the 2.3 row of `POST /v1/countersign`, the other items of "
+           "review-083 in that of MIP-GIT-3, MIP-FORGE-3, MIP-FORGE-4 and MIP-TOOL-5, and the new tests MIP-CONF-1104…MIP-CONF-1129; no "
            "new rule; outside the 2.1 table")
 
 VER_19_OLD = "and an earlier chain element given by the presenter cannot override it (the same applies to the mandate history of MIP-DEF-21);"
@@ -37,7 +38,9 @@ VER_19_NEW = (
     "known the verdict of both signers is UNKNOWN_KEY_STATUS (fail-closed, U-242, U-243); a key that any of the snapshots not left out, in "
     "the chain used or outside it, gives as revoked or compromised is REVOKED_KEY whatever the source of the `as_of`, also when the "
     "evaluation is `not_evaluated`, and no later snapshot lifts it; where the key status is evaluated the retirement of a key is the "
-    "earliest `retired_at` that any of them gives (MIP-VER-4–6);")
+    "earliest `retired_at` that any of them gives (MIP-VER-4–6), and with an `anchored` `as_of` it counts in the same way when the snapshot "
+    "named in the countersignature is missing and the evaluation is `not_evaluated` for that (U-244); a key register and a revocation snapshot "
+    "(MIP-PROTO-20) whose signer one of them gives as revoked or compromised are not used, whatever the source of the `as_of` (U-244);")
 NTS_OLD = "is at most the TTL of the Permit (MIP-PROTO-21), and with an older or missing snapshot the verdict of both signers"
 NTS_NEW = ("is at most the TTL of the Permit (MIP-PROTO-21), (1.2bi) and its signed time is at most 30 s after it, and with an older, a later or a "
            "missing snapshot the verdict of both signers")
@@ -47,7 +50,7 @@ ANCHORED_NEW = ("if the snapshot used is in the chain at least the snapshot name
                 "example that of a later start of the issuer, adds its revocations and retirements and does not end the evaluation, U-243),")
 JUDGMENT_OLD = "or if this condition is not met, the revocation and the retirement judgment (MIP-VER-3, MIP-VER-4–6) is `key_status_evaluation: not_evaluated`"
 JUDGMENT_NEW = ("or if this condition is not met, the judgment of the freshness and of the retirement (MIP-VER-4–6; (1.2bi) not that of a revocation, "
-                "U-243) is `key_status_evaluation: not_evaluated`")
+                "U-243, and with a valid anchor at the `as_of` not that of a retirement that a snapshot in use gives, U-244) is `key_status_evaluation: not_evaluated`")
 PROTO_21_OLD = "and before the endpoint gives one, and the earlier ones stay in the chain (U-241). |"
 PROTO_21_NEW = (
     "and before the endpoint gives one, and the earlier ones stay in the chain (U-241). (1.2bi) The TTL is that of the receipt's own Permit "
@@ -60,7 +63,7 @@ GIT_3_NEW = (
     "the store's COMMITTED record and has a mark of its own next to the store, after whose write it goes out; a file of pending observations "
     "that cannot be written stops neither the receipt's attempts nor the alert. |")
 FORGE_3_AT = "| MIP-FORGE-3 | MUST | (Gitea)"
-FORGE_3_ADD = " (1.2bi) Two evaluations of one head at the same time make one record: the later one leaves the record it finds as it is."
+FORGE_3_ADD = " (1.2bi) Two evaluations of one head at the same time make one record: the later one leaves the record it finds as it is. The PR is read again after the tree of its head: a head that is no longer the PR's ends superseded, without a status and without a Permit, and the gate goes on with the new one; a record is superseded only by a head that a second reading confirms (U-244)."
 FORGE_4_A_OLD = "is out and the gate does not hold the merge, so a pull request merged after the window has no valid receipt."
 FORGE_4_A_NEW = ("is out and the gate does not hold the merge, so a pull request whose end is observed after the last reading or after the "
                  "Permit's end has no valid receipt.")
@@ -99,6 +102,20 @@ U_ROWS = [
      "of the files. (5) A pin that holds a snapshot of a later start of the issuer no longer ends the evaluation of an earlier anchored "
      "receipt. (6) The issuer's key register is in the memory of its process and every key is active at a start; this edition gives the "
      "verifier's side of a revocation, and the reference issuer has no command that closes a key. |"),
+    ("| U-244 | decision (wording) | MIP-VER-19, MIP-PROTO-20, MIP-FORGE-3 (release-084-prep): what U-243 left open. (1) With an `anchored` `as_of` a "
+     "missing named snapshot leaves the freshness open and not the time: the time of the anchor can be trusted, so a retirement that a snapshot in "
+     "use gives is measured as with the named one, and the presenter who leaves a file out does not get a receipt accepted that is rejected with it. "
+     "With a `self_asserted` `as_of`, and with an `anchored` one that has no anchor of that time, the retirement stays `not_evaluated`: there is no "
+     "trusted time to measure the `retired_at` against, and the ceiling is `proves: request`. (2) The key register and the revocation snapshot are "
+     "signed by an issuer key as a key status snapshot is, so a revoked key cannot speak by them either. What is lost with them needs no check of its "
+     "own: without the register the key of the executor is unknown (UNKNOWN_KEY_STATUS), and without a revocation snapshot neither the Permit nor the "
+     "writer epoch is accepted (MIP-PROTO-20), exit 1 in both cases. An issuer that replaces a revoked key signs the two again with the new one. "
+     "(3) The precedence of MIP-VER-29 stands: an envelope or schema error of the receipt is MALFORMED (exit 2) before every key verdict, and an own "
+     "`proves` above the row ceiling is MALFORMED only with an accepting executor verdict; since U-243 reads a revocation also when the status is "
+     "`not_evaluated`, such a receipt of a revoked key is REVOKED_KEY (exit 1) there too. (4) Two heads of one pull request that the Gitea gate reads at "
+     "the same time: neither the order of the events nor the times of the records say which one is the newer, so the gate asks for the head again "
+     "before it supersedes a record and before it makes one pending, and goes on with the head it finds. When the pull request cannot be read "
+     "again, the evaluation that took its head last goes on with that head. |"),
 ]
 
 CONF_ROWS = [
@@ -125,6 +142,9 @@ CONF_ROWS = [
     (1124, "negative", "T16", "A chain of key status snapshots that is a cycle, also of one element: E_SNAPSHOT_BEHIND and exit 1 in both orders of the files; branches of one length are ordered by the signed time (MIP-VER-19, U-243)."),
     (1125, "negative", "T16", "With an `nts` `as_of` a snapshot dated more than 30 s after it: E_SNAPSHOT_STALE and exit 1 (MIP-VER-19, U-243)."),
     (1126, "negative", "T16", "The countersignature of the receipt of a 60 s Permit that the issuer does not hold, 61 s after a snapshot: it names a new one (MIP-PROTO-21, U-243)."),
+    (1127, "negative", "T16", "With an `anchored` `as_of` and without the snapshot the countersignature names, a retirement that a snapshot in use gives: a receipt signed after it is KEY_RETIRED_AFTER_SIGNING and exit 1, the evaluation stays `not_evaluated` with E_SNAPSHOT_BEHIND; with a `self_asserted` `as_of` the retirement is not judged (MIP-VER-4, MIP-VER-19, U-244)."),
+    (1128, "negative", "T22", "The Gitea gate: two heads of one pull request read at the same time: the one that is no longer the pull request's ends superseded without a status and without a Permit, whichever has its tree first and in whichever order the answers come; the new head has one Permit, also after a force push back to it (MIP-FORGE-3, U-244)."),
+    (1129, "negative", "T16", "A key register or a revocation snapshot whose signer a key status snapshot in use gives as revoked is not used: exit 1 with an `nts`, an `anchored` and a `self_asserted` `as_of`; that of a retired signer is (MIP-VER-19, MIP-PROTO-20, U-244)."),
 ]
 CONF_LINES = "\n".join(f"| MIP-CONF-{n} | {kind} | {text} | {t} | 1.2bi |" for n, kind, t, text in CONF_ROWS)
 NEW_CONF = [f"MIP-CONF-{n}" for n, _, _, _ in CONF_ROWS]
@@ -132,12 +152,13 @@ TRACES = [
     ("| MIP-OBJ-21 | MUST | MIP-CONF-102", [1107]),
     ("| MIP-PROTO-21 | MUST | MIP-CONF-162", [1111, 1112, 1113, 1126]),
     ("| MIP-VER-3 | MUST | MIP-CONF-200", [1122]),
-    ("| MIP-VER-4 | MUST | MIP-CONF-201", [1121]),
-    ("| MIP-VER-19 | MUST | MIP-CONF-115", [1106, 1107, 1110, *range(1117, 1126)]),
+    ("| MIP-PROTO-20 | MUST | MIP-CONF-", [1129]),
+    ("| MIP-VER-4 | MUST | MIP-CONF-201", [1121, 1127]),
+    ("| MIP-VER-19 | MUST | MIP-CONF-115", [1106, 1107, 1110, *range(1117, 1126), 1127, 1129]),
     ("| MIP-GIT-3 | MUST | MIP-CONF-106", [1104]),
     ("| MIP-GIT-35 | MUST | MIP-CONF-952", [1108]),
     ("| MIP-HOOK-4 | MUST | MIP-CONF-968", [1109]),
-    ("| MIP-FORGE-3 | MUST | MIP-CONF-", [1115]),
+    ("| MIP-FORGE-3 | MUST | MIP-CONF-", [1115, 1128]),
     ("| MIP-FORGE-4 | MUST | MIP-CONF-1011", [1114, 1116]),
     ("| MIP-TOOL-5 | MUST | MIP-CONF-1030", [1105]),
 ]
@@ -146,13 +167,14 @@ T_PREFIX = BH.T_PREFIX
 ITEMS_17_19 = [
     ("Decisions", "wording", "U-242: the pinned and the presented chain of key status snapshots, their identifiers, and the chain in the answer of `POST /v1/countersign`"),
     ("Decisions", "wording", "U-243: which statements of the key status snapshots count: a revocation whatever the `as_of`, a retirement outside the chain used, nothing signed by a revoked key"),
-    ("VER", "normative", "MIP-VER-19: which of two chains with no element in common is the newest; one identifier with other bytes and a cycle are an error; the snapshots that are left out; revocation, retirement and the chain of the named snapshot; a snapshot dated after the `as_of`"),
+    ("Decisions", "wording", "U-244: a retirement without the named snapshot, the key register and the revocation snapshot of a revoked signer, two heads of one pull request at the same time"),
+    ("VER", "normative", "MIP-VER-19: which of two chains with no element in common is the newest; one identifier with other bytes and a cycle are an error; the snapshots that are left out; revocation, retirement and the chain of the named snapshot; a snapshot dated after the `as_of`; the key register and the revocation snapshot of a revoked signer"),
     ("PROTO", "normative", "MIP-PROTO-21: whose TTL and whose time bound the age of a snapshot, also for a Permit the issuer does not hold; its identifier"),
     ("Wire", "normative", "2.3: `POST /v1/countersign` answers with `key_status_snapshots` too"),
     ("GIT", "normative", "MIP-GIT-3: the alert's own mark"),
-    ("FORGE", "normative", "MIP-FORGE-3: two evaluations at the same time; MIP-FORGE-4: the sentence on a merge after the window, the time of a reading"),
+    ("FORGE", "normative", "MIP-FORGE-3: two evaluations at the same time, of one head and of two; MIP-FORGE-4: the sentence on a merge after the window, the time of a reading"),
     ("TOOL", "normative", "MIP-TOOL-5: a stop after the refusal of a consumed call"),
-    ("Tests", "normative", "MIP-CONF-1104…MIP-CONF-1126: the items of review-083 and of review-084"),
+    ("Tests", "normative", "MIP-CONF-1104…MIP-CONF-1129: the items of review-083 and of review-084, and what fix-084 left open"),
 ]
 
 EDITS = [
@@ -211,5 +233,5 @@ def apply(bh_text):
 
 
 def adjust_stats(stats):
-    """1.2bi adds 23 tests (fix-083: MIP-CONF-1104…MIP-CONF-1116, fix-084: MIP-CONF-1117…MIP-CONF-1126) and no rule."""
+    """1.2bi adds 26 tests (fix-083: MIP-CONF-1104…MIP-CONF-1116, fix-084: …MIP-CONF-1126, release-084-prep: …MIP-CONF-1129) and no rule."""
     return dict(stats, tests=stats["tests"] + len(NEW_CONF))

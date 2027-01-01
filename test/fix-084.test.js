@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decode } from '../src/cbor.js';
 import { writeReceipt } from '../src/executor/stub.js';
-import { assertionRecord, T0 } from '../src/fixtures/build.js';
-import { buildBundle, DEFAULT_KSS, kstate } from '../src/fixtures/bundle-build.js';
+import { assertionRecord, keyRegisterPayload, revocationPayload, T0 } from '../src/fixtures/build.js';
+import { buildBundle, DEFAULT_KSS, kstate, signObject } from '../src/fixtures/bundle-build.js';
 import { loadKeys } from '../src/fixtures/keys.js';
 import { createIssuerServer, ISSUER_ROUTES } from '../src/issuer/server.js';
 import { loadBundleDir } from '../src/verifier/bundle.js';
@@ -80,6 +80,11 @@ test('MIP-CONF-1117 a snapshot signed by a key that another snapshot gives as re
   const issuerRevoked = { exit: 1, codes: ['E_COUNTERSIGN_SIGNER'], executor: 'SIGNATURE_VALID', issuer: 'REVOKED_KEY' };
   const executorRevoked = { exit: 1, codes: [], executor: 'REVOKED_KEY', issuer: 'SIGNATURE_VALID' };
   const third = snap('kss-3', 'kss-2', 50, {}, 'issuer');
+  // release-084-prep (U-244): the register and the revocation snapshot are the other key's here, so that only the snapshots are measured
+  const post = (files, { keys }) => {
+    files['key-register.cbor'] = signObject(keys.issuer2, 'key-register', keyRegisterPayload(keys));
+    files['revocation-snapshot.cbor'] = signObject(keys.issuer2, 'revocation-snapshot', revocationPayload());
+  };
   table(t, [
     ['C1', { ...NTS, ...BY_2, kss: { own: c1, presented: D } }, stale],
     ['C1x', { ...NTS, ...BY_2, kss: { own: c1, presented: [] } }, stale],
@@ -89,7 +94,7 @@ test('MIP-CONF-1117 a snapshot signed by a key that another snapshot gives as re
     ['G1x', { ...NTS, ...BY_2, kss: { own: g1, presented: [k1] } }, executorRevoked],
     // a compromised key alone gives its own statement on itself: it takes nothing out, and the verdict is the revocation
     ['a statement on its own signer', { ...NTS, kss: { presented: [k1, snap('kss-2', 'kss-1', -60, { issuer: REVOKED })] } }, issuerRevoked],
-  ]);
+  ].map(([name, input, want]) => [name, { ...input, post }, want]));
 });
 
 test('MIP-CONF-1118 a snapshot that is left out held a revocation or an earlier retirement that no snapshot in use gives (fix-084, U-243): a revoked, a retired or a not yet reported key that gives the other issuer key as revoked does not take the pinned revocation of the executor out: no key status is known, whatever the as_of (MIP-VER-19)', (t) => {

@@ -1,6 +1,6 @@
 # RiftSeal
 
-**Status:** 0.8.3. Implements MIP 1.2bh (`spec/mip/riftseal-mip-v1.2bh.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
+**Status:** 0.8.4. Implements MIP 1.2bi (`spec/mip/riftseal-mip-v1.2bi.md`, 2.1 field table 1.2av); the wire identifier is `riftseal-mip/1.0`. Website: https://riftseal.com. Edition history: [docs/project.md](docs/project.md).
 
 RiftSeal gives each approved change from a coding agent a signed receipt: evidence of the approval and the permission behind it,
 an audit trail that anyone can verify offline with the operator's published keys, without asking the agent's vendor or the
@@ -126,12 +126,12 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 | | |
 |---|---|
 | MIP rules | 357 (`spec/mip/riftseal-mip-v1.2bi.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 1020 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 1016 (`docs/reports/conf-coverage.md`) |
+| MIP conformance tests (CONF) | 1023 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 1019 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 2118 (`npm test`, the run of 2026-12-31, fix-084, Node 24; a run count, not generated) |
-| Python tests | 993 (`pytest python/tests`, the run of 2026-12-31, fix-084; a run count, not generated) |
+| JS tests | 2124 (`npm test`, the run of 2027-01-01, release-084-prep, Node 24 and Node 22; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2027-01-01, release-084-prep; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -214,6 +214,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
   in this release (`src/anchor-tsa.js`). ETSI EN 319 421 V1.3.1 (2025-07) defines a time-stamp as "data in electronic form which binds other electronic data to a particular time establishing evidence that these data existed at that time" and sets conditional requirements for the case "If a time-stamp is declared by the TSA to be a qualified electronic time-stamp as per Regulation (EU) No 910/2014".
   Which TSA a deployment uses is configuration; whether it is a qualified trust service provider's (QTSP) is the owner's choice,
   and since the certificate chain is not checked, this release does not tell a qualified time stamp from another.
+- **An active key is the issuer's statement.** This release has no command that closes an issuer key, so a
+  key status snapshot that gives a key as active does not show that the key has not leaked (`SECURITY.md`).
 - **Policy and mandate are not a wall against the operator.** The policy and the mandate decide what the issuer issues; they do
   not stop the operator who runs the issuer.
 - **Two verifiers prove parity, not correctness.** The byte-identical output of the JavaScript and the Python verifier proves
@@ -249,7 +251,7 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
-- [spec/mip/riftseal-mip-v1.2bi.md](spec/mip/riftseal-mip-v1.2bi.md): MIP 1.2bi, the edition of the unreleased changes.
+- [spec/mip/riftseal-mip-v1.2bi.md](spec/mip/riftseal-mip-v1.2bi.md): MIP 1.2bi, the edition of 0.8.4.
 - [spec/mip/riftseal-mip-v1.2bh.md](spec/mip/riftseal-mip-v1.2bh.md): MIP 1.2bh, the edition of 0.8.3.
 - [spec/mip/riftseal-mip-v1.2bg.md](spec/mip/riftseal-mip-v1.2bg.md): MIP 1.2bg, the edition of 0.8.2.
 - [spec/mip/riftseal-mip-v1.2bf.md](spec/mip/riftseal-mip-v1.2bf.md): MIP 1.2bf, the edition of 0.8.1.

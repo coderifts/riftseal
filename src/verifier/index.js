@@ -9,7 +9,7 @@ import { createState, reason, openSigned, recordInputTyp } from './inputs.js';
 import { writerBaselineIssues } from './writer-baseline.js';
 import { keyChain, bindHistory } from './key-change.js';
 import { digest } from '../digest.js';
-import { acceptableSnapshots, snapshotChains, newestSnapshot, newestFrom, revocationIn, stateAcross, verdictRow, accepting } from './status.js';
+import { acceptableSnapshots, snapshotChains, newestSnapshot, newestFrom, revocationIn, retirementIn, stateAcross, verdictRow, accepting } from './status.js';
 import { checkMandateStatic, checkMandateAt } from './mandate.js';
 import { checkApprovals } from './approvals.js';
 import { permitBindingIssues, revocationIssues, policyIssues, permitTtl, writerEpochIssues } from './permit.js';
@@ -158,7 +158,8 @@ const CYCLE = 'the chain is a cycle: the previous links of a snapshot lead back 
 
 /**
  * The key-status evaluation mode and the status lookup (MIP-VER-19). fix-084 (U-243): `not_evaluated` is about the freshness and the
- * retirement; a revocation of a snapshot that is used counts whatever the as_of.
+ * retirement; a revocation of a snapshot that is used counts whatever the as_of. release-084-prep (U-244): with an anchored as_of a
+ * retirement counts too when the named snapshot is missing; without a trusted time there is nothing to measure it against.
  */
 function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
   const behind = (message) => reason(st, 'key-status-snapshot', 'E_SNAPSHOT_BEHIND', message);
@@ -167,8 +168,7 @@ function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
     behind(LOST);
     return { evaluation: mode === 'none' ? 'not_evaluated' : 'evaluated', stateOf: NO_STATUS };
   }
-  const revokedOnly = { evaluation: 'not_evaluated', stateOf: (kid) => revocationIn(kept, kid) ?? 'not_evaluated' };
-  if (mode === 'none') return revokedOnly;
+  if (mode === 'none') return { evaluation: 'not_evaluated', stateOf: (kid) => revocationIn(kept, kid) ?? 'not_evaluated' };
   const { byId, fork, cycle } = snapshotChains(kept);
   // no order: none of them is taken silently, no key status is known (fail-closed)
   if (fork || cycle) {
@@ -176,10 +176,11 @@ function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
     return { evaluation: 'evaluated', stateOf: NO_STATUS };
   }
   const newest = mode === 'nts' ? newestSnapshot(byId) : newestFrom(byId, named);
+  const registered = (kid) => findByKid(regKeys, kid)?.register?.get('retired_at') ?? null;
   // the newest one says which keys are active; the other ones, of its chain and of others, add their revocations and retirements
   const merge = (kid) => {
     const r = findByKid(regKeys, kid)?.register;
-    const s = stateAcross(kept, newest, kid, r?.get('retired_at') ?? null);
+    const s = stateAcross(kept, newest, kid, registered(kid));
     if (!s) return null;
     return { status: s.status, retired_at: s.retired_at ?? r?.get('retired_at') ?? null, compromised_at: s.compromised_at ?? r?.get('compromised_at') ?? null };
   };
@@ -189,12 +190,19 @@ function keyStatusMode(st, { snapshots, mode, T, ttl, named, regKeys }) {
   }
   if (!newest) {
     behind('the snapshot used is earlier in the chain than the one named in the countersignature (MIP-VER-19)');
-    return revokedOnly;
+    return { evaluation: 'not_evaluated', stateOf: (kid) => revocationIn(kept, kid) ?? retirementIn(kept, kid, registered(kid)) ?? 'not_evaluated' };
   }
   return { evaluation: 'evaluated', stateOf: merge, used: newest.id };
 }
 
 const unjudgeable = (verdict, receiptPayload) => ({ verdict, receiptPayload });
+
+/**
+ * release-084-prep (U-244): an object of the issuer (the key register, the revocation snapshot) whose signer a key status snapshot in use
+ * gives as revoked or compromised is not used. What is lost with it fails closed by itself: without the register the executor's key is
+ * unknown, without the revocation snapshot the Permit and the writer epoch are not accepted.
+ */
+const unlessRevoked = (o, inUse) => (o?.ok && revocationIn(inUse, o.kid) ? { ...o, ok: false } : o);
 
 /** Opens the signed inputs; receipt errors lead to the "unjudgeable" branch. */
 function openAll(st, b, pin) {
@@ -209,6 +217,9 @@ function openAll(st, b, pin) {
     ...chainElements(st, pin.keyStatusSnapshots, 'key-status-snapshot', pin.issuers, true, kssElement),
     ...chainElements(st, b.keyStatusSnapshots ?? [], 'key-status-snapshot', pin.issuers, false, kssElement),
   ];
+  const inUse = acceptableSnapshots(o.snapshots).kept;
+  o.register = unlessRevoked(o.register, inUse);
+  if (!o.register?.ok) o.regKeys = [];
   o.history = [
     ...chainElements(st, pin.mandateHistory, 'mandate-history', o.keyChain.all, true, historyElement),
     ...chainElements(st, b.mandateHistory ?? [], 'mandate-history', o.keyChain.all, false, historyElement),
@@ -217,7 +228,7 @@ function openAll(st, b, pin) {
   // MIP-OBJ-44: a successor key that is a registered issuer-operator key (the pinned ones are refused in the chain itself)
   const registered = o.keyChain.eras.slice(1).some((x) => x.keys.some((k) => o.regKeys.some((r) => sameBytes(r.kid, k.kid))));
   o.keyChainIssues = [...o.keyChain.issues, ...(registered ? [{ object: 'key-change', code: 'E_KEY_CHANGE_SUCCESSOR', message: 'a successor_public_key is a registered issuer-operator key (MIP-OBJ-44, MIP-OBJ-46)' }] : []), ...bound.issues];
-  o.revocation = b.revocationSnapshot ? openSigned(st, 'revocation-snapshot', b.revocationSnapshot, pin.issuers) : null;
+  o.revocation = b.revocationSnapshot ? unlessRevoked(openSigned(st, 'revocation-snapshot', b.revocationSnapshot, pin.issuers), inUse) : null;
   o.receipt = openSigned(st, 'receipt', b.receipt, o.regKeys, { unknownCode: 'E_EXECUTOR_UNKNOWN' });
   o.permit = b.permit ? openSigned(st, 'permit', b.permit, pin.issuers, { unknownCode: 'E_ISSUER_UNKNOWN' }) : null;
   o.mandate = b.mandate ? openSigned(st, 'mandate', b.mandate, o.keyChain.all, { unknownCode: 'E_MANDATE_SIGNER' }) : null;

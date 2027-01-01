@@ -67,7 +67,7 @@ so the generator still reproduces 1.2ap, 1.2aq (with its review copy, `spec/mip/
 - `changes12bh.py`: the 1.2bg → 1.2bh layer (the renewal of the key status snapshot, the items of review-082, section 17.18);
   its annex 18 comes from the frozen snapshot `frozen/error-codes-1.2bh.json` (the `src/` error codes of the v0.8.3 tag, 488 codes),
   so that a new code in `src/` changes only the 1.2bi annex.
-- `changes12bi.py`: the 1.2bh → 1.2bi layer (the two chains of key status snapshots, the items of review-083 and review-084, section 17.19; annex 18
+- `changes12bi.py`: the 1.2bh → 1.2bi layer (the two chains of key status snapshots, the items of review-083 and review-084 and what fix-084 left open, section 17.19; annex 18
   from the live grep of `src/`).
 - `copy.py`: the review copy from the internal file, with the name-scrubbing replacements and the forbidden-word count.
 - `components.json`: the 12.9 component column, per MUST and MUST NOT rule. `gen.py` checks that every MUST / MUST NOT rule

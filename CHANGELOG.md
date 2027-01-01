@@ -3,37 +3,93 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
-## Unreleased
+## 0.8.4
 
-The verifier changes, in JavaScript and in Python alike: MIP-CONF-1106 and MIP-CONF-1117 to MIP-CONF-1125.
+RiftSeal 0.8.4 fixes the findings of the review of 0.8.3 (review-083) and of the review of those fixes (review-084): which key status snapshots the verifier uses, whose signature it takes them with, and what they say against a key. The verifier changes, in JavaScript and in Python alike: MIP-CONF-1106, MIP-CONF-1117 to MIP-CONF-1125, MIP-CONF-1127 and MIP-CONF-1129. A pin that holds a snapshot with an identifier of the old form, `kss-<n>`, gives `E_SNAPSHOT_BEHIND` beside a bundle that has another snapshot under the same name. A snapshot signed by a revoked key is not used. There is no command that closes an issuer key in this release. There is no new command, no new setting and no new rule. MIP 1.2bi records the wording; 1.2bh is that of 0.8.3.
 
-- merge-receipt-alert-depends-on-the-observations-file: the alert follows the store's COMMITTED record and has a mark of its own, `receipt-alerts.json`, so it goes out while `observations.json` cannot be written (MIP-CONF-1104)
-- refused-tool-call-can-leave-the-store-attempted: the write of a refusal names the store's record as open, so a stop after it leaves the next start what it needs to write the REJECTED (MIP-CONF-1105)
-- pinned-snapshot-chain-outranks-the-bundle-chain: both verifiers order chains of key status snapshots with no common element by their signed time, one identifier with other bytes is `E_SNAPSHOT_BEHIND`, and a revocation in a signed snapshot outside the chain used counts (MIP-CONF-1106)
-- api-client-can-miss-the-countersigned-snapshot: `POST /v1/countersign` answers with `key_status_snapshots`, the chain up to the one the countersignature names (MIP-CONF-1107)
-- forge-4-keeps-the-merged-after-the-window-sentence: MIP-FORGE-4 speaks of the last reading and of the Permit's end
-- gitea-window-doc-omits-the-permit-end: docs/gitea-gate.md names the Permit's end beside `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`
-- upgrade-note-says-stale-deployment-receipts-are-unpublished: the note of 0.8.3 names `receipt_invalid` at the deployment gate since 0.8.2 and the publication until 0.8.1
-- gitea-last-reading-is-judged-at-its-answer: a reading sent inside the window does not end it, however late its answer comes (MIP-CONF-1114)
-- key-status-chain-grows-without-bound: the growth of the chain is measured and documented, the behavior is unchanged (MIP-CONF-1113)
-- hosted-snapshot-age-measured-on-process-time: the age of a snapshot on the hosted path is counted from its signed time to the trusted time (MIP-CONF-1111)
-- countersignature-and-endpoint-ignore-the-permit-ttl: the countersignature follows the TTL of the receipt's Permit, the endpoint the shortest one of the valid Permits (MIP-CONF-1112)
-- snapshot-ids-repeat-per-start: the identifier of a key status snapshot has 16 random bytes of the issuer's start (MIP-CONF-1110)
-- conf-1100-does-not-measure-the-publication: MIP-CONF-1108 measures the verdict and the publication of a receipt written after a failure
-- conf-1096-does-not-check-the-restarted-gates-alerts: MIP-CONF-1109 counts the alerts of the restarted hook gate
-- concurrent-evaluate-can-overwrite-a-head-record: the later of two evaluations of one head leaves the record it finds as it is (MIP-CONF-1115)
-- snapshot-signed-by-a-revoked-key-is-accepted: a key status snapshot whose signer another snapshot gives as revoked or compromised is not used, so a revoked issuer key does not make itself active again; if a revocation or an earlier retirement would be lost with it, no key status is known (MIP-CONF-1117, MIP-CONF-1118)
-- pinned-duplicate-snapshot-id-drops-a-revocation: two pinned snapshots with one identifier and other bytes are `E_SNAPSHOT_BEHIND`, in both orders (MIP-CONF-1119)
-- presented-duplicate-snapshot-id-depends-on-the-file-order: two presented snapshots with one identifier and other bytes are `E_SNAPSHOT_BEHIND`, in both orders of the files (MIP-CONF-1120)
-- retirement-outside-the-used-chain-is-not-counted: the earliest `retired_at` of all the snapshots that are used counts (MIP-CONF-1121)
-- pinned-revocation-is-not-read-without-an-evaluated-as-of: a revocation is `REVOKED_KEY` with a `self_asserted` `as_of` and beside `E_ASOF_ANCHOR` too, and a later snapshot does not lift it (MIP-CONF-1122)
-- issuer-restart-ends-the-evaluation-of-earlier-anchored-receipts: an anchored receipt is evaluated on the chain that has the snapshot its countersignature names, so a pinned snapshot of a later start does not lower its `proves` (MIP-CONF-1123)
-- key-register-state-is-lost-at-a-restart: the documentation says that this release has no command that closes an issuer key; the behavior is unchanged
-- countersignature-for-a-permit-not-held-uses-the-issuer-ttl: the TTL comes from the receipt's `permit_ref` when the issuer does not hold the Permit, at most the issuer's own (MIP-CONF-1126)
-- countersign-route-is-opened-by-no-runner: docs/operations.md says that no `serve` command opens `POST /v1/countersign` and where the route is
-- operations-doc-renews-one-second-early: docs/operations.md says "older than half of the TTL"
-- cycle-decision-depends-on-the-file-order: a chain that is a cycle is `E_SNAPSHOT_BEHIND`, and branches of one length are ordered by the signed time (MIP-CONF-1124)
-- future-dated-snapshot-counts-as-fresh: with an `nts` `as_of` a snapshot dated more than 30 s after it is `E_SNAPSHOT_STALE` (MIP-CONF-1125)
+### Fixed
+
+The findings of review-083, by name:
+
+- merge-receipt-alert-depends-on-the-observations-file: the alert follows the store's COMMITTED record and has a mark of its own, `receipt-alerts.json`, so it goes out while `observations.json` cannot be written (MIP-CONF-1104).
+- refused-tool-call-can-leave-the-store-attempted: the write of a refusal names the store's record as open, so a stop after it leaves the next start what it needs to write the REJECTED (MIP-CONF-1105).
+- pinned-snapshot-chain-outranks-the-bundle-chain: both verifiers order chains of key status snapshots with no common element by their signed time, one identifier with other bytes is `E_SNAPSHOT_BEHIND`, and a revocation in a signed snapshot outside the chain used counts (MIP-CONF-1106).
+- api-client-can-miss-the-countersigned-snapshot: `POST /v1/countersign` answers with `key_status_snapshots`, the chain up to the one the countersignature names (MIP-CONF-1107).
+- forge-4-keeps-the-merged-after-the-window-sentence: MIP-FORGE-4 speaks of the last reading and of the Permit's end.
+- gitea-window-doc-omits-the-permit-end: docs/gitea-gate.md names the Permit's end beside `RIFTSEAL_GITEA_OBSERVE_WINDOW_S`.
+- upgrade-note-says-stale-deployment-receipts-are-unpublished: the note of 0.8.3 names `receipt_invalid` at the deployment gate since 0.8.2 and the publication until 0.8.1.
+- gitea-last-reading-is-judged-at-its-answer: a reading sent inside the window does not end it, however late its answer comes (MIP-CONF-1114, MIP-CONF-1116).
+- key-status-chain-grows-without-bound: the growth of the chain is measured and documented, the behavior is unchanged (MIP-CONF-1113).
+- hosted-snapshot-age-measured-on-process-time: the age of a snapshot on the hosted path is counted from its signed time to the trusted time (MIP-CONF-1111).
+- countersignature-and-endpoint-ignore-the-permit-ttl: the countersignature follows the TTL of the receipt's Permit, the endpoint the shortest one of the valid Permits (MIP-CONF-1112).
+- snapshot-ids-repeat-per-start: the identifier of a key status snapshot has 16 random bytes of the issuer's start (MIP-CONF-1110).
+- conf-1100-does-not-measure-the-publication: MIP-CONF-1108 measures the verdict and the publication of a receipt written after a failure.
+- conf-1096-does-not-check-the-restarted-gates-alerts: MIP-CONF-1109 counts the alerts of the restarted hook gate.
+- concurrent-evaluate-can-overwrite-a-head-record: the later of two evaluations of one head leaves the record it finds as it is (MIP-CONF-1115).
+
+The findings of review-084, by name:
+
+- snapshot-signed-by-a-revoked-key-is-accepted: a key status snapshot whose signer another snapshot gives as revoked or compromised is not used, so a revoked issuer key does not make itself active again; if a revocation or an earlier retirement would be lost with it, no key status is known (MIP-CONF-1117, MIP-CONF-1118).
+- pinned-duplicate-snapshot-id-drops-a-revocation: two pinned snapshots with one identifier and other bytes are `E_SNAPSHOT_BEHIND`, in both orders (MIP-CONF-1119).
+- presented-duplicate-snapshot-id-depends-on-the-file-order: two presented snapshots with one identifier and other bytes are `E_SNAPSHOT_BEHIND`, in both orders of the files (MIP-CONF-1120).
+- retirement-outside-the-used-chain-is-not-counted: the earliest `retired_at` of all the snapshots that are used counts (MIP-CONF-1121).
+- pinned-revocation-is-not-read-without-an-evaluated-as-of: a revocation is `REVOKED_KEY` with a `self_asserted` `as_of` and beside `E_ASOF_ANCHOR` too, and a later snapshot does not lift it (MIP-CONF-1122).
+- issuer-restart-ends-the-evaluation-of-earlier-anchored-receipts: an anchored receipt is evaluated on the chain that has the snapshot its countersignature names, so a pinned snapshot of a later start does not lower its `proves` (MIP-CONF-1123).
+- key-register-state-is-lost-at-a-restart: the documentation says that this release has no command that closes an issuer key; the behavior is unchanged.
+- countersignature-for-a-permit-not-held-uses-the-issuer-ttl: the TTL comes from the receipt's `permit_ref` when the issuer does not hold the Permit, at most the issuer's own (MIP-CONF-1126).
+- countersign-route-is-opened-by-no-runner: docs/operations.md says that no `serve` command opens `POST /v1/countersign` and where the route is.
+- operations-doc-renews-one-second-early: docs/operations.md says "older than half of the TTL".
+- cycle-decision-depends-on-the-file-order: a chain that is a cycle is `E_SNAPSHOT_BEHIND`, and branches of one length are ordered by the signed time (MIP-CONF-1124).
+- future-dated-snapshot-counts-as-fresh: with an `nts` `as_of` a snapshot dated more than 30 s after it is `E_SNAPSHOT_STALE` (MIP-CONF-1125).
+
+Found while this release was prepared:
+
+- pinned-retirement-not-read-without-an-evaluated-as-of: with an anchored `as_of` a retirement counts also when the bundle has not the snapshot that the countersignature names, so a receipt signed after it is `KEY_RETIRED_AFTER_SIGNING` and exit 1; with a `self_asserted` `as_of` it stays not evaluated, since there is no trusted time to measure it against (MIP-CONF-1127).
+- two-heads-of-one-pr-evaluated-at-once: the Gitea gate reads the pull request again after the tree of its head, and a head that a new one has replaced meanwhile ends `superseded`, without a status and without a Permit, whichever of the two trees is read sooner; the gate goes on with the new one (MIP-CONF-1128).
+- register-and-revocation-snapshot-signed-by-revoked-key: a key register or a revocation snapshot whose signer a key status snapshot in use gives as revoked or compromised is not used, and the exit is 1 (MIP-CONF-1129).
+
+### Spec
+
+- MIP 1.2bh is frozen: `spec/mip/riftseal-mip-v1.2bh.md`, sha256 `5dfd12ff389703be4e48fa1d42acef007fc286d60fc655e30fc49bf91ec2ecc5`; its error code annex is `spec/mip/generator/frozen/error-codes-1.2bh.json`, sha256 `655fa0d4e6d99fd8f7b9fcdf3b7f0635b6234d08e1e10d87787bf9d8b42bedb5`.
+- MIP 1.2bi is the edition this release implements: `spec/mip/riftseal-mip-v1.2bi.md`, sha256 `1f3bc29f02f1db6c06065d115744f86e89173f12db5316ce02c203054802046d`, 357 rules (357 in 1.2bh) and 1023 conformance tests (997 in 1.2bh). Changed: the wording of MIP-VER-19, MIP-PROTO-21, MIP-GIT-3, MIP-FORGE-3, MIP-FORGE-4 and MIP-TOOL-5, and the 2.3 row of `POST /v1/countersign`. New: the decisions U-242, U-243 and U-244 and the tests MIP-CONF-1104 to MIP-CONF-1129. The 2.1 field table stays 1.2av and the wire identifier stays `riftseal-mip/1.0`.
+
+### Boundaries
+
+- No command closes an issuer key. The issuer's key register is in the memory of its process, every key in it is active at each start, and no snapshot a `serve` signs gives a key as revoked, compromised or retired. A verifier stops accepting a key of the issuer when the key is taken out of its pin's `issuer_keys`.
+- A snapshot, a key register or a revocation snapshot that is left out for its signer is not named by a code of its own; the output names what is missing without it.
+- With a `self_asserted` `as_of` a retirement is not evaluated, and the receipt proves at most `request`.
+- A `retired_at` or a `compromised_at` that only the key register gives, and no key status snapshot, is read only where the key status is evaluated: not with a `self_asserted` `as_of`, and not when the bundle has not the snapshot that the countersignature names.
+- What stays: the gates' bundles carry no consume leaf, so the verifier measures the Permit's window on the receipt's `iat` (U-205). A Permit of the hook, tool, Gitea or deployment gate that is not used can therefore be consumed until its longer TTL ends, and a revocation snapshot may be as old as that TTL. A signed `attempted_at`, which would let the Permit be short again, is left to a later release (U-240).
+- A receipt that cannot be written until its Permit has ended, for example on a disk that stays full, still reads as expired: at the hook and tool gates the record stays `receipt_pending` with one alert.
+- What is owed after a failed record write is in the serve's memory. A stop while the disk is still full loses it: the record then goes on by what is on the disk.
+- The chain of key status snapshots begins again with each start of the issuer's process and has no upper bound; each bundle carries the snapshots from the one its receipt names on.
+- On the 224 conformance bundles, the JS verifier of 0.8.3 (the v0.8.3 tag) and of 0.8.4 give the same exit code and the same output on every bundle: 0 differences of 224. The JS and the Python verifier agree on each of them.
+- The policy and the mandate are not signed again: the translators are those of 0.8.3.
+- The interop profile src/anchor/interop-tsa.js is still not shipped in the npm package.
+- The test file `test/github-runtime.test.js` runs close to the limit of 600 s that the test script gives a file: two runs on Node 22.23.2 reached it while this release was prepared, and a later one was green in one pass. Run alone it is green.
+
+### Not measured in this release
+
+- A full disk itself. The tests make the rename of the durable write fail.
+- A run of the tool gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and a real child process.
+- Another MCP client.
+- A shim under another uid than the serve's.
+- The MCP tasks extension: what gating it would take is not known here.
+- The HTTP transport.
+- How the approver page looks in a browser.
+- A run of the Gitea gate against a real Gitea.
+
+### Upgrading from 0.8.3
+
+Upgrade every gate and every verifier. No signed object has to be made again, and there is no new App permission, no new event and no new setting. `riftseal-hook serve`, `riftseal-tool serve`, `riftseal-gitea serve` and the issuer's `serve` are stopped and started again on the 0.8.4 code, and the MCP client starts its shim again. A pin that holds a snapshot with an identifier of the old form, `kss-<n>`, is written again with the answer of a fresh `GET /v1/snapshots/key-status`, or the snapshot is taken out of it. Receipts already written whose key a snapshot gives as revoked are read with exit 1. The steps are in the section "Upgrading a deployment to 0.8.4" of `docs/operations.md`.
+
+### Numbers
+
+- JS tests: 2124 (`npm test`, Node 24.12.0 and Node 22.23.2, the run of 2027-01-01), 2087 in 0.8.3.
+- Python tests: 993 (`pytest python/tests`, Python 3.12, the run of 2027-01-01), 993 in 0.8.3.
+- Verifier bundles: 224 (`conformance/bundles/`), bundle files: 4 (`conformance/bundle-files/`), sidecar vectors: 8 files (`conformance/sidecar/`), all unchanged.
+- MIP rules: 357 (357 in 0.8.3). MIP conformance tests: 1023, 1019 of them measured by this repository (997 and 993 in 0.8.3).
+- npm package: 400 files (`npm pack --dry-run`); 398 files in 0.8.3. The new files are `spec/mip/generator/frozen/error-codes-1.2bh.json` and `spec/mip/riftseal-mip-v1.2bi.md`.
 
 ## 0.8.3
 

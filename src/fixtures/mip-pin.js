@@ -111,13 +111,14 @@ export const MIP_BG_SHA256 = '7ddc23b05d462e58a1046baa71583f615696ae05085029b2a8
 // frozen from the v0.8.2 tag), the default layer of the generator until fix-083: MIP-PROTO-21, MIP-GIT-3, MIP-GIT-35, MIP-HOOK-4, MIP-FORGE-4,
 // MIP-TOOL-5, U-240, U-241 and MIP-CONF-1086…1103, no new rule. The P11 meta test, the CONF coverage, the known CONF id module, the
 // README numbers and the 5.1 table reader read it; the 1.2bg pin above is the reproduction target of MIP_LAYER=12bg. The README
-// "Implements MIP" line and the package description name 1.2bh.
+// "Implements MIP" line and the package description named 1.2bh in 0.8.3.
 export const MIP_BH_FILE = 'spec/mip/riftseal-mip-v1.2bh.md';
 export const MIP_BH_SHA256 = '5dfd12ff389703be4e48fa1d42acef007fc286d60fc655e30fc49bf91ec2ecc5';
-// MIP 1.2bi (fix-083, fix-084): the two chains of key status snapshots and the items of review-083 and review-084 (changes12bi.py over 1.2bh, the 1.2bh annex
+// MIP 1.2bi (fix-083, fix-084, release-084-prep): the two chains of key status snapshots, the items of review-083 and review-084 and what
+// fix-084 left open (changes12bi.py over 1.2bh, the 1.2bh annex
 // frozen from the v0.8.3 tag), the default layer of the generator: MIP-VER-19, MIP-PROTO-21, MIP-GIT-3, MIP-FORGE-3, MIP-FORGE-4,
-// MIP-TOOL-5, the 2.3 row of POST /v1/countersign, U-242, U-243 and MIP-CONF-1104…1126, no new rule. The P11 meta test, the CONF coverage, the
+// MIP-TOOL-5, the 2.3 row of POST /v1/countersign, U-242, U-243, U-244 and MIP-CONF-1104…1129, no new rule. The P11 meta test, the CONF coverage, the
 // known CONF id module, the README numbers and the 5.1 table reader read it; the 1.2bh pin above is the reproduction target of
-// MIP_LAYER=12bh.
+// MIP_LAYER=12bh. The README "Implements MIP" line and the package description name 1.2bi.
 export const MIP_BI_FILE = 'spec/mip/riftseal-mip-v1.2bi.md';
-export const MIP_BI_SHA256 = '51aaccd0d59934f93e720d1d2db90431b1e154958287d0e3fba80db17c429c0c';
+export const MIP_BI_SHA256 = '1f3bc29f02f1db6c06065d115744f86e89173f12db5316ce02c203054802046d';

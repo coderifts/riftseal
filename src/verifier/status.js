@@ -186,9 +186,17 @@ export function stateAcross(elements, newest, kid, registered) {
   if (revoked) return revoked;
   const s = keyState(newest.payload, kid);
   if (!s || !['active', 'retired'].includes(s.status)) return s;
+  return retirementIn(elements, kid, registered) ?? s;
+}
+
+/**
+ * release-084-prep (U-244): the retired state with the earliest retirement that any of `elements` gives the kid, or null without one;
+ * `registered` as above. It needs no newest snapshot, only a time that can be trusted (an anchored or an nts as_of).
+ */
+export function retirementIn(elements, kid, registered) {
   const times = elements.map((e) => keyState(e.payload, kid)).filter((x) => x && isRetirement(x)).map((x) => x.retired_at ?? registered);
-  if (times.length === 0) return s;
-  return { ...s, status: 'retired', retired_at: times.reduce((a, b) => (retiredAt(b) < retiredAt(a) ? b : a)) };
+  if (times.length === 0) return null;
+  return { status: 'retired', retired_at: times.reduce((a, b) => (retiredAt(b) < retiredAt(a) ? b : a)), compromised_at: null };
 }
 
 const stateOfEntry = (s) => ({ status: s.get('status'), retired_at: s.get('retired_at') ?? null, compromised_at: s.get('compromised_at') ?? null });
