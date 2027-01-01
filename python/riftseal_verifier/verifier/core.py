@@ -476,8 +476,18 @@ def _evaluate(st, b, pin):
         "auto_decision": permit is not None and reads_decision(o["permit"].spec_version) and permit.get("decision") == "auto",
     })
     return {"receipt": receipt, "executor": executor, "issuer": issuer, "countersigner": countersigner, "countersign": cs_status,
+            # gate-provision-1: the time basis of a valid countersignature; of one that is not valid nothing is said
+            "countersign_time": cs_payload["countersign_time"] if cs_status == "valid" else None,
             "key_status_evaluation": key_eval, "mandate_status_evaluation": mandate_eval, "proves": proves, "ceiling": ceiling,
             "log_completeness": log_value, "anchor": anchor, "receipt_chain_head": head_field}
+
+
+def _anchor_field(a):
+    """gate-provision-1 (MIP 1.2bj U-245, 5.1): the anchor the evaluation used, checked against the policy's anchor_sources, or None;
+    source is the name of its entry there (None when that entry carries no text name)."""
+    if a is None:
+        return None
+    return {"kind": a["kind"], "time": a["time"], "source": a["source"] if isinstance(a["source"], str) else None}
 
 
 def _output(st, r):
@@ -496,6 +506,8 @@ def _output(st, r):
         "mandate_status_evaluation": "not_evaluated" if unjudgeable else r["mandate_status_evaluation"],
         "log_completeness": "unproven" if unjudgeable else r["log_completeness"],
         "countersign": "pending" if unjudgeable else r["countersign"],
+        "countersign_time": None if unjudgeable else r["countersign_time"],
+        "anchor": None if unjudgeable else _anchor_field(r["anchor"]),
         "proves": "none" if unjudgeable else r["proves"],
         "proves_ceiling": "none_unjudgeable" if unjudgeable else r["ceiling"],
     }

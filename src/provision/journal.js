@@ -53,6 +53,9 @@ export class Journal {
   result(step) { return this.data.steps[step]?.result ?? null; }
   done(step) { return this.state(step) === 'done'; }
 
+  /** gate-provision-1 (U-245): whether the signed mandate is the one for gates without GitHub (src/provision/gate-sign.js). */
+  signedForGates() { return this.done('sign') && this.result('sign')?.gates === true; }
+
   begin(step, at) {
     this.data = { ...this.data, steps: { ...this.data.steps, [step]: { state: 'started', at } } };
     this.#save();
@@ -180,9 +183,9 @@ export class Journal {
     this.#save();
   }
 
-  /** The step order: every earlier step is done. @throws ProvisionError E_STEP_ORDER */
+  /** The step order: every earlier step is done (a mandate signed for gates is not the hosted sign). @throws ProvisionError E_STEP_ORDER */
   requireBefore(step) {
-    const missing = STEPS.slice(0, STEPS.indexOf(step)).filter((s) => !this.done(s));
+    const missing = STEPS.slice(0, STEPS.indexOf(step)).filter((s) => !this.done(s) || (s === 'sign' && this.signedForGates()));
     if (missing.length) throw new ProvisionError('E_STEP_ORDER', `${step} needs ${missing.join(', ')} done first (riftseal-provision status)`);
   }
 }

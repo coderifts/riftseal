@@ -264,6 +264,8 @@ async function toolDirectory() {
   const envFile = join(home, 'up.env');
   writeFileSync(envFile, 'UP_TOKEN=tok-secret-7f3a\n', { mode: 0o600 });
   const { toolDir: dir } = initToolDir({ toolDir: join(home, 't'), upstreamCmd: process.execPath, upstreamArgs: [CHILD], envFile, projectDir: join(home, 'p'), nodePath: process.execPath, binPath: BIN, now: () => Math.floor(Date.now() / 1000), out: () => {} });
+  // gate-provision-1: init provisions the store; this directory goes on as one made before it (the first start ahead)
+  rmSync(join(dir, 'store'), { recursive: true });
   const tw = toolWorld({ mandate: (m) => { const s = new Map(m.get('scope')); s.set('workloads', [...s.get('workloads'), TOOL_WORKLOAD]); return scopeMandate()(new Map([...m, ['scope', s]])); } });
   const bare = toolWorld({ policy: (p) => { p.set('translator_digests', p.get('translator_digests').slice(0, -1)); return p; } });
   const sign = (w) => { writeFileSync(join(dir, TOOL_FILES.policy), w.policyBytes); writeFileSync(join(dir, TOOL_FILES.mandate), w.mandateBytes); };

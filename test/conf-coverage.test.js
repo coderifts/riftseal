@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { confCoverage, confCoverageMarkdown, namedIds, COMPONENTS } from '../src/fixtures/conf-coverage.js';
 
-test('docs/reports/conf-coverage.md is the current generator output; the 1023 rows (MIP 1.2bi; semakor-1 added MIP-CONF-896 to 898, semakor-a-2 MIP-CONF-899 to 903, semakor-a-3b MIP-CONF-904 to 909, semakor-a-4 MIP-CONF-910 to 914, semakor-b-2 and semakor-b-3b MIP-CONF-915 to 926, t6b-sidecar (1.2ax) MIP-CONF-927 to 931, t6d-sidecar-verify MIP-CONF-932 to 941, fix-041 (1.2ay) MIP-CONF-942 to 946, deploy-gate-1 (1.2az) MIP-CONF-947 to 956, fix-050 (1.2ba) MIP-CONF-957 to 967, hook-gate-1 and hook-gate-2 (1.2bb) MIP-CONF-968 to 994, fix-060 (1.2bc) MIP-CONF-995 to 1006, gitea-gate-1 (1.2bd) MIP-CONF-1007 to 1026, tool-gate-1, tool-gate-2 and release-080-prep (1.2be) MIP-CONF-1027 to 1054) add up per component', () => {
+test('docs/reports/conf-coverage.md is the current generator output; the 1033 rows (MIP 1.2bj; gate-provision-1 added MIP-CONF-1130 to 1139; semakor-1 added MIP-CONF-896 to 898, semakor-a-2 MIP-CONF-899 to 903, semakor-a-3b MIP-CONF-904 to 909, semakor-a-4 MIP-CONF-910 to 914, semakor-b-2 and semakor-b-3b MIP-CONF-915 to 926, t6b-sidecar (1.2ax) MIP-CONF-927 to 931, t6d-sidecar-verify MIP-CONF-932 to 941, fix-041 (1.2ay) MIP-CONF-942 to 946, deploy-gate-1 (1.2az) MIP-CONF-947 to 956, fix-050 (1.2ba) MIP-CONF-957 to 967, hook-gate-1 and hook-gate-2 (1.2bb) MIP-CONF-968 to 994, fix-060 (1.2bc) MIP-CONF-995 to 1006, gitea-gate-1 (1.2bd) MIP-CONF-1007 to 1026, tool-gate-1, tool-gate-2 and release-080-prep (1.2be) MIP-CONF-1027 to 1054) add up per component', () => {
   assert.equal(readFileSync(new URL('../docs/reports/conf-coverage.md', import.meta.url), 'utf8'), confCoverageMarkdown());
   const c = confCoverage();
-  assert.equal(c.total, 1023);
-  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 1023);
+  assert.equal(c.total, 1033);
+  assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].total, 0), 1033);
   assert.equal(COMPONENTS.reduce((n, k) => n + c.counts[k].covered, 0), c.covered);
 });
 

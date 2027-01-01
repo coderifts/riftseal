@@ -3,8 +3,8 @@
 The tool gate puts a RiftSeal decision in front of a `tools/call` of an MCP client to a stdio MCP server.
 The client starts the gate's shim in the place of the server; the gate starts the real server and sends
 it a call only after the approvers decided on it and the gate consumed the Permit. The receipt proves the
-decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2bg, section 6.3), with the
-decisions U-233 to U-240.
+decision and not the effect. The rules are MIP-TOOL-1 to MIP-TOOL-8 (MIP 1.2bj, section 6.3), with the
+decisions U-233 to U-240 and U-245.
 
 The gate's runner, `riftseal-tool serve`, runs its own issuer, store and consumption point (`cp-tool-1`)
 without GitHub. Its approver is an instance of `riftseal-approver serve` with its own ports, as for the
@@ -39,7 +39,12 @@ hook gate ([The Claude Code hook gate](hook-gate.md)).
   `writers_outside_executor_at_consumption` is null and INVENTORY_CLEAN is never claimed (MIP-TOOL-6).
   The receipt is verifiable without contacting the vendor or the operator, with the operator's published
   keys: `riftseal-verify --bundle-file <receipt dir>/bundle.cbor --pin <the operator's pin.json>
-  --sidecar <receipt dir>/sidecar.cose`.
+  --sidecar <receipt dir>/sidecar.cose`. The pin to publish is `<dir>/pin.json` (step 2 of the operator
+  side); `--trust-bundle-pin` says only that the bundle agrees with itself.
+- `same_machine` in `tool.json` is the operator's statement (`init --same-machine`): the approvers'
+  authenticator is on the machine the gate runs on. The class of the key and the ceiling of this mode
+  are those of the hook gate ([What the receipt
+  proves](hook-gate.md#what-the-receipt-proves-and-what-it-does-not)).
 - The server's response is the server's statement. The gate writes its digest into `tool.json` and does
   not observe the effect: a response that says "deleted" is not evidence that something was deleted.
   A response that has no JCS form (RFC 8785), for example one with a lone surrogate or a number beyond
@@ -160,33 +165,64 @@ Each step of `riftseal-tool check` that fails points here.
 
 ```
 node bin/riftseal-tool.js init --tool-dir <dir> --upstream-cmd <command> \
-  [--upstream-arg <arg>]... [--upstream-cwd <dir>] [--env-file <file>] --project-dir <project>
+  [--upstream-arg <arg>]... [--upstream-cwd <dir>] [--env-file <file>] --project-dir <project> \
+  [--same-machine]
 ```
 
 `init` makes `<dir>` (0700) and refuses (exit 2) a directory that exists or one inside the project. It
-writes `tool-config.json`, the key and certificate material of the gate and `approver.env`. A secret of
-the server goes into the environment file and not into an argument: the approvers and `tool.json` show
-the arguments. The environment file has one `KEY=value` per line, belongs to the uid of the serve and is
-0600 (`chmod 600 <file>`); the serve does not start with a file of a wider mode (`E_ENV`). `init` does
-not copy it, and the gate prints the names in it, never a value.
+writes `tool-config.json`, the key and certificate material of the gate, `approver.env`, the gate's
+store with its two ids in `store-ids.json`, and `pin.json` with the gate's issuer key. Give
+`--same-machine` when the approvers' authenticator is on this machine; `tool.json` then says
+`same_machine` true. A secret of the server goes into the environment file and not into an argument:
+the approvers and `tool.json` show the arguments. The environment file has one `KEY=value` per line,
+belongs to the uid of the serve and is 0600 (`chmod 600 <file>`); the serve does not start with a file
+of a wider mode (`E_ENV`). `init` does not copy it, and the gate prints the names in it, never a value.
 
 ### 2. The owner's objects
 
 The owner key is not on this machine (MIP-DIV-21). The owner puts into `<dir>`: `policy.cose` and
 `mandate.cose`, where the mandate's `scope.workloads` holds `spiffe://riftseal.com/workload/tool-gate`
 and the signed translator list holds mcp/1's digest (`init` prints it); `mandate-history.cose` and
-`owner-public.pem`. Without `mandate-history.cose` the verifier does not accept the receipts, and they
-stay `receipt_pending`.
+`owner-public.pem`, and `store-reattestation.cose` over the ids of the gate's store. In the owner's base
+of `riftseal-provision`, without a GitHub App:
+
+```
+node bin/riftseal-provision.js keys --owner-key <path>
+node bin/riftseal-provision.js agent invite \
+  --spiffe spiffe://riftseal.com/workload/tool-gate --out <invite>
+node bin/riftseal-agent.js enroll --dir <agent dir> --invite <invite>
+node bin/riftseal-provision.js agent approve --request <request> --out <approved dir>
+node bin/riftseal-provision.js sign --gates --credentials <file> --dir <dir>
+node bin/riftseal-provision.js store-attest --dir <dir>
+```
+
+With the hook gate too, approve both workloads before `sign` and give `--dir` twice. `sign --dir`
+copies the four files and completes `pin.json`; the mandate is valid for 30 days; `store-attest` signs
+the two ids after a typed "yes". The questions of `keys`, the refusals and the way over another machine
+are at the hook gate ([The owner's objects](hook-gate.md#2-the-owners-objects)). Without
+`mandate-history.cose` the verifier does not accept the receipts, and they stay `receipt_pending`.
 
 ### 3. The approver
 
-From `<dir>`: `riftseal-approver serve --env approver.env`.
+From `<dir>`: `riftseal-approver serve --env approver.env`. It asks for a WebAuthn authenticator the
+mandate names, and its page on port 8453 needs the trust of this gate's own certificate once. On macOS,
+and back:
+
+```
+security add-trusted-cert -r trustRoot -p ssl -k "$HOME/Library/Keychains/login.keychain-db" \
+  '<dir>/.coderifts/keys/approver-tls.cert.pem'
+security remove-trusted-cert '<dir>/.coderifts/keys/approver-tls.cert.pem'
+```
+
+The enrollment of a key, the hosts entry, Linux, and the ports beside a hosted deployment and the hook
+gate are at the hook gate ([The approver page](hook-gate.md#4-the-approver-page)).
 
 ### 4. The serve
 
-`node bin/riftseal-tool.js serve --tool-dir <dir>`. The first start provisions the store and stops with
-`E_REATTESTATION_REQUIRED`, naming the `counter_id` and the `chain_id` the owner signs into
-`store-reattestation.cose` (MIP-PROTO-43). One serve runs per tool directory.
+`node bin/riftseal-tool.js serve --tool-dir <dir>`. Without the owner's re-attestation it stops with
+`E_REATTESTATION_REQUIRED`, naming the `counter_id` and the `chain_id` that `store-attest` signs
+(MIP-PROTO-43). One serve runs per tool directory. After a new signature start it again before the next
+call. Its alerts are on the error output, as `ALERT <kind>: <message>`.
 
 ### 5. The client
 
@@ -194,8 +230,11 @@ Remove the real server's entry from the client, then add the shim (`init` prints
 absolute paths):
 
 ```
-claude mcp add <name> -- node bin/riftseal-tool.js shim --tool-dir <dir>
+claude mcp add --scope project <name> -- node bin/riftseal-tool.js shim --tool-dir <dir>
 ```
+
+`--scope project` puts the entry into the project's `.mcp.json`; without it the entry is in the user's
+own configuration, for this project only.
 
 The shim runs under the uid of the serve, because the directory is 0700 and the socket 0600. A client
 under that uid can also read the configuration and the environment file, and the serve warns of it at
@@ -220,12 +259,12 @@ nothing and calls no tool.
 | (f) mandate | the owner-signed policy and mandate load as the serve loads them, and `scope.workloads` holds the tool gate's workload |
 | (g) translator | mcp/1's digest is on the signed translator list |
 | (h) owner files | `owner-public.pem` and `mandate-history.cose` are there |
-| (i) reattestation | `store-reattestation.cose` is signed by the owner over the ids of the store, and the store's `counter.json` is there and at the store's last head; or neither is there yet, and the line says what the first start does |
+| (i) reattestation | `store-reattestation.cose` is signed by the owner over the ids of the store, and the store's `counter.json` is there and at the store's last head; or neither is there yet (a directory of 0.8.4 or earlier before its first start), and the line says what the first start does. After `init` and before `store-attest` the step is a FAIL |
 
 A check with every step PASS is not a start. The serve also stops, by name, in these states, which the
 check does not look at:
 
-- the first start, which provisions the store (step (i) says so);
+- the first start of a directory without a store, which provisions it (step (i) says so);
 - a value of `RIFTSEAL_TOOL_WAIT_S` or `RIFTSEAL_TOOL_RESPONSE_WAIT_S` outside its range;
 - another serve on the directory: a live process in `tool-serve.pid`, a takeover file left behind, or a
   live process that holds the store's write lock;
@@ -255,13 +294,18 @@ Measured in the tests with one session id and one tool use id, in both orders (M
 - A second call under the same id is refused at the hook gate; the tool gate decides on it again in a
   domain `tool:<gate_id>#...`.
 
-To be asked once per call, leave the server out of the hook gate's matchers. `riftseal-hook check
---settings` wants the matcher `mcp__.*` and then gives a FAIL in its step (b).
+So with both gates a call to this server has two questions, one on each gate's page, and that is the
+set-up `riftseal-hook check --settings` passes: its step (b) wants the matcher `mcp__.*` and does not
+know which servers stand behind a tool gate. With the server left out of the hook gate's matchers there
+is one question, step (b) is a FAIL, and a server of that name started without the gate has no question
+at all.
 
 ## Not measured
 
 - A run of this gate with a real Claude Code. The tests use the shape of its measured traffic, a mock and
   a real child process.
+- A hosted deployment, the hook gate and this gate running together on one machine.
+- Other hooks and plugins of Claude Code beside the gates.
 - Another MCP client.
 - A shim under another uid than the serve's.
 - The tasks extension: its page was not read, and what gating it would take is not known here (U-238).

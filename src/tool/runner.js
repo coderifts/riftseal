@@ -5,6 +5,7 @@
 //   tool-config.json  { format: riftseal-tool-config/1, workload_id, aud, gate_id, same_machine, project_dir, upstream { command, args,
 //                       cwd, env_file? }, approver { port, rp_id, origin? }, issuer_listen?, profile? }
 //   owner-public.pem, policy.cose, mandate.cose, mandate-history.cose, store-reattestation.cose (after the first start)
+//   store-ids.json, pin.json (gate-provision-1, src/gate-dir.js: unsigned, for the owner's side and the verifier)
 //   .coderifts/keys/, approver.env, store/ (the consumption store, tool-pending.json), receipts/, tool.sock, tool-serve.pid
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
@@ -23,6 +24,7 @@ import { closeServer } from '../server-close.js';
 import { coseKeyFromKeyObject, thumbprint } from '../thumbprint.js';
 import { holdPidFile, releasePidFile } from '../store-lock.js';
 import { HOOK_FILES } from '../hook/runner.js';
+import { STORE_IDS_FILE, writeIssuerPin, writeStoreIds } from '../gate-dir.js';
 import { ForgeStateError } from '../forge/core.js';
 import { EnvFileError } from '../provision/env-file.js';
 import { serveToolGate } from './channel.js';
@@ -95,10 +97,11 @@ function openStore({ dir, iss, executorKey, now, read }) {
   const verifyReattestation = (b) => Boolean(iss.openReattestation(b));
   const { store, fresh } = openFileStore({ dir: join(dir, 'store'), storeId: TOOL_STORE_ID, signingKey: executorKey, now, anchorInterval: LEASE_SECONDS, verifyReattestation, evidenceVerifier: (x) => iss.verifyEvidence(x) });
   const ids = store.disk.registered;
+  writeStoreIds(dir, ids, now());
   const reattestation = existsSync(join(dir, TOOL_FILES.reattestation)) ? read(TOOL_FILES.reattestation) : null;
   const ra = reattestation ? iss.openReattestation(reattestation) : null;
   if (!ra || hex(ra.get('counter_id')) !== hex(ids.counterId) || hex(ra.get('chain_id')) !== hex(ids.chainId)) {
-    throw new ToolRunnerError(`E_REATTESTATION_REQUIRED: ${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(dir, TOOL_FILES.reattestation)} (MIP-PROTO-43)`);
+    throw new ToolRunnerError(`E_REATTESTATION_REQUIRED: ${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(dir, TOOL_FILES.reattestation)} (MIP-PROTO-43): riftseal-provision store-attest --dir ${dir}, over the ids in ${STORE_IDS_FILE}`);
   }
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation });
   controller.resume(TOOL_STORE_ID, store.disk.epoch);
@@ -148,6 +151,7 @@ async function startHeld(o, config) {
   const read = readerOf(dir);
   const keys = readToolKeys(dir);
   const { issuerSigner, executorKey, executorSigner } = keys;
+  writeIssuerPin(dir, TOOL_FILES.issuerKey); // a directory made before gate-provision-1 has no pin.json
   const { iss, ownerKey, policyBytes, mandateBytes } = toolIssuer({ dir, config, now, read, keys, responseWaitS });
   const { store, epoch, lease } = openStore({ dir, iss, executorKey, now, read });
   const cp = new ConsumptionPoint({

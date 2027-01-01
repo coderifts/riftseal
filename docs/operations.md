@@ -168,7 +168,16 @@ file names its address (`RIFTSEAL_RUNTIME_TSA_URL`, an `http://` or `https://` U
   signers read are ecdsa-with-SHA256 with a P-256 key, Ed25519, ecdsa-with-SHA384 with a P-384 key, and ecdsa-with-SHA512 with a
   P-384 key, each with the digest of its own hash; RSA is not read. A qualified TSA with its certificate chain is the next round's.
 - On the hosted path, where the receipts are observe receipts, the token does not raise `proves` above `decision`; it fixes the
-  receipt's time by a third party, so that a verification after `not_after + anchor_grace` keeps that time.
+  receipt's time by a third party. A reading after the Permit's `not_after` is an anchored one: with an `as_of` of source
+  `anchored` at the token's time the receipt is measured at that time. With an `nts` `as_of` later than the Permit's TTL after the
+  last key status snapshot the key status is stale: `E_SNAPSHOT_STALE` and exit 1, with the token and without it.
+- A successful anchoring is seen in three places (MIP-PROTO-50, since the release after 0.8.4): the runtime's step
+  `receipt.anchored`, its log line `receipt anchor: RFC 3161 token of "<source>", token time <time>`, and the output of
+  `riftseal-verify`, whose `anchor` field has the `kind`, the `source` (the element's name in the policy) and the `time` of the
+  anchor used, or is null, beside `countersign_time` (`anchored` or `self_asserted`; null without a valid countersignature).
+- The policy's `anchor_mode` field (`timestamp` in a provisioned policy) is not read by any running path of 0.8.x: whether a
+  receipt is anchored follows from a tsa element in `anchor_sources` and from `RIFTSEAL_RUNTIME_TSA_URL`, and the verifier reads
+  `anchor_sources`.
 
 The runtime also writes a signed checkpoint of its receipt chain after every receipt (MIP-PROTO-49): one line of
 `runtime/store/receipt-checkpoints.jsonl` with the receipt count, the receipt-core digest of the last receipt, the digest of the

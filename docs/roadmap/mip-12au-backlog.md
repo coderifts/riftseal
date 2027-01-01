@@ -43,10 +43,11 @@ MIP 1.2at (`spec/mip/riftseal-mip-v1.2at.md`) is the publication release; every 
 - Claude Code hook gate: done in 0.6.0 (MIP 1.2bb, MIP-HOOK-1 to MIP-HOOK-9). `riftseal-hook` gates a
   tool call through a PreToolUse command hook: `init`, `serve` (its own issuer, store and `cp-hook-1`
   without GitHub, with its own approver instance, U-227), `pre`, `post` and `check`; the receipt is
-  `observe`, `REQUEST_DISPATCHED`, proves `decision`, with the unsigned `hook.json` beside it. Open: a
-  run under a real Claude Code session, Claude Code's reuse of a tool_use_id, and a riftseal-provision
-  step that signs a hook-gate mandate without a GitHub deployment. Source: hook-measure, hook-gate-1,
-  hook-gate-2.
+  `observe`, `REQUEST_DISPATCHED`, proves `decision`, with the unsigned `hook.json` beside it. A
+  mandate for the gates is signed without a GitHub deployment since gate-provision-1 (MIP 1.2bj, U-245:
+  `riftseal-provision sign --gates`, `store-attest`, `pin.json`). Open: a run under a real Claude Code
+  session, Claude Code's reuse of a tool_use_id, and the enrollment of a platform authenticator. Source:
+  hook-measure, hook-gate-1, hook-gate-2, gate-provision-1.
 - Other gates: open. No GitLab, Gitea or Forgejo merge gate, and no gate for another coding agent's tool
   hooks, is in `src/`; each would be a consumption point of its own with its own target shape
   (MIP-OBJ-40). Source: hook-measure.

@@ -12,6 +12,8 @@ verifier-output = {
   "mandate_status_evaluation": "evaluated" / "not_evaluated",
   "log_completeness": "proven" / "unproven",
   "countersign": "valid" / "pending" / "lapsed",
+  "countersign_time": "anchored" / "self_asserted" / null,
+  "anchor": { "kind": "log" / "tsa", "source": tstr / null, "time": uint } / null,
   "proves": proves,
   "proves_ceiling": proves-ceiling,
   ; optional row of MIP 1.2ar 5.1: only for a bundle that carries failure-report.cbor

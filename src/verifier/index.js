@@ -433,6 +433,8 @@ function evaluate(st, b, pin) {
   });
   return {
     receiptPayload: receipt, executor, issuer, countersigner: cs.verdict, countersign: cs.status,
+    // gate-provision-1: the time basis of a valid countersignature; of one that is not valid nothing is said
+    countersignTime: cs.status === 'valid' ? csPayload.get('countersign_time') : null,
     keyStatusEvaluation: ks.evaluation, mandateStatusEvaluation, proves: pv.proves, ceiling: pv.ceiling, caps: pv.caps, anchor,
     logCompleteness: log.value, receiptChainHead: head.field,
   };
@@ -444,6 +446,14 @@ function evaluate(st, b, pin) {
 function soloField(s) {
   const id = s.get('credential_id');
   return { profile: s.get('profile'), substitutes: [...s.get('substitutes')], credential_id: id === null ? null : Buffer.from(id).toString('base64url') };
+}
+
+/**
+ * gate-provision-1 (MIP 1.2bj U-245, 5.1): the anchor the evaluation used, which the verifier checked against the policy's
+ * anchor_sources, or null; `source` is the name of its entry there (null when that entry carries no text name).
+ */
+function anchorField(a) {
+  return a ? { kind: a.kind, time: a.time, source: typeof a.source === 'string' ? a.source : null } : null;
 }
 
 function output(st, r) {
@@ -464,6 +474,8 @@ function output(st, r) {
     mandate_status_evaluation: malformed ? 'not_evaluated' : r.mandateStatusEvaluation,
     log_completeness: malformed ? 'unproven' : r.logCompleteness,
     countersign: malformed ? 'pending' : r.countersign,
+    countersign_time: malformed ? null : r.countersignTime,
+    anchor: malformed ? null : anchorField(r.anchor),
     proves: malformed ? 'none' : r.proves,
     proves_ceiling: malformed ? 'none_unjudgeable' : r.ceiling,
     ...(st.failureReport ? { failure_report: st.failureReport } : {}),

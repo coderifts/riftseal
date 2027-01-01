@@ -3,6 +3,26 @@
 This file begins with 0.7.0. The upgrade steps of the earlier releases are in
 [docs/operations.md](docs/operations.md).
 
+## Unreleased
+
+The hook gate and the tool gate can be set up on a machine with the released commands, without a GitHub deployment, and an anchored receipt is seen in the log and in the verifier's output. MIP 1.2bj (U-245, MIP-CONF-1130 to MIP-CONF-1139). The hosted path signs, starts and decides as before. The output of `riftseal-verify` has two new fields on every receipt, so a byte comparison with an output of 0.8.4 differs.
+
+### Added
+
+- gate-store-reattestation-command: `init` of both gates provisions the store and writes its ids into `store-ids.json`; `riftseal-provision store-attest --dir <gate directory>` signs them with the owner key (MIP-CONF-1130 to MIP-CONF-1132). A file that is missing or cannot be read is `E_STORE_IDS`.
+- github-free-sign-for-gates: `riftseal-provision sign --gates` signs the policy, the mandate and the history in a base without a GitHub App; `--dir` copies them into a gate's directory; `--hosted` names the hosted signature (MIP-CONF-1133, MIP-CONF-1134). A wrong scope is `E_SIGN_SCOPE`.
+- gate-pin-file: `pin.json` in the gate's directory, for `riftseal-verify --pin` (MIP-CONF-1135, MIP-CONF-1136). After an owner-key rotation the pin of the old key is kept beside it.
+- hook-serve-alert-output: `riftseal-hook serve` prints its alerts on the error output, as `riftseal-tool serve` does (MIP-CONF-1137).
+- anchor-observability: the step `receipt.anchored` and one log line for an anchored receipt (MIP-CONF-1138); `anchor` and `countersign_time` in the output of both verifiers (MIP-CONF-1139).
+- gate-approver-env-enroll: `approver.env` of a gate names the two files that `riftseal-approver enroll` reads and writes.
+
+### Changed
+
+- `riftseal-tool init` prints `claude mcp add --scope project`.
+- `riftseal-tool check` step (i) is a FAIL between `init` and `store-attest`, because the store is there from `init` on.
+- The self-test's `Python not run` names `RIFTSEAL_PYTHON`.
+- docs/hook-gate.md and docs/tool-gate.md: the owner's commands, the authenticator the page asks for, the trust of the page's certificate and its way back, the class of a key on the same machine and the ceiling of that mode, the ports beside a hosted deployment, two questions for one call with both gates. docs/operations.md: a reading after the Permit's end is an anchored one; `anchor_mode` is not read.
+
 ## 0.8.4
 
 RiftSeal 0.8.4 fixes the findings of the review of 0.8.3 (review-083) and of the review of those fixes (review-084): which key status snapshots the verifier uses, whose signature it takes them with, and what they say against a key. The verifier changes, in JavaScript and in Python alike: MIP-CONF-1106, MIP-CONF-1117 to MIP-CONF-1125, MIP-CONF-1127 and MIP-CONF-1129. A pin that holds a snapshot with an identifier of the old form, `kss-<n>`, gives `E_SNAPSHOT_BEHIND` beside a bundle that has another snapshot under the same name. A snapshot signed by a revoked key is not used. There is no command that closes an issuer key in this release. There is no new command, no new setting and no new rule. MIP 1.2bi records the wording; 1.2bh is that of 0.8.3.

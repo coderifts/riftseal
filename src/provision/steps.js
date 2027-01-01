@@ -155,7 +155,7 @@ export async function value(ctx, key, question, valid = () => null, dflt = undef
   return v;
 }
 
-const adopt = (ctx, step) => { ctx.out(`${step}: done (${ctx.journal.data.steps[step].at}), adopting the existing result\n`); return ctx.journal.result(step); };
+export const adopt = (ctx, step) => { ctx.out(`${step}: done (${ctx.journal.data.steps[step].at}), adopting the existing result\n`); return ctx.journal.result(step); };
 /** Tests only: `faults.at(point)` may throw at a named point inside a step (an interrupted run). */
 const crash = (ctx, point) => ctx.faults?.at?.(point);
 const rel = (ctx, p) => relative(ctx.baseDir, p) || '.';
@@ -647,7 +647,7 @@ export async function credentialsStep(ctx) {
 // ---- sign ----
 
 /** The sha256 of a credentials file (the journal records which one was signed), or null when it cannot be read. */
-function credentialsDigest(ctx, path) {
+export function credentialsDigest(ctx, path) {
   if (!path) return null;
   try { return sha256Hex(readFileSync(resolve(ctx.baseDir, path))); } catch { return null; }
 }
@@ -658,7 +658,7 @@ function credentialsDigest(ctx, path) {
  * done, so an interrupted re-sign never signs version 1 again; a mandate that cannot be read is refused by name (its version is not
  * known), never taken as version 1.
  */
-function signedMandateVersion(ctx) {
+export function signedMandateVersion(ctx) {
   const file = join(ctx.runtimeDir, RUNTIME_FILES.mandate);
   if (!existsSync(file)) return 0;
   let v;
@@ -672,7 +672,7 @@ function signedMandateVersion(ctx) {
  * with nts-sources set; before, every signature wrote an empty one). No policy: none. A policy the owner key does not open is refused
  * by name (its list is not known), never taken as an empty one.
  */
-function keptNtsSources(ctx, owner, field = 'nts_sources') {
+export function keptNtsSources(ctx, owner, field = 'nts_sources') {
   const file = join(ctx.runtimeDir, RUNTIME_FILES.policy);
   if (!existsSync(file)) return [];
   try { return decode(coseVerify(new Uint8Array(readFileSync(file)), owner.publicKey, { expectedTyp: TYP.policy }).payload).get(field) ?? []; } catch (e) {
@@ -693,7 +693,7 @@ export const E_MANDATE = 'E_MANDATE';
 export const E_NOT_CONFIRMED = 'E_NOT_CONFIRMED';
 
 /** render-hardening-1 (audit M11): an open sign of an interrupted run is rolled back first (src/provision/sign-staged.js). */
-function rollBackInterruptedSign(ctx) {
+export function rollBackInterruptedSign(ctx) {
   const r = recoverSign(ctx);
   if (!r) return;
   if (r.diverged) throw new ProvisionError(E_MANDATE, `the interrupted sign (mandate_version ${ctx.journal.signInProgress().mandate_version}) cannot be rolled back: ${r.diverged}; nothing was changed, the open entry stays in the journal`);
@@ -704,7 +704,7 @@ function rollBackInterruptedSign(ctx) {
  * path-scope-1: whether the signed mandate in the runtime directory pins exactly this code's translator digests. issuer-sweep-1
  * (12): a mandate that cannot be read or decoded is refused by name (its pins are not known), not taken as the same pins.
  */
-function sameTranslators(ctx) {
+export function sameTranslators(ctx) {
   const file = join(ctx.runtimeDir, RUNTIME_FILES.mandate);
   let pinned;
   try { pinned = decode(decode(new Uint8Array(readFileSync(file)))[2]).get('translator_digests'); } catch (e) {
@@ -718,6 +718,28 @@ function sameTranslators(ctx) {
 function widensPaths(old, next) {
   if (old.length === 1 && old[0] === WHOLE_TREE) return false;
   return next.some((e) => e === WHOLE_TREE || !old.some((p) => (p.endsWith('/') ? e.startsWith(p) : p === e)));
+}
+
+/**
+ * The approvers' and the owner's credentials of a signature (the hosted sign's and gate-provision-1's gate sign).
+ * @returns { software (the credentials step's record, or null), list, rpId }
+ */
+export async function credentialList(ctx, credentialsPath) {
+  const { journal } = ctx;
+  const software = !credentialsPath && journal.done('credentials') ? journal.result('credentials') : null;
+  let list;
+  if (software) {
+    list = software.entries;
+    // installer-1b: said, not checked: the software authenticator's key signs for whatever RP ID it is asked for
+    ctx.out(`approver credentials: ${software.marker}; a software key signs for any RP ID, so no RP ID is checked (the RP ID recorded for this signature: ${currentRpId(ctx)})\n`);
+  } else {
+    const credFile = credentialsPath ?? journal.answer('credentials_path') ?? (await ctx.ask('Credentials file of the approvers and the owner (JSON): ')).trim();
+    try { list = JSON.parse(readFileSync(resolve(ctx.baseDir, credFile), 'utf8')); } catch { throw new ProvisionError('E_CREDENTIALS', `${credFile} is not a readable JSON file`); }
+    journal.remember({ credentials_path: credFile });
+  }
+  // installer-1: the approver side's keys (not the software authenticator's, which signs for any RP ID) are for the current RP ID
+  const rpId = software ? currentRpId(ctx) : credentialsRpIdCheck(ctx, list);
+  return { software, list, rpId };
 }
 
 export async function signStep(ctx, { credentialsPath, m } = {}) {
@@ -736,11 +758,13 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const pathsNow = pathsGiven === undefined ? null : parseVisiblePaths(pathsGiven);
   if (pathsNow?.error) throw new ProvisionError('E_OPERATOR_INPUT', `RIFTSEAL_VISIBLE_PATHS: ${pathsNow.error}`);
   const signedPaths = journal.done('sign') ? journal.result('sign')?.visible_paths ?? ['src/'] : null;
-  const pathsChanged = journal.done('sign') && pathsNow !== null && pathsNow.list.join('\n') !== signedPaths.join('\n');
+  // gate-provision-1 (U-245): the mandate signed is for gates without GitHub (src/provision/gate-sign.js): the hosted one is signed now
+  const gatesSigned = journal.signedForGates();
+  const pathsChanged = !gatesSigned && journal.done('sign') && pathsNow !== null && pathsNow.list.join('\n') !== signedPaths.join('\n');
   // path-scope-1: a translator whose digest the signed mandate does not pin (git/2) signs the policy and the mandate again, with the
   // next mandate_version (the running serve renders only with pinned translators)
   const translatorsChanged = journal.done('sign') && !sameTranslators(ctx);
-  const resign = journal.done('sign') && ((fileDigest !== null && fileDigest !== journal.result('sign')?.credentials_sha256) || pathsChanged || translatorsChanged);
+  const resign = journal.done('sign') && ((fileDigest !== null && fileDigest !== journal.result('sign')?.credentials_sha256) || pathsChanged || translatorsChanged || gatesSigned);
   if (journal.done('sign') && !resign) {
     // installer-1: a mandate signed with the approver side's keys for another RP ID is not adopted (its keys cannot approve);
     // installer-1b: nor one whose record names no RP ID (signed before the RP ID was recorded: it is not known what it is for)
@@ -755,7 +779,8 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
     return adopted;
   }
   if (translatorsChanged) ctx.out(`sign: the signed mandate pins other translator digests than this code's translators (${BUILTINS.map((t) => `${t.kind}/${t.version}`).join(', ')}); the policy and the mandate are signed again with the next mandate_version\n`);
-  if (resign && !pathsChanged && !translatorsChanged) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
+  if (gatesSigned) ctx.out('sign: the signed mandate is for gates without GitHub; the policy and the mandate are signed again for the hosted deployment, with the next mandate_version\n');
+  if (resign && !pathsChanged && !translatorsChanged && !gatesSigned) ctx.out(`sign: ${credentialsPath} is not the credentials file signed before; the mandate is signed again with it\n`);
   if (pathsChanged) {
     const wider = widensPaths(signedPaths, pathsNow.list);
     ctx.out(`sign: the path scope changes from ${signedPaths.join(', ')} to ${pathsNow.list.join(', ')} (${wider ? 'a widening: MIP-PROTO-36, the new owner signature and the next mandate_version; the issuer raises the mandate_epoch when it loads it' : 'a narrowing: the next mandate_version'}); the mandate is signed again\n`);
@@ -764,19 +789,7 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const workloadId = await value(ctx, 'RIFTSEAL_WORKLOAD_ID', 'SPIFFE ID of the hosted check (RIFTSEAL_WORKLOAD_ID)', (v) => (SPIFFE_ID.test(v ?? '') ? null : 'a SPIFFE ID'));
   // path-scope-1: no default; an empty answer is E_OPERATOR_INPUT with the syntax
   const visiblePaths = parseVisiblePaths(await value(ctx, 'RIFTSEAL_VISIBLE_PATHS', `Paths of the tree a Permit may change (RIFTSEAL_VISIBLE_PATHS; ${SYNTAX})`, (v) => parseVisiblePaths(v).error ?? null)).list;
-  const software = !credentialsPath && journal.done('credentials') ? journal.result('credentials') : null;
-  let list;
-  if (software) {
-    list = software.entries;
-    // installer-1b: said, not checked: the software authenticator's key signs for whatever RP ID it is asked for
-    ctx.out(`approver credentials: ${software.marker}; a software key signs for any RP ID, so no RP ID is checked (the RP ID recorded for this signature: ${currentRpId(ctx)})\n`);
-  } else {
-    const credFile = credentialsPath ?? journal.answer('credentials_path') ?? (await ctx.ask('Credentials file of the approvers and the owner (JSON): ')).trim();
-    try { list = JSON.parse(readFileSync(resolve(ctx.baseDir, credFile), 'utf8')); } catch { throw new ProvisionError('E_CREDENTIALS', `${credFile} is not a readable JSON file`); }
-    journal.remember({ credentials_path: credFile });
-  }
-  // installer-1: the approver side's keys (not the software authenticator's, which signs for any RP ID) are for the current RP ID
-  const rpId = software ? currentRpId(ctx) : credentialsRpIdCheck(ctx, list);
+  const { software, list, rpId } = await credentialList(ctx, credentialsPath);
   const now = ctx.now();
   const owner = ownerSigner(ctx);
   // semakor-a-4: the anchor_sources of the policy signed before are kept too (the owner's anchor-sources set-tsa)
@@ -792,6 +805,22 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
     if (e?.name === 'GithubError') throw new ProvisionError(E_MANDATE, e.message);
     throw e;
   }
+  const note = agents.length ? '' : 'note: no agent is approved; only the hosted check is in scope.workloads, so no agent can request a Permit with this mandate\n';
+  const result = await signAndWrite(ctx, {
+    owner, policy, mandate, profile: 'solo', note,
+    record: { credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), rp_id: rpId, visible_paths: visiblePaths },
+  });
+  if (!policy.get('nts_sources').length) ctx.out(`warning: ${NTS_EMPTY}\n`);
+  ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')}; scope.visible_paths: ${visiblePaths.join(', ')}; mandate_version ${result.mandate_version})\n`);
+  return result;
+}
+
+/**
+ * The owner's question and signature over the policy, the mandate and its history element, and the recoverable write of the three
+ * (the hosted sign's, and gate-provision-1's gate sign).
+ * @param o { owner, policy, mandate, profile (of the mandate checks), note, record (the journal's further fields) } @returns the sign step's result
+ */
+export async function signAndWrite(ctx, { owner, policy, mandate, profile, note, record }) {
   // ci-hang-1: signed again, the new history element chains to the current one (previous_mandate_digest: its mandate_digest), and the
   // current element is archived (the rotate's form, src/provision/rotate.js): the history stays one chain under the pin, after an owner
   // key change too (the key change's mandate_history_head stays on it); a first signature starts the history (previous null)
@@ -801,24 +830,22 @@ export async function signStep(ctx, { credentialsPath, m } = {}) {
   const history = historyPayload(mandate, mandateDigestOf(mandate));
   if (head) history.set('previous_mandate_digest', head.digest);
   ctx.out(['The owner signs these three objects (MIP 2.1). Read them in full:', '', 'POLICY', ...describe(policy), '', 'MANDATE', ...describe(mandate), '', `MANDATE HISTORY (${head ? 'the next element, chained to the current one' : 'first element'})`, ...describe(history), ''].join('\n') + '\n');
-  if (!agents.length) ctx.out('note: no agent is approved; only the hosted check is in scope.workloads, so no agent can request a Permit with this mandate\n');
+  if (note) ctx.out(note);
   const yes = (await ctx.ask('Type "yes" to sign the policy, the mandate and the mandate history with the owner signing key: ')).trim();
   if (yes !== 'yes') throw new ProvisionError(E_NOT_CONFIRMED, 'not signed: the answer was not "yes"');
   const policyBytes = signObject(owner, 'policy', policy);
   const mandateBytes = signObject(owner, 'mandate', mandate);
   const historyBytes = signObject(owner, 'mandate-history', history);
-  // the objects as the runtime opens them: the policy schema and the mandate checks of the solo profile (before anything is written)
+  // the objects as the runtime opens them: the policy schema and the mandate checks of the profile (before anything is written)
   checkPayload('policy', decode(coseVerify(policyBytes, owner.publicKey, { expectedTyp: TYP.policy }).payload));
-  openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile: 'solo' });
-  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], credentials: software ? software.marker : 'credentials file', credentials_sha256: fileDigest ?? (software ? null : credentialsDigest(ctx, journal.answer('credentials_path'))), mandate_version: mandate.get('mandate_version'), rp_id: rpId, visible_paths: visiblePaths };
+  openMandate(mandateBytes, { ownerKey: owner.publicKey, policy, profile });
+  const result = { policy_digest: hex(policyDigestOf(policy)), mandate_digest: hex(mandateDigestOf(mandate)), workloads: mandate.get('scope').get('workloads'), m_of_n: [mandate.get('m_of_n').get('m'), mandate.get('m_of_n').get('n')], mandate_version: mandate.get('mandate_version'), ...record };
   // render-hardening-1 (audit M11): the four files as one recoverable change (staged, backed up, renamed, closed with the step)
   const files = [
     ...(head ? [[historyArchiveFile(readHistoryArchive(ctx.runtimeDir).length), head.bytes]] : []),
     [RUNTIME_FILES.policy, policyBytes], [RUNTIME_FILES.mandate, mandateBytes], [RUNTIME_FILES.mandateHistory, historyBytes],
   ];
   writeSignStaged(ctx, files, { mandateVersion: result.mandate_version, put, done: () => result });
-  if (!policy.get('nts_sources').length) ctx.out(`warning: ${NTS_EMPTY}\n`);
-  ctx.out(`signed: policy ${result.policy_digest}, mandate ${result.mandate_digest} (scope.workloads: ${result.workloads.join(', ')}; scope.visible_paths: ${visiblePaths.join(', ')}; mandate_version ${result.mandate_version})\n`);
   return result;
 }
 
@@ -1272,6 +1299,8 @@ function ownerKeyStatus(ctx) {
 export function status(ctx) {
   const { journal } = ctx;
   const lines = STEPS.map((s) => `${s}: ${journal.state(s)}`);
+  // gate-provision-1 (U-245): a mandate signed for gates is not the hosted deployment's
+  if (journal.signedForGates()) lines.push(`the mandate is signed for gates without GitHub (scope.workloads: ${journal.result('sign').workloads.join(', ')}): riftseal-provision sign --dir <gate directory> delivers it, store-attest --dir <gate directory> signs the gate's store; the steps below are a hosted deployment's`);
   const agents = journal.agents();
   lines.push(`agents approved: ${agents.length ? agents.map((a) => a.spiffe_id).join(', ') : 'none'}`);
   lines.push(`approver credentials: ${credentialsMarker(ctx)}`);

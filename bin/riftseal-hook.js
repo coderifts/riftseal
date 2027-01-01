@@ -42,7 +42,7 @@ if (cmd === 'serve') {
   const o = options(args, ['--hook-dir']);
   if (!o['--hook-dir']) usage();
   try {
-    const r = await startHookRunner({ hookDir: o['--hook-dir'], env: process.env, log: (t) => process.stderr.write(`${t}\n`) });
+    const r = await startHookRunner({ hookDir: o['--hook-dir'], env: process.env, log: (t) => process.stderr.write(`${t}\n`), alert: (kind, d) => process.stderr.write(`ALERT ${kind}: ${d.message}\n`) });
     const stop = async () => { await r.close(); process.exit(0); };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);

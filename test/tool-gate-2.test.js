@@ -165,6 +165,8 @@ async function runnerWorld() {
   const out = [];
   const made = initToolDir({ toolDir: join(home, 't'), upstreamCmd: process.execPath, upstreamArgs: [CHILD, 'real'], envFile, projectDir: project, nodePath: process.execPath, binPath: BIN, now: () => Math.floor(Date.now() / 1000), out: (t) => out.push(t) });
   const dir = made.toolDir;
+  // gate-provision-1: init provisions the store; this world goes on as a directory made before it, whose first serve does
+  rmSync(join(dir, 'store'), { recursive: true });
   const tw = toolWorld({ mandate: (m) => { const s = new Map(m.get('scope')); s.set('workloads', [...s.get('workloads'), TOOL_WORKLOAD]); return scopeMandate()(new Map([...m, ['scope', s]])); } });
   const K = tw.K;
   // the config's aud and the test keys of the world stand for what the owner signs over
@@ -302,7 +304,7 @@ test('MIP-CONF-1045 riftseal-tool init: a new tool directory (0700) with the con
     const id = Buffer.from(serverIdentityOf({ command: realpathSync(process.execPath), args: [CHILD, 'x y'], cwd: project })).toString('hex');
     assert.ok(r.stdout.includes(`server_identity_hash ${id}`));
     assert.ok(r.stdout.includes(`mcp/1 ${Buffer.from(translatorDigest(newestBuiltin('mcp'))).toString('hex')}`));
-    assert.ok(r.stdout.includes(`claude mcp add <name> -- '${process.execPath}' '${BIN}' 'shim' '--tool-dir' '${dir}'`));
+    assert.ok(r.stdout.includes(`claude mcp add --scope project <name> -- '${process.execPath}' '${BIN}' 'shim' '--tool-dir' '${dir}'`));
     assert.ok(r.stdout.includes('names: UP_TOKEN'));
     assert.equal(r.stdout.includes('tok-secret-7f3a') || readFileSync(join(dir, 'tool-config.json'), 'utf8').includes('tok-secret-7f3a'), false);
     for (const [args, why] of [

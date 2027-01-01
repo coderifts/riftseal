@@ -733,7 +733,7 @@ export async function runSelftest(o) {
       if (v.exitCode !== 0) throw new SelftestError(`verifier exit ${v.exitCode} (${v.output?.receipt_verdict ?? 'no verdict'}) for receipt ${ctx.receiptDigest} (${path} on ${RECEIPT_REF})`);
       const py = await pythonVerify(published.bytes, { pin: d.pin });
       if (py.ran && (py.exitCode !== v.exitCode || py.json !== v.json)) throw new SelftestError(`the Python verifier gives exit ${py.exitCode} and ${py.json === v.json ? 'the same' : 'another'} output for ${path}, the JS exit ${v.exitCode} (MIP-VER-25)`);
-      const pyText = py.ran ? 'Python exit 0, the same output' : `Python not run (${py.reason})`;
+      const pyText = py.ran ? 'Python exit 0, the same output' : `Python not run (${py.reason}; RIFTSEAL_PYTHON names the interpreter)`;
       // hygiene-1 (3): both verifiers or a FAIL (MIP-VER-25), and the runtime's own copy of the receipt is the second measurement
       const problems = py.ran ? [] : [`the Python verifier did not run (${py.reason}): MIP-VER-25 judges every receipt with both verifiers`];
       const short = py.ran ? [] : ['the Python verifier did not run'];

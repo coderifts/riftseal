@@ -125,13 +125,13 @@ The receipt ref and the index: [docs/operations.md](docs/operations.md).
 
 | | |
 |---|---|
-| MIP rules | 357 (`spec/mip/riftseal-mip-v1.2bi.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
-| MIP conformance tests (CONF) | 1023 (`docs/reports/conf-coverage.md`) |
-| CONF tests measured by this repository | 1019 (`docs/reports/conf-coverage.md`) |
+| MIP rules | 357 (`spec/mip/riftseal-mip-v1.2bj.md`, the rule rows, identifier and keyword, of sections 1–12.0, 13, 14; not the tests and the trace of 12.1–12.9) |
+| MIP conformance tests (CONF) | 1033 (`docs/reports/conf-coverage.md`) |
+| CONF tests measured by this repository | 1029 (`docs/reports/conf-coverage.md`) |
 | Verifier bundles | 224 (`conformance/bundles/`) |
 | Bundle files | 4 (`conformance/bundle-files/`) |
-| JS tests | 2124 (`npm test`, the run of 2027-01-01, release-084-prep, Node 24 and Node 22; a run count, not generated) |
-| Python tests | 993 (`pytest python/tests`, the run of 2027-01-01, release-084-prep; a run count, not generated) |
+| JS tests | 2138 (`npm test`, the run of 2027-01-01, gate-provision-1, Node 24; a run count, not generated) |
+| Python tests | 993 (`pytest python/tests`, the run of 2027-01-01, gate-provision-1; a run count, not generated) |
 
 ## What it does NOT prove
 
@@ -207,8 +207,8 @@ A verified receipt is evidence about one sealed effect, judged offline against t
   The render shows what the approver decides on; whether the approver reads it is not something this product can measure.
 - **The operator is not a witness against itself.** The operator who runs the issuer, the executor and the store holds every
   key in play except the approvers' keys and the owner's, so a receipt is the operator's own attestation until an outside party
-  witnesses it, and this release has no such witness (an RFC 3161 time stamp, where the store is anchored, dates a store head;
-  it does not witness the effect). The time stamp is a token of the RFC 3161 Time-Stamp Protocol; the TSA is an `anchor_sources`
+  witnesses it, and this release has no such witness (an RFC 3161 time stamp, on the GitHub path when the owner's policy names a TSA,
+  dates the signature of a receipt; it does not witness the effect). The time stamp is a token of the RFC 3161 Time-Stamp Protocol; the TSA is an `anchor_sources`
   entry (`kind: tsa`) of the owner's policy with a pinned key, and the verifier checks the token's signature against that key. The
   TSA certificate chain, the ESSCertIDv2 of RFC 5816 ("ESSCertIDv2 Update for RFC 3161") and `id-kp-timeStamping` are not checked
   in this release (`src/anchor-tsa.js`). ETSI EN 319 421 V1.3.1 (2025-07) defines a time-stamp as "data in electronic form which binds other electronic data to a particular time establishing evidence that these data existed at that time" and sets conditional requirements for the case "If a time-stamp is declared by the TSA to be a qualified electronic time-stamp as per Regulation (EU) No 910/2014".
@@ -251,6 +251,7 @@ A verified receipt is evidence about one sealed effect, judged offline against t
 - [docs/reports/](https://github.com/coderifts/riftseal/tree/main/docs/reports): the generated coverage reports and the recorded runs the documentation cites.
 - [docs/roadmap/mip-12au-backlog.md](https://github.com/coderifts/riftseal/blob/main/docs/roadmap/mip-12au-backlog.md): the MIP 1.2au backlog.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, the scope, and the stated limits of the profile.
+- [spec/mip/riftseal-mip-v1.2bj.md](spec/mip/riftseal-mip-v1.2bj.md): MIP 1.2bj, the edition of the unreleased changes.
 - [spec/mip/riftseal-mip-v1.2bi.md](spec/mip/riftseal-mip-v1.2bi.md): MIP 1.2bi, the edition of 0.8.4.
 - [spec/mip/riftseal-mip-v1.2bh.md](spec/mip/riftseal-mip-v1.2bh.md): MIP 1.2bh, the edition of 0.8.3.
 - [spec/mip/riftseal-mip-v1.2bg.md](spec/mip/riftseal-mip-v1.2bg.md): MIP 1.2bg, the edition of 0.8.2.

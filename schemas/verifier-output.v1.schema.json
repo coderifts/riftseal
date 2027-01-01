@@ -146,6 +146,47 @@
         "lapsed"
       ]
     },
+    "countersign_time": {
+      "enum": [
+        "anchored",
+        "self_asserted",
+        null
+      ]
+    },
+    "anchor": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "log",
+                "tsa"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "time": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "time"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "proves": {
       "enum": [
         "none",
@@ -353,6 +394,8 @@
     "mandate_status_evaluation",
     "log_completeness",
     "countersign",
+    "countersign_time",
+    "anchor",
     "proves",
     "proves_ceiling"
   ],

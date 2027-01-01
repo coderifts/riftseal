@@ -38,6 +38,12 @@
 //                                                 (key_class B, "software authenticator, not a passkey"); sign takes them without --credentials
 //   sign    [--credentials <file>] [--m <n>]      policy, mandate, mandate history: shown in full, signed after an explicit "yes";
 //                                                 signed again when the --credentials file differs from the one signed (approver-3)
+//   sign    [--gates | --hosted] [--dir <gate directory>]...   gate-provision-1: in a base without GitHub (no apps, no writers, an
+//                                                 approved agent) the mandate of the hook gate and the tool gate, without a GitHub
+//                                                 call; --dir copies the owner's objects into the gate's directory and completes its
+//                                                 pin.json (src/provision/gate-sign.js)
+//   store-attest --dir <gate directory>           gate-provision-1: the owner's re-attestation of a gate's store, over the ids of its
+//                                                 store-ids.json (MIP-PROTO-43; src/provision/store-attest.js)
 //   nts-sources show                              provision-nts-1: the time sources the signed policy names, each with its operator and ASN
 //                                                 in the source table serve would use, and where that table comes from
 //   nts-sources set <name> <name> ...             the owner signs the policy with these nts_sources (nothing else in it changes but iat)
@@ -74,20 +80,28 @@ import { bookSign } from './sign-book.js';
 import { ntsSourcesSet, ntsSourcesShow } from './nts-sources.js';
 import { pinExtend } from './pin-extend.js';
 import { anchorSourcesSetTsa, anchorSourcesShow } from './anchor-sources.js';
+import { deliverToGate, gateSignStep, signsForGates } from './gate-sign.js';
+import { storeAttest } from './store-attest.js';
 
-export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--credentials <file>] [--m <n>] | nts-sources show | nts-sources set <name> <name> ... | anchor-sources show | anchor-sources set-tsa <url> <public key file> | pin-extend <current pin.json> <new pin.json> [--receipt-chain-head] | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
+export const USAGE = `usage: riftseal-provision.js [--base <dir>] [--runtime-dir <dir>] keys [--owner-key <path>] | apps create | apps | rulesets | tunnel | writers | agent invite --spiffe <spiffe://…> --out <file> | agent approve --request <file> --out <dir> [--code <digits>] | agent config --out <dir> | owner-key removed | owner-key rotate --reason planned|compromise --out <dir> | credentials --software-authenticator [--state <path>] | sign [--gates | --hosted] [--credentials <file>] [--m <n>] [--dir <gate directory>]... | store-attest --dir <gate directory> | nts-sources show | nts-sources set <name> <name> ... | anchor-sources show | anchor-sources set-tsa <url> <public key file> | pin-extend <current pin.json> <new pin.json> [--receipt-chain-head] | store | approver | env | status | run | book sign --runtime <dir>\nowner-key rotate --reason compromise asks for the recovery key without showing it; RIFTSEAL_RECOVERY_SEED instead lands in the shell history unless the command line starts with a space under HISTCONTROL=ignorespace or the variable is read from a file\n`
   + `operator inputs (an environment variable, else the question): ${OPERATOR_NAMES.join(', ')}; the runtime environment file carries the last ${Object.keys(OPERATOR_INPUTS).length} as ${Object.values(OPERATOR_INPUTS).join(', ')} (that name in the operator's environment is refused)\n`;
 
 class UsageError extends Error {}
 
 const SINGLE = { '--base': 'base', '--runtime-dir': 'runtimeDir', '--owner-key': 'owner_key_path', '--request': 'request', '--out': 'out', '--code': 'code', '--credentials': 'credentials', '--m': 'm', '--state': 'authenticator_state_path', '--reason': 'reason', '--spiffe': 'spiffe', '--runtime': 'bookRuntime' };
-const FLAGS = { '--software-authenticator': 'softwareAuthenticator', '--receipt-chain-head': 'receiptChainHead' };
+const FLAGS = { '--software-authenticator': 'softwareAuthenticator', '--receipt-chain-head': 'receiptChainHead', '--gates': 'gates', '--hosted': 'hosted' };
 
 function parse(args) {
   const o = {}; const words = [];
   for (let i = 0; i < args.length; i += 1) {
     const k = SINGLE[args[i]];
     if (FLAGS[args[i]]) { o[FLAGS[args[i]]] = true; continue; }
+    // gate-provision-1: sign takes one --dir for each gate
+    if (args[i] === '--dir') {
+      if (args[i + 1] === undefined) throw new UsageError('--dir needs one value');
+      o.dirs = [...(o.dirs ?? []), args[i + 1]]; i += 1;
+      continue;
+    }
     if (k) {
       if (args[i + 1] === undefined || k in o) throw new UsageError(`${args[i]} needs one value`);
       o[k] = args[i + 1]; i += 1;
@@ -112,7 +126,7 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   // provision-nts-1: the two commands that take values as words: the names of nts-sources set, the two files of pin-extend
   const takes = [['nts-sources', 'set'], ['pin-extend'], ['anchor-sources', 'set-tsa']].find((c) => c.every((w, i) => words[i] === w)) ?? words;
   const cmd = takes.join(' '); const operands = words.slice(takes.length);
-  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'nts-sources show', 'nts-sources set', 'anchor-sources show', 'anchor-sources set-tsa', 'pin-extend', 'store', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
+  const known = ['keys', 'apps create', 'apps', 'rulesets', 'tunnel', 'writers', 'agent invite', 'agent approve', 'agent config', 'credentials', 'sign', 'nts-sources show', 'nts-sources set', 'anchor-sources show', 'anchor-sources set-tsa', 'pin-extend', 'store', 'store-attest', 'approver', 'env', 'owner-key removed', 'owner-key rotate', 'status', 'run', 'book sign'];
   if (!known.includes(cmd)) { err(USAGE); return 2; }
   if (cmd === 'nts-sources set' && !operands.length) { err(`nts-sources set needs the names of the sources\n${USAGE}`); return 2; }
   if (cmd === 'anchor-sources set-tsa' && operands.length !== 2) { err(`anchor-sources set-tsa needs the TSA URL and its public key file\n${USAGE}`); return 2; }
@@ -125,6 +139,10 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
   if (cmd === 'book sign' && !o.bookRuntime) { err(`book sign needs --runtime <dir>\n${USAGE}`); return 2; }
   if (cmd !== 'book sign' && o.bookRuntime !== undefined) { err(`--runtime is an option of book sign\n${USAGE}`); return 2; }
   if (cmd !== 'pin-extend' && o.receiptChainHead) { err(`--receipt-chain-head is an option of pin-extend\n${USAGE}`); return 2; }
+  if (cmd === 'store-attest' && o.dirs?.length !== 1) { err(`store-attest needs one --dir\n${USAGE}`); return 2; }
+  if (!['sign', 'store-attest'].includes(cmd) && o.dirs) { err(`--dir is an option of sign and store-attest\n${USAGE}`); return 2; }
+  if (cmd !== 'sign' && (o.gates || o.hosted)) { err(`--gates and --hosted are options of sign\n${USAGE}`); return 2; }
+  if (o.gates && o.hosted) { err(`--gates and --hosted exclude each other\n${USAGE}`); return 2; }
   if (cmd === 'credentials' && !o.softwareAuthenticator) { err(`credentials needs --software-authenticator (the passkey enrollment is the approver side's)\n${USAGE}`); return 2; }
   try {
     const ctx = { baseDir: base, runtimeDir: resolve(base, runtimeRel), runtimeRel, journal: new Journal(resolve(base, runtimeRel)), env, now, uid, out, ask, askSecret: askSecret ?? ask, transport, faults, hosts, platform, exec, interactive, ghTimeoutMs, options: Object.fromEntries(['owner_key_path', 'authenticator_state_path'].filter((k) => o[k]).map((k) => [k, o[k]])) };
@@ -141,7 +159,11 @@ export async function runProvisionCli(args, { baseDir, env, now, uid, out, err, 
     else if (cmd === 'owner-key rotate') await ownerKeyRotate(ctx, { reason: o.reason, outDir: o.out, currentSigner: () => ownerSigner(ctx), workdirs: workdirsOf(ctx) });
     else if (cmd === 'credentials') await credentialsStep(ctx);
     else if (cmd === 'writers') await writersStep(ctx);
-    else if (cmd === 'sign') await sign();
+    else if (cmd === 'sign') {
+      if (signsForGates(ctx, o.gates ? 'gates' : o.hosted ? 'hosted' : undefined)) await gateSignStep(ctx, { credentialsPath: o.credentials, m: o.m ? Number(o.m) : undefined });
+      else await sign();
+      for (const d of o.dirs ?? []) deliverToGate(ctx, d);
+    } else if (cmd === 'store-attest') await storeAttest(ctx, { dir: o.dirs[0] });
     else if (cmd === 'nts-sources show') ntsSourcesShow(ctx);
     else if (cmd === 'nts-sources set') await ntsSourcesSet(ctx, operands);
     else if (cmd === 'anchor-sources show') anchorSourcesShow(ctx);

@@ -140,7 +140,9 @@ playing the approvers' browser; then the self-test itself enqueues, waits, verif
 inside the mandate's path scope, see the path scope above), the approvals,
 the Permit over mutual TLS, the PR and the merge queue,
 the verification of the receipt and the refusal of a replay, one PASS / FAIL line per step (`node --test test/selftest.test.js` runs
-it against the mock GitHub). The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
+it against the mock GitHub). The receipt is read with the Python verifier too: `RIFTSEAL_PYTHON` names an interpreter that has the
+packages of `python/` (default `python3`); without one the (d) line says `Python not run` with the reason and this variable's
+name, and the JavaScript verdict stands alone. The self-test approver is a software key marked `key_class` B with no attestation; such a deployment
 is not MIP-SOLO-1 conformant and its receipts say so in the solo descriptor. The whole run has a time limit of 1800 s by default
 (`--timeout`; the merge queue may build the merge group minutes after the enqueue, measured once 12 minutes), and on any FAIL, a
 timeout included, it closes its unmerged PRs and deletes its branches (`--help` lists the options). The (b) line prints the

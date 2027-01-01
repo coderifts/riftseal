@@ -15,6 +15,7 @@
 //   .coderifts/keys/issuer-signing.pem, executor-signing.pem, hook-agent.key.pem, hook-agent.cert.pem (the service's client
 //   certificate for the approver's agent API), approver-tls.cert.pem (the approver's certificate, which the service checks)
 //   .coderifts/keys/issuer-tls.key.pem, issuer-tls.cert.pem, issuer-client-ca.pem (the /v1/approval endpoint, with issuer_listen)
+//   store-ids.json and pin.json (gate-provision-1, src/gate-dir.js: unsigned, for the owner's side and the verifier)
 //   approver.env (the approver service's environment file), store/ (the consumption store, hook-pending.json), receipts/, hook.sock
 import { createPublicKey, createPrivateKey } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
@@ -35,6 +36,7 @@ import { HookService, HookStateError, HOOK_PENDING_FILE, HOOK_POINT_ID, HOOK_WAI
 import { hookTargetScope } from './input.js';
 import { serveHookGate } from './ipc.js';
 import { holdPidFile, releasePidFile } from '../store-lock.js';
+import { STORE_IDS_FILE, writeIssuerPin, writeStoreIds } from '../gate-dir.js';
 
 export const HOOK_CONFIG_FILE = 'hook-config.json';
 export const HOOK_CONFIG_FORMAT = 'riftseal-hook-config/1';
@@ -78,7 +80,7 @@ export function readHookConfig(dir) {
 
 /**
  * @param o { hookDir, env (RIFTSEAL_HOOK_WAIT_S), now (seconds), log, approver (a test's { submit, take } instead of the mTLS client),
- *   sleep, faults } @returns { service, server, issuerServer, socketPath, close }
+ *   alert (kind, detail: gate-provision-1, one call for each alert of the service), sleep, faults } @returns { service, server, issuerServer, socketPath, close }
  */
 export async function startHookRunner(o) {
   const config = readHookConfig(o.hookDir);
@@ -101,9 +103,10 @@ async function startHeld(o, config) {
   try { waitS = hookWaitOf(o.env?.[HOOK_WAIT_VAR]); } catch (e) { throw new HookRunnerError(e.message); }
   const read = (f) => { try { return new Uint8Array(readFileSync(join(dir, f))); } catch { throw new HookRunnerError(`${join(dir, f)} cannot be read`); } };
   const key = (f) => { try { return createPrivateKey(readFileSync(join(dir, f))); } catch { throw new HookRunnerError(`the key ${f} cannot be read`); } };
+  const issuerSigner = signerOf(key(HOOK_FILES.issuerKey));
+  writeIssuerPin(dir, HOOK_FILES.issuerKey); // a directory made before gate-provision-1 has no pin.json
   let ownerKey;
   try { ownerKey = createPublicKey(readFileSync(join(dir, HOOK_FILES.ownerKey))); } catch { throw new HookRunnerError(`${HOOK_FILES.ownerKey} is not a public key`); }
-  const issuerSigner = signerOf(key(HOOK_FILES.issuerKey));
   const executorKey = key(HOOK_FILES.executorKey);
   if (executorKey.asymmetricKeyType !== 'ec') throw new HookRunnerError('the executor signing key is P-256 (the receipt is ESP256)');
   const executorSigner = signerOf(executorKey);
@@ -124,10 +127,11 @@ async function startHeld(o, config) {
   if (!iss.mandate.payload.get('scope')?.get('workloads')?.includes(config.workload_id)) throw new HookRunnerError(`the hook service's workload ${config.workload_id} is not in the mandate's scope.workloads (MIP-PROTO-46 hook branch)`);
   const { store, fresh } = openFileStore({ dir: storeDir, storeId: HOOK_STORE_ID, signingKey: executorKey, now, anchorInterval: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)), evidenceVerifier: (x) => iss.verifyEvidence(x) });
   const ids = store.disk.registered;
+  writeStoreIds(dir, ids, now());
   const reattestation = existsSync(join(dir, HOOK_FILES.reattestation)) ? read(HOOK_FILES.reattestation) : null;
   const r = reattestation ? iss.openReattestation(reattestation) : null;
   if (!r || hex(r.get('counter_id')) !== hex(ids.counterId) || hex(r.get('chain_id')) !== hex(ids.chainId)) {
-    throw new HookRunnerError(`E_REATTESTATION_REQUIRED: ${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(dir, HOOK_FILES.reattestation)} (MIP-PROTO-43)`);
+    throw new HookRunnerError(`E_REATTESTATION_REQUIRED: ${fresh ? 'the store was provisioned now' : 'the store'}: the owner signs a re-attestation of counter_id ${hex(ids.counterId)} and chain_id ${hex(ids.chainId)} into ${join(dir, HOOK_FILES.reattestation)} (MIP-PROTO-43): riftseal-provision store-attest --dir ${dir}, over the ids in ${STORE_IDS_FILE}`);
   }
   const controller = new Controller({ now, leaseSeconds: LEASE_SECONDS, verifyReattestation: (b) => Boolean(iss.openReattestation(b)) });
   controller.resume(HOOK_STORE_ID, store.disk.epoch);
@@ -148,7 +152,7 @@ async function startHeld(o, config) {
     service = new HookService({
       iss, cp, executorKey, executorKid: executorSigner.kid, workloadId: config.workload_id, workspace, file: join(storeDir, HOOK_PENDING_FILE), receiptDir: join(dir, 'receipts'),
       waitS, now, sleep: o.sleep, approver, sameMachine: config.same_machine, owner: ownerPin(ownerKey), issuerKey: issuerSigner,
-      policyBytes, mandateBytes, mandateHistory: existsSync(join(dir, HOOK_FILES.mandateHistory)) ? [read(HOOK_FILES.mandateHistory)] : [], inventory: () => 'unknown', log,
+      policyBytes, mandateBytes, mandateHistory: existsSync(join(dir, HOOK_FILES.mandateHistory)) ? [read(HOOK_FILES.mandateHistory)] : [], inventory: () => 'unknown', log, alert: o.alert,
     });
   } catch (e) {
     // fix-060 (review-060 Note 5): an unreadable hook-pending.json stops serve by name (E_STORE_FILE)

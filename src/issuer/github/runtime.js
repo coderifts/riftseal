@@ -86,6 +86,7 @@ import { appendJsonl, eventJournal } from '../event-journal.js';
 import { CheckpointError, openReceiptCheckpoints, RECEIPT_CHECKPOINTS_FILE } from './receipt-checkpoint.js';
 import { hasUserinfo, requestToken, userinfoText, withoutUserinfo } from './tsa-client.js';
 import { withToken } from '../anchor-tsa.js';
+import { verifyTsaToken } from '../../anchor-tsa.js';
 
 export const RUNTIME_FILES = Object.freeze({
   policy: 'policy.cose', mandate: 'mandate.cose', mandateHistory: 'mandate-history.cose', reattestation: 'store-reattestation.cose', ownerKey: 'owner-public.pem',
@@ -940,8 +941,14 @@ async function startRuntime({ config, clients, env = process.env, baseDir = proc
     if (!sources.some((x) => x instanceof Map && x.get('kind') === 'tsa')) return receiptBytes;
     try {
       // tsa-basic-auth: the Basic credentials (https only) and, in tests only, the CA of the loopback TSA's certificate
-      const token = await requestToken({ url: rc.tsaUrl, auth: rc.tsaAuth, ca: tsaCa, signatureField: decode(receiptBytes)[3], anchorSources: sources });
+      const signatureField = decode(receiptBytes)[3];
+      const token = await requestToken({ url: rc.tsaUrl, auth: rc.tsaAuth, ca: tsaCa, signatureField, anchorSources: sources });
       anchorAlerted = null;
+      // gate-provision-1 (MIP 1.2bj U-245, MIP-PROTO-50): a successful anchoring is seen too: one step and one line, the source's name
+      // in the policy and the token's time (no URL, no key)
+      const { source, time: tokenTime } = verifyTsaToken(token, signatureField, sources);
+      step('receipt.anchored');
+      log(`receipt anchor: RFC 3161 token of ${JSON.stringify(source ?? null)}, token time ${new Date(tokenTime * 1000).toISOString().replace('.000Z', 'Z')}`);
       return withToken(receiptBytes, token);
     } catch (e) {
       const code = e.code ?? 'E_TSA_UNAVAILABLE';

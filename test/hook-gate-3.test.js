@@ -30,7 +30,7 @@ test('MIP-CONF-989 the real approver path through the bin, nothing injected: the
   const w = await realHookWorld();
   try {
     assert.equal(w.firstCode, 2, 'the first start stops for the re-attestation');
-    assert.match(w.firstErr, /^riftseal-hook serve: E_REATTESTATION_REQUIRED: the store was provisioned now/m);
+    assert.match(w.firstErr, /^riftseal-hook serve: E_REATTESTATION_REQUIRED: the store: the owner signs/m);
     assert.equal(w.up, true, `${w.serve.err}\n${w.approver.err}`);
     const pre = realPre(w, { toolUseId: 'toolu_real_000001', input: { command: 'npm test', description: 'Run the tests' } });
     const p = w.pre(pre);
@@ -78,7 +78,7 @@ test('MIP-CONF-990 riftseal-hook init: a new hook directory (0700, the key files
     assert.match(r.out, /^not written: the owner's objects; the owner key is not on this machine \(MIP-DIV-21\)/m);
     assert.match(r.out, new RegExp(`agent invite --spiffe ${HOOK_WORKLOAD.replace(/\//g, '\\/')} --out <file>`));
     assert.match(r.out, /riftseal-hook writes no settings file/);
-    assert.deepEqual(readdirSync(dir).sort(), ['.coderifts', 'approver.env', 'hook-config.json']);
+    assert.deepEqual(readdirSync(dir).sort(), ['.coderifts', 'approver.env', 'hook-config.json', 'pin.json', 'store', 'store-ids.json']);
     // check (b) with the printed entries, the hook directory named through a symbolic link (the entries name its realpath)
     const settingsPath = join(w.home, 'settings.json');
     writeFileSync(settingsPath, json);

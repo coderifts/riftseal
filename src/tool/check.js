@@ -131,7 +131,7 @@ function counterIssue(store, disk) {
   return null;
 }
 
-const STOPS = 'stops with E_REATTESTATION_REQUIRED and prints the counter_id and chain_id the owner signs';
+const STOPS = 'stops with E_REATTESTATION_REQUIRED, and the owner signs the counter_id and chain_id (riftseal-provision store-attest --dir <this directory>)';
 
 function checkReattestation({ dir }) {
   const file = join(dir, TOOL_FILES.reattestation);

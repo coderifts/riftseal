@@ -57,6 +57,8 @@ export function anchorJsonSchema() {
 
 const VERDICTS = Object.values(V);
 const EVAL = ['evaluated', 'not_evaluated'];
+const COUNTERSIGN_TIMES = ['anchored', 'self_asserted'];
+const ANCHOR_KINDS = ['log', 'tsa'];
 
 /** Verifier output fields (5.1) → CDDL type and JSON Schema; the field list comes from the MIP 5.1 table. */
 function outputFields() {
@@ -71,6 +73,12 @@ function outputFields() {
     mandate_status_evaluation: [alt(EVAL), { enum: EVAL }],
     log_completeness: [alt(['proven', 'unproven']), { enum: ['proven', 'unproven'] }],
     countersign: [alt(['valid', 'pending', 'lapsed']), { enum: ['valid', 'pending', 'lapsed'] }],
+    // gate-provision-1 (MIP 1.2bj): the time basis of a valid countersignature and the anchor of the evaluation
+    countersign_time: [`${alt(COUNTERSIGN_TIMES)} / null`, { enum: [...COUNTERSIGN_TIMES, null] }],
+    anchor: [`{ "kind": ${alt(ANCHOR_KINDS)}, "source": tstr / null, "time": uint } / null`, { anyOf: [
+      { type: 'object', properties: { kind: { enum: ANCHOR_KINDS }, source: { type: ['string', 'null'] }, time: { type: 'integer', minimum: 0 } }, required: ['kind', 'source', 'time'], additionalProperties: false },
+      { type: 'null' },
+    ] }],
     proves: ['proves', { enum: [...PROVES] }],
     proves_ceiling: ['proves-ceiling', { enum: [...PROVES_CEILINGS] }],
   };

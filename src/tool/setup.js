@@ -2,7 +2,7 @@
 // [--upstream-cwd <dir>] [--env-file <path>] --project-dir <dir> [--same-machine]`: a new tool directory (0700) with tool-config.json,
 // the key and certificate material of the hook gate's layout (src/hook/init.js) and approver.env. The environment file is named, not
 // copied, and only the names in it are printed. Not written: the owner's objects (MIP-DIV-21), and any file of the MCP client: init
-// prints the command that adds the shim. `check` is src/tool/check.js.
+// prints the command that adds the shim (--scope project: the project's .mcp.json, the project the gate is for). `check` is src/tool/check.js.
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -10,9 +10,10 @@ import { writeSynced } from '../durable-file.js';
 import { approverPageCertificate, caCertificate, clientCertificate, ed25519, p256, privatePem, serverCertificate } from '../provision/material.js';
 import { APPROVER_RP_ID, APPROVER_SPIFFE, PAGE_VALIDITY } from '../provision/approver-step.js';
 import { EnvFileError, readEnvPath } from '../provision/env-file.js';
-import { approverEnv, shellWord } from '../hook/init.js';
+import { approverEnv, ownerCommands, shellWord } from '../hook/init.js';
+import { GATE_PIN_FILE, provisionGateStore, STORE_IDS_FILE, writeIssuerPin } from '../gate-dir.js';
 import { newestBuiltin, translatorDigest } from '../xlt/registry.js';
-import { readToolConfig, TOOL_CONFIG_FILE, TOOL_CONFIG_FORMAT, TOOL_FILES } from './runner.js';
+import { readToolConfig, TOOL_CONFIG_FILE, TOOL_CONFIG_FORMAT, TOOL_FILES, TOOL_STORE_ID } from './runner.js';
 import { findCommand, resolveServer, UpstreamError } from './upstream.js';
 
 /** The default ports of the gate's own approver instance and issuer endpoint (beside the hook gate's and the Gitea gate's). */
@@ -83,7 +84,11 @@ export function initToolDir(o) {
   put(TOOL_CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
   readToolConfig(real);
   writeMaterial(put, { now: o.now(), rpId, ports, profile });
-  const addCommand = `claude mcp add <name> -- ${[o.nodePath, o.binPath, 'shim', '--tool-dir', real].map(shellWord).join(' ')}`;
+  // gate-provision-1 (MIP 1.2bj, U-245): the store with its two ids for the owner's store-attest, and the pin with the issuer key
+  provisionGateStore({ dir: real, storeId: TOOL_STORE_ID, executorKeyFile: TOOL_FILES.executorKey, now: o.now });
+  writeIssuerPin(real, TOOL_FILES.issuerKey);
+  written.push('store/', STORE_IDS_FILE, GATE_PIN_FILE);
+  const addCommand = `claude mcp add --scope project <name> -- ${[o.nodePath, o.binPath, 'shim', '--tool-dir', real].map(shellWord).join(' ')}`;
   o.out([
     `tool directory: ${real} (0700): workload ${TOOL_WORKLOAD}, aud ${TOOL_AUD}, same_machine ${config.same_machine}`,
     `upstream: ${JSON.stringify([server.command, ...server.args])} in ${server.cwd}, server_identity_hash ${hex(server.identityHash)}; the file's sha256 ${server.commandDigest} is information (U-234)`,
@@ -91,7 +96,8 @@ export function initToolDir(o) {
     `written: ${written.join(', ')} (the local CA's key is not kept)`,
     'not written: the owner\'s objects; the owner key is not on this machine (MIP-DIV-21). The owner signs, into the tool directory:',
     `  policy.cose and mandate.cose: the mandate's scope.workloads holds ${TOOL_WORKLOAD}, and the translator_digests hold mcp/1 ${hex(translatorDigest(newestBuiltin('mcp')))};`,
-    '  mandate-history.cose and owner-public.pem beside them. After the first riftseal-tool serve: store-reattestation.cose over the counter_id and chain_id it prints (MIP-PROTO-43).',
+    '  mandate-history.cose and owner-public.pem beside them.',
+    ...ownerCommands({ workload: TOOL_WORKLOAD, dir: real }),
     `then: from ${real}: riftseal-approver serve --env approver.env; ${[o.nodePath, o.binPath, 'serve', '--tool-dir', real].map(shellWord).join(' ')}`,
     'the client: remove its entry of the real server, and add the shim (init writes no file of the client):',
     `  ${addCommand}`, '',

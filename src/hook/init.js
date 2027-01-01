@@ -6,9 +6,11 @@
 //   a local CA (its key is not kept) and, from it, the issuer endpoint's certificate for 127.0.0.1 and localhost, the approver
 //   service's client certificate (SPIFFE spiffe://riftseal.com/workload/approver) and the hook service's client certificate (its
 //   workload's SPIFFE ID); the approver page's self-signed certificate for its RP ID. The material follows src/provision/material.js.
+//   gate-provision-1 (MIP 1.2bj, U-245): store/ (the gate's store, provisioned), store-ids.json (its two ids for the owner's
+//   store-attest) and pin.json (the verifier's pin with the gate's issuer key; sign --dir completes it), src/gate-dir.js.
 // Not written: the owner's objects (policy.cose, mandate.cose, mandate-history.cose, owner-public.pem). The owner key is not on this
 // machine (MIP-DIV-21); the output names what the owner signs and the riftseal-provision steps that put the hook workload into
-// scope.workloads, and store-reattestation.cose follows the first serve.
+// scope.workloads, and store-reattestation.cose is store-attest's.
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { writeSynced } from '../durable-file.js';
@@ -16,7 +18,8 @@ import { approverPageCertificate, caCertificate, clientCertificate, ed25519, p25
 import { APPROVER_RP_ID, APPROVER_SPIFFE, PAGE_VALIDITY } from '../provision/approver-step.js';
 import { newestBuiltin, translatorDigest } from '../xlt/registry.js';
 import { canonicalPath, HookInputError } from './input.js';
-import { HOOK_CONFIG_FILE, HOOK_CONFIG_FORMAT, HOOK_FILES } from './runner.js';
+import { HOOK_CONFIG_FILE, HOOK_CONFIG_FORMAT, HOOK_FILES, HOOK_STORE_ID } from './runner.js';
+import { GATE_PIN_FILE, provisionGateStore, STORE_IDS_FILE, writeIssuerPin } from '../gate-dir.js';
 import { HOOK_TIMEOUT_MARGIN_S, HOOK_WAIT_DEFAULT_S } from './service.js';
 
 /** The default ports of the gate's own approver instance and issuer endpoint (beside the hosted approver's 8444 and 8445). */
@@ -63,9 +66,21 @@ export function approverEnv({ rpId, ports, profile }) {
     `RIFTSEAL_RUNTIME_APPROVER_CLIENT_CERT=${HOOK_FILES.approverClientCert}`,
     `RIFTSEAL_RUNTIME_APPROVER_CLIENT_KEY=${HOOK_FILES.approverClientKey}`,
     `RIFTSEAL_RUNTIME_APPROVER_MANDATE=${HOOK_FILES.mandate}`,
+    '# riftseal-approver enroll reads these two, serve does not: the FIDO MDS3 entries you provide, and the credentials file it writes',
+    'RIFTSEAL_RUNTIME_APPROVER_MDS=approver-mds.json',
+    'RIFTSEAL_RUNTIME_APPROVER_CREDENTIALS=approver-credentials.json',
     '',
   ].join('\n');
 }
+
+/** gate-provision-1: the commands of the owner's side for a gate directory, as both gates' init prints them. */
+export const ownerCommands = ({ workload, dir }) => [
+  `  With riftseal-provision, in a base of the owner's (keys done; no GitHub App is needed): agent invite --spiffe ${workload} --out <file>,`,
+  '  the enrollment (riftseal-agent enroll --dir <dir> --invite <file>), agent approve --request <file> --out <dir> (for two gates, both',
+  '  workloads before sign), then:',
+  `    riftseal-provision sign --gates --credentials <file> --dir ${shellWord(dir)}   (the four files copied here, ${GATE_PIN_FILE} completed)`,
+  `    riftseal-provision store-attest --dir ${shellWord(dir)}   (store-reattestation.cose over the ids in ${STORE_IDS_FILE}, MIP-PROTO-43)`,
+];
 
 /**
  * @param o { hookDir, projectDir, sameMachine, ports, rpId, profile, waitS, nodePath, binPath, now (seconds), out (text) }
@@ -107,6 +122,9 @@ export function initHookDir(o) {
   };
   put(HOOK_CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
   put(HOOK_FILES.approverEnv, approverEnv({ rpId, ports, profile }));
+  provisionGateStore({ dir: real, storeId: HOOK_STORE_ID, executorKeyFile: HOOK_FILES.executorKey, now: o.now });
+  writeIssuerPin(real, HOOK_FILES.issuerKey);
+  written.push('store/', STORE_IDS_FILE, GATE_PIN_FILE);
   const settings = hookSettings({ nodePath: o.nodePath, binPath: o.binPath, hookDir: real, waitS });
   const hook = newestBuiltin('hook');
   o.out(`hook directory: ${real} (0700): workspace ${workspace}, workload ${HOOK_WORKLOAD}, aud ${HOOK_AUD}, same_machine ${config.same_machine}\n`);
@@ -115,10 +133,7 @@ export function initHookDir(o) {
     'not written: the owner\'s objects; the owner key is not on this machine (MIP-DIV-21). The owner signs, into the hook directory:',
     `  policy.cose and mandate.cose: the mandate's scope.workloads holds ${HOOK_WORKLOAD}, and the policy's or the mandate's translator_digests hold hook/1 ${hex(translatorDigest(hook))};`,
     '  mandate-history.cose and owner-public.pem beside them.',
-    `  With riftseal-provision on the owner's machine: agent invite --spiffe ${HOOK_WORKLOAD} --out <file>, the enrollment (riftseal-agent enroll --dir <dir> --invite <file>),`,
-    '  agent approve --request <file> --out <dir>, then sign: it signs the translator digests of this code (hook/1 among them) and the approved',
-    '  agents\' SPIFFE IDs into scope.workloads. Copy policy.cose, mandate.cose, mandate-history.cose and owner-public.pem from its runtime directory.',
-    '  After the first riftseal-hook serve: store-reattestation.cose over the counter_id and chain_id it prints (MIP-PROTO-43).',
+    ...ownerCommands({ workload: HOOK_WORKLOAD, dir: real }),
     '',
   ].join('\n'));
   o.out(`settings: paste these hooks into a Claude Code settings file (the project's .claude/settings.json or your user settings); riftseal-hook writes no settings file. The timeout is RIFTSEAL_HOOK_WAIT_S ${waitS} + ${HOOK_TIMEOUT_MARGIN_S}; serve with the same RIFTSEAL_HOOK_WAIT_S.\n`);

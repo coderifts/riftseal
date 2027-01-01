@@ -1980,6 +1980,25 @@ test('MIP-CONF-913 hosted: with the policy\'s tsa source and RIFTSEAL_RUNTIME_TS
   }, { policy: TSA_POLICY });
 });
 
+test('MIP-CONF-1138 hosted: an anchored receipt gives one receipt.anchored step and one log line with the name of the policy\'s source and the token\'s time, without the TSA\'s URL; a receipt without a token gives neither (gate-provision-1, MIP-PROTO-50)', async () => {
+  await hostedRun(async ({ gw, d, serve }) => {
+    const first = await serve(1);
+    assert.equal(first.code, 0, first.err);
+    const text = (r) => `${r.out}\n${r.err}`;
+    assert.doesNotMatch(text(first), /receipt\.anchored|receipt anchor: RFC 3161 token of/);
+    const tsa = await fakeTsa(gw.K, { now: gw.now });
+    let run;
+    try { d.env.RIFTSEAL_RUNTIME_TSA_URL = tsa.url; run = await serve(1, 2); } finally { await tsa.close(); }
+    assert.equal(run.code, 0, run.err);
+    assert.equal(text(run).match(/receipt\.anchored/g)?.length, 1, text(run));
+    const v = verifyBundle(loadBundleFile(join(d.receiptDir, receiptsOf(d)[1], 'bundle.cbor'))).output;
+    assert.deepEqual([v.anchor.kind, v.countersign_time], ['tsa', 'anchored']);
+    const line = text(run).match(/receipt anchor: RFC 3161 token of .*/g);
+    assert.deepEqual(line?.map((l) => l.replace(/"\}?$/, '')), [`receipt anchor: RFC 3161 token of ${JSON.stringify(v.anchor.source)}, token time ${new Date(v.anchor.time * 1000).toISOString().replace('.000Z', 'Z')}`]);
+    assert.equal(text(run).includes(tsa.url), false);
+  }, { policy: TSA_POLICY });
+});
+
 test('MIP-CONF-914 hosted: an unreachable TSA, a token of another signer, a token with another nonce and a reply nested deeper than the DER reader reads give no token: the receipt without 270, a self_asserted countersignature, one anchor_unavailable alert per cause (two receipts, one line), and the consumption COMMITTED', async () => {
   const port = await freePort();
   await hostedRun(async ({ gw, d, serve }) => {

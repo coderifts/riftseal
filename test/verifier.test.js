@@ -20,7 +20,7 @@ const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const BUNDLES = readdirSync(new URL('conformance/bundles/', ROOT)).sort();
 const VERDICTS = new Set(Object.values(V));
-const FIELDS_51 = ['as_of', 'countersign', 'inputs', 'key_status_evaluation', 'log_completeness', 'mandate_status_evaluation', 'mip_version', 'proves', 'proves_ceiling', 'receipt_verdict', 'signers', 'verifier_version'];
+const FIELDS_51 = ['anchor', 'as_of', 'countersign', 'countersign_time', 'inputs', 'key_status_evaluation', 'log_completeness', 'mandate_status_evaluation', 'mip_version', 'proves', 'proves_ceiling', 'receipt_verdict', 'signers', 'verifier_version'];
 
 function checkExpect(r, e) {
   assert.equal(r.exitCode, e.exit, `exit; reasons: ${JSON.stringify(r.detail.reasons)}`);
