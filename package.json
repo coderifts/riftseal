@@ -1,6 +1,6 @@
 {
   "name": "riftseal",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "RiftSeal: a signed receipt for every change an automated agent makes, verifiable offline with the operator's published keys. MIP 1.2bj reference implementation: verifier, issuer, approver.",
   "keywords": [
     "receipt",
